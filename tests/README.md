@@ -95,8 +95,16 @@ real deployments must leave that flag unset.
   `portal_token`, and its disposable subscriber is cleaned up afterwards.
 - The global staff header and customer portal expose an EN/বাংলা language
   toggle. The selected language persists in `localStorage`, updates `<html lang>`,
-  and switches the shared header/sidebar/portal labels.
+  and switches the shared header/sidebar/portal labels. Every portal label has a
+  reviewed English/বাংলা dictionary entry.
+- The customer portal is a task-focused control room: subscription banner with
+  validity countdown, proactive alerts, quick actions, one-click pay/renew,
+  usage charts, authenticated speed test, device picker, session revocation and
+  a profile form that cannot edit staff-verified NID data.
 - Portal tokens are revocable: logout and password changes reject an old token immediately. Checkout responses expose only the server-owned amount/reference/URL and never the raw payment row, gateway token or client secret. (Opt-in) those mutations and the sanitized checkout shape are exercised against disposable subscribers.
+- (Opt-in) unsigned bKash cancel/fail redirects are treated as hints only: they
+  never complete a pending payment or leak its reference, and provider amount
+  mismatches are rejected against the server-owned checkout amount.
 - (Opt-in) A reseller can create and delete a subscriber through the wizard.
 - (Opt-in) An admin can create, edit, drag, undo a drag and delete a GIS box,
   create, rename and delete a GIS area, and bulk-import boxes/routes from a

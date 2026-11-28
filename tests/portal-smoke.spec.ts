@@ -1250,9 +1250,44 @@ test.describe('login page customer flow (opt-in)', () => {
       expect(portalToken).toBeTruthy();
       await expect(page.getByText(/Customer Portal/i).first()).toBeVisible();
 
-      // Explicit logout revokes the JWT server-side, not just in localStorage.
+      // Premium self-care chrome: one status banner, a validity countdown and
+      // task-focused CTAs are visible before any tab is opened.
+      const banner = page.getByTestId('portal-status-banner');
+      await expect(banner).toBeVisible();
+      await expect(banner).toContainText('EXPIRED');
+      await expect(banner).toContainText('Buy / Renew Package');
+      await expect(page.getByText('Quick actions')).toBeVisible();
+      await expect(page.getByRole('button', { name: /Pay now/i }).first()).toBeVisible();
+      await expect(page.getByTestId('portal-buy-cta')).toBeVisible();
+
+      // Buy/renew is one click from the expired banner and opens priced plans.
+      await page.getByTestId('portal-buy-cta').click();
+      await expect(page.getByTestId(`portal-plan-${pkg.id}`)).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Buy or renew a package' })).toBeVisible();
+
+      // Speed-test requests now carry the portal JWT server-side.
+      await page.getByRole('button', { name: 'Speed Test', exact: true }).first().click();
+      const download = page.waitForResponse(r => r.url().includes('/api/portal/speedtest/download'));
+      const upload = page.waitForResponse(r => r.url().includes('/api/portal/speedtest/upload') && r.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Run speed test' }).click();
+      expect((await download).status()).toBe(200);
+      expect((await upload).status()).toBe(200);
+      await expect(page.getByText(/Measured/)).toBeVisible();
+
+      // Identity is staff-verified: no self-editable NID field, and devices can
+      // be reviewed/revoked from the profile tab.
+      await page.getByRole('button', { name: 'Profile', exact: true }).first().click();
+      await expect(page.getByText('Active sessions')).toBeVisible();
+      await expect(page.getByText('This device').first()).toBeVisible();
+      expect(await page.getByLabel('NID/ID').count()).toBe(0);
+
+      // Explicit UI logout revokes the JWT server-side, not just localStorage.
+      const logoutResponse = page.waitForResponse(r => r.url().includes('/api/portal/logout') && r.request().method() === 'POST');
+      await page.locator('aside').getByRole('button', { name: 'Logout' }).click();
+      expect((await logoutResponse).ok()).toBeTruthy();
+      expect(await page.evaluate(() => localStorage.getItem('portal_token'))).toBeNull();
+
       const headers = { Authorization: `Bearer ${portalToken}` };
-      expect((await request.post('/api/portal/logout', { headers })).ok()).toBeTruthy();
       expect((await request.get('/api/portal/me', { headers })).status()).toBe(401);
     } finally {
       purgeDisposableSubscriber(code);
@@ -1308,6 +1343,56 @@ test.describe('billing mutating flows (opt-in)', () => {
     const row = (list.data || []).find((p: any) => p.payment_ref === payment.payment_ref);
     expect(row).toBeTruthy();
     expect(Number(row.amount)).toBe(10);
+  });
+
+  test('unsigned bKash cancel/fail callbacks never mutate a pending payment', async ({ request }) => {
+    const adminToken = await loginToken(request, admin);
+    const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+    const code = `SC-E2E-${Date.now().toString().slice(-6)}`;
+    try {
+      const created = await request.post('/api/subscribers', {
+        headers: adminHeaders,
+        data: {
+          full_name: 'Callback Smoke', client_code: code, username: code,
+          password: 'PortalSmoke@123', status: 'ACTIVE',
+        },
+      });
+      expect(created.ok(), `create customer fixture: ${(await created.text()).slice(0, 200)}`).toBeTruthy();
+      const subscriberId = (await created.json()).id;
+
+      const checkout = await request.post('/api/billing/payments/checkout', {
+        headers: adminHeaders,
+        data: { gateway: 'bkash', amount: 10, method: 'e2e-callback', subscriber_id: subscriberId, purpose: 'ADVANCE_PAYMENT' },
+      });
+      expect(checkout.ok(), `checkout: ${(await checkout.text()).slice(0, 200)}`).toBeTruthy();
+      const { payment } = await checkout.json();
+      const paymentID = payment.gateway_response?.paymentID || payment.gateway_response?.raw?.create?.paymentID;
+      expect(paymentID).toBeTruthy();
+
+      for (const status of ['cancel', 'fail']) {
+        // Do not follow the redirect: the Location itself carries the hint.
+        const callback = await request.get(
+          `/api/billing/payments/bkash/callback?paymentID=${encodeURIComponent(paymentID)}&status=${status}`,
+          { maxRedirects: 0 },
+        );
+        expect([302, 303, 307, 308]).toContain(callback.status());
+        const location = callback.headers().location || '';
+        expect(location).toContain(`bkash=${status}`);
+        // A public callback hint must never be treated as proof of payment.
+        expect(location).not.toContain('payment_ref=');
+      }
+
+      const list = await (await request.get(`/api/billing/payments?subscriber_id=${subscriberId}`, { headers: adminHeaders })).json();
+      const row = (list.data || []).find((p: any) => p.payment_ref === payment.payment_ref);
+      expect(row).toBeTruthy();
+      expect(row.status).toBe('PENDING');
+      expect(row.trx_id).toBeFalsy();
+      expect(row.verified_at).toBeFalsy();
+      expect(row.gateway_response?.bkash_execute).toBeUndefined();
+      expect(row.gateway_response?.callback).toBeUndefined();
+    } finally {
+      purgeDisposableSubscriber(code);
+    }
   });
 });
 
