@@ -1,0 +1,222 @@
+type PortalEntry = { en: string; bn: string };
+
+/**
+ * Customer portal copy. Kept as a compact key|English|বাংলা catalog so every
+ * visible label has a reviewed translation instead of silently falling back to
+ * the key name. Web RSS translations are intentionally not route-based: the
+ * language is a customer preference stored by AuthContext.
+ */
+const ROWS = `
+portal.alert.acs.body|Your router cannot be reached from the portal right now. Wi-Fi changes may be delayed.|এই মুহূর্তে পোর্টাল থেকে আপনার রাউটারে পৌঁছানো যাচ্ছে না। ওয়াই-ফাই পরিবর্তন বিলম্বিত হতে পারে।
+portal.alert.acs.title|Router connection|রাউটার সংযোগ
+portal.alert.due.body|You have {amount} due. Pay now to keep your service uninterrupted.|আপনার {amount} বাকি আছে। পরিষেবা নিরবচ্ছিন্ন রাখতে এখন পরিশোধ করুন।
+portal.alert.due.title|Payment due|পেমেন্ট বাকি
+portal.alert.fup.body|You have used {percent}% of your monthly data allowance.|আপনি মাসিক ডেটা সীমার {percent}% ব্যবহার করেছেন।
+portal.alert.fup.title|Usage alert|ব্যবহার সতর্কতা
+portal.alert.kyc.body|A document needs review or replacement. Check Documents for details.|একটি নথি পর্যালোচনা বা প্রতিস্থাপন প্রয়োজন। বিশদে নথি দেখুন।
+portal.alert.kyc.title|Document action needed|নথির প্রয়োজনীয় পদক্ষেপ
+portal.alert.payment.body|We are verifying payment {ref}. This page updates automatically.|{ref} পেমেন্ট যাচাই করা হচ্ছে। এই পৃষ্ঠা স্বয়ংক্রিয়ভাবে আপডেট হবে।
+portal.alert.payment.title|Payment submitted|পেমেন্ট জমা দেওয়া হয়েছে
+portal.alert.renewal.title|Service restricted|পরিষেবা সীমাবদ্ধ
+portal.alert.soon.title|Expiry approaching|মেয়াদ শেষ হতে চলেছে
+portal.alerts.title|Things that need your attention|আপনার মনোযোগ প্রয়োজন এমন বিষয়
+portal.announcements|Announcements|ঘোষণা
+portal.dismiss|Dismiss|বাতিল
+portal.documents.file|Choose a file|ফাইল নির্বাচন করুন
+portal.documents.hint|Accepted formats: JPG, PNG, PDF or WEBP, up to 5 MB. Your file is encrypted at rest.|গ্রহণযোগ্য ফরম্যাট: JPG, PNG, PDF বা WEBP, সর্বোচ্চ ৫ MB। আপনার ফাইল এনক্রিপ্ট করে সংরক্ষণ করা হয়।
+portal.documents.mine|My documents|আমার নথি
+portal.documents.none|No documents uploaded yet.|এখনো কোনো নথি আপলোড করা হয়নি।
+portal.documents.openFailed|Could not open that document.|এই নথিটি খোলা যায়নি।
+portal.documents.replacement|Upload replacement|প্রতিস্থাপন আপলোড করুন
+portal.documents.replacementDone|Replacement uploaded for review.|প্রতিস্থাপন পর্যালোচনার জন্য আপলোড করা হয়েছে।
+portal.documents.replacementNote|This upload replaces your earlier document for the same ID type.|এই আপলোড একই আইডি ধরণের আগের নথিটি প্রতিস্থাপন করবে।
+portal.documents.reviewNote|Review note|পর্যালোচনা মন্তব্য
+portal.documents.reviewed|Reviewed|পর্যালোচিত
+portal.documents.selectReplacement|Choose a replacement file below.|নিচে প্রতিস্থাপন ফাইল নির্বাচন করুন।
+portal.documents.type|Document type|নথির ধরণ
+portal.documents.upload|Upload a document|নথি আপলোড করুন
+portal.documents.uploadDone|Document uploaded for review.|পর্যালোচনার জন্য নথি আপলোড করা হয়েছে।
+portal.documents.uploadFailed|Upload failed.|আপলোড ব্যর্থ হয়েছে।
+portal.documents.uploadReplacement|Upload replacement|প্রতিস্থাপন আপলোড করুন
+portal.getSupport|Get support|সাপোর্ট নিন
+portal.invoices.advance|Pay in advance|অগ্রিম পেমেন্ট
+portal.invoices.advanceBody|Add advance balance to your account. It is applied to future invoices automatically.|আপনার অ্যাকাউন্টে অগ্রিম ব্যালেন্স যোগ করুন। তা স্বয়ংক্রিয়ভাবে ভবিষ্যতের ইনভয়েসে প্রয়োগ হবে।
+portal.invoices.advanceLabel|Advance {amount}|অগ্রিম {amount}
+portal.invoices.amount|Amount|পরিমাণ
+portal.invoices.confirmHint|Payment is confirmed by the server. Do not rely on the gateway redirect alone.|পেমেন্ট সার্ভার দ্বারা নিশ্চিত হয়। শুধু গেটওয়ে রিডাইরেক্টের উপর নির্ভর করবেন না।
+portal.invoices.currentDue|Current due|বর্তমান বাকি
+portal.invoices.due|Due|বাকি
+portal.invoices.invalidAmount|Enter an amount greater than zero.|শূন্যের চেয়ে বড় অর্থ লিখুন।
+portal.invoices.invoice|Invoice|ইনভয়েস
+portal.invoices.list|Invoice history|ইনভয়েস ইতিহাস
+portal.invoices.none|No invoices found.|কোনো ইনভয়েস পাওয়া যায়নি।
+portal.invoices.payWith|Pay with {gateway}|{gateway} দিয়ে পরিশোধ করুন
+portal.invoices.period|Period|সময়কাল
+portal.invoices.total|Total|মোট
+portal.menu|Open navigation|নেভিগেশন খুলুন
+portal.menu.close|Close navigation|নেভিগেশন বন্ধ করুন
+portal.nav|Portal navigation|পোর্টাল নেভিগেশন
+portal.noLiveSession|No live session right now|এখন কোনো লাইভ সেশন নেই
+portal.notifications.announcements|Announcements|ঘোষণা
+portal.notifications.messages|Messages|বার্তা
+portal.notifications.noMessages|No messages yet.|এখনো কোনো বার্তা নেই।
+portal.notifications.none|No announcements yet.|এখনো কোনো ঘোষণা নেই।
+portal.overview.account|Account|অ্যাকাউন্ট
+portal.overview.address|Address|ঠিকানা
+portal.overview.connection|Connection|সংযোগ
+portal.overview.expiry|Expiry|মেয়াদ
+portal.overview.last7Days|Last 7 days|গত ৭ দিন
+portal.overview.liveRate|Live traffic rate|লাইভ ট্রাফিক হার
+portal.overview.liveTraffic|Live traffic|লাইভ ট্রাফিক
+portal.overview.monthlyBill|Monthly bill|মাসিক বিল
+portal.overview.noInvoices|No recent invoices.|সাম্প্রতিক কোনো ইনভয়েস নেই।
+portal.overview.noUsage|No usage recorded yet.|এখনো কোনো ব্যবহার রেকর্ড হয়নি।
+portal.overview.recentInvoices|Recent invoices|সাম্প্রতিক ইনভয়েস
+portal.overview.status|Status|স্ট্যাটাস
+portal.overview.subscription|Subscription details|সাবস্ক্রিপশনের বিশদ
+portal.overview.uptime|Uptime|অপটাইম
+portal.overview.usageChart|Daily usage|দৈনিক ব্যবহার
+portal.payNow|Pay now|এখন পরিশোধ করুন
+portal.payment.account|Account state: {state}, expiry {date}|অ্যাকাউন্ট অবস্থা: {state}, মেয়াদ {date}
+portal.payment.callbackFailed|The gateway reported {status}. We will verify the real payment status before changing your account.|গেটওয়ে {status} জানিয়েছে। আপনার অ্যাকাউন্ট পরিবর্তন করার আগে আমরা প্রকৃত পেমেন্ট স্ট্যাটাস যাচাই করব।
+portal.payment.checkError|Status check failed: {message}|স্ট্যাটাস চেক ব্যর্থ: {message}
+portal.payment.checking|Checking every few seconds. Keep this page open.|কয়েক সেকেন্ড পরপর চেক করা হচ্ছে। এই পৃষ্ঠা খোলা রাখুন।
+portal.payment.failed|Payment {status}{trx}. Contact support if you were charged.|পেমেন্ট {status}{trx}। আপনার থেকে টাকা কাটা হলে সাপোর্টে যোগাযোগ করুন।
+portal.payment.noReference|The payment response did not include a reference.|পেমেন্ট রেসপন্সে কোনো রেফারেন্স ছিল না।
+portal.payment.opened|Opened {label} ({ref}). Complete payment in the new tab.|{label} ({ref}) খোলা হয়েছে। নতুন ট্যাবে পেমেন্ট সম্পন্ন করুন।
+portal.payment.pendingState|Payment was recorded, but the account is still {state}. We will finish provisioning automatically.|পেমেন্ট রেকর্ড হয়েছে, কিন্তু অ্যাকাউন্ট এখনো {state}। আমরা স্বয়ংক্রিয়ভাবে সংযোগ সক্রিয় করব।
+portal.payment.reference|Reference|রেফারেন্স
+portal.payment.restored|Service restored. Your new expiry is {date}.|পরিষেবা পুনরুদ্ধার হয়েছে। নতুন মেয়াদ {date}।
+portal.payment.sandbox|Sandbox {label} ({ref}) was opened. No real money was charged.|Sandbox {label} ({ref}) খোলা হয়েছে। প্রকৃত অর্থ কাটা হয়নি।
+portal.payment.stillPending|Payment {ref} is still pending. Contact support with this reference.|{ref} পেমেন্ট এখনো পেন্ডিং আছে। এই রেফারেন্স নিয়ে সাপোর্টে যোগাযোগ করুন।
+portal.payment.submitted|Payment submitted|পেমেন্ট জমা দেওয়া হয়েছে
+portal.payment.update|Payment update|পেমেন্ট আপডেট
+portal.payment.verifying|Verifying|যাচাই করা হচ্ছে
+portal.payments.history|Payment history|পেমেন্ট ইতিহাস
+portal.payments.none|No payments found.|কোনো পেমেন্ট পাওয়া যায়নি।
+portal.plan.calendarMonth|1 calendar month|১ ক্যালেন্ডার মাস
+portal.plan.dataCap|{cap} GB data cap|{cap} GB ডেটা সীমা
+portal.plan.days|{value} days|{value} দিন
+portal.plan.fup|FUP speed {speed} Mbps|FUP স্পিড {speed} Mbps
+portal.plan.months|{value} months|{value} মাস
+portal.plan.unlimited|Unlimited data|অসীমিত ডেটা
+portal.plans.body|Current plan: {name} ({speed} Mbps). Choose a package below to buy or renew instantly.|বর্তমান প্ল্যান: {name} ({speed} Mbps)। অবিলম্বে কিনতে বা রিনিউ করতে নিচ থেকে প্যাকেজ বেছে নিন।
+portal.plans.buyRenew|Buy or renew a package|প্যাকেজ কিনুন বা রিনিউ করুন
+portal.plans.buyThis|Buy now|এখন কিনুন
+portal.plans.current|Current package|বর্তমান প্যাকেজ
+portal.plans.none|No packages are available right now.|এই মুহূর্তে কোনো প্যাকেজ পাওয়া যায়নি।
+portal.plans.packageLabel|Package {name}|প্যাকেজ {name}
+portal.plans.renewNow|Renew now|এখন রিনিউ করুন
+portal.plans.requestChange|Request change|পরিবর্তনের অনুরোধ
+portal.plans.requested|Change request sent for {name}.|{name} এর জন্য পরিবর্তনের অনুরোধ পাঠানো হয়েছে।
+portal.profile.address|Address|ঠিকানা
+portal.profile.autoPay|Enable auto-pay reminder|অটো-পে রিমাইন্ডার চালু করুন
+portal.profile.autoPayHint|Auto-pay stores a preference only. Every payment still requires your confirmation and server verification.|অটো-পে শুধু একটি পছন্দ সংরক্ষণ করে। প্রতিটি পেমেন্টের জন্য আপনার নিশ্চিতকরণ এবং সার্ভার যাচাই প্রয়োজন।
+portal.profile.contact|Contact details|যোগাযোগের তথ্য
+portal.profile.currentDevice|This device|এই ডিভাইস
+portal.profile.currentPassword|Current portal password|বর্তমান পোর্টাল পাসওয়ার্ড
+portal.profile.default|Default|ডিফল্ট
+portal.profile.email|Email|ইমেইল
+portal.profile.gateway|Gateway|গেটওয়ে
+portal.profile.label|Label|লেবেল
+portal.profile.masked|Masked reference|মাস্ক করা রেফারেন্স
+portal.profile.methodSaved|Payment method saved.|পেমেন্ট পদ্ধতি সংরক্ষিত হয়েছে।
+portal.profile.newPassword|New portal password|নতুন পোর্টাল পাসওয়ার্ড
+portal.profile.nidHint|Your NID or identity number is verified by staff and cannot be edited here.|আপনার NID বা পরিচয় নম্বর কর্মী দ্বারা যাচাই করা হয় এবং এখান থেকে সম্পাদনা করা যাবে না।
+portal.profile.noMethods|No saved payment methods.|কোনো সংরক্ষিত পেমেন্ট পদ্ধতি নেই।
+portal.profile.noSessions|No active portal sessions.|কোনো সক্রিয় পোর্টাল সেশন নেই।
+portal.profile.password|Change password|পাসওয়ার্ড পরিবর্তন
+portal.profile.passwordChanged|Password changed. Please sign in again.|পাসওয়ার্ড পরিবর্তিত হয়েছে। অনুগ্রহ করে আবার সাইন ইন করুন।
+portal.profile.passwordHint|Use at least 12 characters with upper and lower case letters and a digit. Changing this signs out every device.|কমপক্ষে ১২ অক্ষর, বড় ও ছোট হাতের অক্ষর এবং একটি অঙ্ক ব্যবহার করুন। পরিবর্তন করলে সব ডিভাইস লগ আউট হবে।
+portal.profile.phone|Phone|ফোন
+portal.profile.preferredGateway|Preferred gateway|পছন্দের গেটওয়ে
+portal.profile.prefs|Payment preferences|পেমেন্ট পছন্দ
+portal.profile.prefsSaved|Preferences saved.|পছন্দ সংরক্ষিত হয়েছে।
+portal.profile.referenceSaved|Reference saved|রেফারেন্স সংরক্ষিত
+portal.profile.remove|Remove|অপসারণ
+portal.profile.revoke|Revoke|প্রত্যাহার
+portal.profile.save|Save profile|প্রোফাইল সংরক্ষণ
+portal.profile.saveMethod|Save method|পদ্ধতি সংরক্ষণ
+portal.profile.savePrefs|Save preferences|পছন্দ সংরক্ষণ
+portal.profile.saved|Profile saved.|প্রোফাইল সংরক্ষিত হয়েছে।
+portal.profile.savedMethods|Saved payment methods|সংরক্ষিত পেমেন্ট পদ্ধতি
+portal.profile.selectGateway|Select a gateway|একটি গেটওয়ে নির্বাচন করুন
+portal.profile.sessionHint|Sign out any device you do not recognise.|আপনি যে ডিভাইস চিনেন না, সেটি লগ আউট করুন।
+portal.profile.sessionRevoked|Device signed out.|ডিভাইস লগ আউট করা হয়েছে।
+portal.profile.sessions|Active sessions|সক্রিয় সেশন
+portal.profile.setDefault|Set as default|ডিফল্ট হিসেবে নির্ধারণ করুন
+portal.profile.unknownDevice|Unknown device|অজানা ডিভাইস
+portal.profile.updatePassword|Update password|পাসওয়ার্ড আপডেট
+portal.quick.payHint|Invoices and advance|ইনভয়েস ও অগ্রিম
+portal.quick.renewHint|Buy more validity|আরও মেয়াদ কিনুন
+portal.quick.speedHint|Check your line|আপনার লাইন যাচাই করুন
+portal.quick.supportHint|Open a ticket|টিকিট খুলুন
+portal.quickActions|Quick actions|দ্রুত পদক্ষেপ
+portal.sessionExpired|Your session has expired. Please sign in again.|আপনার সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন ইন করুন।
+portal.speedtest.authError|Speed test requires a valid portal session.|স্পিডটেস্টের জন্য বৈধ পোর্টাল সেশন প্রয়োজন।
+portal.speedtest.body|A quick check against the API. Results are indicative, not a guaranteed line rate.|API-র সাথে দ্রুত পরীক্ষা। ফলাফল নির্দেশক, গ্যারান্টিযুক্ত লাইন স্পিড নয়।
+portal.speedtest.measured|Measured {at}|{at} এ পরিমাপ করা হয়েছে
+portal.speedtest.run|Run speed test|স্পিডটেস্ট চালান
+portal.speedtest.testing|Testing…|পরীক্ষা চলছে…
+portal.speedtest.title|Internet speed test|ইন্টারনেট স্পিডটেস্ট
+portal.stat.connection|Connection|সংযোগ
+portal.stat.due|Amount due|বাকি অর্থ
+portal.stat.dueHint|Pay online any time|যেকোনো সময় অনলাইনে পরিশোধ করুন
+portal.stat.package|Package|প্যাকেজ
+portal.stat.sessionHours|{hours} session hours this month|এই মাসে {hours} ঘণ্টা সেশন
+portal.stat.usage|Usage|ব্যবহার
+portal.tickets.category|Category|বিভাগ
+portal.tickets.create|Create a ticket|টিকিট তৈরি করুন
+portal.tickets.description|Description|বর্ণনা
+portal.tickets.mine|My tickets|আমার টিকিট
+portal.tickets.noReplies|No replies yet.|এখনো কোনো উত্তর নেই।
+portal.tickets.none|No tickets yet.|এখনো কোনো টিকিট নেই।
+portal.tickets.priority|Priority|অগ্রাধিকার
+portal.tickets.reply|Write a reply|উত্তর লিখুন
+portal.tickets.select|Select a ticket|একটি টিকিট নির্বাচন করুন
+portal.tickets.selectBody|Choose a ticket from the list to read replies and send a message to support.|উত্তর পড়তে এবং সাপোর্টে বার্তা পাঠাতে তালিকা থেকে একটি টিকিট বেছে নিন।
+portal.tickets.sla|SLA due|SLA ডিউ
+portal.tickets.subject|Subject|বিষয়
+portal.tickets.submit|Submit ticket|টিকিট জমা দিন
+portal.tickets.submitted|Ticket submitted.|টিকিট জমা দেওয়া হয়েছে।
+portal.units.minutes|minutes|মিনিট
+portal.units.sessions|sessions|সেশন
+portal.usage.daily|Daily use|দৈনিক ব্যবহার
+portal.usage.ended|Ended|শেষ
+portal.usage.fup|Fair usage policy|ন্যায্য ব্যবহার নীতি
+portal.usage.fupSpeed|Reduced speed {speed} Mbps after cap|সীমার পর {speed} Mbps গতি কমানো হবে
+portal.usage.noDaily|No daily usage yet.|এখনো দৈনিক ব্যবহার নেই।
+portal.usage.noSessions|No sessions recorded.|কোনো সেশন রেকর্ড হয়নি।
+portal.usage.open|Open|চলমান
+portal.usage.overCap|Cap exceeded|সীমা অতিক্রম
+portal.usage.remaining|{bytes} remaining in this {period} cycle|এই {period} চক্রে {bytes} বাকি
+portal.usage.sessions|Session history|সেশন ইতিহাস
+portal.usage.start|Start|শুরু
+portal.usage.stop|End|শেষ
+portal.usage.throttled|Speed currently reduced|বর্তমানে গতি কমানো হয়েছে
+portal.usage.usedOf|{used} used of {cap} GB cap|{cap} GB এর মধ্যে {used} ব্যবহৃত
+portal.usage.withinCap|Within cap|সীমার মধ্যে
+portal.validity.countdown|{days} days, {hours} hours left|{days} দিন {hours} ঘণ্টা বাকি
+portal.validity.progress|Validity progress|মেয়াদ অগ্রগতি
+portal.wifi.apply|Apply Wi-Fi settings|ওয়াই-ফাই সেটিং প্রয়োগ করুন
+portal.wifi.body|Change the SSID or password on a router linked to your account.|আপনার অ্যাকাউন্টের সাথে লিংক করা রাউটারের SSID বা পাসওয়ার্ড পরিবর্তন করুন।
+portal.wifi.device|Router|রাউটার
+portal.wifi.devices|{count} linked router(s)|{count} টি লিংক করা রাউটার
+portal.wifi.notConfigured|not configured|কনফিগার করা নেই
+portal.wifi.password|New Wi-Fi password|নতুন ওয়াই-ফাই পাসওয়ার্ড
+portal.wifi.reachable|reachable|পৌঁছানো যাচ্ছে
+portal.wifi.selectDevice|Select a router|একটি রাউটার নির্বাচন করুন
+portal.wifi.ssid|Wi-Fi name (SSID)|ওয়াই-ফাই নাম (SSID)
+portal.wifi.status|ACS status|ACS স্ট্যাটাস
+portal.wifi.submitted|Wi-Fi change submitted. It may take a moment to reach the router.|ওয়াই-ফাই পরিবর্তন জমা দেওয়া হয়েছে। রাউটারে পৌঁছাতে কিছুক্ষণ লাগতে পারে।
+portal.wifi.title|Wi-Fi settings|ওয়াই-ফাই সেটিংস
+portal.wifi.unreachable|unreachable|পৌঁছানো যাচ্ছে না
+`;
+
+export const PORTAL_CATALOG: Record<string, PortalEntry> = ROWS.trim()
+  .split('\n')
+  .reduce((catalog, line) => {
+    const [key, en, bn] = line.split('|');
+    catalog[key] = { en, bn };
+    return catalog;
+  }, {} as Record<string, PortalEntry>);

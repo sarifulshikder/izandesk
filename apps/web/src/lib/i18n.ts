@@ -1,3 +1,5 @@
+import { PORTAL_CATALOG } from './portal-catalog';
+
 export type Language = 'en' | 'bn';
 
 type Entry = { en: string; bn: string };
@@ -169,6 +171,7 @@ const DICTIONARY: Record<string, Entry> = {
   'portal.state.soon': { en: 'Your subscription is nearing expiry. Renew now to avoid interruption.', bn: 'আপনার সাবস্ক্রিপশনের মেয়াদ শেষ হতে চলেছে। বিঘ্ন এড়াতে এখন রিনিউ করুন।' },
   'portal.state.pending': { en: 'Your account is pending activation. Contact support if this does not change shortly.', bn: 'আপনার অ্যাকাউন্ট অ্যাক্টিভেশনের অপেক্ষায় আছে। দ্রুত পরিবর্তন না হলে সাপোর্টে যোগাযোগ করুন।' },
   'portal.state.default': { en: 'Review your account and payment options below.', bn: 'নিচে আপনার অ্যাকাউন্ট ও পেমেন্ট অপশন দেখে নিন।' },
+  ...PORTAL_CATALOG,
 };
 
 export function translate(language: Language, key: string): string {

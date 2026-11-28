@@ -1195,6 +1195,7 @@
     background: color-mix(in srgb, var(--card) 92%, var(--muted));
   }
   .alert-primary { border-left-color: var(--primary); }
+  .alert-info { border-left-color: var(--info); }
   .alert-success { border-left-color: var(--success); }
   .alert-warning { border-left-color: var(--warning); }
   .alert-danger { border-left-color: var(--danger); }
