@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
+import { useT } from '@/lib/use-translation';
+import { LanguageToggle } from '@/components/layout/language-toggle';
 import { Wifi, Receipt, CreditCard, Gauge, LogOut, RefreshCw, Download, User, LifeBuoy, BarChart3, Bell, KeyRound, Send, Package, FileText, Upload, Menu, X } from 'lucide-react';
 
 const money = (v:any) => `৳${Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
@@ -23,6 +25,7 @@ async function pfetch(path: string, opts: any = {}, token?: string) {
 }
 
 export default function CustomerPortalPage() {
+  const t = useT();
   const [token, setToken] = useState<string | null>(null);
   const [login, setLogin] = useState({ id: '', password: '' });
   const [me, setMe] = useState<any>(null);
@@ -170,7 +173,7 @@ export default function CustomerPortalPage() {
     setBusy(true); setErr(null);
     try {
       const r = await pfetch('/api/portal/login', { method:'POST', body: JSON.stringify({ client_code: login.id, username: login.id, phone: login.id, password: login.password }) });
-      localStorage.setItem('portal_token', r.token); setToken(r.token); setMsg('Logged in'); setErr(null);
+      localStorage.setItem('portal_token', r.token); setToken(r.token); setMsg(t('portal.loggedIn')); setErr(null);
     } catch(e:any){ setErr(e.message); } finally { setBusy(false); }
   };
   const logout = () => { localStorage.removeItem('portal_token'); setToken(null); setMe(null); setMenuOpen(false); };
@@ -257,12 +260,13 @@ export default function CustomerPortalPage() {
     return (
       <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
         <div className="card w-full max-w-md p-6 space-y-4">
-          <div className="flex items-center gap-3"><div className="page-title-icon !w-10 !h-10">I</div><div><div className="font-bold text-lg">IzanDesk স্ব-পরিচর্যা পোর্টাল</div><div className="text-xs text-muted-foreground">সাবস্ক্রিপশন, ইনভয়েস, পেমেন্ট, ব্যবহার, টিকেট, প্ল্যান ও আরও</div></div></div>
+          <div className="flex justify-end"><LanguageToggle /></div>
+          <div className="flex items-center gap-3"><div className="page-title-icon !w-10 !h-10">I</div><div><div className="font-bold text-lg">{t('portal.title')}</div><div className="text-xs text-muted-foreground">{t('portal.subtitle')}</div></div></div>
           {err && <div className="alert alert-danger">{err}</div>}
-          <label className="block"><div className="form-label">ক্লায়েন্ট কোড / ইউজারনেম / ফোন</div><input className="form-control" value={login.id} onChange={e=>setLogin({...login,id:e.target.value})} /></label>
-          <label className="block"><div className="form-label">পাসওয়ার্ড</div><input type="password" className="form-control" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})} /></label>
-          <button onClick={doLogin} disabled={busy} className="btn btn-primary w-full">{busy?'সাইন ইন হচ্ছে...':'পোর্টালে সাইন ইন করুন'}</button>
-          <div className="text-xs text-muted-foreground">আপনার সাবস্ক্রাইবার অ্যাকাউন্টের জন্য সেট করা পোর্টাল পাসওয়ার্ড ব্যবহার করুন। ক্লায়েন্ট কোড, ইউজারনেম এবং ফোন শুধু শনাক্তকারী।</div>
+          <label className="block"><div className="form-label">{t('portal.login.id')}</div><input className="form-control" value={login.id} onChange={e=>setLogin({...login,id:e.target.value})} /></label>
+          <label className="block"><div className="form-label">{t('portal.login.password')}</div><input type="password" className="form-control" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})} /></label>
+          <button onClick={doLogin} disabled={busy} className="btn btn-primary w-full">{busy ? t('portal.login.busy') : t('portal.login.button')}</button>
+          <div className="text-xs text-muted-foreground">{t('portal.login.note')}</div>
         </div>
       </div>
     );
@@ -280,27 +284,27 @@ export default function CustomerPortalPage() {
     : ['EXPIRED', 'SUSPENDED'].includes(normalizedState) ? 'badge-danger'
     : normalizedState === 'PENDING' ? 'badge-secondary' : 'badge-warning';
   const stateAction = normalizedState === 'ACTIVE'
-    ? 'Your subscription is active. You can renew early from the Plans tab.'
+    ? t('portal.state.active')
     : needsRenewal
-      ? 'Internet service is restricted. Buy or renew a package to restore service; payment is confirmed by the server, not the gateway redirect.'
+      ? t('portal.state.renewal')
       : renewSoon
-        ? 'Your subscription is nearing expiry. Renew now to avoid interruption.'
+        ? t('portal.state.soon')
         : normalizedState === 'PENDING'
-          ? 'Your account is pending activation. Contact support if this does not change shortly.'
-          : 'Review your account and payment options below.';
+          ? t('portal.state.pending')
+          : t('portal.state.default');
   const monthUsage = (usage?.daily||[]).reduce((a:any,d:any)=>({rx:a.rx+Number(d.rx_bytes||0),tx:a.tx+Number(d.tx_bytes||0),sec:a.sec+Number(d.session_seconds||0)}),{rx:0,tx:0,sec:0});
   const tabs: any[] = [
-    ['overview','ওভারভিউ',Wifi],
-    ['invoices','ইনভয়েস',Receipt],
-    ['payments','পেমেন্ট',CreditCard],
-    ['usage','ব্যবহার',BarChart3],
-    ['tickets','সাপোর্ট',LifeBuoy],
-    ['plans','প্ল্যান',Package],
-    ['documents','নথি',FileText],
-    ['notifications','নোটিফিকেশন',Bell],
-    ['speedtest','স্পিডটেস্ট',Gauge],
-    ['wifi','ওয়াই-ফাই',Wifi],
-    ['profile','প্রোফাইল',User],
+    ['overview', t('portal.overview'), Wifi],
+    ['invoices', t('portal.invoices'), Receipt],
+    ['payments', t('portal.payments'), CreditCard],
+    ['usage', t('portal.usage'), BarChart3],
+    ['tickets', t('portal.tickets'), LifeBuoy],
+    ['plans', t('portal.plans'), Package],
+    ['documents', t('portal.documents'), FileText],
+    ['notifications', t('portal.notifications'), Bell],
+    ['speedtest', t('portal.speedtest'), Gauge],
+    ['wifi', t('portal.wifi'), Wifi],
+    ['profile', t('portal.profile'), User],
   ];
 
   const current = tabs.find((t:any)=>t[0]===tab) || tabs[0];
@@ -312,9 +316,12 @@ export default function CustomerPortalPage() {
       <div className="lg:hidden sticky top-0 z-40 border-b border-border/60 bg-card/95 backdrop-blur px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3 min-w-0">
           <button onClick={()=>setMenuOpen(v=>!v)} className="p-2 rounded-lg border border-border/60 bg-muted/30"><Menu className="w-5 h-5"/></button>
-          <div className="min-w-0"><div className="font-bold truncate">সেলফ-কെയার পোর্টাল</div><div className="text-xs text-muted-foreground truncate">{current[1]}</div></div>
+          <div className="min-w-0"><div className="font-bold truncate">{t('portal.selfCare')}</div><div className="text-xs text-muted-foreground truncate">{current[1]}</div></div>
         </div>
-        <div className={`badge ${isOnline?'badge-success':'badge-secondary'}`}>{isOnline?'ONLINE':'OFFLINE'}</div>
+        <div className="flex items-center gap-2">
+          <LanguageToggle />
+          <div className={`badge ${isOnline?'badge-success':'badge-secondary'}`}>{isOnline ? t('portal.online') : t('portal.offline')}</div>
+        </div>
       </div>
 
       {/* Mobile overlay sidebar */}
@@ -332,8 +339,8 @@ export default function CustomerPortalPage() {
             ))}
           </nav>
           <div className="pt-3 mt-3 border-t border-border/60 space-y-2">
-            <button onClick={()=>{load(token!); setMenuOpen(false);}} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 text-sm inline-flex items-center gap-2"><RefreshCw className="w-4 h-4"/>রিফ্রেশ</button>
-            <button onClick={logout} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 text-sm inline-flex items-center gap-2"><LogOut className="w-4 h-4"/>লগআউট</button>
+            <button onClick={()=>{load(token!); setMenuOpen(false);}} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 text-sm inline-flex items-center gap-2"><RefreshCw className="w-4 h-4"/>{t('portal.refresh')}</button>
+            <button onClick={logout} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 text-sm inline-flex items-center gap-2"><LogOut className="w-4 h-4"/>{t('portal.logout')}</button>
           </div>
         </div>
       </div>}
@@ -342,11 +349,11 @@ export default function CustomerPortalPage() {
         {/* Desktop sidebar */}
         <aside className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:w-72 border-r border-border/60 bg-card/60 backdrop-blur">
           <div className="p-5 border-b border-border/60">
-            <div className="flex items-center gap-3"><div className="page-title-icon !w-10 !h-10">I</div><div><div className="font-bold">Customer Portal</div><div className="text-xs text-muted-foreground">IzanDesk Self-Care</div></div></div>
+            <div className="flex items-center gap-3"><div className="page-title-icon !w-10 !h-10">I</div><div><div className="font-bold">{t('portal.customerPortal')}</div><div className="text-xs text-muted-foreground">{t('portal.brandSub')}</div></div></div>
             <div className="mt-4 p-3 rounded-xl bg-muted/30 border border-border/60">
               <div className="font-medium text-sm truncate">{sub.full_name}</div>
               <div className="text-xs text-muted-foreground truncate">{sub.client_code} • {sub.username||'-'}</div>
-              <div className={`badge mt-2 ${isOnline?'badge-success':'badge-secondary'}`}>{isOnline?'অনলাইন':'অফলাইন'}{sess?.ip_address ? ` • ${sess.ip_address}` : ''}</div>
+              <div className={`badge mt-2 ${isOnline?'badge-success':'badge-secondary'}`}>{isOnline ? t('portal.online') : t('portal.offline')}{sess?.ip_address ? ` • ${sess.ip_address}` : ''}</div>
             </div>
           </div>
           <nav className="flex-1 p-3 space-y-1 overflow-auto">
@@ -355,8 +362,8 @@ export default function CustomerPortalPage() {
             ))}
           </nav>
           <div className="p-3 border-t border-border/60 space-y-2">
-            <button onClick={()=>load(token!)} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 hover:bg-muted/50 text-sm inline-flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4"/>রিফ্রেশ</button>
-            <button onClick={logout} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 hover:bg-muted/50 text-sm inline-flex items-center justify-center gap-2"><LogOut className="w-4 h-4"/>লগআউট</button>
+            <button onClick={()=>load(token!)} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 hover:bg-muted/50 text-sm inline-flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4"/>{t('portal.refresh')}</button>
+            <button onClick={logout} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 hover:bg-muted/50 text-sm inline-flex items-center justify-center gap-2"><LogOut className="w-4 h-4"/>{t('portal.logout')}</button>
           </div>
         </aside>
 
@@ -365,13 +372,14 @@ export default function CustomerPortalPage() {
           <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-5">
             <div className="page-header items-start">
               <div>
-                <span className="page-eyebrow">সেলফ-কെയার · {current[1]}</span>
+                <span className="page-eyebrow">{t('portal.selfCare')} · {current[1]}</span>
                 <h1 className="page-title">{current[1]}</h1>
-                <p className="page-subtitle">স্বাগতম, {sub.full_name} ({sub.client_code})</p>
+                <p className="page-subtitle">{t('portal.welcome', { name: sub.full_name, code: sub.client_code })}</p>
               </div>
               <div className="page-actions hidden lg:flex">
-                <button onClick={()=>load(token!)} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>রিফ্রেশ</button>
-                <button onClick={logout} className="btn btn-outline"><LogOut className="w-4 h-4"/>লগআউট</button>
+                <LanguageToggle />
+                <button onClick={()=>load(token!)} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>{t('portal.refresh')}</button>
+                <button onClick={logout} className="btn btn-outline"><LogOut className="w-4 h-4"/>{t('portal.logout')}</button>
               </div>
             </div>
 
@@ -387,15 +395,15 @@ export default function CustomerPortalPage() {
             <div className={`card p-4 ${needsRenewal ? 'border-danger/40' : renewSoon ? 'border-warning/40' : 'border-success/40'}`} data-testid="portal-status-banner">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="font-bold flex items-center gap-2"><span className={`badge ${stateTone}`}>{normalizedState}</span>Subscription status</div>
-                  <div className="text-sm">Expiry: <b>{fmtDate(expiryDate)}</b>{daysRemaining !== null && <span className="text-muted-foreground"> • {daysRemaining > 0 ? `${daysRemaining} day${daysRemaining === 1 ? '' : 's'} remaining` : 'No active days remaining'}</span>}</div>
+                  <div className="font-bold flex items-center gap-2"><span className={`badge ${stateTone}`}>{normalizedState}</span>{t('portal.subscriptionStatus')}</div>
+                  <div className="text-sm">{t('portal.expiry')} <b>{fmtDate(expiryDate)}</b>{daysRemaining !== null && <span className="text-muted-foreground"> • {daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')}</span>}</div>
                   <div className="text-xs text-muted-foreground">{stateAction}</div>
                 </div>
-                <button onClick={()=>selectTab('plans')} className="btn btn-primary btn-sm" data-testid="portal-buy-cta">{needsRenewal ? 'Buy / Renew Package' : 'View Plans'}</button>
+                <button onClick={()=>selectTab('plans')} className="btn btn-primary btn-sm" data-testid="portal-buy-cta">{needsRenewal ? t('portal.buyRenew') : t('portal.viewPlans')}</button>
               </div>
             </div>
 
-            {!gateways.length && <div className="alert alert-warning" data-testid="portal-no-gateway">No online payment gateway is enabled. Online invoice, advance and package payments are unavailable until a gateway is enabled in Settings &gt; Payment Gateways, or contact support.</div>}
+            {!gateways.length && <div className="alert alert-warning" data-testid="portal-no-gateway">{t('portal.noGateway')}</div>}
 
             {checkout && <div className="card p-4" data-testid="portal-payment-status">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

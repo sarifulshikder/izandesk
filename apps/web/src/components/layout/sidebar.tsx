@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { useT } from '@/lib/use-translation';
 import {
   LayoutDashboard, MapPin, Boxes, Users, UserPlus, Activity, UsersRound, Truck,
   Clock3, UserX, UserMinus, CreditCard, Receipt, Wallet, Landmark, BarChart3,
@@ -44,6 +45,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { token, activeRole, user, isMobileMenuOpen, setMobileMenuOpen } = useAuth();
+  const t = useT();
   const [resellers, setResellers] = useState<any[]>([]);
   const [olts, setOlts] = useState<any[]>([]);
   const [routers, setRouters] = useState<any[]>([]);
@@ -294,7 +296,7 @@ export function Sidebar() {
             <img src="/izan-logo.svg" alt="Izan" className="brand-mark" />
             <span className="flex flex-col leading-none min-w-0">
               <span className="brand-name">Izan<em>Desk</em></span>
-              <span className="brand-sub">ISP Operations Suite</span>
+              <span className="brand-sub">{t('ISP Operations Suite')}</span>
             </span>
           </Link>
           <button onClick={() => setMobileMenuOpen(false)} className="w-8 h-8 rounded-lg text-[var(--rail-muted)] hover:text-[var(--rail-hover-text)] hover:bg-[var(--rail-hover)] lg:hidden flex items-center justify-center" aria-label="Close menu"><X className="w-4 h-4" /></button>
@@ -304,7 +306,7 @@ export function Sidebar() {
           {groups.map((group) => (
             <div key={group.label} className="sidebar-section">
               <button onClick={() => toggleGroup(group.label)} className="sidebar-section-title">
-                <span>{group.label}</span>
+                <span>{t(group.label)}</span>
                 {openGroups[group.label] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               </button>
               {openGroups[group.label] && (
@@ -316,7 +318,7 @@ export function Sidebar() {
                       return (
                         <div key={item.name}>
                           <button onClick={() => toggleSub(item.name)} className={`sidebar-link ${subActive && !isOpen ? 'active' : ''}`}>
-                            <span>{item.icon && <item.icon className="w-4 h-4" />}{item.name}</span>
+                            <span>{item.icon && <item.icon className="w-4 h-4" />}{t(item.name)}</span>
                             {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                           </button>
                           {isOpen && (
@@ -325,7 +327,7 @@ export function Sidebar() {
                                 const active = isItemActive(pathname, searchParams, c.href);
                                 return (
                                   <Link key={`${item.name}-${c.href}-${c.name}`} href={c.href} onClick={() => setMobileMenuOpen(false)} className={`sidebar-sublink ${active ? 'active' : ''}`}>
-                                    <span className="truncate">{c.name}</span>
+                                    <span className="truncate">{t(c.name)}</span>
                                   </Link>
                                 );
                               })}
@@ -338,7 +340,7 @@ export function Sidebar() {
                     const Icon = item.icon;
                     return (
                       <Link key={item.name} href={item.href!} onClick={() => setMobileMenuOpen(false)} className={`sidebar-link ${active ? 'active' : ''}`}>
-                        <span>{Icon && <Icon className="w-4 h-4" />}<span className="truncate">{item.name}</span></span>
+                        <span>{Icon && <Icon className="w-4 h-4" />}<span className="truncate">{t(item.name)}</span></span>
                         {item.badge && <span className="sidebar-badge">{item.badge}</span>}
                       </Link>
                     );
@@ -352,9 +354,9 @@ export function Sidebar() {
         <div className="sidebar-footer">
           <div className="rail-status">
             <span className="flex items-center gap-1.5 text-[var(--rail-muted)]">
-              <span className="status-dot online" /> System status
+              <span className="status-dot online" /> {t('System status')}
             </span>
-            <span className="font-semibold text-[var(--rail-active-text)]">Operational</span>
+            <span className="font-semibold text-[var(--rail-active-text)]">{t('Operational')}</span>
           </div>
           <div className="flex items-center gap-2 mt-2.5 px-0.5">
             <span className="w-6 h-6 rounded-full bg-[var(--rail-chip-bg)] border border-[var(--rail-chip-border)] text-[var(--rail-text)] text-[10px] font-bold flex items-center justify-center shrink-0">

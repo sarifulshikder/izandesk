@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LoginResponse, UserRole, UserSession } from '@izandesk/shared-types';
 import { apiFetch } from './api';
+import type { Language } from './i18n';
 
 interface AuthContextType {
   user: UserSession | null;
@@ -19,6 +20,9 @@ interface AuthContextType {
   theme: 'dark' | 'light';
   setTheme: (theme: 'dark' | 'light') => void;
   toggleTheme: () => void;
+  language: Language;
+  setLanguage: (language: Language) => void;
+  toggleLanguage: () => void;
   isCommandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
   isMobileMenuOpen: boolean;
@@ -56,6 +60,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     return 'light';
   });
+  const [language, setLanguage] = useState<Language>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('izandesk_language');
+      if (saved === 'en' || saved === 'bn') return saved;
+    }
+    return 'en';
+  });
   const [isCommandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [isMobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeRole, setActiveRole] = useState<UserRole | null>(null);
@@ -71,6 +82,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     if (typeof window !== 'undefined') localStorage.setItem('izandesk_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+    if (typeof window !== 'undefined') localStorage.setItem('izandesk_language', language);
+  }, [language]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -189,6 +205,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleTheme = () => setTheme((p) => (p === 'dark' ? 'light' : 'dark'));
+  const toggleLanguage = () => setLanguage((p) => (p === 'en' ? 'bn' : 'en'));
   const toggleMobileMenu = () => setMobileMenuOpen((p) => !p);
 
   const can = (permission: string) => {
@@ -211,6 +228,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     theme,
     setTheme,
     toggleTheme,
+    language,
+    setLanguage,
+    toggleLanguage,
     isCommandPaletteOpen,
     setCommandPaletteOpen,
     isMobileMenuOpen,
@@ -220,7 +240,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     switchRole: (role: UserRole) => setActiveRole(role),
     can,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- functions are stable in this context shape
-  }), [user, token, loading, error, mfaRequired, mfaToken, mfaEnrollmentRequired, mfaEnrollment, theme, isCommandPaletteOpen, isMobileMenuOpen, activeRole]);
+  }), [user, token, loading, error, mfaRequired, mfaToken, mfaEnrollmentRequired, mfaEnrollment, theme, language, isCommandPaletteOpen, isMobileMenuOpen, activeRole]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

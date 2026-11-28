@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { useT } from '@/lib/use-translation';
+import { LanguageToggle } from '@/components/layout/language-toggle';
 import { UserRole } from '@izandesk/shared-types';
 import {
   Search, Moon, Sun, Bell, Command, ChevronDown, Menu,
@@ -54,6 +56,7 @@ function titleCase(s: string) {
 
 export function Header() {
   const { user, token, activeRole, switchRole, theme, toggleTheme, setCommandPaletteOpen, toggleMobileMenu, logout } = useAuth();
+  const t = useT();
   const [roleOpen, setRoleOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
@@ -71,52 +74,52 @@ export function Header() {
   if (!user || !activeRole) return null;
 
   const roles: { role: UserRole; label: string; desc: string }[] = [
-    { role: 'SUPER_ADMIN', label: 'Super Admin', desc: 'Full ISP ownership & ledger' },
-    { role: 'NOC_ENGINEER', label: 'NOC Engineer', desc: 'Routers, OLTs & AAA policies' },
-    { role: 'BILLING_OPERATOR', label: 'Billing Operator', desc: 'Collections & invoices' },
-    { role: 'TECHNICIAN', label: 'Field Technician', desc: 'Assigned tickets & optical' },
-    { role: 'RESELLER', label: 'CyberNet Reseller', desc: 'Sub-ISP wholesale wallet' },
+    { role: 'SUPER_ADMIN', label: t('Super Admin'), desc: t('Full ISP ownership & ledger') },
+    { role: 'NOC_ENGINEER', label: t('NOC Engineer'), desc: t('Routers, OLTs & AAA policies') },
+    { role: 'BILLING_OPERATOR', label: t('Billing Operator'), desc: t('Collections & invoices') },
+    { role: 'TECHNICIAN', label: t('Field Technician'), desc: t('Assigned tickets & optical') },
+    { role: 'RESELLER', label: t('CyberNet Reseller'), desc: t('Sub-ISP wholesale wallet') },
   ];
 
   const seg = (pathname || '/').split('/').filter(Boolean);
-  const pageTitle = PAGE_LABELS[seg[0] || ''] || (seg[0] ? titleCase(seg[0]) : 'Command Center');
-  const crumbTail = seg.length > 1 ? (PAGE_LABELS[seg[1]] || titleCase(seg[1])) : null;
+  const pageTitle = t(PAGE_LABELS[seg[0] || ''] || (seg[0] ? titleCase(seg[0]) : 'Command Center'));
+  const crumbTail = seg.length > 1 ? t(PAGE_LABELS[seg[1]] || titleCase(seg[1])) : null;
 
   return (
     <header className="topbar">
       <button onClick={toggleMobileMenu} className="topbar-icon-btn lg:hidden shrink-0" aria-label="Open menu"><Menu className="w-4 h-4" /></button>
 
       <div className="topbar-crumb hidden md:block shrink-0 max-w-[220px]">
-        <div className="topbar-crumb-label">IzanDesk · Operations</div>
+        <div className="topbar-crumb-label">{t('IzanDesk · Operations')}</div>
         <div className="topbar-crumb-title">{pageTitle}{crumbTail ? <span className="text-muted-foreground font-medium"> / {crumbTail}</span> : null}</div>
       </div>
 
       <button
         onClick={() => setCommandPaletteOpen(true)}
         className="topbar-search text-left"
-        title="Search (Ctrl/⌘ + K)"
+        title={t('Search (Ctrl/⌘ + K)')}
       >
         <Search className="w-4 h-4 shrink-0" />
-        <span className="flex-1 truncate">Search subscribers, routers, invoices…</span>
+        <span className="flex-1 truncate">{t('Search subscribers, routers, invoices…')}</span>
         <span className="kbd hidden sm:inline-flex"><Command className="w-2.5 h-2.5" /> K</span>
       </button>
 
       <div className="flex-1" />
 
       <span className="hidden 2xl:inline-flex items-center gap-2 text-[9.5px] font-bold uppercase tracking-[0.13em] text-muted-foreground shrink-0">
-        <span className="status-dot online" /> Live
+        <span className="status-dot online" /> {t('Live')}
       </span>
 
       {/* Role switcher (RBAC preview) — admins only; resellers must not see admin role options */}
       {user?.role !== 'RESELLER' && <div className="relative shrink-0">
-        <button onClick={() => { setRoleOpen(!roleOpen); setNotifOpen(false); setUserOpen(false); }} className="topbar-chip" title="Switch user role (RBAC)">
+        <button onClick={() => { setRoleOpen(!roleOpen); setNotifOpen(false); setUserOpen(false); }} className="topbar-chip" title={t('Switch user role (RBAC)')}>
           <ShieldCheck className="w-3.5 h-3.5 text-primary" />
           <span className="hidden sm:inline">{roles.find((r) => r.role === activeRole)?.label}</span>
           <ChevronDown className="w-3 h-3 text-muted-foreground" />
         </button>
         {roleOpen && (
           <div className="dropdown-menu right-0 w-64">
-            <div className="px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground border-b border-border mb-1.5">Switch perspective (RBAC)</div>
+            <div className="px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground border-b border-border mb-1.5">{t('Switch perspective (RBAC)')}</div>
             {roles.map((r) => (
               <button
                 key={r.role}
@@ -131,24 +134,26 @@ export function Header() {
         )}
       </div>}
 
+      <LanguageToggle />
+
       <button onClick={toggleTheme} className="topbar-icon-btn shrink-0" title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
         {theme === 'dark' ? <Sun className="w-4 h-4 text-warning" /> : <Moon className="w-4 h-4" />}
       </button>
 
       <div className="relative shrink-0">
-        <button onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); }} className="topbar-icon-btn relative" title="Notifications">
+        <button onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); }} className="topbar-icon-btn relative" title={t('Notifications')}>
           <Bell className="w-4 h-4" />
           {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 rounded-full bg-danger text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[var(--card)]">{unread}</span>}
         </button>
         {notifOpen && (
           <div className="dropdown-menu right-0 w-80 p-2">
-            <div className="px-1.5 pb-2 mb-1.5 border-b border-border text-xs font-semibold flex items-center justify-between">Notifications {isReseller && <button onClick={()=>{ setNotifOpen(false); router.push('/resellers?tab=notifications'); }} className="text-primary text-[11px]">View log →</button>}</div>
+            <div className="px-1.5 pb-2 mb-1.5 border-b border-border text-xs font-semibold flex items-center justify-between">{t('Notifications')} {isReseller && <button onClick={()=>{ setNotifOpen(false); router.push('/resellers?tab=notifications'); }} className="text-primary text-[11px]">{t('View log →')}</button>}</div>
             {isReseller && notifications.length ? notifications.slice(0,6).map(n => (
               <div key={n.id} className={`px-2 py-1.5 rounded-lg mb-1 ${n.is_read ? '' : 'bg-primary/5'}`}>
                 <div className="text-xs font-semibold truncate">{n.title}</div>
                 <div className="text-[11px] text-muted-foreground truncate">{n.message}</div>
               </div>
-            )) : <div className="text-xs text-muted-foreground p-3 rounded-lg bg-muted/50 border border-border leading-relaxed">No new alerts. Live operational alerts appear here as they are generated.</div>}
+            )) : <div className="text-xs text-muted-foreground p-3 rounded-lg bg-muted/50 border border-border leading-relaxed">{t('No new alerts. Live operational alerts appear here as they are generated.')}</div>}
           </div>
         )}
       </div>
@@ -168,10 +173,10 @@ export function Header() {
               <div className="text-xs font-semibold truncate">{user.name}</div>
               <div className="text-[10px] text-muted-foreground truncate">{user.email}</div>
             </div>
-            <button onClick={()=>{ setUserOpen(false); router.push(isReseller ? '/resellers?tab=dashboard' : '/settings'); }} className="dropdown-item"><User className="w-4 h-4 text-muted-foreground" />My profile</button>
-            <button onClick={()=>{ setUserOpen(false); router.push(isReseller ? '/resellers?tab=notifications' : '/settings'); }} className="dropdown-item"><SettingsIcon />Settings</button>
+            <button onClick={()=>{ setUserOpen(false); router.push(isReseller ? '/resellers?tab=dashboard' : '/settings'); }} className="dropdown-item"><User className="w-4 h-4 text-muted-foreground" />{t('My profile')}</button>
+            <button onClick={()=>{ setUserOpen(false); router.push(isReseller ? '/resellers?tab=notifications' : '/settings'); }} className="dropdown-item"><SettingsIcon />{t('Settings')}</button>
             <div className="divider my-1" />
-            <button onClick={logout} className="dropdown-item text-danger"><LogOut className="w-4 h-4" />Logout</button>
+            <button onClick={logout} className="dropdown-item text-danger"><LogOut className="w-4 h-4" />{t('Logout')}</button>
           </div>
         )}
       </div>

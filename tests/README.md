@@ -93,6 +93,9 @@ real deployments must leave that flag unset.
 - The login page's Customer tab switches to an inline self-care form without
   leaving `/`. (Opt-in) a valid customer sign-in then opens `/portal` with a
   `portal_token`, and its disposable subscriber is cleaned up afterwards.
+- The global staff header and customer portal expose an EN/বাংলা language
+  toggle. The selected language persists in `localStorage`, updates `<html lang>`,
+  and switches the shared header/sidebar/portal labels.
 - (Opt-in) A reseller can create and delete a subscriber through the wizard.
 - (Opt-in) An admin can create, edit, drag, undo a drag and delete a GIS box,
   create, rename and delete a GIS area, and bulk-import boxes/routes from a

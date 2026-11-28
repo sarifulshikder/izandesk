@@ -1186,6 +1186,37 @@ test.describe('portal auth security', () => {
   });
 });
 
+test.describe('language switch', () => {
+  test('global header toggles English/Bangla and persists the choice', async ({ page }) => {
+    await login(page, admin);
+    const toggle = page.getByTestId('language-toggle');
+    await expect(toggle).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByText('Command Center').first()).toBeVisible();
+
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'bn');
+    await expect(toggle).toContainText('বাং');
+    await expect(page.getByText('কমান্ড সেন্টার').first()).toBeVisible();
+    await expect(page.getByText('সাবস্ক্রাইবার').first()).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByTestId('language-toggle')).toContainText('বাং');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'bn');
+  });
+
+  test('customer portal exposes the same language toggle', async ({ page }) => {
+    await page.goto('/portal');
+    const toggle = page.getByTestId('language-toggle');
+    await expect(toggle).toBeVisible();
+    await expect(page.getByText('IzanDesk Self-Care Portal')).toBeVisible();
+
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'bn');
+    await expect(page.getByText('IzanDesk স্ব-পরিচর্যা পোর্টাল')).toBeVisible();
+  });
+});
+
 test.describe('login page customer flow (opt-in)', () => {
   test.skip(!process.env.E2E_MUTATIONS, 'set E2E_MUTATIONS=1 to run the disposable customer-login check');
 
