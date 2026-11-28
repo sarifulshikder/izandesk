@@ -1154,6 +1154,24 @@ test.describe('remaining modules access control', () => {
 });
 
 test.describe('portal auth security', () => {
+  test('customer tab switches the login form without leaving /', async ({ page }) => {
+    await page.goto('/');
+    const customerTab = page.getByRole('tab', { name: /Customer Portal/i });
+    await expect(customerTab).toBeVisible();
+    await customerTab.click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId('customer-login-form')).toBeVisible();
+    await expect(page.getByLabel('Client code / username / phone')).toBeVisible();
+    await expect(page.locator('#login-username')).toHaveCount(0);
+
+    const adminTab = page.getByRole('tab', { name: /Admin \/ Staff/i });
+    await adminTab.click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator('#login-username')).toBeVisible();
+    await expect(page.getByTestId('customer-login-form')).toHaveCount(0);
+  });
+
   test('subscriber portal login is rate-limited and tokens are role-separated', async ({ request }) => {
     // Unknown identifiers cannot be brute-forced: the 5th failure locks briefly.
     const identifier = `E2E-PORTAL-${Date.now()}`;
@@ -1165,6 +1183,44 @@ test.describe('portal auth security', () => {
     // A staff JWT must not be accepted as a portal subscriber session.
     const adminToken = await loginToken(request, admin);
     expect((await request.get('/api/portal/me', { headers: { Authorization: `Bearer ${adminToken}` } })).status()).toBe(401);
+  });
+});
+
+test.describe('login page customer flow (opt-in)', () => {
+  test.skip(!process.env.E2E_MUTATIONS, 'set E2E_MUTATIONS=1 to run the disposable customer-login check');
+
+  test('inline customer login opens /portal only after a valid sign-in', async ({ page, request }) => {
+    const adminToken = await loginToken(request, admin);
+    const publicPackages = await (await request.get('/api/captive/packages')).json();
+    const pkg = ((publicPackages.data || []) as any[]).find(p => Number(p.price) > 0);
+    test.skip(!pkg, 'no active priced package seeded for the customer-login check');
+
+    const code = `SC-E2E-${Date.now().toString().slice(-6)}`;
+    try {
+      const created = await request.post('/api/subscribers', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+        data: {
+          full_name: 'Login Smoke', client_code: code, username: code,
+          password: 'PortalSmoke@123', package_name: pkg.name,
+          status: 'EXPIRED', expiry_date: '2020-01-10',
+        },
+      });
+      expect(created.ok(), `create customer fixture: ${(await created.text()).slice(0, 200)}`).toBeTruthy();
+
+      await page.goto('/');
+      await page.getByRole('tab', { name: /Customer Portal/i }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await page.getByLabel('Client code / username / phone').fill(code);
+      await page.locator('#customer-password').fill('PortalSmoke@123');
+      await page.getByRole('button', { name: /Sign in to self-care/i }).click();
+
+      await expect(page).toHaveURL(/\/portal$/);
+      const portalToken = await page.evaluate(() => localStorage.getItem('portal_token'));
+      expect(portalToken).toBeTruthy();
+      await expect(page.getByText(/Customer Portal/i).first()).toBeVisible();
+    } finally {
+      purgeDisposableSubscriber(code);
+    }
   });
 });
 

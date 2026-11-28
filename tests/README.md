@@ -90,6 +90,9 @@ real deployments must leave that flag unset.
   export requires a session and honours the `entity_type` filter; unknown
   accounts hit progressive lockout with `Retry-After`; and logout revokes the
   current session.
+- The login page's Customer tab switches to an inline self-care form without
+  leaving `/`. (Opt-in) a valid customer sign-in then opens `/portal` with a
+  `portal_token`, and its disposable subscriber is cleaned up afterwards.
 - (Opt-in) A reseller can create and delete a subscriber through the wizard.
 - (Opt-in) An admin can create, edit, drag, undo a drag and delete a GIS box,
   create, rename and delete a GIS area, and bulk-import boxes/routes from a

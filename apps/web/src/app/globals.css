@@ -1618,11 +1618,15 @@
     justify-content: center;
     gap: .4rem;
     height: 34px;
+    border: 1px solid transparent;
     border-radius: 9px;
+    background: transparent;
+    font: inherit;
     font-size: 11.5px;
     font-weight: 650;
     color: var(--muted-foreground);
     text-decoration: none;
+    cursor: pointer;
     transition: background .15s, color .15s, box-shadow .15s;
   }
   .auth-role-btn:hover { color: var(--foreground); text-decoration: none; }
