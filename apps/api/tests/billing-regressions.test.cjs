@@ -204,7 +204,23 @@ async function smsBindingTests() {
   }
 }
 
+function amountBindingTests() {
+  const invoice = { amount: 500, purpose: 'INVOICE_PAYMENT', gateway_response: {} };
+  const purchase = { amount: 500, purpose: 'PACKAGE_PURCHASE', gateway_response: {} };
+  check('amount: exact invoice payment accepted', billing.webhookAmountMatchesPayment(invoice, 500) === true);
+  check('amount: partial invoice payment is allowed', billing.webhookAmountMatchesPayment(invoice, 250) === true);
+  check('amount: provider overpayment is rejected', billing.webhookAmountMatchesPayment(invoice, 500.02) === false);
+  check('amount: short package purchase is rejected', billing.webhookAmountMatchesPayment(purchase, 499) === false);
+  check('amount: exact package purchase accepted', billing.webhookAmountMatchesPayment(purchase, 500) === true);
+  check('amount: missing payment row is rejected', billing.webhookAmountMatchesPayment(null, 500) === false);
+  check('amount: zero or invalid provider amount is rejected', billing.webhookAmountMatchesPayment(invoice, 0) === false && billing.webhookAmountMatchesPayment(invoice, NaN) === false);
+  check('amount: server-owned purpose in gateway_response is honoured', billing.webhookAmountMatchesPayment(
+    { amount: 500, gateway_response: { purpose: 'PACKAGE_PURCHASE' } }, 499,
+  ) === false);
+}
+
 (async () => {
+  await amountBindingTests();
   await invoiceCreditTest();
   await invoiceRetryTest();
   await duplicatePaymentTest();
