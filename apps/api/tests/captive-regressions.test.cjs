@@ -8,6 +8,7 @@
  *  - captive ticket creation (source CAPTIVE_PORTAL, validation)
  *  - captive checkout (amount validation, invoice ownership)
  * Run: node tests/captive-regressions.test.cjs (requires: pnpm --filter api build first) */
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'izandesk-test-secret-change-me';
 const captive = require('../dist/integrations/captive.js');
 const portalPayments = require('../dist/integrations/portal-payments.js');
 const db = require('../dist/db/index.js');
@@ -49,7 +50,7 @@ async function tokenTests() {
   check('captive: garbage token rejected', captive.verifyCaptiveToken('not-a-token') === null);
   // a portal token must NOT be accepted as a captive token
   const jwt = require('jsonwebtoken');
-  const secret = process.env.JWT_SECRET || 'izandesk-dev-secret-change-me';
+  const secret = process.env.JWT_SECRET;
   const portalTok = jwt.sign({ type: 'PORTAL_SUBSCRIBER', sub: 'sub-1', ver: 'x' }, secret);
   check('captive: portal token not accepted as captive token', captive.verifyCaptiveToken(portalTok) === null);
 }

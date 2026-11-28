@@ -18,9 +18,11 @@ import { assertAllowedKycFileBuffer, sha256Buffer } from '../security/file-valid
 import { encryptKycBuffer, secureUnlinkKycFile } from '../security/file-encryption';
 import { getPortalAcsStatus, updatePortalSubscriberWifi } from './acs';
 import { createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways } from '../integrations/portal-payments';
+import { getJwtSecret } from '../security/token-secret';
+import { createRateLimiter } from '../security/rate-limit';
 
 const router: Router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'izandesk-dev-secret-change-me';
+const JWT_SECRET = getJwtSecret();
 const uploadDir = path.resolve(__dirname, '../../../uploads/kyc');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 const MAX_KYC_BYTES = 5 * 1024 * 1024;
@@ -54,27 +56,45 @@ async function verifyPortalPassword(pass: string, row: any): Promise<boolean> {
   if (legacy) return isHashed(legacy) ? verifyPassword(pass, legacy) : legacy === pass;
   return false;
 }
-function issuePortalToken(sub: any) {
-  return jwt.sign({ type: 'PORTAL_SUBSCRIBER', sub: sub.id, client_code: sub.client_code, ver: tokenVersion(sub.portal_password || sub.password) }, JWT_SECRET, { expiresIn: '7d' });
+const PORTAL_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+// A portal JWT is now backed by a row in portal_sessions, so logout and
+// password changes revoke it immediately instead of waiting for expiry.
+async function issuePortalToken(sub: any, req: any) {
+  const jti = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO portal_sessions(id, subscriber_id, ip_address, user_agent, expires_at)
+     VALUES($1,$2,$3,$4,now() + ($5::int * interval '1 millisecond'))`,
+    [jti, sub.id, req.ip || null, String(req.headers?.['user-agent'] || '').slice(0, 300) || null, PORTAL_TOKEN_TTL_MS],
+  );
+  return jwt.sign({
+    type: 'PORTAL_SUBSCRIBER', sub: sub.id, client_code: sub.client_code,
+    ver: tokenVersion(sub.portal_password || sub.password), jti,
+  }, JWT_SECRET, { expiresIn: Math.floor(PORTAL_TOKEN_TTL_MS / 1000) });
 }
 async function portalAuth(req: any, res: any, next: any) {
   const h = req.headers.authorization;
   if (!h?.startsWith('Bearer ')) return res.status(401).json({ message: 'Missing portal token' });
   try {
     const p: any = jwt.verify(h.slice(7), JWT_SECRET);
-    if (p?.type !== 'PORTAL_SUBSCRIBER' || !p?.sub || !p?.ver) throw new Error('bad');
+    if (p?.type !== 'PORTAL_SUBSCRIBER' || !p?.sub || !p?.ver || !p?.jti) throw new Error('bad');
     const row = (await pool.query('SELECT password, portal_password FROM subscribers WHERE id=$1', [p.sub])).rows[0];
     if (!row || tokenVersion(row.portal_password || row.password) !== p.ver) throw new Error('stale');
+    const session = (await pool.query('SELECT revoked_at, expires_at FROM portal_sessions WHERE id=$1 AND subscriber_id=$2', [p.jti, p.sub])).rows[0];
+    if (!session || session.revoked_at || new Date(session.expires_at).getTime() <= Date.now()) throw new Error('revoked');
     req.portal = p; next();
   } catch { return res.status(401).json({ message: 'Invalid or expired portal session' }); }
 }
 
-// Portal login attempts are rate-limited per identifier + IP so a subscriber
-// account cannot be brute-forced with guessed client codes/passwords.
-interface PortalAttempt { fails: number; lockedUntil: number }
-const portalLoginAttempts = new Map<string, PortalAttempt>();
-const PORTAL_MAX_ATTEMPTS = 5;
-const PORTAL_LOCK_MINUTES = 15;
+// Login failures are counted in Redis (with an in-memory fallback), so a
+// locked account stays locked across API instances. Successful logins clear
+// their identifier counter; the IP bucket also stops identifier spraying.
+const portalLoginLimiter = createRateLimiter('portal-login', 4, 15 * 60 * 1000);
+const portalLoginIpLimiter = createRateLimiter('portal-login-ip', 40, 15 * 60 * 1000);
+const portalCheckoutLimiter = createRateLimiter('portal-checkout', 12, 60 * 1000);
+const portalSpeedtestLimiter = createRateLimiter('portal-speedtest', 20, 60 * 1000);
+function identifierKey(id: string, ip: string) {
+  return crypto.createHash('sha256').update(`${id.toLowerCase()}|${ip}`).digest('hex').slice(0, 32);
+}
 
 async function getSubscriber(id: string) {
   const r = await pool.query(`SELECT id, client_code, full_name, username, phone, email, status, package_name, bandwidth_mbps, monthly_bill, current_due, expiry_date, due_date, grace_until, address, connection_type, provisioning_mode, suspension_stage, walled_garden, created_at, nid_number, auto_pay_enabled, preferred_gateway, fup_exceeded, fup_applied_at, fup_exempt
@@ -87,31 +107,48 @@ router.post('/login', asyncHandler(async (req, res) => {
   const id = String(b.client_code || b.username || b.phone || '').trim();
   const pass = String(b.password || '');
   if (!id || !pass) return res.status(400).json({ message: 'client_code/username/phone and password are required' });
-  const key = `${id.toLowerCase()}|${req.ip}`;
-  const now = Date.now();
-  const att = portalLoginAttempts.get(key);
-  if (att && att.lockedUntil > now) {
-    return res.status(429).json({ message: `Too many failed attempts. Try again in ${Math.ceil((att.lockedUntil - now) / 60000)} min.` });
+  const ip = String(req.ip || 'unknown');
+  const key = identifierKey(id, ip);
+  const [accountLimit, ipLimit] = await Promise.all([
+    portalLoginLimiter.checkDistributed(key),
+    portalLoginIpLimiter.checkDistributed(crypto.createHash('sha256').update(ip).digest('hex').slice(0, 32)),
+  ]);
+  if (!accountLimit.allowed || !ipLimit.allowed) {
+    const retry = Math.max(accountLimit.retryAfterSec, ipLimit.retryAfterSec);
+    res.setHeader('Retry-After', String(Math.max(1, retry)));
+    return res.status(429).json({ message: `Too many failed attempts. Try again in ${Math.max(1, Math.ceil(retry / 60))} min.` });
   }
   const r = await pool.query(`SELECT s.id, s.client_code, s.full_name, s.username, s.phone, s.email, s.status, s.package_name, s.bandwidth_mbps, s.monthly_bill, s.current_due, s.expiry_date, s.address, s.connection_type, s.password, s.portal_password
     FROM subscribers s WHERE (lower(s.client_code)=lower($1) OR lower(s.username)=lower($1) OR s.phone=$1) LIMIT 1`, [id]);
   const s = r.rows[0];
   const ok = s ? await verifyPortalPassword(pass, s) : false;
-  if (!ok) {
-    const a = portalLoginAttempts.get(key) || { fails: 0, lockedUntil: 0 };
-    a.fails += 1;
-    if (a.fails >= PORTAL_MAX_ATTEMPTS) {
-      a.lockedUntil = now + PORTAL_LOCK_MINUTES * 60000; a.fails = 0;
-      portalLoginAttempts.set(key, a);
-      return res.status(429).json({ message: `Too many failed attempts. Locked for ${PORTAL_LOCK_MINUTES} min.` });
-    }
-    portalLoginAttempts.set(key, a);
-    return res.status(401).json({ message: 'Invalid credentials' });
-  }
-  portalLoginAttempts.delete(key);
-  const token = issuePortalToken(s);
-  const { password, ...safe } = s;
+  if (!ok) return res.status(401).json({ message: 'Invalid credentials' });
+  await portalLoginLimiter.reset(key);
+  const token = await issuePortalToken(s, req);
+  // `password` is the PPPoE secret and `portal_password` is the customer
+  // credential hash. Neither belongs in a browser response.
+  const { password, portal_password, ...safe } = s;
+  await auditLog({ actor_id: s.id, actor_role: 'PORTAL_SUBSCRIBER', action: 'PORTAL_LOGIN', entity_type: 'subscriber', entity_id: s.id, ip_address: req.ip });
   res.json({ ok: true, token, subscriber: safe });
+}));
+
+/** Explicit logout revokes this JWT immediately, including on shared phones. */
+router.post('/logout', portalAuth, asyncHandler(async (req, res) => {
+  await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE id=$1 AND subscriber_id=$2', [(req as any).portal.jti, (req as any).portal.sub]);
+  await auditLog({ actor_id: (req as any).portal.sub, actor_role: 'PORTAL_SUBSCRIBER', action: 'PORTAL_LOGOUT', entity_type: 'subscriber', entity_id: (req as any).portal.sub, ip_address: req.ip });
+  res.json({ ok: true });
+}));
+
+/** List active portal sessions so customers can see and revoke other devices. */
+router.get('/sessions', portalAuth, asyncHandler(async (req, res) => {
+  const r = await pool.query(`SELECT id, ip_address, user_agent, created_at, expires_at, last_seen_at, revoked_at
+    FROM portal_sessions WHERE subscriber_id=$1 ORDER BY created_at DESC LIMIT 25`, [(req as any).portal.sub]);
+  res.json({ ok: true, data: r.rows, current_id: (req as any).portal.jti });
+}));
+
+router.delete('/sessions/:id', portalAuth, asyncHandler(async (req, res) => {
+  await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE id=$1 AND subscriber_id=$2', [req.params.id, (req as any).portal.sub]);
+  res.json({ ok: true });
 }));
 
 router.get('/me', portalAuth, asyncHandler(async (req, res) => {
@@ -178,8 +215,15 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
 router.put('/profile', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
   const b = req.body || {};
-  const r = await pool.query(`UPDATE subscribers SET phone=COALESCE($1,phone), email=COALESCE($2,email), address=COALESCE($3,address), nid_number=COALESCE($4,nid_number), updated_at=now() WHERE id=$5 RETURNING id, client_code, full_name, username, phone, email, status, package_name, address, nid_number`,
-    [b.phone ?? null, b.email ?? null, b.address ?? null, b.nid_number ?? null, id]);
+  const phone = b.phone == null ? null : String(b.phone).trim().slice(0, 30) || null;
+  const email = b.email == null ? null : String(b.email).trim().toLowerCase().slice(0, 160) || null;
+  const address = b.address == null ? null : String(b.address).trim().slice(0, 300) || null;
+  if (phone && !/^\+?[0-9][0-9\s-]{6,19}$/.test(phone)) return res.status(400).json({ message: 'Invalid phone number' });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Invalid email address' });
+  // NID/KYC identity is deliberately not self-editable here; customers upload
+  // a document and staff verify it through the KYC workflow.
+  const r = await pool.query(`UPDATE subscribers SET phone=COALESCE($1,phone), email=COALESCE($2,email), address=COALESCE($3,address), updated_at=now() WHERE id=$4 RETURNING id, client_code, full_name, username, phone, email, status, package_name, address, nid_number`,
+    [phone, email, address, id]);
   res.json({ ok: true, subscriber: r.rows[0] || await getSubscriber(id) });
 }));
 
@@ -196,6 +240,8 @@ router.post('/change-password', portalAuth, asyncHandler(async (req, res) => {
   // Only the portal credential changes. The PPPoE/RADIUS secret in `password`
   // must stay intact or the subscriber's broadband session would break.
   await pool.query('UPDATE subscribers SET portal_password=$1, updated_at=now() WHERE id=$2', [await hashPassword(newPass), id]);
+  await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE subscriber_id=$1 AND revoked_at IS NULL', [id]);
+  await auditLog({ actor_id: id, actor_role: 'PORTAL_SUBSCRIBER', action: 'PORTAL_PASSWORD_CHANGED', entity_type: 'subscriber', entity_id: id, ip_address: req.ip });
   res.json({ ok: true, message: 'Password updated' });
 }));
 
@@ -231,8 +277,17 @@ router.get('/gateways', asyncHandler(async (_req, res) => {
   res.json({ ok: true, data: await listEnabledGateways() });
 }));
 
+async function checkoutAllowed(req: any, res: any, subId: string) {
+  const limit = await portalCheckoutLimiter.checkDistributed(identifierKey(subId, String(req.ip || 'unknown')));
+  if (limit.allowed) return true;
+  res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+  res.status(429).json({ message: 'Too many checkout attempts. Please wait before trying again.' });
+  return false;
+}
+
 router.post('/payments/checkout', portalAuth, asyncHandler(async (req, res) => {
   const subId = (req as any).portal.sub;
+  if (!(await checkoutAllowed(req, res, subId))) return;
   const result = await createCheckoutForSubscriber(subId, req.body || {});
   res.json(result);
 }));
@@ -249,6 +304,7 @@ router.get('/payments/:ref', portalAuth, asyncHandler(async (req, res) => {
  *  server-side package row; the caller cannot choose the amount. */
 router.post('/packages/:id/checkout', portalAuth, asyncHandler(async (req, res) => {
   const subId = (req as any).portal.sub;
+  if (!(await checkoutAllowed(req, res, subId))) return;
   const b = req.body || {};
   const result = await createCheckoutForSubscriber(subId, {
     ...b,
@@ -529,16 +585,26 @@ router.post('/acs/wifi', portalAuth, asyncHandler(async (req, res) => {
 }));
 
 
-router.get('/speedtest/download', (_req, res) => {
+async function speedtestAllowed(req: any, res: any, subId: string) {
+  const limit = await portalSpeedtestLimiter.checkDistributed(identifierKey(subId, String(req.ip || 'unknown')));
+  if (limit.allowed) return true;
+  res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+  res.status(429).json({ message: 'Speed test rate limit reached. Please wait a minute.' });
+  return false;
+}
+
+router.get('/speedtest/download', portalAuth, asyncHandler(async (req, res) => {
+  if (!(await speedtestAllowed(req, res, (req as any).portal.sub))) return;
   const size = 2 * 1024 * 1024;
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Length', String(size));
   res.end(Buffer.alloc(size, 'a'));
-});
-router.post('/speedtest/upload', express.raw({ type: '*/*', limit: '10mb' }), (req: any, res) => {
+}));
+router.post('/speedtest/upload', portalAuth, express.raw({ type: '*/*', limit: '10mb' }), asyncHandler(async (req: any, res) => {
+  if (!(await speedtestAllowed(req, res, req.portal.sub))) return;
   const bytes = req.body ? (Buffer.isBuffer(req.body) ? req.body.length : Buffer.byteLength(String(req.body))) : 0;
   res.json({ ok: true, received: bytes });
-});
+}));
 
 export default router;

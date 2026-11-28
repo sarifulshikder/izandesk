@@ -12,8 +12,9 @@ import { encryptSecret, decryptSecret } from '../security/secret-store';
 import { createSession, findSession, listSessions, newSessionId, revokeAllSessions, revokeSessions, touchSession } from '../security/sessions';
 import { issueStepUpToken } from '../security/step-up';
 import { generateRecoveryCodes, generateTotpSecret, otpauthUri, verifyTotp } from '../security/totp';
+import { getJwtSecret } from '../security/token-secret';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'izandesk-dev-secret-change-me';
+const JWT_SECRET = getJwtSecret();
 const mfaLimiter = createRateLimiter('mfa', 10, 60_000);
 const sessionLimiter = createRateLimiter('sessions', 20, 60_000);
 

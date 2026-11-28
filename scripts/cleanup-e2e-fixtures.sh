@@ -34,6 +34,7 @@ DELETE FROM inventory_serials WHERE assigned_subscriber_id IN (SELECT id FROM e2
 DELETE FROM coa_requests WHERE subscriber_id IN (SELECT id FROM e2e_fixture_sub);
 DELETE FROM subscriber_sessions WHERE subscriber_id IN (SELECT id FROM e2e_fixture_sub);
 DELETE FROM subscriber_session_history WHERE subscriber_id IN (SELECT id FROM e2e_fixture_sub);
+DELETE FROM portal_sessions WHERE subscriber_id IN (SELECT id FROM e2e_fixture_sub);
 DELETE FROM acs_devices WHERE subscriber_id IN (SELECT id FROM e2e_fixture_sub);
 DELETE FROM kyc_documents WHERE subscriber_id IN (SELECT id FROM e2e_fixture_sub);
 DELETE FROM kyc_review_events WHERE subscriber_id IN (SELECT id FROM e2e_fixture_sub);

@@ -11,11 +11,12 @@
  * demo key in development so local runs work without extra config.
  */
 import crypto = require('crypto');
+import { getJwtSecret } from './token-secret';
 
 const ENVELOPE_PREFIX = 'enc:';
 
 function derivedDemoKey(): Buffer {
-  const secret = String(process.env.JWT_SECRET || 'izandesk-dev-secret-change-me');
+  const secret = getJwtSecret();
   return crypto.createHash('sha256').update(`izandesk:secrets:${secret}`).digest();
 }
 

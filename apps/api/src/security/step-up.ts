@@ -2,8 +2,9 @@
 import jwt = require('jsonwebtoken');
 import { getCached } from '../integrations/settings';
 import { mfaEnabled } from './mfa';
+import { getJwtSecret } from './token-secret';
 
-const SECRET = process.env.JWT_SECRET || 'izandesk-dev-secret-change-me';
+const SECRET = getJwtSecret();
 const TTL = '5m';
 
 export async function stepUpRequiredFor(userId: string, role: string): Promise<boolean> {

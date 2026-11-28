@@ -1,6 +1,6 @@
 # Production security hardening
 
-IzanDesk's public demo uses well-known accounts and a development JWT secret. Real deployments must opt out of that profile; the API now validates its environment before mounting any route.
+IzanDesk's public demo uses well-known accounts, but token signing is no longer allowed to fall back to a development secret. Every environment must set `JWT_SECRET`; real deployments must also opt out of the demo profile. The API validates its environment before mounting any route.
 
 ## 1. Bootstrap guard
 
@@ -42,6 +42,15 @@ When `NODE_ENV=production` or `SECURITY_STRICT_MODE=true`, a failed check throws
 - `security.admin_ip_allowlist` is now enforced on SUPER_ADMIN API requests (exact IP or IPv4 CIDR entries).
 
 UI: **Admin → Settings → Security → Active sessions**.
+
+### Customer portal sessions
+
+- Portal logins issue a 12-hour JWT with a `jti` backed by `portal_sessions` (migration `004`). Every authenticated request checks that row.
+- `POST /api/portal/logout` revokes the current device. `GET/DELETE /api/portal/sessions` list and revoke other portal devices. Changing the portal password revokes all of them.
+- Portal login throttling uses the shared Redis limiter (4 failures per identifier/IP bucket, 40 attempts per source IP per 15 minutes) with `Retry-After`.
+- Checkout responses are an allowlist (`payment_ref`, URL, amount, purpose and package view). Provider tokens, raw payment rows and client secrets are never returned or stored in `gateway_response`.
+- Self-service profile updates validate phone/email and no longer allow customers to overwrite their NID/KYC identity number.
+- The browser speed-test endpoints require a portal session and share a per-subscriber limiter.
 
 ## 3. TOTP / MFA
 

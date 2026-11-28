@@ -1882,6 +1882,18 @@ export async function initDb() {
       revoked_at TIMESTAMPTZ
     );
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS portal_sessions (
+      id UUID PRIMARY KEY,
+      subscriber_id UUID NOT NULL,
+      ip_address TEXT,
+      user_agent TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      revoked_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS idx_portal_sessions_subscriber ON portal_sessions(subscriber_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_portal_sessions_expiry ON portal_sessions(expires_at);
     CREATE TABLE IF NOT EXISTS user_mfa (
       user_id TEXT PRIMARY KEY,
       secret_enc TEXT NOT NULL,

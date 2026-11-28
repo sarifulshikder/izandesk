@@ -358,13 +358,9 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
 
   if (!paymentID) return res.redirect(`${back}?bkash=error&message=${encodeURIComponent('Missing paymentID')}`);
   if (status && status !== 'success') {
-    // update matching pending payment as failed/cancelled for visibility
-    try {
-      await pool.query(`UPDATE payments SET status=$2, gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $3::jsonb, updated_at=now()
-        WHERE gateway='bkash' AND status='PENDING' AND (gateway_response->>'paymentID'=$1 OR gateway_response->'raw'->'create'->>'paymentID'=$1)`,
-        [paymentID, status === 'cancel' ? 'CANCELLED' : 'FAILED', JSON.stringify({ callback: { paymentID, status, at: new Date().toISOString(), query: req.query } })]);
-    } catch {}
-    return res.redirect(`${back}?bkash=${encodeURIComponent(status)}&paymentID=${encodeURIComponent(paymentID)}`);
+    // Query parameters are an unauthenticated hint, not proof. Never mutate a
+    // payment from them; the provider execute/webhook remains authoritative.
+    return res.redirect(`${back}?bkash=${encodeURIComponent(status)}&paymentID=${encodeURIComponent(paymentID)}&message=${encodeURIComponent('Payment status will be confirmed with bKash')}`);
   }
 
   try {
@@ -391,6 +387,11 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
     }
 
     const amount = Number(exec.amount || pr.amount || 0);
+    if (!webhookAmountMatchesPayment(pr, amount)) {
+      await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`,
+        [pr.id, JSON.stringify({ amount_mismatch: { provider_amount: amount, checkout_amount: pr.amount, at: new Date().toISOString() } })]);
+      return res.redirect(`${back}?bkash=error&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent('Paid amount does not match this checkout')}`);
+    }
     const result = await recordPaymentAndReactivate({
       gateway: 'bkash',
       amount,
@@ -446,6 +447,9 @@ router.post('/payments/bkash/execute', asyncHandler(async (req, res) => {
       return res.status(400).json({ ok: false, executed: false, paymentID, exec, message: exec.statusMessage || exec.message || 'bKash execute not completed' });
     }
     const amount = Number(exec.amount || pr.amount || 0);
+    if (!webhookAmountMatchesPayment(pr, amount)) {
+      return res.status(400).json({ ok: false, executed: false, paymentID, message: 'Paid amount does not match this checkout' });
+    }
     const result = await recordPaymentAndReactivate({
       gateway: 'bkash', amount, invoice_id: pr.invoice_id || undefined, subscriber_id: pr.subscriber_id,
       trx_id: trxId || undefined, method: pr.method || 'portal', payer_number: exec.customerMsisdn || exec.payerAccount || undefined,

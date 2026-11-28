@@ -8,6 +8,7 @@ import { runMessagingSchedulerSweep, trySendTemplateToSubscriber } from './messa
 import { auditLog } from './audit';
 import { getCached, getBusinessTimezone, getBusinessDateYmd, ymdInTimezone } from './settings';
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
+import { getJwtSecret } from '../security/token-secret';
 
 type AnyObj = Record<string, any>;
 
@@ -811,29 +812,29 @@ export async function recordPaymentAndReactivate(input: { gateway: string; amoun
     }
   }
 
-  // Best-effort finance posting & audit for completed payments
+  // Finance posting is part of "payment completed", not an optional side
+  // effect. If any required write fails, throw so the webhook stays
+  // unprocessed and the provider retry can repair the ledger.
   if (status === 'COMPLETED') {
-    try {
-      const ref = payment.payment_ref || payment_ref;
-      const exists = await pool.query(`SELECT 1 FROM finance_transactions WHERE reference_id=$1 LIMIT 1`, [ref]).catch(()=>({rows:[]}));
-      if (!exists.rows?.length) {
-        const method = String(input.gateway||input.method||'CASH').toUpperCase();
-        const accCode = method.includes('BANK')?'1010':(method.match(/BKASH|NAGAD|ROCKET|MFS/)?'1020':'1000');
-        const cashAccR = await pool.query('SELECT id FROM finance_accounts WHERE code=$1 LIMIT 1',[accCode]).catch(()=>({rows:[]}));
-        const revAccR = await pool.query("SELECT id FROM finance_accounts WHERE code='4000' LIMIT 1").catch(()=>({rows:[]}));
-        await pool.query(`INSERT INTO finance_transactions(txn_date,txn_type,method,amount,currency,reference_type,reference_id,subscriber_id,description,created_by)
-          VALUES(COALESCE($1::date,CURRENT_DATE),'COLLECTION',$2,$3,$4,'PAYMENT',$5,$6,$7,'system')`,
-          [payment.verified_at||payment.created_at, input.gateway||input.method||'CASH', amount, input.currency||'BDT', ref, subscriberId, `Payment ${ref} (${input.gateway||''}${trx?` ${trx}`:''})`]).catch(()=>{});
-        const cashAcc=cashAccR.rows[0]?.id, revAcc=revAccR.rows[0]?.id;
-        if(cashAcc && revAcc){
-          const je=await pool.query(`INSERT INTO finance_journal_entries(entry_no,entry_date,description,source_type,source_id,posted,created_by) VALUES($1,COALESCE($2::date,CURRENT_DATE),$3,'PAYMENT',$4,true,'system') RETURNING id`,
-            [`JE-PAY-${Date.now()}-${Math.random().toString(36).slice(2,5).toUpperCase()}`, payment.verified_at||payment.created_at, `Payment ${ref}`, String(ref)]).catch(()=>({rows:[]}));
-          const jid=je.rows[0]?.id;
-          if(jid){ await pool.query(`INSERT INTO finance_journal_lines(entry_id,account_id,debit,credit,memo) VALUES($1,$2,$3,0,'cash/mfs'),($1,$4,0,$3,'revenue')`, [jid,cashAcc,amount,revAcc]).catch(()=>{}); }
-        }
+    const ref = payment.payment_ref || payment_ref;
+    const exists = await pool.query(`SELECT 1 FROM finance_transactions WHERE reference_id=$1 LIMIT 1`, [ref]);
+    if (!exists.rows?.length) {
+      const method = String(input.gateway||input.method||'CASH').toUpperCase();
+      const accCode = method.includes('BANK')?'1010':(method.match(/BKASH|NAGAD|ROCKET|MFS/)?'1020':'1000');
+      const cashAccR = await pool.query('SELECT id FROM finance_accounts WHERE code=$1 LIMIT 1',[accCode]);
+      const revAccR = await pool.query("SELECT id FROM finance_accounts WHERE code='4000' LIMIT 1");
+      await pool.query(`INSERT INTO finance_transactions(txn_date,txn_type,method,amount,currency,reference_type,reference_id,subscriber_id,description,created_by)
+        VALUES(COALESCE($1::date,CURRENT_DATE),'COLLECTION',$2,$3,$4,'PAYMENT',$5,$6,$7,'system')`,
+        [payment.verified_at||payment.created_at, input.gateway||input.method||'CASH', amount, input.currency||'BDT', ref, subscriberId, `Payment ${ref} (${input.gateway||''}${trx?` ${trx}`:''})`]);
+      const cashAcc=cashAccR.rows[0]?.id, revAcc=revAccR.rows[0]?.id;
+      if(cashAcc && revAcc){
+        const je=await pool.query(`INSERT INTO finance_journal_entries(entry_no,entry_date,description,source_type,source_id,posted,created_by) VALUES($1,COALESCE($2::date,CURRENT_DATE),$3,'PAYMENT',$4,true,'system') RETURNING id`,
+          [`JE-PAY-${Date.now()}-${Math.random().toString(36).slice(2,5).toUpperCase()}`, payment.verified_at||payment.created_at, `Payment ${ref}`, String(ref)]);
+        const jid=je.rows[0]?.id;
+        if(jid) await pool.query(`INSERT INTO finance_journal_lines(entry_id,account_id,debit,credit,memo) VALUES($1,$2,$3,0,'cash/mfs'),($1,$4,0,$3,'revenue')`, [jid,cashAcc,amount,revAcc]);
       }
-      await auditLog({ action:'PAYMENT_COMPLETED', entity_type:'payment', entity_id: payment.id||ref, details:{ gateway: input.gateway, amount, trx_id: trx, subscriber_id: subscriberId, invoice_id: updatedInvoice?.id || invoice?.id || null, duplicate:false } }).catch(()=>{});
-    } catch {}
+    }
+    await auditLog({ action:'PAYMENT_COMPLETED', entity_type:'payment', entity_id: payment.id||ref, details:{ gateway: input.gateway, amount, trx_id: trx, subscriber_id: subscriberId, invoice_id: updatedInvoice?.id || invoice?.id || null, duplicate:false } }).catch(()=>{});
   }
 
   // Best-effort receipt notification
@@ -1213,7 +1214,7 @@ export async function getBillingMetrics() {
 
 /** Signed, expiring share token for public invoice PDF/HTML links. */
 function shareSecret() {
-  return process.env.INVOICE_SHARE_SECRET || process.env.JWT_SECRET || 'izandesk-dev-secret-change-me';
+  return process.env.INVOICE_SHARE_SECRET || getJwtSecret();
 }
 export function signInvoiceToken(invoiceId: string, ttlSeconds = 7 * 24 * 3600): string {
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;

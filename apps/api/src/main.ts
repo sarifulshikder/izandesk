@@ -16,6 +16,7 @@ import { logger, requestLogger } from './infra/logger';
 import { adjustStreamClients } from './infra/metrics';
 import { closeRedis, initRedis, isRedisReady, redisDel, redisGetCounter, redisIncrWindow, redisSetNxEx } from './infra/redis';
 import { closeQueues, initQueues, isQueuesActive, registerQueueHandler, scheduleRecurringJob } from './infra/queues';
+import { getJwtSecret } from './security/token-secret';
 import { encryptCredentialsObject, encryptSecretValue, decryptSecretValue } from './security/secret-store';
 import { getChannel, logMessage } from './integrations/messaging';
 import { migratePlaintextSecretsToEncrypted } from './integrations/secret-migration';
@@ -137,7 +138,7 @@ const PORT = Number(process.env.API_PORT || 4000);
 // Fail loudly before any route is mounted when the deployment is insecure.
 // The public demo can opt into the known-credentials profile explicitly.
 assertProductionSecurity();
-const JWT_SECRET = process.env.JWT_SECRET || 'izandesk-dev-secret-change-me';
+const JWT_SECRET = getJwtSecret();
 const WEB_ORIGIN = process.env.WEB_ORIGIN || '';
 const ALLOW_LAN_ORIGINS = (process.env.ALLOW_LAN_ORIGINS || 'true').toLowerCase() !== 'false';
 

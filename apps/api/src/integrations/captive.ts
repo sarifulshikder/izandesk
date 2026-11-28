@@ -5,6 +5,7 @@ import { nextTicketNo } from '../utils/ticket-no';
 import { auditLog } from './audit';
 import { createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways } from './portal-payments';
 import { ValidationError } from '../routes/helpers';
+import { getJwtSecret } from '../security/token-secret';
 
 /**
  * Captive expiry portal ("your subscription has expired — please recharge").
@@ -23,7 +24,7 @@ import { ValidationError } from '../routes/helpers';
  *  - every public route is rate-limited per caller IP.
  */
 
-const JWT_SECRET = process.env.JWT_SECRET || 'izandesk-dev-secret-change-me';
+const JWT_SECRET = getJwtSecret();
 export const CAPTIVE_TOKEN_TTL_SEC = 15 * 60;
 
 /** MikroTik address-lists used by the captive redirect NAT rules. */

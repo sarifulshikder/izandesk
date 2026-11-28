@@ -10,6 +10,8 @@
  * - Telemetry history recording & bucketed queries
  * - Extended Prometheus /api/metrics gauges & counters
  * Run: node tests/platform-upgrades.test.cjs (requires: pnpm --filter api build first) */
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'izandesk-test-secret-change-me';
+
 const crypto = require('crypto');
 const express = require('express');
 const { z } = require('zod');

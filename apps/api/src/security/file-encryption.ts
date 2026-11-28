@@ -14,6 +14,7 @@
 import crypto = require('crypto');
 import fs = require('fs');
 import path = require('path');
+import { getJwtSecret } from './token-secret';
 
 export const KYC_FILE_ALGORITHM = 'aes-256-gcm';
 
@@ -32,7 +33,7 @@ type KycKey = { id: string; key: Buffer };
 type EncryptedPayload = KycEncryptionMeta & { ciphertext: Buffer };
 
 function derivedDemoKey(): Buffer {
-  const secret = String(process.env.JWT_SECRET || 'izandesk-dev-secret-change-me');
+  const secret = getJwtSecret();
   return crypto.createHash('sha256').update(`izandesk:kyc-files:${secret}`).digest();
 }
 

@@ -1249,6 +1249,11 @@ test.describe('login page customer flow (opt-in)', () => {
       const portalToken = await page.evaluate(() => localStorage.getItem('portal_token'));
       expect(portalToken).toBeTruthy();
       await expect(page.getByText(/Customer Portal/i).first()).toBeVisible();
+
+      // Explicit logout revokes the JWT server-side, not just in localStorage.
+      const headers = { Authorization: `Bearer ${portalToken}` };
+      expect((await request.post('/api/portal/logout', { headers })).ok()).toBeTruthy();
+      expect((await request.get('/api/portal/me', { headers })).status()).toBe(401);
     } finally {
       purgeDisposableSubscriber(code);
     }
@@ -1636,6 +1641,8 @@ test.describe('self-care package purchase smoke', () => {
       const loginBody = await login.json().catch(() => ({} as any));
       expect(login.ok(), `portal login: ${JSON.stringify(loginBody).slice(0, 200)}`).toBeTruthy();
       const headers = { Authorization: `Bearer ${loginBody.token}` };
+      expect(loginBody.subscriber.password).toBeUndefined();
+      expect(loginBody.subscriber.portal_password).toBeUndefined();
 
       const meRes = await request.get('/api/portal/me', { headers });
       expect(meRes.ok()).toBeTruthy();
@@ -1663,7 +1670,8 @@ test.describe('self-care package purchase smoke', () => {
       const bought = checkoutBody;
       expect(bought.purpose).toBe('PACKAGE_PURCHASE');
       expect(bought.package_id).toBe(pkg.id);
-      expect(Number(bought.payment.amount)).toBe(Number(pkg.price));
+      expect(Number(bought.amount)).toBe(Number(pkg.price));
+      expect(bought.payment).toBeUndefined();
 
       const statusRes = await request.get(`/api/portal/payments/${encodeURIComponent(bought.payment_ref)}`, { headers });
       expect(statusRes.ok()).toBeTruthy();

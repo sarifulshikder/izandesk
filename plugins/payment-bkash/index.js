@@ -97,7 +97,6 @@ module.exports = {
         gateway: 'bkash',
         paymentUrl,
         paymentID,
-        token: idToken, // short-lived; stored for reference/debug
         agreementID: created?.agreementID || null,
         mode,
         simulated: false,

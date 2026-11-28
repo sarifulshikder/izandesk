@@ -12,6 +12,7 @@ import { auditLog } from '../integrations/audit';
 import { handleMcpRpc, validateModernRequest, MCP_TOOLS, type McpContext, MCP_SERVER_VERSION } from '../integrations/mcp';
 import { hashMcpSecret, type McpKeyRecord } from '../integrations/mcp-auth';
 import { stepUpSatisfied } from '../security/step-up';
+import { getJwtSecret } from '../security/token-secret';
 
 // In-process sliding-window limiter, keyed by actor + credential. Protects
 // against runaway agents without punishing other users behind the same NAT.
@@ -52,7 +53,7 @@ function contextFor(req: Request, pool: any): McpContext {
     allowedTools: auth.allowedTools || null,
     executor: {
       apiBaseUrl: process.env.MCP_API_BASE_URL || `http://127.0.0.1:${process.env.API_PORT || 4000}`,
-      jwtSecret: process.env.JWT_SECRET || 'izandesk-dev-secret-change-me',
+      jwtSecret: getJwtSecret(),
     },
     ip: req.ip || String(req.headers['x-forwarded-for'] || '') || null,
     clientInfo: meta['io.modelcontextprotocol/clientInfo'] || null,

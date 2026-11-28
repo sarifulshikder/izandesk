@@ -69,6 +69,46 @@ function httpError(status: number, message: string) {
   return Object.assign(new Error(message), { status });
 }
 
+/** Only same-origin or relative return URLs may be sent to a gateway. A
+ *  caller-supplied external URL would be a phishing/redirect surface after a
+ *  successful payment. */
+function safeReturnUrl(value: any): string | undefined {
+  if (!value) return undefined;
+  try {
+    const raw = String(value);
+    if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+    const candidate = new URL(raw);
+    if (!['http:', 'https:'].includes(candidate.protocol)) return undefined;
+    const bases = [process.env.PORTAL_URL, process.env.PUBLIC_BASE_URL]
+      .filter(Boolean)
+      .map((base) => { try { return new URL(String(base)).origin; } catch { return null; } })
+      .filter(Boolean);
+    return bases.includes(candidate.origin) ? candidate.toString() : undefined;
+  } catch { return undefined; }
+}
+
+/** Explicit allowlist: provider credentials, plugin internals, client secrets
+ *  and raw payment rows must never reach the browser. */
+function publicCheckoutView(input: {
+  checkout: any; gateway: string; paymentRef: string; checkoutUrl: string | null;
+  purpose: string; packageId: string | null; package: any; amount: number;
+}) {
+  return {
+    ok: true,
+    gateway: input.gateway,
+    payment_ref: input.paymentRef,
+    paymentUrl: input.checkoutUrl,
+    url: input.checkoutUrl,
+    simulated: !!input.checkout?.simulated,
+    mode: input.checkout?.mode || null,
+    message: input.checkout?.message || null,
+    purpose: input.purpose,
+    package_id: input.packageId,
+    package: input.package,
+    amount: input.amount,
+  };
+}
+
 /** A simulated checkout is only a verification convenience, never a payment.
  *  Production must have a real, enabled, configured gateway. The explicit
  *  PORTAL_SANDBOX_CHECKOUT=1 escape hatch is for staging and requires the
@@ -134,6 +174,12 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
   } else {
     amount = invoice ? Number(invoice.due_amount || invoice.total_amount || 0) : Number(b.amount || 0);
     if (!(amount > 0)) throw new ValidationError('amount must be > 0');
+    if (!invoice) {
+      const ceiling = Number(process.env.PORTAL_MAX_ADVANCE_AMOUNT || 100000);
+      if (Number.isFinite(ceiling) && ceiling > 0 && amount > ceiling) {
+        throw new ValidationError(`Advance payment cannot exceed ${ceiling}`);
+      }
+    }
   }
 
   const kernel = getKernel();
@@ -147,7 +193,7 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     try {
       checkout = await plugin.createCheckoutSession({
         invoiceId: invoice?.id, paymentRef: payment_ref, amount, currency: b.currency || 'BDT', subscriber, invoice,
-        returnUrl: b.return_url, cancelUrl: b.cancel_url, webhookUrl: b.webhook_url,
+        returnUrl: safeReturnUrl(b.return_url), cancelUrl: safeReturnUrl(b.cancel_url), webhookUrl: b.webhook_url,
         metadata: { ...(b.metadata || {}), purpose: purposeRaw, package_id: pkg?.id || null, package_name: pkg?.name || null },
         mode: (cfg?.mode || 'SANDBOX'), config: cfg?.config || {}, credentials: cfg?.credentials || {},
         webhookSecret: cfg?.webhook_secret || null,
@@ -171,24 +217,33 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
   }
 
   const checkout_url = checkout.paymentUrl || checkout.approvalUrl || null;
+  const packageView = pkg ? { id: pkg.id, name: pkg.name, price: Number(pkg.price || 0), validity_value: pkg.validity_value, validity_unit: pkg.validity_unit } : null;
+  // Persist only the minimum provider metadata needed for later verification.
+  // In particular a bKash grant token or a plugin `raw` dump is never stored.
   const gatewayResponse = {
-    ...checkout,
+    gateway,
+    mode: checkout.mode || cfg?.mode || 'SANDBOX',
+    paymentID: checkout.paymentID || checkout.raw?.create?.paymentID || null,
+    agreementID: checkout.agreementID || null,
+    simulated: !!checkout.simulated,
+    message: checkout.message || null,
     purpose: purposeRaw,
     package_id: pkg?.id || null,
-    package: pkg ? { id: pkg.id, name: pkg.name, price: Number(pkg.price || 0), validity_value: pkg.validity_value, validity_unit: pkg.validity_unit } : null,
+    package: packageView,
   };
-  const p = await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)
-    VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$9,$10::jsonb,$11,$12::uuid) RETURNING *`,
+  await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$9,$10::jsonb,$11,$12::uuid) RETURNING id, payment_ref, status`,
     [payment_ref, invoice?.id || null, subId, gateway, b.method || 'portal', amount, b.currency || 'BDT', checkout_url, checkout.clientSecret || null, JSON.stringify(gatewayResponse), purposeRaw, pkg?.id || null]);
   return {
     ok: true,
-    payment: p.rows[0],
     payment_ref,
-    checkout,
+    checkout: publicCheckoutView({ checkout, gateway, paymentRef: payment_ref, checkoutUrl: checkout_url, purpose: purposeRaw, packageId: pkg?.id || null, package: packageView, amount }),
     checkout_url,
+    amount,
     simulated: !!checkout.simulated,
     purpose: purposeRaw,
     package_id: pkg?.id || null,
+    package: packageView,
   };
 }
 
