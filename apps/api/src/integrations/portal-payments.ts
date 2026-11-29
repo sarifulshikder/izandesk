@@ -205,7 +205,10 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
   }
 
   const simulated = !!(checkout?.simulated) || !(checkout?.paymentUrl || checkout?.approvalUrl);
-  if (checkout?.ok === false || (!plugin && !simulateAllowed) || (simulated && !simulateAllowed)) {
+  // In explicit sandbox environments a failed provider call may fall back to
+  // the same-origin simulated checkout. Production and LIVE mode still fail
+  // closed: no synthetic success can be minted there.
+  if ((checkout?.ok === false && !simulateAllowed) || (!plugin && !simulateAllowed) || (simulated && !simulateAllowed)) {
     throw httpError(503, checkout?.message || `Payment gateway '${gateway}' is not configured for online checkout.`);
   }
   if (simulated) {

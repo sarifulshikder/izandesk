@@ -40,7 +40,12 @@ Payment gateway settings (per chosen gateway):
   `BKASH_SANDBOX_APP_KEY`, `BKASH_SANDBOX_APP_SECRET`,
   `BKASH_SANDBOX_USERNAME`, `BKASH_SANDBOX_PASSWORD`,
   `BKASH_SANDBOX_BASE_URL` and `BKASH_CALLBACK_URL` in `docker/.env`.
-  Sandbox credentials are enough to open the hosted bKash checkout page.
+  The callback must be registered for that merchant app; otherwise bKash
+  returns `2049 Invalid Merchant Callback URL`.
+- Live credentials are supported via the matching `BKASH_LIVE_*` variables in
+  `docker/.env` and the gateway row set to `mode=LIVE`. This is a real-money
+  opt-in: only enable it for an explicitly authorized test and restore
+  `mode=SANDBOX` afterward.
 - Public checkout fails closed when the gateway is disabled or unconfigured.
 
 For **staging only**, a local simulated checkout can be enabled:
@@ -54,7 +59,7 @@ It only works when the gateway row has `mode=SANDBOX`. Never enable this in prod
 With valid credentials and a registered callback, the portal opens the bKash-hosted
 checkout URL returned by bKash. The same-origin page at
 `/portal/sandbox-checkout?payment_ref=...&amount=...` is only the fallback when
-bKash credentials are absent or checkout creation fails. It asks the API to submit a
+bKash credentials are absent or checkout creation fails (for example `2049`). It asks the API to submit a
 server-signed webhook; the browser never sees the webhook secret and cannot approve a
 payment by itself. The old `sandbox-payments.izandesk.local` URL is removed because
 public DNS cannot resolve it.

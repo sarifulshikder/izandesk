@@ -687,7 +687,7 @@ export async function recordPaymentAndReactivate(input: { gateway: string; amoun
         status=CASE WHEN payments.status='COMPLETED' THEN payments.status ELSE EXCLUDED.status END,
         trx_id=COALESCE(EXCLUDED.trx_id,payments.trx_id),
         payer_number=COALESCE(EXCLUDED.payer_number,payments.payer_number),
-        gateway_response=COALESCE(EXCLUDED.gateway_response,payments.gateway_response),
+        gateway_response=COALESCE(payments.gateway_response,'{}'::jsonb) || COALESCE(EXCLUDED.gateway_response,'{}'::jsonb),
         verified_at=COALESCE(payments.verified_at, EXCLUDED.verified_at),
         purpose=COALESCE($15::text,payments.purpose),
         package_id=COALESCE(NULLIF($14::text,'')::uuid,payments.package_id),

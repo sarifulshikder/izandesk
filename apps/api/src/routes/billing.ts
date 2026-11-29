@@ -387,14 +387,14 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
     const ok = ['COMPLETED','SUCCESS'].includes(execStatus) || exec.statusCode === '0000';
     if (!ok) {
       await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`,
-        [pr.id, JSON.stringify({ bkash_execute: exec, callback: { paymentID, status, at: new Date().toISOString() } })]);
+        [pr.id, JSON.stringify({ paymentID, bkash_execute: exec, callback: { paymentID, status, at: new Date().toISOString() } })]);
       return res.redirect(`${back}?bkash=failed&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent(exec.statusMessage || exec.message || 'bKash execute not completed')}`);
     }
 
     const amount = Number(exec.amount || pr.amount || 0);
     if (!webhookAmountMatchesPayment(pr, amount)) {
       await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`,
-        [pr.id, JSON.stringify({ amount_mismatch: { provider_amount: amount, checkout_amount: pr.amount, at: new Date().toISOString() } })]);
+        [pr.id, JSON.stringify({ paymentID, amount_mismatch: { provider_amount: amount, checkout_amount: pr.amount, at: new Date().toISOString() } })]);
       return res.redirect(`${back}?bkash=error&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent('Paid amount does not match this checkout')}`);
     }
     const result = await recordPaymentAndReactivate({
@@ -415,7 +415,7 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
     });
 
     await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`,
-      [pr.id, JSON.stringify({ bkash_execute: exec, callback: { paymentID, status, at: new Date().toISOString() } })]);
+      [pr.id, JSON.stringify({ paymentID, bkash_execute: exec, callback: { paymentID, status, at: new Date().toISOString() } })]);
 
     const walletFailed = result.reseller_wallet && result.ok === false;
     const msg = walletFailed
@@ -448,7 +448,7 @@ router.post('/payments/bkash/execute', asyncHandler(async (req, res) => {
     const execStatus = String(exec.transactionStatus || exec.status || '').toUpperCase();
     const ok = ['COMPLETED','SUCCESS'].includes(execStatus) || exec.statusCode === '0000';
     if (!ok) {
-      await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [pr.id, JSON.stringify({ bkash_execute: exec })]);
+      await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [pr.id, JSON.stringify({ paymentID, bkash_execute: exec })]);
       return res.status(400).json({ ok: false, executed: false, paymentID, exec, message: exec.statusMessage || exec.message || 'bKash execute not completed' });
     }
     const amount = Number(exec.amount || pr.amount || 0);
@@ -462,7 +462,7 @@ router.post('/payments/bkash/execute', asyncHandler(async (req, res) => {
       purpose: pr.purpose || pr.gateway_response?.purpose || undefined,
       package_id: pr.package_id || pr.gateway_response?.package_id || undefined
     });
-    await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [pr.id, JSON.stringify({ bkash_execute: exec })]);
+    await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [pr.id, JSON.stringify({ paymentID, bkash_execute: exec })]);
     return res.json({ ok: true, executed: true, paymentID, trxId, exec, result });
   } catch (e: any) {
     return res.status(400).json({ ok: false, message: e.message || 'bKash execute failed' });

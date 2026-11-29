@@ -112,7 +112,7 @@ module.exports = {
         paymentUrl: null,
         mode,
         simulated: true,
-        message: `bKash checkout failed: ${e.message}. Verify sandbox credentials/config and server outbound access to bKash.`,
+        message: `bKash checkout failed: ${e.message}. Verify ${mode} credentials/config and server outbound access to bKash.`,
         raw: { paymentRef, amount, error: e.message, response: e.response || null }
       };
     }

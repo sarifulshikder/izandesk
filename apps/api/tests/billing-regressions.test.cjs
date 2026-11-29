@@ -120,6 +120,30 @@ async function duplicatePaymentTest() {
   }
 }
 
+async function gatewayResponseMergeTest() {
+  // A callback upserts verification metadata onto the PENDING checkout row.
+  // That metadata must merge with the stored checkout payload: replacing it
+  // would drop the top-level bKash paymentID and break callback replay lookup.
+  const fake = makeDb([
+    { when: (c) => has(c, 'WITH meta AS ('), return: { rows: [{ purpose: 'ADVANCE_PAYMENT' }] } },
+    { when: (c) => has(c, 'SELECT * FROM payments WHERE payment_ref=$1'), return: { rows: [{ payment_ref: 'PAY-META', status: 'PENDING' }] } },
+    { when: (c) => has(c, 'INSERT INTO payments ('), return: { rows: [{ id: 'p-meta', payment_ref: 'PAY-META', status: 'COMPLETED' }] } },
+    { when: (c) => has(c, 'SELECT 1 FROM finance_transactions'), return: { rows: [1] } },
+  ]);
+  try {
+    await billing.recordPaymentAndReactivate({
+      gateway: 'bkash', amount: 10, payment_ref: 'PAY-META', status: 'COMPLETED',
+      raw: { bkash_execute: { transactionStatus: 'COMPLETED' } },
+    });
+    const upsert = fake.calls.find((c) => has(c, 'ON CONFLICT (payment_ref) DO UPDATE SET'));
+    const merged = /gateway_response=COALESCE\(payments\.gateway_response,'\{\}'::jsonb\) \|\| COALESCE\(EXCLUDED\.gateway_response,'\{\}'::jsonb\)/.test(String(upsert?.sql));
+    check('payment: callback metadata merges with stored checkout metadata', merged === true);
+    check('payment: callback metadata does not replace stored checkout metadata', !String(upsert?.sql).includes('gateway_response=COALESCE(EXCLUDED.gateway_response,payments.gateway_response)'));
+  } finally {
+    fake.restore();
+  }
+}
+
 async function overpaymentTest() {
   const fake = makeDb([
     { when: (c) => has(c, 'SELECT * FROM invoices WHERE id=$1'), return: { rows: [{ id: 'i2', subscriber_id: 's3', total_amount: 100, paid_amount: 20, due_amount: 50, status: 'PARTIAL' }] } },
@@ -224,6 +248,7 @@ function amountBindingTests() {
   await invoiceCreditTest();
   await invoiceRetryTest();
   await duplicatePaymentTest();
+  await gatewayResponseMergeTest();
   await overpaymentTest();
   await manualSuspensionTest();
   await smsBindingTests();
