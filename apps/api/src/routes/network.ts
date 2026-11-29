@@ -14,6 +14,7 @@ import { adjustStreamClients } from '../infra/metrics';
 import { getLiveSessionsSnapshot, subscribeLiveSessions } from '../integrations/live-sessions';
 import { getRouterTelemetryHistory } from '../integrations/telemetry-history';
 import { emitSubscriberEvent } from '../integrations/billing';
+import { clearSnmpBaselines, snmpProbeRouter } from '../integrations/snmp-traffic';
 
 const router: Router = Router();
 router.use(networkGuard);
@@ -134,9 +135,11 @@ router.post('/routers', asyncHandler(async (req, res) => {
   if (mode === 'RADIUS' && !b.radius_secret) return res.status(400).json({ message: 'radius_secret is required for RADIUS routers' });
   const encPass = encryptSecretValue(b.password);
   const encRadius = mode === 'RADIUS' ? encryptSecretValue(b.radius_secret) : null;
+  const encSnmpCommunity = encryptSecretValue(String(b.snmp_community || 'public'));
+  const snmpPort = Math.min(65535, Math.max(1, Number(b.snmp_port || 161) || 161));
   const r = await pool.query(`INSERT INTO network_routers(
-      name,host,api_port,rest_port,username,password,router_type,ros_version,use_ssl,tls_verify,tls_ca_cert,site,is_enabled,status,integration_mode,radius_secret,coa_port,nas_identifier
-    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'UNKNOWN',$14,$15,$16,$17) RETURNING *`,
+      name,host,api_port,rest_port,username,password,router_type,ros_version,use_ssl,tls_verify,tls_ca_cert,site,is_enabled,status,integration_mode,radius_secret,coa_port,nas_identifier,snmp_enabled,snmp_community,snmp_port
+    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'UNKNOWN',$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
     [
       b.name,b.host,
       mode === 'REST' ? (b.api_port ?? null) : (b.api_port ?? 8728),
@@ -154,6 +157,7 @@ router.post('/routers', asyncHandler(async (req, res) => {
       encRadius,
       Number(b.coa_port || 3799),
       b.nas_identifier || null,
+      !!b.snmp_enabled, encSnmpCommunity, snmpPort,
     ]);
   try { await syncNasForRouter(r.rows[0]); } catch {}
   // Auto-provision captive portal rules for API/REST routers
@@ -179,17 +183,25 @@ router.put('/routers/:id', asyncHandler(async (req, res) => {
       router_type=$7,ros_version=$8,use_ssl=$9,tls_verify=$10,tls_ca_cert=COALESCE($11,tls_ca_cert),
       site=$12,is_enabled=$13,integration_mode=$14,
       radius_secret=CASE WHEN $14='RADIUS' THEN COALESCE(NULLIF($15,''), radius_secret) ELSE NULL END,
-      coa_port=$16,nas_identifier=$17,updated_at=now()
-    WHERE id=$18 RETURNING *`,
+      coa_port=$16,nas_identifier=$17,
+      snmp_enabled=$18,
+      snmp_community=COALESCE(NULLIF($19,''),snmp_community),
+      snmp_port=$20,updated_at=now()
+    WHERE id=$21 RETURNING *`,
     [
       b.name??c.name,b.host??c.host,b.api_port??c.api_port,b.rest_port??c.rest_port,b.username??c.username,encPass,
       b.router_type??c.router_type,b.ros_version??c.ros_version,b.use_ssl??c.use_ssl,
       b.tls_verify!==undefined?!!b.tls_verify:!!c.tls_verify,
       b.tls_ca_cert!==undefined?(b.tls_ca_cert?String(b.tls_ca_cert).trim():''):null,
       b.site??c.site,b.is_enabled??c.is_enabled,
-      mode, encRadius, Number(b.coa_port ?? c.coa_port ?? 3799), b.nas_identifier ?? c.nas_identifier, req.params.id
+      mode, encRadius, Number(b.coa_port ?? c.coa_port ?? 3799), b.nas_identifier ?? c.nas_identifier,
+      b.snmp_enabled!==undefined?!!b.snmp_enabled:!!c.snmp_enabled,
+      b.snmp_community?encryptSecretValue(String(b.snmp_community)):'',
+      Math.min(65535, Math.max(1, Number(b.snmp_port ?? c.snmp_port ?? 161) || 161)),
+      req.params.id
     ]);
   telemetryCache.delete(req.params.id);
+  if (!r.rows[0].snmp_enabled) clearSnmpBaselines(String(req.params.id));
   await redisDel(`iz:router:telemetry:${req.params.id}`);
   await invalidateMikrotikApi(String(req.params.id)).catch(() => {});
   try { await syncNasForRouter(r.rows[0], c.host); } catch {}
@@ -205,6 +217,7 @@ router.delete('/routers/:id', asyncHandler(async (req, res) => {
   const cur = await pool.query('SELECT * FROM network_routers WHERE id=$1',[req.params.id]);
   await pool.query('DELETE FROM network_routers WHERE id=$1',[req.params.id]);
   telemetryCache.delete(req.params.id);
+  clearSnmpBaselines(String(req.params.id));
   await redisDel(`iz:router:telemetry:${req.params.id}`);
   await invalidateMikrotikApi(String(req.params.id)).catch(() => {});
   try { if (cur.rows[0]) await removeNasForRouter(cur.rows[0]); } catch {}
@@ -241,6 +254,25 @@ router.post('/routers/:id/test', asyncHandler(async (req, res) => {
     await pool.query(`UPDATE network_routers SET status='OFFLINE', last_error=$2, updated_at=now() WHERE id=$1`, [req.params.id, mikrotikErrorMessage(e, row).slice(0, 500)]);
     return res.status(502).json({ ok: false, message: `Connection failed: ${mikrotikErrorMessage(e, row)}`, integration_mode: mode });
   }
+}));
+
+/** Verify SNMP v2c reachability and PPPoE interface discovery for a router. */
+router.post('/routers/:id/snmp-test', asyncHandler(async (req, res) => {
+  const r = await pool.query('SELECT * FROM network_routers WHERE id=$1', [req.params.id]);
+  if (!r.rows[0]) return res.status(404).json({ message: 'Router not found' });
+  const row = r.rows[0];
+  const subs = (await pool.query(`SELECT username FROM subscribers WHERE username IS NOT NULL AND username <> ''`).catch(() => ({ rows: [] as any[] }))).rows;
+  const usernames = new Set(subs.map((s: any) => String(s.username)));
+  const override = req.body?.snmp_community ? String(req.body.snmp_community) : undefined;
+  const probe = await snmpProbeRouter(row, usernames, override);
+  if (!probe.ok) {
+    return res.status(502).json({ ok: false, message: probe.error || 'SNMP probe failed', ...probe });
+  }
+  res.json({
+    ok: true,
+    message: `SNMP reachable: ${probe.interfaces} interface(s), ${probe.matched} subscriber PPPoE interface(s) matched.`,
+    ...probe,
+  });
 }));
 
 // Bandwidth packages
@@ -570,7 +602,10 @@ router.get('/sessions', asyncHandler(async (req, res) => {
       // rx-byte → tx_bytes/upload); bps is kept in the rate columns only.
       await pool.query(`INSERT INTO subscriber_sessions(subscriber_id,router_id,username,ip_address,mac_address,rx_bps,tx_bps,rx_bytes,tx_bytes,status,uptime_sec,updated_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
-        ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=$1,ip_address=COALESCE($4,subscriber_sessions.ip_address),mac_address=COALESCE($5,subscriber_sessions.mac_address),rx_bps=$6,tx_bps=$7,rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),status=$10,uptime_sec=$11,updated_at=now()`,
+        ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=$1,ip_address=COALESCE($4,subscriber_sessions.ip_address),mac_address=COALESCE($5,subscriber_sessions.mac_address),
+        rx_bps=COALESCE(NULLIF($6,0),CASE WHEN subscriber_sessions.snmp_collected_at > now() - interval '3 minutes' THEN subscriber_sessions.rx_bps ELSE 0 END),
+        tx_bps=COALESCE(NULLIF($7,0),CASE WHEN subscriber_sessions.snmp_collected_at > now() - interval '3 minutes' THEN subscriber_sessions.tx_bps ELSE 0 END),
+        rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),status=$10,uptime_sec=$11,updated_at=now()`,
         [s.id, rt.id, uname, ip || null, mac || null, rx, tx, rxBytes, txBytes, online?'ONLINE':'OFFLINE', uptimeSec]);
     }
     // Overlay RADIUS accounting (radacct) for live sessions where available
@@ -593,7 +628,10 @@ router.get('/sessions', asyncHandler(async (req, res) => {
         // acctoutputoctets = download (rx), acctinputoctets = upload (tx).
         await pool.query(`INSERT INTO subscriber_sessions(subscriber_id,router_id,username,ip_address,mac_address,rx_bps,tx_bps,rx_bytes,tx_bytes,status,uptime_sec,updated_at)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'ONLINE',$10,COALESCE($11, now()))
-          ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=COALESCE($1,subscriber_sessions.subscriber_id),ip_address=COALESCE($4,subscriber_sessions.ip_address),status='ONLINE',rx_bps=0,tx_bps=0,rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),uptime_sec=$10,updated_at=COALESCE($11, now())`,
+          ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=COALESCE($1,subscriber_sessions.subscriber_id),ip_address=COALESCE($4,subscriber_sessions.ip_address),status='ONLINE',
+          rx_bps=CASE WHEN subscriber_sessions.snmp_collected_at > now() - interval '3 minutes' THEN subscriber_sessions.rx_bps ELSE 0 END,
+          tx_bps=CASE WHEN subscriber_sessions.snmp_collected_at > now() - interval '3 minutes' THEN subscriber_sessions.tx_bps ELSE 0 END,
+          rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),uptime_sec=$10,updated_at=COALESCE($11, now())`,
           [sub?.id || null, rt.id, uname, a.ip_address || sub?.ip_address || null, sub?.mac_address || null, 0, 0, Number(a.acctoutputoctets||0), Number(a.acctinputoctets||0), uptimeSec, acctSeenAt]);
       }
     } catch (_e) { /* radacct not available or no accounting yet */ }

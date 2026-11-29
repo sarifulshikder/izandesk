@@ -11,6 +11,7 @@ import { recordOnuOpticalSamples, recordRouterTelemetrySample, recordSubscriberS
 import { publishLiveSessionsSnapshot } from './live-sessions';
 import { oltRefreshTelemetry, oltTest } from './olt';
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
+import { runSnmpTrafficCollection } from './snmp-traffic';
 
 function parseUptimeSimple(s: string): number {
   let sec = 0; const re = /(\d+)(w|d|h|m|s)/g; let m: RegExpExecArray | null;
@@ -76,18 +77,24 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
     const directRouters = allRouters.filter((r: any) => ['API', 'REST'].includes(String(r.integration_mode).toUpperCase()) && r.is_enabled);
 
     const realMap = new Map<string, { router_id: string; address?: string; caller_id?: string; uptime?: string; rx_bps?: number; tx_bps?: number; rx_bytes?: number; tx_bytes?: number; rx_delta_bytes?: number; tx_delta_bytes?: number; rate_available?: boolean }>();
+    // SNMP only walks interfaces for subscribers we already know are online,
+    // keeping the walk fast even on routers with hundreds of PPPoE interfaces.
+    const activeUsernames = new Set<string>();
     const failedRouters = new Set<string>();
     for (const rt of directRouters) {
       try {
         const actives = await mikrotikActiveSessions(rt);
         for (const a of (actives || [])) {
-          if (a && a.name) realMap.set(String(a.name), {
-            router_id: rt.id, address: a.address, caller_id: a.caller_id, uptime: a.uptime,
-            rx_bps: Number(a.rx_bps || 0), tx_bps: Number(a.tx_bps || 0),
-            rx_bytes: Number(a.rx_bytes || 0), tx_bytes: Number(a.tx_bytes || 0),
-            rx_delta_bytes: Number(a.rx_delta_bytes || 0), tx_delta_bytes: Number(a.tx_delta_bytes || 0),
-            rate_available: !!a.rate_available,
-          });
+          if (a && a.name) {
+            activeUsernames.add(String(a.name));
+            realMap.set(String(a.name), {
+              router_id: rt.id, address: a.address, caller_id: a.caller_id, uptime: a.uptime,
+              rx_bps: Number(a.rx_bps || 0), tx_bps: Number(a.tx_bps || 0),
+              rx_bytes: Number(a.rx_bytes || 0), tx_bytes: Number(a.tx_bytes || 0),
+              rx_delta_bytes: Number(a.rx_delta_bytes || 0), tx_delta_bytes: Number(a.tx_delta_bytes || 0),
+              rate_available: !!a.rate_available,
+            });
+          }
         }
       } catch (e: any) {
         failedRouters.add(String(rt.id));
@@ -157,6 +164,7 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
       for (const a of acct.rows) {
         const uname = String(a.username || '');
         if (!uname) continue;
+        activeUsernames.add(uname);
         const sub = subs.rows.find((s: any) => String(s.username) === uname);
         let rt = radiusRouters[0] || directRouters[0] || allRouters[0];
         if (sub && String(sub.provisioning_mode || '').toUpperCase() === 'ROUTER' && sub.router_id) rt = allRouters.find((r: any) => r.id === sub.router_id) || rt;
@@ -172,11 +180,45 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
         const txDelta = before ? Math.max(0, acctTx - before.tx) : 0;
         await pool.query(`INSERT INTO subscriber_sessions(subscriber_id,router_id,username,ip_address,mac_address,rx_bps,tx_bps,rx_bytes,tx_bytes,status,uptime_sec,updated_at)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'ONLINE',$10,COALESCE($11, now()))
-          ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=COALESCE($1,subscriber_sessions.subscriber_id),ip_address=COALESCE($4,subscriber_sessions.ip_address),status='ONLINE',rx_bps=0,tx_bps=0,rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),uptime_sec=$10,updated_at=COALESCE($11, now())`,
+          ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=COALESCE($1,subscriber_sessions.subscriber_id),ip_address=COALESCE($4,subscriber_sessions.ip_address),status='ONLINE',
+          rx_bps=CASE WHEN subscriber_sessions.snmp_collected_at > now() - interval '3 minutes' THEN subscriber_sessions.rx_bps ELSE 0 END,
+          tx_bps=CASE WHEN subscriber_sessions.snmp_collected_at > now() - interval '3 minutes' THEN subscriber_sessions.tx_bps ELSE 0 END,
+          rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),uptime_sec=$10,updated_at=COALESCE($11, now())`,
           [sub?.id || null, rt.id, uname, a.ip_address || sub?.ip_address || null, sub?.mac_address || null, 0, 0, acctRx, acctTx, uptimeSec, acctSeenAt]);
         sessionSamples.push({ subscriber_id: sub?.id || null, router_id: rt.id, username: uname, status: 'ONLINE', rx_bps: 0, tx_bps: 0, rx_bytes: rxDelta, tx_bytes: txDelta });
       }
     } catch (_e) { /* radacct not available */ }
+
+    // SNMP overlay: runs last so measured per-subscriber rates survive the
+    // RADIUS accounting writes above (which have no rate data of their own).
+    try {
+      const snmpRouters = (await pool.query(
+        'SELECT id, host, snmp_enabled, snmp_community, snmp_port FROM network_routers WHERE is_enabled=true AND snmp_enabled=true',
+      ).catch(() => ({ rows: [] as any[] }))).rows;
+      if (snmpRouters.length && activeUsernames.size) {
+        const collected = await runSnmpTrafficCollection(snmpRouters, activeUsernames);
+        // History buckets store INTERVAL DELTAS. SNMP counters are authoritative
+        // here: the API-derived delta can be 0 once cumulative SNMP byte values
+        // have been written to subscriber_sessions, so replace (not add) the
+        // samples already queued for these subscribers.
+        const seen = new Set<string>();
+        for (let i = sessionSamples.length - 1; i >= 0; i--) {
+          const sample = sessionSamples[i];
+          const username = String(sample.username || '');
+          const snmp = collected.get(username);
+          if (!snmp) continue;
+          if (seen.has(username)) { sessionSamples.splice(i, 1); continue; }
+          seen.add(username);
+          sample.rx_bytes = Number(snmp.rxDeltaBytes);
+          sample.tx_bytes = Number(snmp.txDeltaBytes);
+          sample.rx_bps = snmp.rxBps;
+          sample.tx_bps = snmp.txBps;
+        }
+        console.log(`[SNMP] collected ${collected.size} subscriber(s) from ${snmpRouters.length} router(s)`);
+      }
+    } catch (e: any) {
+      console.warn('[SNMP] traffic collection error:', e?.message || e);
+    }
 
     await recordSubscriberSessionSamples(sessionSamples);
     await publishLiveSessionsSnapshot().catch(() => {});

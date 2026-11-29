@@ -154,6 +154,9 @@ async function loadPortalAnnouncements(resellerId?: string | null) {
 
 const RADIUS_FRESH_MS = 30 * 60 * 1000;
 const SESSION_FRESH_MS = 10 * 60 * 1000;
+// Collector runs every 30s by default; 3 minutes tolerates two missed ticks
+// without ever presenting stale rates as "live".
+const SNMP_RATE_FRESH_MS = 3 * 60 * 1000;
 
 function freshEnough(ts: any, maxAgeMs: number): boolean {
   if (!ts) return false;
@@ -164,10 +167,16 @@ function freshEnough(ts: any, maxAgeMs: number): boolean {
 /** The portal never manufactures ONLINE from stale accounting data. DB session
  *  state is authoritative; an OPEN radacct row may only overlay it when fresh. */
 function usableSession(row: any, sub: any) {
-  if (!row) return { status: 'UNKNOWN', ip_address: null, rx_bps: 0, tx_bps: 0, uptime_seconds: 0, updated_at: null, username: sub?.username || null };
+  if (!row) return { status: 'UNKNOWN', ip_address: null, rx_bps: 0, tx_bps: 0, uptime_seconds: 0, updated_at: null, snmp_collected_at: null, username: sub?.username || null };
   const status = String(row.status || '').toUpperCase();
   if (status === 'ONLINE' && !freshEnough(row.updated_at, SESSION_FRESH_MS)) return { ...row, status: 'UNKNOWN' };
   return row;
+}
+
+/** Only SNMP-measured rates may be advertised as live to self-care clients. */
+function snmpRateFresh(session: any): boolean {
+  return String(session?.status || '').toUpperCase() === 'ONLINE'
+    && freshEnough(session?.snmp_collected_at, SNMP_RATE_FRESH_MS);
 }
 
 router.post('/login', asyncHandler(async (req, res) => {
@@ -240,7 +249,7 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   // subscriber_sessions is authoritative. RADIUS is only an overlay while its
   // accounting update is fresh — an old OPEN row is not proof of a live session.
-  let session = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, rx_bytes, tx_bytes, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [id])).rows[0], sub);
+  let session = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, rx_bytes, tx_bytes, uptime_sec as uptime_seconds, ip_address, updated_at, snmp_collected_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [id])).rows[0], sub);
   try {
     const rad = (await pool.query(`
       SELECT username, framedipaddress::text as ip_address, acctstarttime, COALESCE(acctupdatetime, acctstarttime) as last_seen,
@@ -265,6 +274,10 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
       };
     }
   } catch {}
+  if (snmpRateFresh(session)) {
+    // RADIUS supplies bytes/uptime, SNMP supplies the only measured rate.
+    session = { ...session, source: 'snmp', rate_available: true };
+  }
   let pkg: any = null;
   let quota: any = null;
   let quotaError: string | null = null;
@@ -593,7 +606,12 @@ router.get('/usage', portalAuth, asyncHandler(async (req, res) => {
   // packets, leaving radacct empty. Use recorded interval deltas so the page
   // reports real traffic from the same source the monthly quota uses.
   let source: 'radacct' | 'session_history' | 'none' = 'radacct';
-  if (!sessions.length && !daily.length) {
+  // `daily` always contains 30 generated day buckets, even with empty radacct.
+  // Ignore all-zero buckets so a NAS without accounting falls back to real
+  // recorded session deltas instead of showing a month of fabricated zeros.
+  const hasRadacctData = sessions.length > 0 || daily.some((d: any) =>
+    Number(d.sessions || 0) > 0 || Number(d.rx_bytes || 0) > 0 || Number(d.tx_bytes || 0) > 0);
+  if (!hasRadacctData) {
     source = 'none';
     let histErrors: string[] = [];
     try {
@@ -781,7 +799,7 @@ router.put('/preferences', portalAuth, asyncHandler(async (req, res) => {
 router.get('/live', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  let live = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, rx_bytes, tx_bytes, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [sub.id])).rows[0], sub);
+  let live = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, rx_bytes, tx_bytes, uptime_sec as uptime_seconds, ip_address, updated_at, snmp_collected_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [sub.id])).rows[0], sub);
   let liveError: string | null = null;
   try {
     const rad = (await pool.query(`
@@ -802,9 +820,14 @@ router.get('/live', portalAuth, asyncHandler(async (req, res) => {
       };
     }
   } catch (e: any) { liveError = String(e?.message || e || 'RADIUS overlay unavailable'); }
-  // This endpoint does not poll a router; it only reports already-collected
-  // rates, so it must never claim a fresh measured rate.
-  res.json({ ok: true, session: live, t: Date.now(), rate_available: false, ...(liveError ? { error: liveError } : {}) });
+  const rateAvailable = snmpRateFresh(live);
+  if (rateAvailable) {
+    live = { ...live, source: 'snmp', rate_available: true };
+    liveError = null; // measured SNMP rates remain valid even if RADIUS overlay failed
+  }
+  // This endpoint never polls a router; it only reports already-collected rates.
+  // They count as live only while the SNMP collector timestamp is fresh.
+  res.json({ ok: true, session: live, t: Date.now(), rate_available: rateAvailable, ...(liveError ? { error: liveError } : {}) });
 }));
 
 router.get('/payment-methods', portalAuth, asyncHandler(async (req, res) => {

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network } from 'lucide-react';
+import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network, Radio } from 'lucide-react';
 
 const modeBadge = (m: string) => m === 'RADIUS' ? 'badge badge-purple' : m === 'REST' ? 'badge badge-teal' : 'badge badge-info';
 const statusBadge = (s: string) => String(s || '').toUpperCase() === 'ONLINE' ? 'badge badge-success' : String(s || '').toUpperCase() === 'OFFLINE' ? 'badge badge-danger' : 'badge badge-secondary';
@@ -55,6 +55,13 @@ export default function RoutersPage() {
   };
   const del = async (id: string) => { if (!token || !confirm('Delete router?')) return; await apiFetch(`/api/network/routers/${id}`, { method: 'DELETE' }, token); load(); };
   const testConn = async (id: string) => { if (!token) return; try { const r = await apiFetch<any>(`/api/network/routers/${id}/test`, { method: 'POST' }, token); setError(null); alert(r.message); load(); } catch(e:any){ setError(e.message); } };
+  const testSnmp = async (rtr: any) => {
+    if (!token) return;
+    try {
+      const r = await apiFetch<any>(`/api/network/routers/${rtr.id}/snmp-test`, { method: 'POST' }, token);
+      setError(null); alert(r.message || 'SNMP OK');
+    } catch (e: any) { setError(e.message); }
+  };
   const provisionWalledGarden = async (rtr: any) => {
     if (!token) return;
     try {
@@ -126,7 +133,7 @@ export default function RoutersPage() {
         </div>
         <div className="flex gap-2 flex-wrap">
           <button onClick={load} className="btn btn-outline inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`} />Refresh</button>
-          <button onClick={()=>{setForm({name:'',host:'',integration_mode:'API',api_port:8728,rest_port:443,username:'admin',password:'',router_type:'MIKROTIK',ros_version:'v7',use_ssl:false,site:'',is_enabled:true,radius_secret:'',coa_port:3799,nas_identifier:''}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4"/>Add Router / NAS</button>
+          <button onClick={()=>{setForm({name:'',host:'',integration_mode:'API',api_port:8728,rest_port:443,username:'admin',password:'',router_type:'MIKROTIK',ros_version:'v7',use_ssl:false,site:'',is_enabled:true,radius_secret:'',coa_port:3799,nas_identifier:'',snmp_enabled:false,snmp_community:'public',snmp_port:161}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4"/>Add Router / NAS</button>
         </div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
@@ -155,6 +162,7 @@ export default function RoutersPage() {
                       </Link>
                       <span className={modeBadge(m)}>{m}</span>
                       <span className={statusBadge(r.status)}>{r.status}</span>
+                      {r.snmp_enabled && <span className="badge badge-teal" title={`SNMP v2c • UDP ${r.snmp_port||161}`}>SNMP</span>}
                       <span className="text-[10px] text-muted-foreground">{r.router_type} {r.ros_version}</span>
                     </div>
                     <div className="text-xs text-muted-foreground mt-1">
@@ -166,9 +174,10 @@ export default function RoutersPage() {
                   <div className="flex gap-1 shrink-0 flex-wrap justify-end">
                     <Link href={`/routers/${r.id}`} className="p-2 rounded-lg hover:bg-muted" title="Open 360° view"><ExternalLink className="w-4 h-4"/></Link>
                     <button onClick={()=>testConn(r.id)} className="p-2 rounded-lg hover:bg-muted" title="Test connection"><Play className="w-4 h-4"/></button>
+                    <button onClick={()=>testSnmp(r)} className="p-2 rounded-lg hover:bg-teal/10 text-teal" title="Test SNMP"><Radio className="w-4 h-4"/></button>
                     {m !== 'RADIUS' && <button onClick={()=>openImport(r)} className="p-2 rounded-lg hover:bg-teal/10 text-teal" title="Import from MikroTik"><Download className="w-4 h-4"/></button>}
                     {m !== 'RADIUS' && <button onClick={()=>provisionWalledGarden(r)} className="p-2 rounded-lg hover:bg-warning/10 text-warning" title="Provision walled-garden"><Globe className="w-4 h-4"/></button>}
-                    <button onClick={()=>{setForm({...r, integration_mode: m, radius_secret: r.radius_secret||'', coa_port: r.coa_port||3799, nas_identifier: r.nas_identifier||''}); setModal(r);}} className="p-2 rounded-lg hover:bg-muted" title="Edit"><Pencil className="w-4 h-4"/></button>
+                    <button onClick={()=>{setForm({...r, integration_mode: m, radius_secret: r.radius_secret||'', coa_port: r.coa_port||3799, nas_identifier: r.nas_identifier||'', snmp_community: '', snmp_port: r.snmp_port||161}); setModal(r);}} className="p-2 rounded-lg hover:bg-muted" title="Edit"><Pencil className="w-4 h-4"/></button>
                     <button onClick={()=>del(r.id)} className="p-2 rounded-lg hover:bg-danger/10 text-danger" title="Delete"><Trash2 className="w-4 h-4"/></button>
                   </div>
                 </div>
@@ -297,6 +306,15 @@ export default function RoutersPage() {
               <F label="Router Type"><input className="form-control" value={form.router_type||'MIKROTIK'} onChange={e=>setForm({...form,router_type:e.target.value})}/></F>
               <div className="md:col-span-2 text-xs text-muted-foreground p-3 rounded-xl bg-purple/5 border border-purple/20 flex items-start gap-2"><ShieldCheck className="w-4 h-4 mt-0.5 text-purple"/>RADIUS NAS for centralized AAA/CoA pool. Sync NAS config and reload FreeRADIUS as needed.</div>
             </>}
+            <div className="md:col-span-2 border-t border-border pt-3 mt-1">
+              <div className="text-xs font-bold text-muted-foreground mb-2 flex items-center gap-1"><Radio className="w-3.5 h-3.5 text-teal"/>SNMP v2c traffic polling (subscriber live rates)</div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <F label="Enable SNMP"><select className="form-select" value={form.snmp_enabled?'yes':'no'} onChange={e=>setForm({...form,snmp_enabled:e.target.value==='yes'})}><option value="no">Disabled</option><option value="yes">Enabled</option></select></F>
+                <F label="SNMP Community"><input className="form-control" type="password" autoComplete="new-password" placeholder={modal!=='new' && modal?.has_snmp_community ? 'Saved — leave blank to keep' : 'public'} value={form.snmp_community||''} onChange={e=>setForm({...form,snmp_community:e.target.value})}/></F>
+                <F label="SNMP UDP Port"><input className="form-control" type="number" value={form.snmp_port??161} onChange={e=>setForm({...form,snmp_port:e.target.value===''?161:Number(e.target.value)})}/></F>
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-2">Enable SNMP on the router/NAS (read-only community). IzanDesk walks PPPoE interfaces to measure per-subscriber download/upload rates for the customer portal.</div>
+            </div>
           </div>
           <div className="px-5 py-4 border-t border-border flex justify-end gap-2"><button onClick={()=>setModal(null)} className="px-4 py-2 rounded-xl border border-border">Cancel</button><button onClick={save} className="btn btn-primary">Save</button></div>
         </div></div>

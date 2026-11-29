@@ -11,6 +11,7 @@ pnpm test:e2e                 # safe, read-only smoke checks
 pnpm test:e2e:mutations       # also runs the opt-in create/edit/delete/drag flows
                               # (subscriber, GIS box, GIS area, MCP key lifecycle)
 pnpm test:mcp                 # standalone MCP JSON-RPC protocol smoke test
+pnpm test:snmp                # router/NAS SNMP config CRUD smoke (disposable router)
 BKASH_WEBHOOK_SECRET=... pnpm test:billing-webhook  # signed webhook + idempotency
 pnpm seed:e2e                 # idempotent demo fixtures for a fresh disposable stack
 node scripts/smoke-security.mjs  # guards, TOTP, secret encryption, rate limiter (after api build)

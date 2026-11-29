@@ -61,17 +61,19 @@ export async function migratePlaintextSecretsToEncrypted(): Promise<{ updated: n
   let updated = 0;
 
   try {
-    const routers = await pool.query('SELECT id, password, radius_secret FROM network_routers');
+    const routers = await pool.query('SELECT id, password, radius_secret, snmp_community FROM network_routers');
     for (const r of routers.rows) {
       const needPass = r.password && !isEncryptedSecret(r.password);
       const needRad = r.radius_secret && !isEncryptedSecret(r.radius_secret);
-      if (!needPass && !needRad) continue;
+      const needSnmp = r.snmp_community && !isEncryptedSecret(r.snmp_community);
+      if (!needPass && !needRad && !needSnmp) continue;
       await pool.query(
-        'UPDATE network_routers SET password=$2, radius_secret=$3, updated_at=now() WHERE id=$1',
+        'UPDATE network_routers SET password=$2, radius_secret=$3, snmp_community=$4, updated_at=now() WHERE id=$1',
         [
           r.id,
           needPass ? encryptSecretValue(r.password) : r.password,
           needRad ? encryptSecretValue(r.radius_secret) : r.radius_secret,
+          needSnmp ? encryptSecretValue(r.snmp_community) : r.snmp_community,
         ],
       );
       updated += 1;
