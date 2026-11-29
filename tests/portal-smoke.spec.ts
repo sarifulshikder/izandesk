@@ -1260,13 +1260,42 @@ test.describe('login page customer flow (opt-in)', () => {
       await expect(page.getByRole('button', { name: /Pay now/i }).first()).toBeVisible();
       await expect(page.getByTestId('portal-buy-cta')).toBeVisible();
 
-      // Buy/renew is one click from the expired banner and opens priced plans.
+      // Buy/renew is one click from the expired banner and opens the real plans page.
       await page.getByTestId('portal-buy-cta').click();
+      await expect(page).toHaveURL(/\/portal\/plans$/);
       await expect(page.getByTestId(`portal-plan-${pkg.id}`)).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Buy or renew a package' })).toBeVisible();
 
+      // Pay now is a real page too, and history restores the previous section.
+      await page.getByRole('button', { name: /Pay now/i }).first().click();
+      await expect(page).toHaveURL(/\/portal\/pay-now$/);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/portal\/plans$/);
+      await expect(page.getByTestId(`portal-plan-${pkg.id}`)).toBeVisible();
+
+      // Every rail item is a real URL, not just a local tab swap.
+      for (const [label, url] of [
+        ['Overview', '/portal'],
+        ['Invoices', '/portal/pay-now'],
+        ['Payments', '/portal/payments'],
+        ['Usage', '/portal/usage'],
+        ['Support', '/portal/tickets'],
+        ['Plans', '/portal/plans'],
+        ['Documents', '/portal/documents'],
+        ['Notifications', '/portal/notifications'],
+        ['Speed Test', '/portal/speed-test'],
+        ['Wi-Fi', '/portal/wifi'],
+        ['Profile', '/portal/profile'],
+      ] as Array<[string, string]>) {
+        const item = page.locator('aside').getByRole('button', { name: label, exact: true });
+        await item.click();
+        await expect(page).toHaveURL(new RegExp(`${url.replace('/', '\\/')}$`));
+        await expect(item).toHaveAttribute('aria-current', 'page');
+      }
+
       // Speed-test requests now carry the portal JWT server-side.
       await page.getByRole('button', { name: 'Speed Test', exact: true }).first().click();
+      await expect(page).toHaveURL(/\/portal\/speed-test$/);
       const download = page.waitForResponse(r => r.url().includes('/api/portal/speedtest/download'));
       const upload = page.waitForResponse(r => r.url().includes('/api/portal/speedtest/upload') && r.request().method() === 'POST');
       await page.getByRole('button', { name: 'Run speed test' }).click();
@@ -1277,6 +1306,7 @@ test.describe('login page customer flow (opt-in)', () => {
       // Identity is staff-verified: no self-editable NID field, and devices can
       // be reviewed/revoked from the profile tab.
       await page.getByRole('button', { name: 'Profile', exact: true }).first().click();
+      await expect(page).toHaveURL(/\/portal\/profile$/);
       await expect(page.getByText('Active sessions')).toBeVisible();
       await expect(page.getByText('This device').first()).toBeVisible();
       expect(await page.getByLabel('NID/ID').count()).toBe(0);
@@ -1284,6 +1314,7 @@ test.describe('login page customer flow (opt-in)', () => {
       // Explicit UI logout revokes the JWT server-side, not just localStorage.
       const logoutResponse = page.waitForResponse(r => r.url().includes('/api/portal/logout') && r.request().method() === 'POST');
       await page.locator('aside').getByRole('button', { name: 'Logout' }).click();
+      await expect(page).toHaveURL(/\/portal$/);
       expect((await logoutResponse).ok()).toBeTruthy();
       expect(await page.evaluate(() => localStorage.getItem('portal_token'))).toBeNull();
 

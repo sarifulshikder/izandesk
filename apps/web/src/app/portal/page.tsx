@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { getApiBaseUrl } from '@/lib/api';
+import { portalHref, portalTabFromPathname, type PortalTab } from '@/lib/portal-navigation';
 import { useAuth } from '@/lib/auth-context';
 import { useT } from '@/lib/use-translation';
 import { LanguageToggle } from '@/components/layout/language-toggle';
@@ -59,11 +61,11 @@ function decodeJti(token: string | null) {
   } catch { return ''; }
 }
 
-type PortalTab = 'overview' | 'invoices' | 'payments' | 'usage' | 'tickets' | 'plans' | 'documents' | 'notifications' | 'speedtest' | 'wifi' | 'profile';
-
 export default function CustomerPortalPage() {
   const t = useT();
   const { language } = useAuth();
+  const pathname = usePathname();
+  const router = useRouter();
 
   const [token, setToken] = useState<string | null>(null);
   const [login, setLogin] = useState({ id: '', password: '' });
@@ -78,7 +80,7 @@ export default function CustomerPortalPage() {
   const [documents, setDocuments] = useState<any[]>([]);
   const [reuploadFor, setReuploadFor] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<any>({ announcements: [], messages: [] });
-  const [tab, setTab] = useState<PortalTab>('overview');
+  const tab = portalTabFromPathname(pathname);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -249,6 +251,7 @@ export default function CustomerPortalPage() {
     const current = token;
     localStorage.removeItem('portal_token');
     setToken(null); setMe(null); setMenuOpen(false); setCheckout(null);
+    router.replace('/portal');
     if (current) void pfetch('/api/portal/logout', { method: 'POST' }, current).catch(() => {});
   };
 
@@ -349,6 +352,7 @@ export default function CustomerPortalPage() {
       setPw({ current_password: '', new_password: '' });
       localStorage.removeItem('portal_token');
       setToken(null); setMe(null);
+      router.replace('/portal');
       setMsg(t('portal.profile.passwordChanged'));
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -372,7 +376,7 @@ export default function CustomerPortalPage() {
       setMsg(t('portal.tickets.submitted'));
       setNewTicket({ subject: '', description: '', priority: 'MEDIUM', category: 'SUPPORT' });
       await load(token);
-      setTab('tickets');
+      navigateTab('tickets');
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
 
@@ -579,11 +583,12 @@ export default function CustomerPortalPage() {
   ];
   const current = tabs.find(([key]) => key === tab) || tabs[0];
   const currentId = decodeJti(token);
-  const selectTab = (k: PortalTab) => {
-    setTab(k);
+  const navigateTab = (k: PortalTab) => {
     setMenuOpen(false);
     if (k === 'tickets') setTicketDetail(null);
     if (k === 'wifi' && !wifi.device_id && acs?.devices?.length) setWifi(w => ({ ...w, device_id: acs.devices[0].genieacs_id }));
+    const href = portalHref(k);
+    if (pathname !== href) router.push(href);
   };
 
   const initials = String(sub.full_name || 'IZ').trim().split(/\s+/).slice(0, 2).map((part: string) => part[0] || '').join('').toUpperCase() || 'IZ';
@@ -602,7 +607,7 @@ export default function CustomerPortalPage() {
   ];
 
   const renderNavButton = ([key, label, Icon]: [PortalTab, string, any]) => (
-    <button key={key} type="button" onClick={() => selectTab(key)} aria-current={tab === key ? 'page' : undefined}
+    <button key={key} type="button" onClick={() => navigateTab(key)} aria-current={tab === key ? 'page' : undefined}
       className={`${styles.navItem} ${tab === key ? styles.navItemActive : ''}`}>
       <Icon className="w-4 h-4" aria-hidden="true" />
       <span>{label}</span>
@@ -611,7 +616,7 @@ export default function CustomerPortalPage() {
   );
 
   const renderDockButton = ([key, label, Icon]: [PortalTab, string, any]) => (
-    <button key={key} type="button" onClick={() => selectTab(key)} aria-current={tab === key ? 'page' : undefined}
+    <button key={key} type="button" onClick={() => navigateTab(key)} aria-current={tab === key ? 'page' : undefined}
       className={`${styles.dockItem} ${tab === key ? styles.dockItemActive : ''}`}>
       <Icon className="w-4 h-4" aria-hidden="true" />
       <span>{label}</span>
@@ -698,8 +703,8 @@ export default function CustomerPortalPage() {
                 </div>
                 <p className={styles.heroNote}>{stateAction}</p>
                 <div className={styles.heroActions}>
-                  <button type="button" onClick={() => selectTab('invoices')} className={styles.heroSecondary}><CreditCard className="w-4 h-4" />{t('portal.payNow')}</button>
-                  <button type="button" onClick={() => selectTab('plans')} className={styles.heroPrimary} data-testid="portal-buy-cta"><Package className="w-4 h-4" />{needsRenewal ? t('portal.buyRenew') : t('portal.viewPlans')}</button>
+                  <button type="button" onClick={() => navigateTab('invoices')} className={styles.heroSecondary}><CreditCard className="w-4 h-4" />{t('portal.payNow')}</button>
+                  <button type="button" onClick={() => navigateTab('plans')} className={styles.heroPrimary} data-testid="portal-buy-cta"><Package className="w-4 h-4" />{needsRenewal ? t('portal.buyRenew') : t('portal.viewPlans')}</button>
                 </div>
               </div>
               <div className={styles.heroAside}>
@@ -725,7 +730,7 @@ export default function CustomerPortalPage() {
                     <div className={styles.alertText}>{a.body}</div>
                   </div>
                   <div className={styles.alertActions}>
-                    <button type="button" onClick={() => selectTab(a.tab)} className="btn btn-outline btn-sm inline-flex items-center gap-1">{a.cta}<ArrowRight className="w-3 h-3" /></button>
+                    <button type="button" onClick={() => navigateTab(a.tab)} className="btn btn-outline btn-sm inline-flex items-center gap-1">{a.cta}<ArrowRight className="w-3 h-3" /></button>
                     <button type="button" onClick={() => setDismissedAlerts(d => [...d, a.id])} aria-label={t('portal.dismiss')} className={styles.iconButton}><X className="w-4 h-4" /></button>
                   </div>
                 </div>
@@ -794,7 +799,7 @@ export default function CustomerPortalPage() {
                     { key: 'speedtest' as PortalTab, icon: Gauge, label: t('portal.speedtest'), hint: t('portal.quick.speedHint') },
                     { key: 'tickets' as PortalTab, icon: LifeBuoy, label: t('portal.getSupport'), hint: t('portal.quick.supportHint') },
                   ].map(({ key, icon: Icon, label, hint }) => (
-                    <button key={key} type="button" onClick={() => selectTab(key)} className="card p-4 text-left hover:border-primary/50 hover:shadow-lg transition-all inline-flex flex-col gap-1">
+                    <button key={key} type="button" onClick={() => navigateTab(key)} className="card p-4 text-left hover:border-primary/50 hover:shadow-lg transition-all inline-flex flex-col gap-1">
                       <Icon className="w-5 h-5 text-primary" aria-hidden="true" />
                       <span className="font-semibold text-sm">{label}</span>
                       <span className="text-[11px] text-muted-foreground">{hint}</span>
@@ -1140,7 +1145,7 @@ export default function CustomerPortalPage() {
                 <div className={styles.sideCard}>
                   <div className={styles.sideCardHead}><LifeBuoy className="w-4 h-4" />{t('portal.help.title')}</div>
                   <p className={styles.sideCardText}>{t('portal.help.body')}</p>
-                  <button type="button" onClick={() => selectTab('tickets')} className={`btn btn-outline btn-sm ${styles.sideAction}`}>{t('portal.getSupport')}</button>
+                  <button type="button" onClick={() => navigateTab('tickets')} className={`btn btn-outline btn-sm ${styles.sideAction}`}>{t('portal.getSupport')}</button>
                 </div>
               </div>
             </div>
@@ -1150,7 +1155,7 @@ export default function CustomerPortalPage() {
 
       <nav className={styles.mobileDock} aria-label={t('portal.nav')}>
         {dockItems.map(renderDockButton)}
-        <button type="button" onClick={() => setMenuOpen(true)} aria-current={menuOpen ? 'page' : undefined} className={styles.dockItem}>
+        <button type="button" onClick={() => setMenuOpen(true)} aria-expanded={menuOpen} className={styles.dockItem}>
           <Menu className="w-4 h-4" aria-hidden="true" /><span>{t('portal.more')}</span>
         </button>
       </nav>
