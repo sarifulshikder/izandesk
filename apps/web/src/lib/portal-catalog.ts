@@ -211,6 +211,22 @@ portal.wifi.status|ACS status|ACS স্ট্যাটাস
 portal.wifi.submitted|Wi-Fi change submitted. It may take a moment to reach the router.|ওয়াই-ফাই পরিবর্তন জমা দেওয়া হয়েছে। রাউটারে পৌঁছাতে কিছুক্ষণ লাগতে পারে।
 portal.wifi.title|Wi-Fi settings|ওয়াই-ফাই সেটিংস
 portal.wifi.unreachable|unreachable|পৌঁছানো যাচ্ছে না
+portal.nav.service|Service|পরিষেবা
+portal.nav.billing|Billing|বিলিং
+portal.nav.account|Account|অ্যাকাউন্ট
+portal.more|More|আরও
+portal.login.kicker|Customer self-care, refined|গ্রাহক স্ব-পরিচর্যা, সুপরিচিত
+portal.login.headline|Your connection, in one calm place|আপনার সংযোগ, এক শান্ত জায়গায়
+portal.login.lead|Check your plan, pay in seconds, and see service return the moment payment is verified.|আপনার প্ল্যান দেখুন, কয়েক সেকেন্ডে পরিশোধ করুন, এবং পেমেন্ট যাচাই হওয়ার সাথে সাথে পরিষেবা ফিরে পাবেন।
+portal.login.point1|Live connection and expiry at a glance|লাইভ সংযোগ ও মেয়াদ এক নজরে
+portal.login.point2|Server-verified payments, never a redirect guess|সার্ভার-যাচাইকৃত পেমেন্ট, রিডাইরেক্টের অনুমান নয়
+portal.login.point3|Bilingual support in English and বাংলা|ইংরেজি ও বাংলায় দ্বিভাষিক সহায়তা
+portal.login.secured|Private portal session · Encrypted identity documents|ব্যক্তিগত পোর্টাল সেশন · এনক্রিপ্টেড পরিচয় নথি
+portal.hero.subtitle|Everything about your subscription, made simple.|আপনার সাবস্ক্রিপশনের সব কিছু, সহজ করে।
+portal.help.title|Need a hand?|সহায়তা লাগবে?
+portal.help.body|Open a support ticket and our team will pick it up from here.|একটি সাপোর্ট টিকিট খুলুন, আমাদের দল এখান থেকেই দেখবে।
+portal.service.title|Service snapshot|পরিষেবার সারাংশ
+portal.service.line|Speed and live session details stay in sync with billing.|গতি ও লাইভ সেশনের তথ্য বিলিংয়ের সাথে সমন্বিত থাকে।
 `;
 
 export const PORTAL_CATALOG: Record<string, PortalEntry> = ROWS.trim()

@@ -5,10 +5,11 @@ import { getApiBaseUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useT } from '@/lib/use-translation';
 import { LanguageToggle } from '@/components/layout/language-toggle';
+import styles from './portal.module.css';
 import {
   Wifi, Receipt, CreditCard, Gauge, LogOut, RefreshCw, Download, User, LifeBuoy,
   BarChart3, Bell, KeyRound, Send, Package, FileText, Upload, Menu, X,
-  ShieldCheck, Clock3, AlertTriangle, CheckCircle2, ArrowRight, MonitorSmartphone,
+  ShieldCheck, AlertTriangle, CheckCircle2, ArrowRight, MonitorSmartphone,
 } from 'lucide-react';
 
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -461,34 +462,54 @@ export default function CustomerPortalPage() {
 
   if (!token || !me) {
     return (
-      <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
-        <div className="card w-full max-w-md p-6 sm:p-8 space-y-5 shadow-2xl">
-          <div className="flex justify-end"><LanguageToggle /></div>
-          <div className="flex items-center gap-3">
-            <div className="page-title-icon !w-12 !h-12 !text-xl">I</div>
-            <div>
-              <div className="font-bold text-xl">{t('portal.title')}</div>
-              <div className="text-xs text-muted-foreground">{t('portal.subtitle')}</div>
+      <div className={`min-h-screen ${styles.loginPage}`}>
+        <div className={styles.loginGrid}>
+          <section className={styles.loginStory} aria-label={t('portal.login.kicker')}>
+            <div className={styles.loginStoryTop}>
+              <div className={styles.loginBrand}>
+                <span className={styles.loginMark}>I</span>
+                <span>IzanDesk</span>
+              </div>
+              <h2 className={styles.loginHeadline}>{t('portal.login.headline')}</h2>
+              <p className={styles.loginLead}>{t('portal.login.lead')}</p>
             </div>
-          </div>
-          {err && <div className="alert alert-danger" role="alert">{err}</div>}
-          {msg && <div className="alert alert-success" role="status">{msg}</div>}
-          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void doLogin(); }}>
-            <label className="block" htmlFor="portal-login-id">
-              <div className="form-label">{t('portal.login.id')}</div>
-              <input id="portal-login-id" className="form-control" autoComplete="username" value={login.id} onChange={e => setLogin({ ...login, id: e.target.value })} />
-            </label>
-            <label className="block" htmlFor="portal-login-password">
-              <div className="form-label">{t('portal.login.password')}</div>
-              <input id="portal-login-password" type="password" className="form-control" autoComplete="current-password" value={login.password} onChange={e => setLogin({ ...login, password: e.target.value })} />
-            </label>
-            <button type="submit" disabled={busy} className="btn btn-primary w-full">
-              {busy ? t('portal.login.busy') : t('portal.login.button')}
-            </button>
-          </form>
-          <div className="flex items-start gap-2 text-xs text-muted-foreground p-3 rounded-xl bg-muted/30 border border-border/60">
-            <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-info" />
-            <span>{t('portal.login.note')}</span>
+            <div className={styles.loginStoryBottom}>
+              <div className={styles.loginPoints}>
+                {['portal.login.point1', 'portal.login.point2', 'portal.login.point3'].map((key) => (
+                  <div key={key} className={styles.loginPoint}>
+                    <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                    <span>{t(key)}</span>
+                  </div>
+                ))}
+              </div>
+              <div className={styles.loginStoryFoot}><ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />{t('portal.login.secured')}</div>
+            </div>
+          </section>
+
+          <div className={styles.loginCard}>
+            <div className={styles.loginCardTop}><LanguageToggle /></div>
+            <div className={styles.loginCardMark}>I</div>
+            <h1 className={styles.loginCardTitle}>{t('portal.title')}</h1>
+            <p className={styles.loginCardSubtitle}>{t('portal.subtitle')}</p>
+            {err && <div className="alert alert-danger" role="alert">{err}</div>}
+            {msg && <div className="alert alert-success" role="status">{msg}</div>}
+            <form className={styles.loginForm} onSubmit={(e) => { e.preventDefault(); void doLogin(); }}>
+              <label className="block" htmlFor="portal-login-id">
+                <span className={styles.fieldLabel}>{t('portal.login.id')}</span>
+                <input id="portal-login-id" className={styles.fieldInput} autoComplete="username" value={login.id} onChange={e => setLogin({ ...login, id: e.target.value })} />
+              </label>
+              <label className="block" htmlFor="portal-login-password">
+                <span className={styles.fieldLabel}>{t('portal.login.password')}</span>
+                <input id="portal-login-password" type="password" className={styles.fieldInput} autoComplete="current-password" value={login.password} onChange={e => setLogin({ ...login, password: e.target.value })} />
+              </label>
+              <button type="submit" disabled={busy} className={styles.loginButton}>
+                {busy ? t('portal.login.busy') : t('portal.login.button')}
+              </button>
+            </form>
+            <div className={styles.secureNote}>
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-info" aria-hidden="true" />
+              <span>{t('portal.login.note')}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -565,122 +586,153 @@ export default function CustomerPortalPage() {
     if (k === 'wifi' && !wifi.device_id && acs?.devices?.length) setWifi(w => ({ ...w, device_id: acs.devices[0].genieacs_id }));
   };
 
-  const navButton = ([key, label, Icon]: [PortalTab, string, any], mobile = false) => (
+  const initials = String(sub.full_name || 'IZ').trim().split(/\s+/).slice(0, 2).map((part: string) => part[0] || '').join('').toUpperCase() || 'IZ';
+
+  const navGroups: Array<{ label: string; items: Array<[PortalTab, string, any]> }> = [
+    { label: t('portal.nav.service'), items: [['overview', t('portal.overview'), Wifi], ['usage', t('portal.usage'), BarChart3], ['speedtest', t('portal.speedtest'), Gauge], ['wifi', t('portal.wifi'), MonitorSmartphone]] },
+    { label: t('portal.nav.billing'), items: [['invoices', t('portal.invoices'), Receipt], ['payments', t('portal.payments'), CreditCard], ['plans', t('portal.plans'), Package]] },
+    { label: t('portal.nav.account'), items: [['tickets', t('portal.tickets'), LifeBuoy], ['documents', t('portal.documents'), FileText], ['notifications', t('portal.notifications'), Bell], ['profile', t('portal.profile'), User]] },
+  ];
+
+  const dockItems: Array<[PortalTab, string, any]> = [
+    ['overview', t('portal.overview'), Wifi],
+    ['invoices', t('portal.payNow'), CreditCard],
+    ['plans', t('portal.plans'), Package],
+    ['usage', t('portal.usage'), BarChart3],
+  ];
+
+  const renderNavButton = ([key, label, Icon]: [PortalTab, string, any]) => (
     <button key={key} type="button" onClick={() => selectTab(key)} aria-current={tab === key ? 'page' : undefined}
-      className={`${mobile ? 'w-full text-left px-3 py-2.5 rounded-xl text-sm inline-flex items-center gap-2' : 'w-full text-left px-3 py-2.5 rounded-xl text-sm inline-flex items-center gap-3 transition-colors'} ${tab === key ? 'bg-primary text-primary-foreground shadow-lg' : 'hover:bg-muted/50 text-foreground'}`}>
-      <Icon className="w-4 h-4" aria-hidden="true" />{label}
+      className={`${styles.navItem} ${tab === key ? styles.navItemActive : ''}`}>
+      <Icon className="w-4 h-4" aria-hidden="true" />
+      <span>{label}</span>
+      {tab === key && <span className={styles.navDot} aria-hidden="true" />}
+    </button>
+  );
+
+  const renderDockButton = ([key, label, Icon]: [PortalTab, string, any]) => (
+    <button key={key} type="button" onClick={() => selectTab(key)} aria-current={tab === key ? 'page' : undefined}
+      className={`${styles.dockItem} ${tab === key ? styles.dockItemActive : ''}`}>
+      <Icon className="w-4 h-4" aria-hidden="true" />
+      <span>{label}</span>
     </button>
   );
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <div className="lg:hidden sticky top-0 z-40 border-b border-border/60 bg-card/95 backdrop-blur px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3 min-w-0">
-          <button type="button" onClick={() => setMenuOpen(v => !v)} aria-label={t('portal.menu')} aria-expanded={menuOpen} className="p-2 rounded-lg border border-border/60 bg-muted/30">
-            {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-          <div className="min-w-0"><div className="font-bold truncate">{t('portal.selfCare')}</div><div className="text-xs text-muted-foreground truncate">{current[1]}</div></div>
-        </div>
-        <div className="flex items-center gap-2">
-          <LanguageToggle />
-          <div className={`badge ${isOnline ? 'badge-success' : 'badge-secondary'}`}>{isOnline ? t('portal.online') : t('portal.offline')}</div>
-        </div>
-      </div>
-
-      {menuOpen && <div className="fixed inset-0 z-50 lg:hidden">
-        <div className="absolute inset-0 bg-black/60" onClick={() => setMenuOpen(false)} />
-        <div className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] bg-card border-r border-border/60 p-4 flex flex-col">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2"><div className="page-title-icon !w-8 !h-8">I</div><div className="font-bold">IzanDesk</div></div>
-            <button type="button" onClick={() => setMenuOpen(false)} aria-label={t('portal.menu.close')} className="p-2 rounded-lg hover:bg-muted/50"><X className="w-4 h-4" /></button>
+    <div className={styles.shell}>
+      <header className={styles.topbar}>
+        <div className={styles.topbarInner}>
+          <div className={styles.topbarBrand}>
+            <span className={styles.mark}>I</span>
+            <span className={styles.brandCopy}>
+              <strong>{t('portal.customerPortal')}</strong>
+              <small>{sub.client_code}</small>
+            </span>
           </div>
-          <div className="text-xs text-muted-foreground mb-3 px-1 truncate">{sub.full_name} • {sub.client_code}</div>
-          <nav className="flex-1 space-y-1 overflow-auto" aria-label={t('portal.nav')}>{tabs.map((entry) => navButton(entry, true))}</nav>
-          <div className="pt-3 mt-3 border-t border-border/60 space-y-2">
-            <button type="button" onClick={() => { void load(token); setMenuOpen(false); }} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 text-sm inline-flex items-center gap-2"><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
-            <button type="button" onClick={logout} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 text-sm inline-flex items-center gap-2"><LogOut className="w-4 h-4" />{t('portal.logout')}</button>
+          <div className={styles.topbarCenter}>
+            <span className={styles.crumb}>{t('portal.selfCare')}</span>
+            <span className={styles.crumbDot}>•</span>
+            <span className={styles.crumbStrong}>{current[1]}</span>
+          </div>
+          <div className={styles.topActions}>
+            <span className={`${styles.livePill} ${isOnline ? styles.liveOn : ''}`}>{isOnline ? t('portal.online') : t('portal.offline')}</span>
+            <LanguageToggle />
+            <button type="button" onClick={() => void load(token)} aria-label={t('portal.refresh')} className={styles.iconButton}><RefreshCw className="w-4 h-4" /></button>
+            <button type="button" onClick={logout} aria-label={t('portal.logout')} className={styles.iconButton}><LogOut className="w-4 h-4" /></button>
           </div>
         </div>
-      </div>}
+      </header>
 
-      <div className="flex">
-        <aside className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:w-72 border-r border-border/60 bg-card/60 backdrop-blur">
-          <div className="p-5 border-b border-border/60">
-            <div className="flex items-center gap-3"><div className="page-title-icon !w-10 !h-10">I</div><div><div className="font-bold">{t('portal.customerPortal')}</div><div className="text-xs text-muted-foreground">{t('portal.brandSub')}</div></div></div>
-            <div className="mt-4 p-3 rounded-xl bg-muted/30 border border-border/60">
-              <div className="font-medium text-sm truncate">{sub.full_name}</div>
-              <div className="text-xs text-muted-foreground truncate">{sub.client_code} • {sub.username || '-'}</div>
-              <div className={`badge mt-2 ${isOnline ? 'badge-success' : 'badge-secondary'}`}>{isOnline ? t('portal.online') : t('portal.offline')}{sess?.ip_address ? ` • ${sess.ip_address}` : ''}</div>
+      <div className={styles.layout}>
+        <aside className={styles.rail}>
+          <div className={styles.railHead}>
+            <span className={styles.markLarge}>I</span>
+            <div><strong>{t('portal.brandSub')}</strong><small>{t('portal.selfCare')}</small></div>
+          </div>
+          <div className={styles.railProfile}>
+            <span className={styles.profileAvatar}>{initials}</span>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold">{sub.full_name}</div>
+              <div className="truncate text-[11px] text-muted-foreground">{sub.client_code} • {sub.username || '-'}</div>
             </div>
           </div>
-          <nav className="flex-1 p-3 space-y-1 overflow-auto" aria-label={t('portal.nav')}>{tabs.map(entry => navButton(entry))}</nav>
-          <div className="p-3 border-t border-border/60 space-y-2">
-            <button type="button" onClick={() => void load(token)} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 hover:bg-muted/50 text-sm inline-flex items-center justify-center gap-2"><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
-            <button type="button" onClick={logout} className="w-full px-3 py-2 rounded-xl border border-border/60 bg-muted/30 hover:bg-muted/50 text-sm inline-flex items-center justify-center gap-2"><LogOut className="w-4 h-4" />{t('portal.logout')}</button>
+          <nav className={styles.railNav} aria-label={t('portal.nav')}>
+            {navGroups.map(group => (
+              <div key={group.label} className={styles.navGroup}>
+                <div className={styles.navLabel}>{group.label}</div>
+                {group.items.map(renderNavButton)}
+              </div>
+            ))}
+          </nav>
+          <div className={styles.railFooter}>
+            <button type="button" onClick={() => void load(token)} className={styles.railAction}><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
+            <button type="button" onClick={logout} className={styles.railAction}><LogOut className="w-4 h-4" />{t('portal.logout')}</button>
           </div>
         </aside>
 
-        <main className="flex-1 lg:ml-72 min-w-0">
-          <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-5">
-            <div className="page-header items-start">
+        <main className={styles.main}>
+          <div className={styles.content}>
+            <div className={styles.greeting}>
               <div>
-                <span className="page-eyebrow">{t('portal.selfCare')} · {current[1]}</span>
-                <h1 className="page-title">{current[1]}</h1>
-                <p className="page-subtitle">{t('portal.welcome', { name: sub.full_name, code: sub.client_code })}</p>
+                <span className={styles.eyebrow}>{t('portal.selfCare')}</span>
+                <h1 className={styles.greetingTitle}>{t('portal.welcome', { name: sub.full_name, code: sub.client_code })}</h1>
+                <p className={styles.greetingText}>{t('portal.hero.subtitle')}</p>
               </div>
-              <div className="page-actions hidden lg:flex">
-                <LanguageToggle />
-                <button type="button" onClick={() => void load(token)} className="btn btn-outline"><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
-                <button type="button" onClick={logout} className="btn btn-outline"><LogOut className="w-4 h-4" />{t('portal.logout')}</button>
+              <div className={styles.greetingMeta}>
+                <span className={`badge ${stateTone}`}>{normalizedState}</span>
+                <span className={styles.connectionChip}>{isOnline ? t('portal.online') : t('portal.offline')}</span>
               </div>
             </div>
 
-            <div className="page-tabbar" aria-label={t('portal.nav')}>
-              {tabs.map(([key, label, Icon]) => (
-                <button key={key} type="button" onClick={() => selectTab(key)} aria-current={tab === key ? 'page' : undefined} className={`page-tab ${tab === key ? 'active' : ''}`}><Icon className="w-3.5 h-3.5" aria-hidden="true" />{label}</button>
-              ))}
-            </div>
-
-            <div aria-live="polite" className="space-y-3">
-              {err && <div className="alert alert-danger" role="alert">{err}</div>}
-              {msg && <div className="alert alert-success" role="status">{msg}</div>}
-            </div>
-
-            <section className={`card p-4 sm:p-5 ${needsRenewal ? 'border-danger/40' : renewSoon ? 'border-warning/40' : 'border-success/40'}`} data-testid="portal-status-banner" aria-label={t('portal.subscriptionStatus')}>
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-2 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 font-bold">
-                    <span className={`badge ${stateTone}`}>{normalizedState}</span>
-                    <span>{t('portal.subscriptionStatus')}</span>
-                    {Number.isFinite(expiryMs) && <span className="badge badge-secondary"><Clock3 className="w-3 h-3" aria-hidden="true" />{t('portal.validity.countdown', { days: daysRemaining ?? 0, hours: hoursLeft })}</span>}
-                  </div>
-                  <div className="text-sm">{t('portal.expiry')} <b>{fmtDate(expiryDate, language)}</b>{daysRemaining !== null && <span className="text-muted-foreground"> • {daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')}</span>}</div>
-                  <div className="text-xs text-muted-foreground">{stateAction}</div>
-                  {Number.isFinite(expiryMs) && <div className="max-w-md h-1.5 rounded-full bg-border/60 overflow-hidden" role="progressbar" aria-valuenow={Math.round(validityProgress)} aria-valuemin={0} aria-valuemax={100} aria-label={t('portal.validity.progress')}><div className={`h-full ${needsRenewal ? 'bg-danger' : renewSoon ? 'bg-warning' : 'bg-success'}`} style={{ width: `${validityProgress}%` }} /></div>}
+            <section className={styles.hero} data-testid="portal-status-banner" aria-label={t('portal.subscriptionStatus')}>
+              <div className={styles.heroMain}>
+                <div className={styles.heroEyebrow}>
+                  <span className={styles.statusPill}>{normalizedState}</span>
+                  <span>{t('portal.subscriptionStatus')}</span>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => selectTab('invoices')} className="btn btn-outline btn-sm"><CreditCard className="w-4 h-4" />{t('portal.payNow')}</button>
-                  <button type="button" onClick={() => selectTab('plans')} className="btn btn-primary btn-sm" data-testid="portal-buy-cta"><Package className="w-4 h-4" />{needsRenewal ? t('portal.buyRenew') : t('portal.viewPlans')}</button>
+                <h2 className={styles.heroTitle}>{sub.package_name || t('portal.stat.package')}</h2>
+                <div className={styles.heroMeta}>
+                  <span>{t('portal.expiry')} <b>{fmtDate(expiryDate, language)}</b></span>
+                  {Number.isFinite(expiryMs) && <span className={styles.statusPill}>{t('portal.validity.countdown', { days: daysRemaining ?? 0, hours: hoursLeft })}</span>}
+                  {daysRemaining !== null && <span>{daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')}</span>}
                 </div>
+                <p className={styles.heroNote}>{stateAction}</p>
+                <div className={styles.heroActions}>
+                  <button type="button" onClick={() => selectTab('invoices')} className={styles.heroSecondary}><CreditCard className="w-4 h-4" />{t('portal.payNow')}</button>
+                  <button type="button" onClick={() => selectTab('plans')} className={styles.heroPrimary} data-testid="portal-buy-cta"><Package className="w-4 h-4" />{needsRenewal ? t('portal.buyRenew') : t('portal.viewPlans')}</button>
+                </div>
+              </div>
+              <div className={styles.heroAside}>
+                <div className={styles.heroAsideTop}>
+                  <span className={styles.heroAsideLabel}>{t('portal.validity.progress')}</span>
+                  <span className={styles.heroPercent}>{Math.round(validityProgress)}%</span>
+                </div>
+                <div className={styles.heroMeter} role="progressbar" aria-valuenow={Math.round(validityProgress)} aria-valuemin={0} aria-valuemax={100} aria-label={t('portal.validity.progress')}>
+                  <div className={styles.heroMeterFill} style={{ width: `${validityProgress}%` }} />
+                </div>
+                <div className={styles.heroCountdown}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} Mbps • ` : ''}{sub.connection_type || '-'}</div>
               </div>
             </section>
 
             {!gateways.length && <div className="alert alert-warning" data-testid="portal-no-gateway" role="status">{t('portal.noGateway')}</div>}
 
-            {!!alerts.length && <section className="space-y-2" aria-label={t('portal.alerts.title')}>
-              <div className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="w-4 h-4 text-warning" />{t('portal.alerts.title')}</div>
+            {!!alerts.length && <section className={styles.alertStack} aria-label={t('portal.alerts.title')}>
               {alerts.map(a => (
-                <div key={a.id} className={`alert alert-${a.tone} flex flex-col sm:flex-row sm:items-center justify-between gap-2`}>
-                  <div><div className="font-semibold">{a.title}</div><div className="text-xs">{a.body}</div></div>
-                  <div className="flex items-center gap-2">
+                <div key={a.id} className={`${styles.alertCard} ${a.tone === 'danger' ? styles.alertDanger : a.tone === 'info' ? styles.alertInfo : ''}`}>
+                  <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                  <div className={styles.alertBody}>
+                    <div className={styles.alertTitle}>{a.title}</div>
+                    <div className={styles.alertText}>{a.body}</div>
+                  </div>
+                  <div className={styles.alertActions}>
                     <button type="button" onClick={() => selectTab(a.tab)} className="btn btn-outline btn-sm inline-flex items-center gap-1">{a.cta}<ArrowRight className="w-3 h-3" /></button>
-                    <button type="button" onClick={() => setDismissedAlerts(d => [...d, a.id])} aria-label={t('portal.dismiss')} className="p-1.5 rounded-lg hover:bg-muted/50"><X className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => setDismissedAlerts(d => [...d, a.id])} aria-label={t('portal.dismiss')} className={styles.iconButton}><X className="w-4 h-4" /></button>
                   </div>
                 </div>
               ))}
             </section>}
 
-            {checkout && <div className="card p-4" data-testid="portal-payment-status">
+            {checkout && <div className={styles.checkoutCard} data-testid="portal-payment-status">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <div className="font-bold">{paymentStatus ? t('portal.payment.update') : t('portal.payment.submitted')}</div>
@@ -695,13 +747,43 @@ export default function CustomerPortalPage() {
               {polling && <div className="text-xs text-muted-foreground mt-2">{t('portal.payment.checking')}</div>}
             </div>}
 
-            <div className="stat-grid">
-              <div className={`dash-stat ${isOnline ? 'dash-stat-success' : 'dash-stat-secondary'}`}><span className="dash-stat-icon"><Wifi className="w-4 h-4" /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('portal.stat.connection')}</span><span className="dash-stat-value">{isOnline ? t('portal.online') : t('portal.offline')}</span><span className="dash-stat-hint">{sess?.ip_address ? `IP ${sess.ip_address}` : t('portal.noLiveSession')}{sess?.source === 'radacct' ? ' • RADIUS' : ''}</span></span></div>
-              <div className="dash-stat dash-stat-primary"><span className="dash-stat-icon"><Package className="w-4 h-4" /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('portal.stat.package')}</span><span className="dash-stat-value">{sub.package_name || '-'}</span><span className="dash-stat-hint">{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} Mbps` : ''} • {sub.connection_type}</span></span></div>
-              <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><Receipt className="w-4 h-4" /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('portal.stat.due')}</span><span className="dash-stat-value tabular-nums">{money(sub.current_due)}</span><span className="dash-stat-hint">{t('portal.stat.dueHint')}</span></span></div>
-              <div className="dash-stat dash-stat-info"><span className="dash-stat-icon"><BarChart3 className="w-4 h-4" /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('portal.stat.usage')}</span><span className="dash-stat-value tabular-nums">↓ {fmtBytes(monthUsage.rx)} ↑ {fmtBytes(monthUsage.tx)}</span><span className="dash-stat-hint">{t('portal.stat.sessionHours', { hours: Math.round(monthUsage.sec / 3600) })}</span></span></div>
+            <div className={styles.metricGrid}>
+              <div className={styles.metricCard}>
+                <span className={`${styles.metricIcon} ${isOnline ? styles.metricIconSuccess : ''}`}><Wifi className="w-4 h-4" /></span>
+                <span className={styles.metricBody}>
+                  <span className={styles.metricLabel}>{t('portal.stat.connection')}</span>
+                  <span className={styles.metricValue}>{isOnline ? t('portal.online') : t('portal.offline')}</span>
+                  <span className={styles.metricHint}>{sess?.ip_address ? `IP ${sess.ip_address}` : t('portal.noLiveSession')}</span>
+                </span>
+              </div>
+              <div className={styles.metricCard}>
+                <span className={styles.metricIcon}><Package className="w-4 h-4" /></span>
+                <span className={styles.metricBody}>
+                  <span className={styles.metricLabel}>{t('portal.stat.package')}</span>
+                  <span className={styles.metricValue}>{sub.package_name || '-'}</span>
+                  <span className={styles.metricHint}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} Mbps` : ''} {sub.connection_type}</span>
+                </span>
+              </div>
+              <div className={styles.metricCard}>
+                <span className={`${styles.metricIcon} ${styles.metricIconWarning}`}><Receipt className="w-4 h-4" /></span>
+                <span className={styles.metricBody}>
+                  <span className={styles.metricLabel}>{t('portal.stat.due')}</span>
+                  <span className={styles.metricValue}>{money(sub.current_due)}</span>
+                  <span className={styles.metricHint}>{t('portal.stat.dueHint')}</span>
+                </span>
+              </div>
+              <div className={styles.metricCard}>
+                <span className={`${styles.metricIcon} ${styles.metricIconInfo}`}><BarChart3 className="w-4 h-4" /></span>
+                <span className={styles.metricBody}>
+                  <span className={styles.metricLabel}>{t('portal.stat.usage')}</span>
+                  <span className={styles.metricValue}>↓ {fmtBytes(monthUsage.rx)} ↑ {fmtBytes(monthUsage.tx)}</span>
+                  <span className={styles.metricHint}>{t('portal.stat.sessionHours', { hours: Math.round(monthUsage.sec / 3600) })}</span>
+                </span>
+              </div>
             </div>
 
+            <div className={styles.workspace}>
+              <div className={styles.tabStack}>
             {tab === 'overview' && <div className="space-y-4">
               <section aria-label={t('portal.quickActions')}>
                 <div className="flex items-center gap-2 text-sm font-semibold mb-2"><CheckCircle2 className="w-4 h-4 text-success" />{t('portal.quickActions')}</div>
@@ -1043,9 +1125,49 @@ export default function CustomerPortalPage() {
                 </div>
               </div>
             </div>}
+
+              </div>
+              <div className={styles.sideColumn}>
+                <div className={styles.sideCard}>
+                  <div className={styles.sideCardHead}><ShieldCheck className="w-4 h-4" />{t('portal.service.title')}</div>
+                  <p className={styles.sideCardText}>{t('portal.service.line')}</p>
+                  <div className={styles.sideList}>
+                    <div className={styles.sideRow}><span>{t('portal.stat.connection')}</span><span>{isOnline ? t('portal.online') : t('portal.offline')}</span></div>
+                    <div className={styles.sideRow}><span>{t('portal.stat.package')}</span><span>{sub.package_name || '-'}</span></div>
+                    <div className={styles.sideRow}><span>{t('portal.expiry')}</span><span>{fmtDate(expiryDate, language)}</span></div>
+                  </div>
+                </div>
+                <div className={styles.sideCard}>
+                  <div className={styles.sideCardHead}><LifeBuoy className="w-4 h-4" />{t('portal.help.title')}</div>
+                  <p className={styles.sideCardText}>{t('portal.help.body')}</p>
+                  <button type="button" onClick={() => selectTab('tickets')} className={`btn btn-outline btn-sm ${styles.sideAction}`}>{t('portal.getSupport')}</button>
+                </div>
+              </div>
+            </div>
           </div>
         </main>
       </div>
+
+      <nav className={styles.mobileDock} aria-label={t('portal.nav')}>
+        {dockItems.map(renderDockButton)}
+        <button type="button" onClick={() => setMenuOpen(true)} aria-current={menuOpen ? 'page' : undefined} className={styles.dockItem}>
+          <Menu className="w-4 h-4" aria-hidden="true" /><span>{t('portal.more')}</span>
+        </button>
+      </nav>
+
+      {menuOpen && <div className={styles.drawerScrim} onClick={() => setMenuOpen(false)}>
+        <div className={styles.drawer} onClick={e => e.stopPropagation()}>
+          <div className={styles.drawerHead}>
+            <div className={styles.brandGroup}><span className={styles.mark}>I</span><span className={styles.brandCopy}><strong>{t('portal.customerPortal')}</strong><small>{sub.client_code}</small></span></div>
+            <button type="button" onClick={() => setMenuOpen(false)} aria-label={t('portal.menu.close')} className={styles.iconButton}><X className="w-4 h-4" /></button>
+          </div>
+          <nav className={styles.drawerNav} aria-label={t('portal.nav')}>{tabs.map(renderNavButton)}</nav>
+          <div className={styles.drawerFooter}>
+            <button type="button" onClick={() => { void load(token); setMenuOpen(false); }} className={styles.railAction}><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
+            <button type="button" onClick={logout} className={styles.railAction}><LogOut className="w-4 h-4" />{t('portal.logout')}</button>
+          </div>
+        </div>
+      </div>}
     </div>
   );
 }
