@@ -1,5 +1,6 @@
 import { pool } from '../db';
 import { dispatchMessage } from './messaging';
+import { formatBusinessDateTime } from './settings';
 
 export type NocAlertSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
 
@@ -33,7 +34,7 @@ export async function emitNocAlert(input: {
     await dispatchMessage({
       channel_type: 'TELEGRAM',
       template_name: 'noc_alert_telegram',
-      variables: { title: input.title, details: input.message || '', time: new Date().toISOString(), severity: safeSeverity, source: input.source },
+      variables: { title: input.title, details: input.message || '', time: await formatBusinessDateTime(), severity: safeSeverity, source: input.source },
       related_type: 'NOC_ALERT',
       related_id: row?.id ? String(row.id) : undefined,
       requireEnabled: false,

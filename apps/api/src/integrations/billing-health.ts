@@ -21,6 +21,25 @@ async function sample(sql: string, params: any[] = []): Promise<any[]> {
   return r.rows || [];
 }
 
+/** Checkout links are abandoned more often than they are paid. Keep the row
+ *  for audit/replay, but move it out of PENDING/VERIFYING so health alerts do
+ *  not fire forever. A later signed webhook or provider execute can still
+ *  complete an ABANDONED row; only unauthenticated callback hints are ignored. */
+export async function expireAbandonedCheckouts(minutes = 30): Promise<number> {
+  const ttl = Math.max(1, Number(minutes) || 30);
+  const r = await pool.query(
+    `UPDATE payments
+        SET status='ABANDONED',
+            gateway_response=COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb,
+            updated_at=now()
+      WHERE status IN ('PENDING','VERIFYING')
+        AND created_at < now() - ($1 || ' minutes')::interval
+      RETURNING id`,
+    [String(ttl), JSON.stringify({ abandoned: true, abandoned_reason: `Checkout not completed within ${ttl} minutes` })],
+  );
+  return r.rowCount || 0;
+}
+
 export async function getBillingHealth() {
   const [stuckPayments, stuckWebhooks, failedEnforcement, overdueEnforcement, paidNotActive] = await Promise.all([
     count(`SELECT COUNT(*)::int AS count FROM payments
@@ -70,6 +89,7 @@ export async function getBillingHealth() {
 
 export async function runBillingHealthSweep() {
   return withSchedulerRun('billing-health-sweep', async () => {
+    const expiredCheckouts = await expireAbandonedCheckouts(30);
     const health = await getBillingHealth();
     const c = health.counts;
 
@@ -114,7 +134,7 @@ export async function runBillingHealthSweep() {
       }).catch(() => {});
     }
 
-    return { ...health, alertsChecked: 4 };
+    return { ...health, alertsChecked: 4, expiredCheckouts };
   }).catch(() => null);
 }
 

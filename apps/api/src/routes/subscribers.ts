@@ -18,8 +18,9 @@ import { hashPassword, verifyPassword, generateNtPasswordHash, isHashed, sanitiz
 import { mikrotikRemovePppSecret } from '../integrations/mikrotik';
 import { oltFindOnuByClientMac } from '../integrations/olt';
 import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integrations/radius';
-import { applyProvisioningState, renewSubscriber } from '../integrations/billing';
+import { applyProvisioningState, renewSubscriber, emitSubscriberEvent } from '../integrations/billing';
 import { getBusinessDateYmd } from '../integrations/settings';
+import { emitEventAlert } from '../integrations/event-alerts';
 import { resellerScope, assertSubscriberOwnership } from './subscriber-scope';
 import { auditLog, reqActor } from '../integrations/audit';
 import {
@@ -739,6 +740,12 @@ router.post('/', asyncHandler(async (req, res) => {
     entity_id: created.id,
     details: { client_code: created.client_code, full_name: created.full_name, status: created.status, username: created.username },
   });
+  await emitEventAlert('SUBSCRIBER_CREATED', `${created.client_code} (${created.full_name || created.username || 'unnamed'})`, {
+    subscriber_id: created.id,
+    status: created.status,
+    package: created.package_name || null,
+    by: reqActor(req).actor_name || reqActor(req).actor_id || 'system',
+  }).catch(() => null);
 
   res.status(201).json(sanitizeSubscriber({ ...created, provision_result }));
 }));
@@ -863,6 +870,22 @@ router.put('/:id', asyncHandler(async (req, res) => {
     entity_id: updated.id,
     details: { client_code: updated.client_code, changes },
   });
+
+  // One focused alert per update. Status transitions and plan changes matter
+  // more than a generic "edited" message, so they take precedence.
+  const label = `${updated.client_code} (${updated.full_name || updated.username || 'unnamed'})`;
+  const alertBase = { subscriber_id: updated.id, by: reqActor(req).actor_name || reqActor(req).actor_id || 'system' };
+  const nextStatus = String(updated.status || '').toUpperCase();
+  const oldStatus = String(existing.status || '').toUpperCase();
+  if (nextStatus === 'EXPIRED' && oldStatus !== 'EXPIRED') {
+    await emitEventAlert('SUBSCRIBER_EXPIRED', label, { ...alertBase, from_status: oldStatus, reason: updated.suspension_reason || null }).catch(() => null);
+  } else if (nextStatus === 'ACTIVE' && ['EXPIRED', 'SUSPENDED', 'PENDING'].includes(oldStatus)) {
+    await emitEventAlert('SUBSCRIBER_REACTIVATED', label, { ...alertBase, from_status: oldStatus }).catch(() => null);
+  } else if (changes.package_name) {
+    await emitEventAlert('SUBSCRIBER_PACKAGE_CHANGED', label, { ...alertBase, ...changes.package_name }).catch(() => null);
+  } else if (Object.keys(changes).length) {
+    await emitEventAlert('SUBSCRIBER_UPDATED', label, { ...alertBase, fields: Object.keys(changes) }).catch(() => null);
+  }
 
   res.json(sanitizeSubscriber({ ...fresh, provision_result }));
 }));
@@ -1430,6 +1453,10 @@ router.post('/import/execute', importUpload.single('file'), asyncHandler(async (
       } catch (e: any) { provision_result = { ok: false, error: e.message }; }
 
       await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_BULK_IMPORT', entity_type: 'subscriber', entity_id: createdRow.id, details: { client_code: clientCode, row: rowNum } });
+      await emitSubscriberEvent('SUBSCRIBER_CREATED', createdRow.id, {
+        status: createdRow.status, package: createdRow.package_name || null,
+        by: reqActor(req).actor_name || 'system', source: 'bulk_import', row: rowNum,
+      }).catch(() => null);
       results.push({ row: rowNum, ok: true, client_code: clientCode, id: createdRow.id, provision_result });
       created++;
     } catch (e: any) {
@@ -1513,11 +1540,20 @@ router.post('/batch', asyncHandler(async (req, res) => {
           await pool.query('DELETE FROM subscribers WHERE id=$1', [id]);
           result = { ok: true };
           break;
-        case 'set_package':
+        case 'set_package': {
           if (!params?.package_name) throw new ValidationError('package_name required');
+          const before = (await pool.query('SELECT client_code, full_name, username, package_name FROM subscribers WHERE id=$1', [id])).rows[0] || {};
           await pool.query('UPDATE subscribers SET package_name=$2, updated_at=now() WHERE id=$1', [id, params.package_name]);
+          if (before.package_name !== params.package_name) {
+            await emitEventAlert(
+              'SUBSCRIBER_PACKAGE_CHANGED',
+              `${before.client_code || id} (${before.full_name || before.username || 'unnamed'})`,
+              { subscriber_id: id, from: before.package_name || null, to: params.package_name, by: reqActor(req).actor_name || 'system' },
+            ).catch(() => null);
+          }
           result = { ok: true };
           break;
+        }
         case 'set_reseller':
           if (scope.restricted) throw new ValidationError('Resellers cannot reassign subscribers to another partner');
           if (!params?.reseller_id) throw new ValidationError('reseller_id required');

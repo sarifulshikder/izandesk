@@ -4,6 +4,7 @@
  * manual-suspension preservation, and SMS-to-checkout binding.
  * Run: node tests/billing-regressions.test.cjs (requires: pnpm --filter api build first) */
 const billing = require('../dist/integrations/billing.js');
+const billingHealth = require('../dist/integrations/billing-health.js');
 const settings = require('../dist/integrations/settings.js');
 const db = require('../dist/db/index.js');
 
@@ -183,6 +184,21 @@ async function manualSuspensionTest() {
   }
 }
 
+async function abandonedCheckoutTest() {
+  const fake = makeDb([
+    { when: (c) => has(c, "UPDATE payments SET status='ABANDONED'"), return: { rows: [{ id: 'p-abandoned' }], rowCount: 1 } },
+  ]);
+  try {
+    const expired = await billingHealth.expireAbandonedCheckouts(30);
+    const update = fake.calls.find((c) => has(c, "UPDATE payments SET status='ABANDONED'"));
+    check('billing health: stale checkout is marked ABANDONED', expired === 1);
+    check('billing health: expiry is bounded by age', /created_at < now\(\) - \(\$1 \|\| ' minutes'\)::interval/.test(String(update?.sql)));
+    check('billing health: only pending checkouts are expired', String(update?.sql).includes("status IN ('PENDING','VERIFYING')"));
+  } finally {
+    fake.restore();
+  }
+}
+
 async function smsBindingTests() {
   const eventRow = { id: 'sms-1' };
   const noTrx = makeDb([
@@ -243,14 +259,21 @@ function amountBindingTests() {
   ) === false);
 }
 
+function timezoneFormatTest() {
+  const formatted = settings.formatInTimezone(new Date('2026-11-29T10:43:09.465Z'), 'Asia/Dhaka');
+  check('timezone: user-facing timestamp uses Asia/Dhaka', formatted === '2026-11-29 16:43:09 GMT+6');
+}
+
 (async () => {
   await amountBindingTests();
+  timezoneFormatTest();
   await invoiceCreditTest();
   await invoiceRetryTest();
   await duplicatePaymentTest();
   await gatewayResponseMergeTest();
   await overpaymentTest();
   await manualSuspensionTest();
+  await abandonedCheckoutTest();
   await smsBindingTests();
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

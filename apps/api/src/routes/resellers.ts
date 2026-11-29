@@ -2,7 +2,7 @@ import { Router } from 'express';
 import XLSX = require('xlsx');
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import { recalcSubscriberDue, reactivateSubscriber, getInvoiceWithItems, applyProvisioningState, computeNewExpiry } from '../integrations/billing';
+import { recalcSubscriberDue, reactivateSubscriber, getInvoiceWithItems, applyProvisioningState, computeNewExpiry, emitSubscriberEvent } from '../integrations/billing';
 import { getGatewayConfig } from './billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { renderSimpleInvoicePdf } from '../integrations/pdf';
@@ -247,7 +247,7 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
 
   const client = await pool.connect();
   let charge = 0, retail = 0, marginPct = 0, wholesale = 0, newBal = 0, newSubDue = 0;
-  let expiryDate: string | null = null, pref = '';
+  let expiryDate: string | null = null, oldExpiry: string | null = null, pref = '';
   let payment: any = null, walletTx: any = null, resellerId = '', packageName: string | null = null;
   try {
     await client.query('BEGIN');
@@ -259,6 +259,7 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
     const sr = await client.query('SELECT * FROM subscribers WHERE id=$1 FOR UPDATE', [subscriber_id]);
     const sub = sr.rows[0];
     if (!sub) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Subscriber not found' }); }
+    oldExpiry = sub.expiry_date || null;
     // A subscriber owned by another reseller can never be paid for from this wallet.
     if (sub.reseller_id && String(sub.reseller_id) !== String(reseller.id)) {
       await client.query('ROLLBACK');
@@ -338,6 +339,11 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
   // a failing share-entry insert used to abort the transaction and turn a successful
   // renewal into a 500 (or, worse, roll back the debit and payment).
   try { await recalcSubscriberDue(subscriber_id); } catch {}
+  await emitSubscriberEvent('SUBSCRIBER_RENEWED', subscriber_id, {
+    old_expiry_date: oldExpiry, new_expiry_date: expiryDate,
+    amount: charge, method: 'RESELLER_WALLET', payment_ref: pref,
+    by: user.email || user.id || 'system',
+  }).catch(() => null);
   if (newSubDue <= 0) { try { await reactivateSubscriber(subscriber_id, `Reseller wallet renewal ${pref}`, { allowCreatedExpired: true }); } catch {} }
   const ispShare = +(retail - charge).toFixed(2);
   try {

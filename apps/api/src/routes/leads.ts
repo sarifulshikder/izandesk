@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler, getPagination, ValidationError, ConflictError } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
+import { emitSubscriberEvent } from '../integrations/billing';
 
 const router: Router = Router();
 
@@ -205,6 +206,10 @@ router.post('/:id/convert', asyncHandler(async (req, res) => {
 
   await pool.query('UPDATE leads SET status=$1, converted_subscriber_id=$2, updated_at=now() WHERE id=$3', ['WON', sub.rows[0].id, req.params.id]);
   await auditLog({ ...reqActor(req), action: 'LEAD_CONVERT', entity_type: 'lead', entity_id: lead.id, details: { subscriber_id: sub.rows[0].id, subscriber_code: sub.rows[0].client_code } });
+  await emitSubscriberEvent('SUBSCRIBER_CREATED', sub.rows[0].id, {
+    status: sub.rows[0].status, package: sub.rows[0].package_name || null,
+    by: reqActor(req).actor_name || 'system', source: 'lead_conversion',
+  }).catch(() => null);
 
   res.json({ ok: true, lead: { ...lead, status: 'WON', converted_subscriber_id: sub.rows[0].id }, subscriber: sub.rows[0] });
 }));

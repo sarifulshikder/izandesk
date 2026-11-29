@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment } from '../integrations/billing';
+import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent } from '../integrations/billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { mikrotikProvisionWalledGardenRedirect } from '../integrations/mikrotik';
 import crypto = require('crypto');
@@ -181,6 +181,7 @@ router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
   await pool.query(`UPDATE subscribers SET status=$2, suspension_stage=$3, walled_garden=$4, suspension_reason=$5, suspension_source='MANUAL', updated_at=now() WHERE id=$1`, [req.params.id, status, stage, walled, b.reason || 'Manual suspension']);
   const applied = await applyProvisioningState(req.params.id, { status, stage, walled_garden: walled, reason: b.reason || 'Manual suspension', sendCoa: true, coaAction: walled ? 'COA' : 'DISCONNECT', profileOverride: walled ? 'izn-walled-garden' : undefined, coaRateLimit: walled ? '64k/64k' : undefined, addressList: walled ? 'izn-walled-garden' : undefined });
   await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_SUSPEND',$2,$3,$4::jsonb,$5)`, [req.params.id, stage, b.reason || 'Manual suspension', JSON.stringify({ walled_garden: walled }), (req as any).user?.email || 'user']);
+  await emitSubscriberEvent('SUBSCRIBER_SUSPENDED', req.params.id, { reason: b.reason || 'Manual suspension', stage, source: 'manual_suspension' }).catch(() => null);
   res.json({ ok: true, applied });
 }));
 
@@ -198,6 +199,7 @@ router.post('/subscribers/:id/expire', asyncHandler(async (req, res) => {
   const applied = await applyProvisioningState(req.params.id, { status: 'EXPIRED', stage: 'ISOLATED', walled_garden: false, reason, sendCoa: true, coaAction: 'DISCONNECT' });
   await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_EXPIRE','ISOLATED',$2,$3::jsonb,$4)`,
     [req.params.id, reason, JSON.stringify({ applied: applied?.results || null }), (req as any).user?.email || 'user']);
+  await emitSubscriberEvent('SUBSCRIBER_EXPIRED', req.params.id, { reason, source: 'manual_expire' }).catch(() => null);
   res.json({ ok: true, applied });
 }));
 
@@ -633,7 +635,9 @@ router.post('/webhooks/:gateway', asyncHandler(async (req, res) => {
   let pendingPayment: any = null;
   if (verification.verified) {
     const pref = String(verification.paymentRef || verification.payment_ref || payload.paymentRef || payload.payment_ref || '').trim();
-    const pending = pref ? (await pool.query('SELECT * FROM payments WHERE payment_ref=$1 AND status IN (\'PENDING\',\'VERIFYING\',\'COMPLETED\')', [pref])).rows[0] : null;
+    // ABANDONED rows are stale checkout links, not denied payments. A late
+    // signed webhook must still be able to complete them.
+    const pending = pref ? (await pool.query('SELECT * FROM payments WHERE payment_ref=$1 AND status IN (\'PENDING\',\'VERIFYING\',\'COMPLETED\',\'ABANDONED\')', [pref])).rows[0] : null;
     pendingPayment = pending;
     const amt = Number(verification.amount ?? payload.amount ?? 0);
     if (!webhookAmountMatchesPayment(pending, amt)) {

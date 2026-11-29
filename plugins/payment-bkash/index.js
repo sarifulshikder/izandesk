@@ -110,6 +110,9 @@ module.exports = {
         ok: false,
         gateway: 'bkash',
         paymentUrl: null,
+        // Keep a sandbox-only synthetic ID so admin/E2E callbacks can still
+        // locate the checkout row. Never mint one for a failed LIVE checkout.
+        paymentID: mode === 'LIVE' ? null : makeId('bkash_pid'),
         mode,
         simulated: true,
         message: `bKash checkout failed: ${e.message}. Verify ${mode} credentials/config and server outbound access to bKash.`,

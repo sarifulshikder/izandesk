@@ -12,6 +12,7 @@ import { isRedisReady, redisDel, redisGetJson, redisSetJson } from '../infra/red
 import { adjustStreamClients } from '../infra/metrics';
 import { getLiveSessionsSnapshot, subscribeLiveSessions } from '../integrations/live-sessions';
 import { getRouterTelemetryHistory } from '../integrations/telemetry-history';
+import { emitSubscriberEvent } from '../integrations/billing';
 
 const router: Router = Router();
 router.use(networkGuard);
@@ -440,7 +441,7 @@ router.post('/routers/:id/mikrotik/import', asyncHandler(async (req, res) => {
           const clientCode = `IZN-MT-${String(n).padStart(5, '0')}`;
           const status = it.disabled ? 'SUSPENDED' : 'ACTIVE';
           const uname = String(it.name).slice(0, 64);
-          const ins = await pool.query(`INSERT INTO subscribers(
+          const imported = (await pool.query(`INSERT INTO subscribers(
               client_code, full_name, subscriber_type, connection_type, username, password, phone, email, nid_number,
               package_name, bandwidth_mbps, monthly_bill, status, address, ip_address, mac_address,
               provisioning_mode, router_id, portal_password
@@ -448,7 +449,11 @@ router.post('/routers/:id/mikrotik/import', asyncHandler(async (req, res) => {
             [clientCode, uname, uname, it.password || null, pkg?.name || it.profile || null, pkg?.download_mbps || null, Number(pkg?.price || 0), status,
              it.comment || `Imported from MikroTik ${row.name}`, it.remote_address || null, it.caller_id || null,
              provisionRouterMode === 'RADIUS' ? 'RADIUS' : 'ROUTER', provisionRouterMode === 'RADIUS' ? null : row.id,
-             it.password ? await hashPassword(String(it.password)) : null]);
+             it.password ? await hashPassword(String(it.password)) : null])).rows[0];
+          await emitSubscriberEvent('SUBSCRIBER_CREATED', imported.id, {
+            status, package: pkg?.name || it.profile || null,
+            by: (req as any).user?.email || 'system', source: 'mikrotik_ppp_import', router_id: row.id,
+          }).catch(() => null);
           summary.imported++;
         } catch (e: any) { summary.failed++; summary.errors.push({ name: it.name, error: e.message }); }
       }
@@ -467,15 +472,19 @@ router.post('/routers/:id/mikrotik/import', asyncHandler(async (req, res) => {
           const clientCode = `IZN-HS-${String(n).padStart(5, '0')}`;
           const status = it.disabled ? 'SUSPENDED' : 'ACTIVE';
           const uname = String(it.name).slice(0, 64);
-          await pool.query(`INSERT INTO subscribers(
+          const imported = (await pool.query(`INSERT INTO subscribers(
               client_code, full_name, subscriber_type, connection_type, username, password, phone, email, nid_number,
               package_name, bandwidth_mbps, monthly_bill, status, address, mac_address,
               provisioning_mode, router_id, portal_password
-            ) VALUES($1,$2,'HOTSPOT','HOTSPOT',$3,$4,NULL,NULL,NULL,$5,NULL,0,$6,$7,$8,$9,$10,$11)`,
+            ) VALUES($1,$2,'HOTSPOT','HOTSPOT',$3,$4,NULL,NULL,NULL,$5,NULL,0,$6,$7,$8,$9,$10,$11) RETURNING id, username, client_code`,
             [clientCode, uname, uname, it.password || null, it.profile || null, status,
              it.comment || `Imported Hotspot user from MikroTik ${row.name}`, it.mac_address || null,
              provisionRouterMode === 'RADIUS' ? 'RADIUS' : 'ROUTER', provisionRouterMode === 'RADIUS' ? null : row.id,
-             it.password ? await hashPassword(String(it.password)) : null]);
+             it.password ? await hashPassword(String(it.password)) : null])).rows[0];
+          await emitSubscriberEvent('SUBSCRIBER_CREATED', imported.id, {
+            status, package: it.profile || null,
+            by: (req as any).user?.email || 'system', source: 'mikrotik_hotspot_import', router_id: row.id,
+          }).catch(() => null);
           summary.imported++;
         } catch (e: any) { summary.failed++; summary.errors.push({ name: it.name, error: e.message }); }
       }

@@ -1,14 +1,14 @@
 import { pool } from '../db';
 import { mikrotikActiveSessions, mikrotikTelemetry } from './mikrotik';
 import { mikrotikErrorMessage } from './mikrotik-errors';
-import { emitNocAlert } from './noc-alerts';
+import { emitConnectivityTransition, resolveEventAlert } from './event-alerts';
+import { emitSubscriberEvent, tryAcquireSchedulerLock } from './billing';
 import { probeRadiusNas } from './radius';
 import { LITE_MODE, SESSIONS_COLLECTOR_MS, TELEMETRY_COLLECTOR_MS } from '../config/runtime';
-import { tryAcquireSchedulerLock } from './billing';
 import { withSchedulerRun } from './scheduler-observability';
 import { recordOnuOpticalSamples, recordRouterTelemetrySample, recordSubscriberSessionSamples } from './telemetry-history';
 import { publishLiveSessionsSnapshot } from './live-sessions';
-import { oltRefreshTelemetry } from './olt';
+import { oltRefreshTelemetry, oltTest } from './olt';
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
 
 function parseUptimeSimple(s: string): number {
@@ -20,12 +20,55 @@ function parseUptimeSimple(s: string): number {
 let sessionsRunning = false;
 let telemetryRunning = false;
 
+// A subscriber dropping PPPoE for a few seconds is normal churn. Only report an
+// outage after the session has stayed down for a grace period, and report the
+// recovery only if we actually sent the outage.
+const OFFLINE_GRACE_MS = 5 * 60 * 1000;
+const offlineFirstSeen = new Map<string, number>();
+const offlineAlerted = new Set<string>();
+
+async function evaluateSessionTransitions(
+  previous: Map<string, string>,
+  current: Array<{ username: string; router_id: string; status: string }>,
+  subsByUsername: Map<string, any>,
+): Promise<void> {
+  for (const row of current) {
+    const username = String(row.username || '');
+    const sub = subsByUsername.get(username);
+    if (!sub?.id || !username) continue;
+    const key = `${username}|${row.router_id}`;
+    const before = String(previous.get(key) || 'UNKNOWN').toUpperCase();
+    const after = String(row.status || '').toUpperCase();
+    const label = `${sub.client_code || username} (${sub.full_name || sub.username || username})`;
+    const context = { username, router_id: row.router_id };
+    if (after === 'OFFLINE') {
+      // Start the timer on the first down poll, then re-check it on every
+      // subsequent down poll. A brief reconnect must not page anyone.
+      if (before === 'ONLINE' && !offlineFirstSeen.has(key)) offlineFirstSeen.set(key, Date.now());
+      const downSince = offlineFirstSeen.get(key);
+      if (downSince && Date.now() - downSince >= OFFLINE_GRACE_MS && !offlineAlerted.has(key)) {
+        offlineAlerted.add(key);
+        await emitSubscriberEvent('SUBSCRIBER_OFFLINE', sub.id, { ...context, reason: 'PPP session ended' });
+      }
+    } else if (after === 'ONLINE') {
+      offlineFirstSeen.delete(key);
+      if (offlineAlerted.delete(key)) {
+        await resolveEventAlert('SUBSCRIBER_OFFLINE', label, { subscriber_id: sub.id });
+        await emitSubscriberEvent('SUBSCRIBER_ONLINE', sub.id, { ...context, reason: 'PPP session restored' });
+      }
+    }
+  }
+}
+
 export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: number; active: number; failed?: number; error?: string }> {
   if (sessionsRunning) return { ok: true, routers: 0, active: 0 };
   sessionsRunning = true;
   try {
     const subs = await pool.query(`SELECT s.id, s.username, s.full_name, s.client_code, s.status, s.connection_type, s.ip_address, s.mac_address, s.provisioning_mode, s.router_id
       FROM subscribers s WHERE s.username IS NOT NULL AND s.username <> ''`);
+    const prevRows = (await pool.query('SELECT username, router_id, status FROM subscriber_sessions').catch(() => ({ rows: [] as any[] }))).rows;
+    const prevSessions = new Map(prevRows.map((r: any) => [`${r.username}|${r.router_id}`, String(r.status || '').toUpperCase()]));
+    const subsByUsername = new Map(subs.rows.filter((s: any) => s.username).map((s: any) => [String(s.username), s]));
     const allRouters = (await pool.query('SELECT * FROM network_routers ORDER BY created_at')).rows;
     const radiusRouters = allRouters.filter((r: any) => String(r.integration_mode).toUpperCase() === 'RADIUS' && r.is_enabled);
     const directRouters = allRouters.filter((r: any) => ['API', 'REST'].includes(String(r.integration_mode).toUpperCase()) && r.is_enabled);
@@ -108,6 +151,11 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
     await recordSubscriberSessionSamples(sessionSamples);
     await publishLiveSessionsSnapshot().catch(() => {});
 
+    // Compare last-known and current session state only after both collectors
+    // have written, so a failed router poll cannot fabricate mass outages.
+    const currentRows = (await pool.query('SELECT username, router_id, status FROM subscriber_sessions').catch(() => ({ rows: [] as any[] }))).rows;
+    await evaluateSessionTransitions(prevSessions, currentRows, subsByUsername).catch(() => {});
+
     return { ok: true, routers: directRouters.length, active: realMap.size, failed: failedRouters.size };
   } catch (e: any) {
     return { ok: false, routers: 0, active: 0, error: e?.message || String(e) };
@@ -127,6 +175,10 @@ export async function collectTelemetryOnce(): Promise<{ ok: boolean; routers: nu
         const merged = { ...row, ...live, last_seen_at: new Date().toISOString() };
         await pool.query('UPDATE network_routers SET cpu_load=$1,memory_used_mb=$2,memory_total_mb=$3,rx_bps=$4,tx_bps=$5,uptime_seconds=$6,status=$7,last_seen_at=COALESCE($8,last_seen_at),identity=COALESCE($9,identity),board_name=COALESCE($10,board_name),last_error=NULL,updated_at=now() WHERE id=$11',
           [merged.cpu_load ?? row.cpu_load ?? null, merged.memory_used_mb ?? row.memory_used_mb ?? null, merged.memory_total_mb ?? row.memory_total_mb ?? null, merged.rx_bps ?? row.rx_bps ?? 0, merged.tx_bps ?? row.tx_bps ?? 0, merged.uptime_seconds ?? row.uptime_seconds ?? null, merged.status || row.status, merged.last_seen_at || null, merged.identity || null, merged.board_name || null, row.id]);
+        await emitConnectivityTransition(
+          'ROUTER_OFFLINE', 'ROUTER_ONLINE', row.status, merged.status || 'ONLINE',
+          row.name || row.id, { router_id: row.id, host: row.host, mode: row.integration_mode },
+        ).catch(() => null);
         const sessCnt = await pool.query(`SELECT COUNT(*)::int AS c FROM subscriber_sessions WHERE router_id=$1 AND status='ONLINE'`, [row.id]).catch(() => ({ rows: [{ c: 0 }] }));
         await recordRouterTelemetrySample({
           router_id: row.id,
@@ -141,7 +193,10 @@ export async function collectTelemetryOnce(): Promise<{ ok: boolean; routers: nu
       } catch (e: any) {
         const errMsg = mikrotikErrorMessage(e, row).slice(0, 500);
         await pool.query('UPDATE network_routers SET status=$1,last_error=$2,updated_at=now() WHERE id=$3', ['OFFLINE', errMsg, row.id]).catch(() => {});
-        await emitNocAlert({ severity: 'CRITICAL', source: 'ROUTER', title: `Router offline: ${row.name || row.id}`, message: errMsg, details: { router_id: row.id, host: row.host }, dedupeMinutes: 30 }).catch(() => {});
+        await emitConnectivityTransition(
+          'ROUTER_OFFLINE', 'ROUTER_ONLINE', row.status, 'OFFLINE',
+          row.name || row.id, { router_id: row.id, host: row.host, mode: row.integration_mode, error: errMsg },
+        ).catch(() => null);
       }
     }
     const radiusRows = (await pool.query(`SELECT * FROM network_routers WHERE is_enabled = true AND upper(integration_mode) = 'RADIUS' ORDER BY created_at ASC`)).rows;
@@ -150,14 +205,25 @@ export async function collectTelemetryOnce(): Promise<{ ok: boolean; routers: nu
         const probe = await probeRadiusNas(row);
         if (probe.reachable) {
           await pool.query('UPDATE network_routers SET status=$1,last_seen_at=now(),last_error=NULL,updated_at=now() WHERE id=$2', ['ONLINE', row.id]).catch(() => {});
+          await emitConnectivityTransition(
+            'ROUTER_OFFLINE', 'ROUTER_ONLINE', row.status, 'ONLINE',
+            row.name || row.id, { router_id: row.id, host: row.host, mode: 'RADIUS' },
+          ).catch(() => null);
         } else {
           const errMsg = String(probe.error || 'RADIUS NAS unreachable').slice(0, 500);
           await pool.query('UPDATE network_routers SET status=$1,last_error=$2,updated_at=now() WHERE id=$3', ['OFFLINE', errMsg, row.id]).catch(() => {});
-          await emitNocAlert({ severity: 'WARNING', source: 'ROUTER', title: `RADIUS NAS offline: ${row.name || row.id}`, message: errMsg, details: { router_id: row.id, host: row.host }, dedupeMinutes: 30 }).catch(() => {});
+          await emitConnectivityTransition(
+            'ROUTER_OFFLINE', 'ROUTER_ONLINE', row.status, 'OFFLINE',
+            row.name || row.id, { router_id: row.id, host: row.host, mode: 'RADIUS', error: errMsg },
+          ).catch(() => null);
         }
       } catch (e: any) {
         const errMsg = String(e?.message || 'RADIUS probe failed').slice(0, 500);
         await pool.query('UPDATE network_routers SET status=$1,last_error=$2,updated_at=now() WHERE id=$3', ['OFFLINE', errMsg, row.id]).catch(() => {});
+        await emitConnectivityTransition(
+          'ROUTER_OFFLINE', 'ROUTER_ONLINE', row.status, 'OFFLINE',
+          row.name || row.id, { router_id: row.id, host: row.host, mode: 'RADIUS', error: errMsg },
+        ).catch(() => null);
       }
     }
     return { ok: true, routers: rows.length + radiusRows.length };
@@ -174,6 +240,20 @@ export async function collectOltOpticalOnce(): Promise<{ ok: boolean; olts: numb
     if (!olts.length) return { ok: true, olts: 0, samples: 0 };
     let totalSamples = 0;
     for (const olt of olts) {
+      // Only SNMP-managed OLTs have a meaningful reachability signal. Simulated
+      // telemetry must never be treated as proof that hardware went down.
+      if (olt.snmp_community) {
+        const probe = await oltTest(olt).catch(() => ({ ok: false, mode: 'simulated', error: 'OLT probe failed' }));
+        const nextStatus = probe.ok && probe.mode === 'snmp' ? 'ONLINE' : 'OFFLINE';
+        await pool.query(
+          `UPDATE olts SET status=$1, last_seen_at=CASE WHEN $1='ONLINE' THEN now() ELSE last_seen_at END, updated_at=now() WHERE id=$2`,
+          [nextStatus, olt.id],
+        ).catch(() => {});
+        await emitConnectivityTransition(
+          'OLT_OFFLINE', 'OLT_ONLINE', olt.status, nextStatus,
+          olt.name || olt.id, { olt_id: olt.id, host: olt.host, error: probe.error || null },
+        ).catch(() => null);
+      }
       const onus = (await pool.query('SELECT * FROM onus WHERE olt_id=$1', [olt.id])).rows;
       if (!onus.length) continue;
       const resTel = await oltRefreshTelemetry(olt, onus).catch(() => null);

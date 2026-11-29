@@ -187,6 +187,8 @@ For RADIUS hard suspension expect `Auth-Type := Reject`; for walled garden expec
 - **Unrelated dues:** a package purchase must extend validity without clearing a separate open invoice.
 - **Router outage:** point the subscriber at an unreachable router, complete a purchase, then restore the router. The outbox worker should converge DB and network state.
 - **Paid but not active:** `GET /api/system/billing-health` must eventually report zero for `paidNotActive`.
+- **Abandoned checkout:** a `PENDING`/`VERIFYING` row older than 30 minutes is moved to `ABANDONED` by `billing-health-sweep` so it no longer generates endless Telegram warnings. A later signed webhook or bKash execute can still complete that row; unauthenticated cancel/fail callbacks still mutate nothing.
+- **OLT discovery:** discovery only auto-links by ONU name; cross-OLT FDB MAC correlation stays an explicit `/api/olt/auto-link` operation so an unreachable SNMP host cannot stall discovery for minutes.
 
 ## 7. Health endpoint
 
@@ -198,7 +200,37 @@ curl -sS \
   https://izandesk.duckdns.org/api/system/billing-health
 ```
 
-Healthy response has `healthy: true` and all counts zero.
+Healthy response has `healthy: true` and all counts zero. The sweep also returns
+`expiredCheckouts`, the number of stale checkout rows it closed in that tick.
+After resolving a `BILLING_HEALTH` condition, acknowledge the related NOC alert so
+historical warnings do not look open; no new Telegram message is sent once the
+count returns to zero.
+
+Telegram NOC messages render their `Time:` in the configured
+`general.timezone` (`Asia/Dhaka`, e.g. `2026-11-29 16:43:09 GMT+6`), not UTC.
+Node containers also set `TZ=${TZ:-Asia/Dhaka}` for local log timestamps.
+Stored timestamps stay UTC ISO strings, and PostgreSQL intentionally keeps UTC
+so `CURRENT_DATE`-based billing queries do not shift at Dhaka midnight.
+
+## 7a. Named operational alerts
+
+`NOC_ALERT` Telegram messages now use stable titles so each event is easy to
+recognise and deduplicate:
+
+- Subscriber lifecycle (`INFO`, except expiry/suspension `WARNING`): created,
+  updated, renewed, package changed, expired, suspended, reactivated.
+- Subscriber connectivity (`INFO`, entity-scoped, 120-minute dedupe): offline
+  after a 5-minute PPP grace period, and back online only if an outage was
+  actually reported.
+- Device connectivity: router/RADIUS NAS and SNMP-managed OLT offline
+  (`CRITICAL`) and back online (`INFO`). A first-seen `UNKNOWN` state is a
+  baseline, not an outage; simulated telemetry never marks hardware offline.
+
+A recovery acknowledges the matching open outage alert, so a later outage is
+not mistaken for a continuation. Categories can be muted in Settings →
+Notifications (`alert_subscriber_lifecycle`, `alert_subscriber_connectivity`,
+`alert_device_connectivity`). Alert failures are advisory and never block
+payment, entitlement, or provisioning work.
 
 ## 8. E2E command against this host
 

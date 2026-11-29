@@ -89,6 +89,9 @@ export const SETTINGS_SCHEMA: SettingDef[] = [
   { key: 'notifications.notify_ticket_update', category: 'notifications', label: 'Notify on ticket update', type: 'boolean', default: true },
   { key: 'notifications.notify_fup_action', category: 'notifications', label: 'Notify on FUP enforcement', type: 'boolean', default: true },
   { key: 'notifications.notify_low_stock', category: 'notifications', label: 'Notify on low stock', type: 'boolean', default: true },
+  { key: 'notifications.alert_subscriber_lifecycle', category: 'notifications', label: 'Alert: subscriber created/updated/renewed/expired', type: 'boolean', default: true },
+  { key: 'notifications.alert_subscriber_connectivity', category: 'notifications', label: 'Alert: subscriber offline/back online', type: 'boolean', default: true },
+  { key: 'notifications.alert_device_connectivity', category: 'notifications', label: 'Alert: router/OLT offline and recovery', type: 'boolean', default: true },
 
   // ---- branding ----
   { key: 'branding.portal_title', category: 'branding', label: 'Portal Title', type: 'string', default: 'IzanDesk Self-Care' },
@@ -252,6 +255,24 @@ export async function getBusinessTimezone(): Promise<string> {
 
 export function ymdInTimezone(date: Date, tz: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+/** User-facing timestamp in the configured business timezone. ISO strings are
+ *  still correct for machine/log storage, but messages shown to humans must not
+ *  print UTC as if it were local time. */
+export function formatInTimezone(date: Date, tz: string): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    timeZoneName: 'shortOffset',
+  }).formatToParts(date);
+  const p: Record<string, string> = {};
+  for (const part of parts) if (part.type !== 'literal') p[part.type] = part.value;
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second} ${p.timeZoneName || tz}`;
+}
+
+export async function formatBusinessDateTime(date = new Date()): Promise<string> {
+  return formatInTimezone(date, await getBusinessTimezone());
 }
 
 export async function getBusinessDateYmd(date = new Date()): Promise<string> {

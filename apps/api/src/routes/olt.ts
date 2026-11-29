@@ -183,7 +183,11 @@ router.post('/olts/:id/discover', asyncHandler(async (req, res) => {
   }
   if (result.ok && !simulated) await pool.query('UPDATE olts SET status=\'ONLINE\', last_seen_at=now(), updated_at=now() WHERE id=$1',[olt.id]);
   let autoLinked: any = null;
-  try { autoLinked = await autoLinkOnusBulk({ allowFdb: true, limit: 300 }); } catch {}
+  // Discovery only parses this OLT's SNMP table. Cross-OLT FDB MAC correlation
+  // is a separate, explicitly invoked maintenance operation: running it here
+  // walks every enabled OLT for every candidate subscriber and can hang the
+  // request for minutes when hardware is unreachable.
+  try { autoLinked = await autoLinkOnusBulk({ allowFdb: false, limit: 300 }); } catch {}
   res.json({ ok: !!result.ok && !simulated, mode: result.mode, discovered: discovered.length, onus: discovered, auto_linked: autoLinked?.linked?.length || 0, note: result.note || result.error || (simulated ? 'SNMP discovery unavailable; no simulated ONUs were written. Provide SNMP access/tools and vendor OID mapping for real discovery.' : 'Discovered via SNMP (best-effort OID mapping).') });
 }));
 

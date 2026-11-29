@@ -2,6 +2,7 @@ import crypto = require('crypto');
 import { pool } from '../db';
 import { withSchedulerRun } from './scheduler-observability';
 import { emitNocAlert } from './noc-alerts';
+import { emitEventAlert, type EventAlertKey } from './event-alerts';
 import { mikrotikSyncPppSecret, mikrotikRemovePppSecret, mikrotikPurgePppUser, mikrotikEnsureWalledGarden, mikrotikEnsureFupProfile, mikrotikEnsureParentalProfile, mikrotikDisconnectPppUser, mikrotikProvisionWalledGardenRedirect, mikrotikAddressListAdd, mikrotikAddressListRemove, mikrotikActiveAddressForUser, PARENTAL_CONTROL_PROFILE } from './mikrotik';
 import { syncSubscriberToRadiusDb, sendCoaPacket } from './radius';
 import { runMessagingSchedulerSweep, trySendTemplateToSubscriber } from './messaging';
@@ -38,6 +39,20 @@ function toDate(d: any): Date | null {
   return isNaN(dt.getTime()) ? null : dt;
 }
 function ymd(d: Date) { return d.toISOString().slice(0, 10); }
+
+/** Best-effort named event alert for a subscriber. Never let notification
+ *  failures interfere with money, entitlement, or enforcement operations. */
+export async function emitSubscriberEvent(
+  key: EventAlertKey,
+  subscriberId: string,
+  details: Record<string, any> = {},
+): Promise<void> {
+  try {
+    const s = (await pool.query('SELECT client_code, full_name, username FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+    const label = s ? `${s.client_code || subscriberId} (${s.full_name || s.username || 'unnamed'})` : String(subscriberId);
+    await emitEventAlert(key, label, { subscriber_id: subscriberId, ...details });
+  } catch { /* alerts are advisory */ }
+}
 function startOfMonth(d: Date) { return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)); }
 function endOfMonth(d: Date) { return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)); }
 function addDays(d: Date, n: number) { const x = new Date(d); x.setUTCDate(x.getUTCDate() + n); return x; }
@@ -450,6 +465,11 @@ export async function evaluateDuePolicies() {
         [s.id, targetStage, targetStatus, walled, graceUntil ? graceUntil.toISOString() : null, reason, targetStage === 'NONE' ? 'NONE' : 'POLICY']);
       await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,$2,$3,$4,$5::jsonb,$6)`,
         [s.id, statusChanged ? 'STATUS_CHANGE' : 'STAGE_CHANGE', targetStage, reason, JSON.stringify({ daysOverdue, daysToDue, currentDue, due: due ? ymd(due) : null, walled, validityExpired }), 'policy_engine']);
+      // Creation-expired rows are already reported at creation time; only alert
+      // when a previously live subscriber is actually expired by policy.
+      if (statusChanged && targetStatus === 'EXPIRED' && String(s.suspension_source || '').toUpperCase() !== 'CREATION') {
+        await emitSubscriberEvent('SUBSCRIBER_EXPIRED', s.id, { from_status: s.status, reason: reason || null, stage: targetStage, source: 'policy' });
+      }
 
       // apply network enforcement (including walled-garden restriction profile/address-list/CoA)
       {
@@ -567,6 +587,7 @@ export async function reactivateSubscriber(subscriberId: string, reason = 'Payme
   await pool.query(`UPDATE subscribers SET status='ACTIVE', suspension_stage='NONE', walled_garden=false, grace_until=NULL, suspension_reason=NULL, suspension_source='NONE', updated_at=now() WHERE id=$1`, [subscriberId]);
   const applied = await applyProvisioningState(subscriberId, { status: 'ACTIVE', stage: SUSPENSION_STAGES.NONE, walled_garden: false, reason, sendCoa: true, coaAction: 'COA' });
   await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'REACTIVATED','NONE',$2,$3::jsonb,'payment')`, [subscriberId, reason, JSON.stringify({ duration_ms: Date.now()-start, target_ms: 2000 })]);
+  await emitSubscriberEvent('SUBSCRIBER_REACTIVATED', subscriberId, { from_status: current?.status || null, reason });
   return { ok: true, duration_ms: Date.now()-start, target_ms: 2000, applied };
 }
 
@@ -990,6 +1011,7 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
   }
 
   const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  await emitSubscriberEvent('SUBSCRIBER_REACTIVATED', subscriberId, { from_status: 'EXPIRED', reason: `Admin recharge ${payment_ref}`, payment_ref, amount });
   return { ok: true, payment, reactivation, due: 0, extend: extendLabel, old_expiry_date: oldExpiry, expiry_date: newExpiry, amount, method, subscriber: fresh };
 }
 
@@ -1175,6 +1197,9 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
   }
 
   const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  await emitSubscriberEvent('SUBSCRIBER_RENEWED', subscriberId, {
+    old_expiry_date: oldExpiry, new_expiry_date: newExpiry, amount, method, payment_ref: payment?.payment_ref || null,
+  });
   return { ok: true, payment, reactivation, due, extend: extendLabel, old_expiry_date: oldExpiry, expiry_date: newExpiry, amount, method, subscriber: fresh };
 }
 
