@@ -43,6 +43,12 @@ PORTAL_SANDBOX_CHECKOUT=1
 
 It only works when the gateway row has `mode=SANDBOX`. Never enable this in production.
 
+When a sandbox checkout is created, the API now returns a same-origin page such as
+`https://izandesk.duckdns.org/portal/sandbox-checkout?payment_ref=...&amount=...`.
+That page asks the API to submit a server-signed webhook; the browser never sees the
+webhook secret and cannot approve a payment by itself. The old
+`sandbox-payments.izandesk.local` URL is removed because public DNS cannot resolve it.
+
 ## 3. Fast database verification
 
 Run inside the API container or with the app DB client:

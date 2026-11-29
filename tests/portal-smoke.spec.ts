@@ -1238,6 +1238,16 @@ test.describe('login page customer flow (opt-in)', () => {
       });
       expect(created.ok(), `create customer fixture: ${(await created.text()).slice(0, 200)}`).toBeTruthy();
 
+      // Capture checkout URLs instead of opening a real tab: the sandbox page
+      // is then exercised in this same page against the E2E web container.
+      await page.addInitScript(() => {
+        (window as any).__lastOpenedUrl = null;
+        (window as any).open = (url: any) => {
+          (window as any).__lastOpenedUrl = String(url || '');
+          return null;
+        };
+      });
+
       await page.goto('/');
       await page.getByRole('tab', { name: /Customer Portal/i }).click();
       await expect(page).toHaveURL(/\/$/);
@@ -1267,6 +1277,28 @@ test.describe('login page customer flow (opt-in)', () => {
       await expect(page.getByTestId('portal-status-banner')).toHaveCount(0);
       await expect(page.getByTestId(`portal-plan-${pkg.id}`)).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Buy or renew a package' })).toBeVisible();
+
+      // Renew now must open a reachable public sandbox page, never an internal
+      // hostname. The page submits a server-signed webhook and reactivates.
+      await page.getByTestId(`portal-buy-package-${pkg.id}`).click();
+      await expect.poll(async () => String(await page.evaluate(() => (window as any).__lastOpenedUrl || '')))
+        .toContain('/portal/sandbox-checkout?');
+      const checkoutUrl = String(await page.evaluate(() => (window as any).__lastOpenedUrl || ''));
+      expect(checkoutUrl).not.toContain('.local');
+      const checkoutPath = new URL(checkoutUrl).pathname + new URL(checkoutUrl).search;
+      expect(new URL(checkoutUrl).searchParams.get('payment_ref')).toMatch(/^PORTAL-/);
+
+      await page.goto(checkoutPath);
+      await expect(page.getByRole('heading', { name: 'Sandbox checkout' })).toBeVisible();
+      await page.getByTestId('sandbox-confirm').click();
+      await expect(page.getByTestId('sandbox-success')).toBeVisible({ timeout: 30_000 });
+      await expect(page).toHaveURL(/\/portal$/);
+      await expect(page.getByTestId('portal-status-banner')).toContainText('ACTIVE');
+
+      // The sandbox page returned to the overview; reopen Plans so the history
+      // check below starts from a known section.
+      await page.locator('aside').getByRole('button', { name: 'Plans', exact: true }).click();
+      await expect(page).toHaveURL(/\/portal\/plans$/);
 
       // Pay now is a real page too, and history restores the previous section.
       await page.locator('aside').getByRole('button', { name: 'Invoices', exact: true }).click();

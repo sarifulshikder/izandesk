@@ -11,6 +11,7 @@ import { auditLog, reqActor } from '../integrations/audit';
 import { getBusinessDateYmd } from '../integrations/settings';
 import { decryptCredentialsObject, decryptSecretValue, encryptCredentialsObject, encryptSecretValue } from '../security/secret-store';
 import { sendEmail } from '../integrations/mailer';
+import { sandboxCheckoutUrl } from '../integrations/sandbox-checkout';
 
 const router: Router = Router();
 
@@ -522,7 +523,7 @@ router.post('/payments/checkout', asyncHandler(async (req, res) => {
     } catch (e:any) { checkout = { ok: false, gateway, message: e.message }; }
   } else {
     // fallback simulated checkout URL for sandbox verification flows
-    checkout = { ok: true, gateway, paymentUrl: `https://sandbox-payments.izandesk.local/${gateway}/checkout?payment_ref=${encodeURIComponent(payment_ref)}&amount=${amount}`, simulated: true };
+    checkout = { ok: true, gateway, paymentUrl: sandboxCheckoutUrl(payment_ref, amount, gateway, b.return_url), simulated: true };
   }
 
   const p = await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)

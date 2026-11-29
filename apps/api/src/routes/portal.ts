@@ -17,7 +17,7 @@ import { createKycDocument, normalizeDocType, readKycDocument } from '../integra
 import { assertAllowedKycFileBuffer, sha256Buffer } from '../security/file-validation';
 import { encryptKycBuffer, secureUnlinkKycFile } from '../security/file-encryption';
 import { getPortalAcsStatus, updatePortalSubscriberWifi } from './acs';
-import { createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways } from '../integrations/portal-payments';
+import { confirmSandboxCheckout, createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways } from '../integrations/portal-payments';
 import { getJwtSecret } from '../security/token-secret';
 import { createRateLimiter } from '../security/rate-limit';
 
@@ -284,6 +284,19 @@ async function checkoutAllowed(req: any, res: any, subId: string) {
   res.status(429).json({ message: 'Too many checkout attempts. Please wait before trying again.' });
   return false;
 }
+
+/** Public sandbox confirmation: the checkout page lives on the portal origin,
+ *  but payment completion still goes through the signed billing webhook. */
+router.post('/sandbox-checkout/confirm', asyncHandler(async (req, res) => {
+  const ref = String(req.body?.payment_ref || '').trim();
+  if (!ref) return res.status(400).json({ message: 'payment_ref is required' });
+  const limit = await portalCheckoutLimiter.checkDistributed(identifierKey(`sandbox:${ref}`, String(req.ip || 'unknown')));
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+    return res.status(429).json({ message: 'Too many confirmation attempts. Please wait before trying again.' });
+  }
+  res.json(await confirmSandboxCheckout(ref));
+}));
 
 router.post('/payments/checkout', portalAuth, asyncHandler(async (req, res) => {
   const subId = (req as any).portal.sub;

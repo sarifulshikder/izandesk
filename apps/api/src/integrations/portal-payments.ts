@@ -1,7 +1,10 @@
+import crypto = require('crypto');
 import { pool } from '../db';
 import { getKernel } from '../kernel/kernel-instance';
 import { ValidationError } from '../routes/helpers';
+import { decryptSecretValue } from '../security/secret-store';
 import { isValidityExpired } from './billing';
+import { isSandboxCheckoutUrl, sandboxCheckoutUrl } from './sandbox-checkout';
 
 /** Public list of enabled payment gateways (no secrets/credentials). */
 export async function listEnabledGateways() {
@@ -211,7 +214,7 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     // handled by billing does that.
     checkout = {
       ...checkout, ok: true, gateway, simulated: true,
-      paymentUrl: checkout.paymentUrl || `https://sandbox-payments.izandesk.local/${gateway}/checkout?payment_ref=${encodeURIComponent(payment_ref)}&amount=${amount}`,
+      paymentUrl: checkout.paymentUrl || sandboxCheckoutUrl(payment_ref, amount, gateway, b.return_url),
       message: checkout.message || 'Sandbox checkout — payment is not confirmed until the gateway reports it.',
     };
   }
@@ -244,6 +247,74 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     purpose: purposeRaw,
     package_id: pkg?.id || null,
     package: packageView,
+  };
+}
+
+/**
+ * Complete a simulated checkout by emitting the same signed webhook a provider
+ * would send. The browser never sees a webhook secret and cannot choose the
+ * amount: both come from the stored PENDING payment row, and the webhook route
+ * still performs signature verification, payment binding and idempotency.
+ */
+export async function confirmSandboxCheckout(paymentRef: string) {
+  const ref = String(paymentRef || '').trim();
+  if (!ref) throw new ValidationError('payment_ref is required');
+
+  const payment = (await pool.query('SELECT * FROM payments WHERE payment_ref=$1', [ref])).rows[0] || null;
+  if (!payment) throw Object.assign(new Error('Payment not found'), { status: 404 });
+  const gateway = String(payment.gateway || 'bkash').toLowerCase();
+  const cfg = (await pool.query('SELECT * FROM payment_gateway_configs WHERE gateway=$1', [gateway])).rows[0] || null;
+  if (cfg && cfg.enabled === false) {
+    throw httpError(403, `Payment gateway '${gateway}' is disabled.`);
+  }
+  if (!sandboxCheckoutAllowed(cfg)) {
+    throw httpError(403, 'Sandbox checkout is not enabled for this gateway');
+  }
+
+  const simulated = !!payment.gateway_response?.simulated;
+  if (!simulated && !isSandboxCheckoutUrl(payment.checkout_url)) {
+    throw httpError(403, 'This checkout was not created by the sandbox flow');
+  }
+  const status = String(payment.status || '').toUpperCase();
+  if (!['PENDING', 'VERIFYING', 'COMPLETED'].includes(status)) {
+    throw httpError(409, `Payment is ${status || 'unavailable'}`);
+  }
+
+  const amount = Number(payment.amount || 0);
+  if (!(amount > 0)) throw httpError(409, 'Payment has no valid amount');
+  const rawSecret = String(cfg?.webhook_secret || cfg?.credentials?.webhook_secret || cfg?.config?.webhook_secret || '');
+  const secret = decryptSecretValue(rawSecret);
+  if (!secret) throw httpError(503, 'Webhook secret is not configured for this gateway');
+
+  const payload = {
+    event_id: `SIM-${ref}`,
+    status: 'COMPLETED',
+    payment_ref: ref,
+    trx_id: `SIM-${ref}`,
+    amount,
+    currency: payment.currency || 'BDT',
+    payer: '01700000000',
+    method: payment.method || 'sandbox',
+  };
+  const raw = JSON.stringify(payload);
+  const signature = crypto.createHmac('sha256', secret).update(raw).digest('hex');
+  const apiBase = `http://127.0.0.1:${Number(process.env.API_PORT || 4000)}`;
+  const webhook = await fetch(`${apiBase}/api/billing/webhooks/${encodeURIComponent(gateway)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-signature': signature },
+    body: raw,
+  });
+  const result: any = await webhook.json().catch(() => ({}));
+  if (!webhook.ok || !result.ok || !result.verified || !(result.processed || result.duplicate)) {
+    throw httpError(502, String(result?.message || 'Sandbox payment verification failed'));
+  }
+  return {
+    ok: true,
+    processed: !!result.processed,
+    duplicate: !!result.duplicate,
+    payment_ref: ref,
+    amount,
+    status: 'COMPLETED',
   };
 }
 

@@ -142,7 +142,8 @@ async function checkoutTests() {
     const r = await portalPayments.createCheckoutForSubscriber('sub-1', { gateway: 'bkash', invoice_id: 'inv-1' });
     const ins = fake.calls.find((c) => has(c, 'INSERT INTO payments'));
     check('captive: checkout creates PENDING payment for invoice due amount', !!ins && Number(ins.params[5]) === 500 && has(ins, "'PENDING'"));
-    check('captive: simulated checkout URL returned', !!r.checkout?.paymentUrl);
+    const checkoutUrl = String(r.checkout?.paymentUrl || '');
+    check('captive: simulated checkout URL is a public portal page', checkoutUrl.includes('/portal/sandbox-checkout?') && !checkoutUrl.includes('.local'));
     let threw = false;
     try { await portalPayments.createCheckoutForSubscriber('sub-1', { gateway: 'bkash', amount: 0 }); } catch (e) { threw = e.status === 400; }
     check('captive: zero amount rejected with 400', threw);

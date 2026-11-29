@@ -69,7 +69,8 @@ async function checkoutTests() {
       gateway: 'bkash', amount: 500, return_url: 'https://evil.example/phish',
     });
     check('checkout: returns a payment reference', !!result.payment_ref);
-    check('checkout: exposes a sandbox URL for the browser', !!result.checkout?.paymentUrl);
+    const checkoutUrl = String(result.checkout?.paymentUrl || '');
+    check('checkout: exposes a public sandbox URL for the browser', checkoutUrl.includes('/portal/sandbox-checkout?') && !checkoutUrl.includes('.local'));
     check('checkout: exposes the server-owned amount', Number(result.amount) === 500);
     check('checkout: never returns the raw payment row', result.payment === undefined);
     check('checkout: never returns gateway_response', result.gateway_response === undefined);

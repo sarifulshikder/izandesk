@@ -45,7 +45,7 @@ async function isKnownHost(host: string): Promise<boolean> {
   return known;
 }
 
-const NEVER_REDIRECT = new Set(['/expired', '/walled-garden', '/favicon.ico', '/manifest.webmanifest', '/robots.txt']);
+const NEVER_REDIRECT = new Set(['/expired', '/walled-garden', '/portal/sandbox-checkout', '/favicon.ico', '/manifest.webmanifest', '/robots.txt']);
 
 export async function proxy(req: NextRequest) {
   const host = (req.headers.get('host') || '').split(':')[0].toLowerCase();
