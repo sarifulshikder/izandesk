@@ -32,20 +32,25 @@ Payment gateway settings (per chosen gateway):
 - Webhook endpoint: `https://izandesk.duckdns.org/api/billing/webhooks/<gateway>`
 - Webhook secret: must be configured; unsigned events are rejected.
 - bKash callback URL: `https://izandesk.duckdns.org/api/billing/payments/bkash/callback`
-  - Register this exact URL in the bKash sandbox merchant portal. Otherwise
-    bKash `create` returns `2049 Invalid Merchant Callback URL`.
+  - The callback is allowlisted per bKash merchant app and credential set.
+    Register this exact URL for the credentials in use. Otherwise bKash `create`
+    returns `2049 Invalid Merchant Callback URL`.
+  - The live app has this callback registered; a real hosted checkout and
+    callback were verified end to end. The public demo sandbox credentials do
+    **not**: sandbox `create` still returns `2049` until this URL is registered
+    in the bKash sandbox merchant portal.
   - The plugin/callback config must override captive `return_url=/expired`;
     a customer return URL is never sent as the bKash callback.
 - bKash sandbox credentials are supplied to the API container via
   `BKASH_SANDBOX_APP_KEY`, `BKASH_SANDBOX_APP_SECRET`,
   `BKASH_SANDBOX_USERNAME`, `BKASH_SANDBOX_PASSWORD`,
   `BKASH_SANDBOX_BASE_URL` and `BKASH_CALLBACK_URL` in `docker/.env`.
-  The callback must be registered for that merchant app; otherwise bKash
-  returns `2049 Invalid Merchant Callback URL`.
+  Keep these values in the ignored file; never commit them.
 - Live credentials are supported via the matching `BKASH_LIVE_*` variables in
   `docker/.env` and the gateway row set to `mode=LIVE`. This is a real-money
   opt-in: only enable it for an explicitly authorized test and restore
-  `mode=SANDBOX` afterward.
+  `mode=SANDBOX` afterward. Never weaken webhook signature verification or let
+  the browser submit a signed webhook; all amounts remain server-owned.
 - Public checkout fails closed when the gateway is disabled or unconfigured.
 
 For **staging only**, a local simulated checkout can be enabled:
@@ -57,12 +62,30 @@ PORTAL_SANDBOX_CHECKOUT=1
 It only works when the gateway row has `mode=SANDBOX`. Never enable this in production.
 
 With valid credentials and a registered callback, the portal opens the bKash-hosted
-checkout URL returned by bKash. The same-origin page at
-`/portal/sandbox-checkout?payment_ref=...&amount=...` is only the fallback when
-bKash credentials are absent or checkout creation fails (for example `2049`). It asks the API to submit a
-server-signed webhook; the browser never sees the webhook secret and cannot approve a
-payment by itself. The old `sandbox-payments.izandesk.local` URL is removed because
-public DNS cannot resolve it.
+checkout URL returned by bKash. In staging with `mode=SANDBOX`, the same-origin page
+at `/portal/sandbox-checkout?payment_ref=...&amount=...` is the fallback when bKash
+credentials are absent or checkout creation fails (for example `2049`). It asks the
+API to submit a server-signed webhook; the browser never sees the webhook secret and
+cannot approve a payment by itself. Production and `mode=LIVE` fail closed instead of
+minting a simulated checkout. The old `sandbox-payments.izandesk.local` URL is removed
+because public DNS cannot resolve it; public checkout must never expose internal
+`.local` hosts.
+
+### Live callback verification (authorized real-money test only)
+
+1. Set `BKASH_LIVE_*` in ignored `docker/.env`, pass them into the API container,
+   and set the gateway row to `mode=LIVE` with `enabled=true`.
+2. Create a checkout from a disposable `SC-E2E-*` fixture. Confirm the response has
+   `host=payment.bkash.com`, `simulated=false`, `mode=LIVE`, and the server-owned
+   amount; never accept a caller-supplied amount.
+3. Approve the payment in a browser. Confirm:
+   - bKash redirects to `/portal?bkash=success&payment_ref=...`;
+   - the payment is `COMPLETED` with that exact amount and one row only;
+   - the subscriber is `ACTIVE` and RADIUS rows are restored/unrestricted;
+   - replaying the callback returns `Payment already completed` and creates no
+     second payment.
+4. Clean the fixture with `scripts/cleanup-e2e-fixtures.sh`, restore `mode=SANDBOX`,
+   remove the `BKASH_LIVE_*` lines from `docker/.env`, and recreate the API container.
 
 ## 3. Fast database verification
 
