@@ -79,6 +79,74 @@ router.get('/logs', asyncHandler(async (req, res) => {
   res.json({ data: r.rows });
 }));
 
+router.get('/announcements', asyncHandler(async (req, res) => {
+  if (!requireMessagingRole(req, res)) return;
+  const r = await pool.query('SELECT * FROM portal_announcements ORDER BY created_at DESC LIMIT 100');
+  res.json({ ok: true, data: r.rows });
+}));
+
+router.post('/announcements', asyncHandler(async (req, res) => {
+  if (!requireMessagingRole(req, res)) return;
+  const b = req.body || {};
+  const title = String(b.title || '').trim().slice(0, 160);
+  const body = String(b.body || '').trim().slice(0, 2000);
+  if (!title || !body) return res.status(400).json({ message: 'title and body are required' });
+  const severity = String(b.severity || 'INFO').toUpperCase();
+  if (!['INFO', 'WARNING', 'DANGER', 'SUCCESS'].includes(severity)) {
+    return res.status(400).json({ message: 'Invalid severity' });
+  }
+  const r = await pool.query(
+    `INSERT INTO portal_announcements(title, body, severity, reseller_id, is_active, starts_at, ends_at, created_by)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [title, body, severity, b.reseller_id || null, b.is_active !== false, b.starts_at || null, b.ends_at || null, user(req).email || user(req).id || 'staff'],
+  );
+  res.status(201).json({ ok: true, data: r.rows[0] });
+}));
+
+router.put('/announcements/:id', asyncHandler(async (req, res) => {
+  if (!requireMessagingRole(req, res)) return;
+  const b = req.body || {};
+  const title = b.title !== undefined ? String(b.title || '').trim().slice(0, 160) : null;
+  const body = b.body !== undefined ? String(b.body || '').trim().slice(0, 2000) : null;
+  const severity = b.severity !== undefined ? String(b.severity || 'INFO').toUpperCase() : null;
+  if (severity && !['INFO', 'WARNING', 'DANGER', 'SUCCESS'].includes(severity)) {
+    return res.status(400).json({ message: 'Invalid severity' });
+  }
+  const hasStarts = Object.prototype.hasOwnProperty.call(b, 'starts_at');
+  const hasEnds = Object.prototype.hasOwnProperty.call(b, 'ends_at');
+  try {
+    const r = await pool.query(
+      `UPDATE portal_announcements SET
+         title=COALESCE(NULLIF($1,''), title),
+         body=COALESCE(NULLIF($2,''), body),
+         severity=COALESCE($3, severity),
+         is_active=COALESCE($4, is_active),
+         starts_at=CASE WHEN $5::boolean THEN $6::timestamptz ELSE starts_at END,
+         ends_at=CASE WHEN $7::boolean THEN $8::timestamptz ELSE ends_at END,
+         updated_at=now()
+       WHERE id=$9 RETURNING *`,
+      [title, body, severity, typeof b.is_active === 'boolean' ? b.is_active : null, hasStarts, b.starts_at || null, hasEnds, b.ends_at || null, req.params.id],
+    );
+    if (!r.rows[0]) return res.status(404).json({ message: 'Announcement not found' });
+    res.json({ ok: true, data: r.rows[0] });
+  } catch (e: any) {
+    if (e?.code === '22P02') return res.status(404).json({ message: 'Announcement not found' });
+    throw e;
+  }
+}));
+
+router.delete('/announcements/:id', asyncHandler(async (req, res) => {
+  if (!requireMessagingRole(req, res)) return;
+  try {
+    const r = await pool.query('DELETE FROM portal_announcements WHERE id=$1 RETURNING id', [req.params.id]);
+    if (!r.rows[0]) return res.status(404).json({ message: 'Announcement not found' });
+    res.json({ ok: true });
+  } catch (e: any) {
+    if (e?.code === '22P02') return res.status(404).json({ message: 'Announcement not found' });
+    throw e;
+  }
+}));
+
 router.post('/send', asyncHandler(async (req, res) => {
   if (!requireMessagingRole(req,res)) return;
   const b = req.body || {};

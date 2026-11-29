@@ -17,7 +17,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (user?.role === 'RESELLER' && pathname === '/') window.location.replace('/resellers');
   }, [user?.role, pathname]);
   // Public/self-contained routes render without admin chrome
-  if (pathname?.startsWith('/portal') || pathname === '/walled-garden' || pathname === '/forgot-password') {
+  if (pathname?.startsWith('/portal') || pathname?.startsWith('/expired') || pathname?.startsWith('/walled-garden') || pathname?.startsWith('/forgot-password')) {
     return <>{children}</>;
   }
 

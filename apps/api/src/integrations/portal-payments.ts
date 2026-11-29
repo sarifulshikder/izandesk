@@ -5,15 +5,104 @@ import { ValidationError } from '../routes/helpers';
 import { decryptSecretValue } from '../security/secret-store';
 import { isValidityExpired } from './billing';
 import { isSandboxCheckoutUrl, sandboxCheckoutUrl } from './sandbox-checkout';
+import { getSetting } from './settings';
+
+export type PortalBrand = {
+  company_name: string;
+  company_address: string;
+  company_phone: string;
+  company_email: string;
+  support_whatsapp: string;
+  support_hours: string;
+  portal_title: string;
+  logo_url: string;
+  primary_color: string;
+  secondary_color: string;
+  currency: string;
+  currency_symbol: string;
+  reseller_id?: string | null;
+};
+
+/** Resolve public branding & support details for portal / captive pages.
+ *  Combines General & Branding settings with optional white-label reseller
+ *  overrides (by subscriber reseller_id or request host). */
+export async function resolvePortalBrand(opts: { host?: string | null; resellerId?: string | null } = {}): Promise<PortalBrand> {
+  const keys = [
+    'general.company_name', 'general.company_address', 'general.company_phone',
+    'general.company_email', 'general.support_whatsapp', 'general.support_hours',
+    'branding.portal_title', 'branding.logo_url', 'branding.primary_color',
+    'branding.secondary_color', 'general.currency', 'general.currency_symbol',
+  ];
+  const vals = await Promise.all(keys.map((k) => getSetting(k).catch(() => undefined)));
+  const g = (i: number, fb: string) => {
+    const v = vals[i];
+    return v !== undefined && v !== null && String(v).trim() !== '' ? String(v) : fb;
+  };
+  const brand: PortalBrand = {
+    company_name: g(0, 'IzanDesk ISP'),
+    company_address: g(1, ''),
+    company_phone: g(2, ''),
+    company_email: g(3, ''),
+    support_whatsapp: g(4, ''),
+    support_hours: g(5, ''),
+    portal_title: g(6, 'IzanDesk Self-Care'),
+    logo_url: g(7, ''),
+    primary_color: g(8, '#6366f1'),
+    secondary_color: g(9, '#22d3ee'),
+    currency: g(10, 'BDT'),
+    currency_symbol: g(11, '৳'),
+  };
+
+  try {
+    let reseller: any = null;
+    if (opts.resellerId) {
+      reseller = (await pool.query(
+        `SELECT id, name, company_name, brand_name, logo_url, primary_color, secondary_color, portal_title, phone, email, address, status
+         FROM resellers WHERE id=$1 LIMIT 1`,
+        [opts.resellerId],
+      )).rows[0] || null;
+    } else if (opts.host) {
+      const host = String(opts.host).split(',')[0].trim().split(':')[0].toLowerCase();
+      if (host && host !== 'localhost' && host !== '127.0.0.1') {
+        const sub = host.split('.')[0];
+        reseller = (await pool.query(
+          `SELECT id, name, company_name, brand_name, logo_url, primary_color, secondary_color, portal_title, phone, email, address, status
+           FROM resellers
+           WHERE status='ACTIVE' AND (lower(custom_domain)=lower($1) OR lower(subdomain)=lower($2) OR lower(subdomain)=lower($1))
+           LIMIT 1`,
+          [host, sub],
+        )).rows[0] || null;
+      }
+    }
+    if (reseller && String(reseller.status || 'ACTIVE').toUpperCase() === 'ACTIVE') {
+      const displayName = reseller.brand_name || reseller.company_name || reseller.name;
+      if (displayName) brand.company_name = String(displayName);
+      if (reseller.portal_title) brand.portal_title = String(reseller.portal_title);
+      if (reseller.logo_url) brand.logo_url = String(reseller.logo_url);
+      if (reseller.primary_color) brand.primary_color = String(reseller.primary_color);
+      if (reseller.secondary_color) brand.secondary_color = String(reseller.secondary_color);
+      if (reseller.phone) brand.company_phone = String(reseller.phone);
+      if (reseller.email) brand.company_email = String(reseller.email);
+      if (reseller.address) brand.company_address = String(reseller.address);
+      brand.reseller_id = reseller.id;
+    }
+  } catch { /* ignore white-label lookup errors */ }
+
+  return brand;
+}
 
 /** Public list of enabled payment gateways (no secrets/credentials). */
 export async function listEnabledGateways() {
-  const r = await pool.query(`SELECT gateway, enabled, mode, config FROM payment_gateway_configs WHERE enabled=true ORDER BY gateway`).catch(() => ({ rows: [] as any[] }));
-  const list = (r.rows || []).map((g: any) => ({ gateway: g.gateway, mode: g.mode, label: g.config?.label || String(g.gateway).toUpperCase() }));
-  if (list.length) return list;
-  // Only advertise simulated gateways where simulation is explicitly allowed:
-  // development by default, production only with the documented SANDBOX flag.
-  // Production with no configured gateway gets an empty list and checkout fails closed.
+  const r = await pool.query(`SELECT gateway, enabled, mode, config FROM payment_gateway_configs ORDER BY gateway`).catch(() => ({ rows: [] as any[] }));
+  const rows = r.rows || [];
+  if (rows.length > 0) {
+    return rows
+      .filter((g: any) => g && g.enabled === true)
+      .map((g: any) => ({ gateway: g.gateway, mode: g.mode, label: g.config?.label || String(g.gateway).toUpperCase() }));
+  }
+  // Only advertise simulated gateways when no gateway config rows exist at all
+  // and simulation is explicitly allowed (unseeded dev DB). When rows exist
+  // and all are disabled, return [] so UI never shows broken 403 buttons.
   return sandboxCheckoutAllowed({ mode: 'SANDBOX' })
     ? [{ gateway: 'bkash', mode: 'SANDBOX' }, { gateway: 'nagad', mode: 'SANDBOX' }, { gateway: 'stripe', mode: 'SANDBOX' }]
     : [];
@@ -38,16 +127,16 @@ export async function describePortalState(sub: any) {
   const expiryDate = sub?.expiry_date || null;
   const expiryMs = expiryDate ? new Date(expiryDate).getTime() : NaN;
   const now = Date.now();
-  const daysRemaining = Number.isFinite(expiryMs)
-    ? (expiryMs <= now ? 0 : Math.ceil((expiryMs - now) / 86400000))
-    : null;
-  const graceMs = sub?.grace_until ? new Date(sub.grace_until).getTime() : NaN;
-  const inGrace = Number.isFinite(graceMs) && graceMs >= now;
   // Use the same inclusive business-day rule as the due-policy engine. A
   // calendar expiry date is not a UTC midnight instant; treating it as one
   // left the portal showing ACTIVE for most of the final day while RADIUS was
   // already restricted.
   const validityExpired = await isValidityExpired(expiryDate);
+  const daysRemaining = Number.isFinite(expiryMs)
+    ? ((validityExpired || expiryMs <= now) ? 0 : Math.ceil((expiryMs - now) / 86400000))
+    : null;
+  const graceMs = sub?.grace_until ? new Date(sub.grace_until).getTime() : NaN;
+  const inGrace = Number.isFinite(graceMs) && graceMs >= now;
   const due = Number(sub?.current_due || 0);
 
   let normalizedState: PortalState;
@@ -75,14 +164,14 @@ function httpError(status: number, message: string) {
 /** Only same-origin or relative return URLs may be sent to a gateway. A
  *  caller-supplied external URL would be a phishing/redirect surface after a
  *  successful payment. */
-function safeReturnUrl(value: any): string | undefined {
+function safeReturnUrl(value: any, requestOrigin?: string | null): string | undefined {
   if (!value) return undefined;
   try {
     const raw = String(value);
     if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
     const candidate = new URL(raw);
     if (!['http:', 'https:'].includes(candidate.protocol)) return undefined;
-    const bases = [process.env.PORTAL_URL, process.env.PUBLIC_BASE_URL]
+    const bases = [process.env.PORTAL_URL, process.env.PUBLIC_BASE_URL, requestOrigin]
       .filter(Boolean)
       .map((base) => { try { return new URL(String(base)).origin; } catch { return null; } })
       .filter(Boolean);
@@ -155,19 +244,38 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     throw httpError(503, `Payment gateway '${gateway}' is not configured for online checkout.`);
   }
 
-  const invoice = !isPackagePurchase && b.invoice_id
-    ? (await pool.query('SELECT * FROM invoices WHERE id=$1 AND subscriber_id=$2', [b.invoice_id, subId])).rows[0]
-    : null;
-  if (!isPackagePurchase && b.invoice_id && !invoice) throw Object.assign(new Error('Invoice not found'), { status: 404 });
+  const requestOrigin = b.public_origin ? String(b.public_origin) : null;
+
+  let invoice: any = null;
+  if (!isPackagePurchase && b.invoice_id) {
+    try {
+      invoice = (await pool.query('SELECT * FROM invoices WHERE id=$1 AND subscriber_id=$2', [b.invoice_id, subId])).rows[0] || null;
+    } catch (e: any) {
+      if (e?.code === '22P02') throw Object.assign(new Error('Invoice not found'), { status: 404 });
+      throw e;
+    }
+    if (!invoice) throw Object.assign(new Error('Invoice not found'), { status: 404 });
+    if (String(invoice.status || '').toUpperCase() === 'CANCELLED') {
+      throw new ValidationError('Cancelled invoices cannot be paid');
+    }
+  }
   const subscriber = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subId])).rows[0];
   if (!subscriber) throw Object.assign(new Error('Subscriber not found'), { status: 404 });
+  if (String(subscriber.status || '').toUpperCase() === 'TERMINATED' && (isPackagePurchase || !invoice)) {
+    throw httpError(403, 'This account is terminated and cannot purchase online. Please contact support.');
+  }
 
   let pkg: any = null;
   let amount: number;
   if (isPackagePurchase) {
     const packageId = String(b.package_id || '').trim();
     if (!packageId) throw new ValidationError('package_id is required for package purchase');
-    pkg = (await pool.query('SELECT * FROM bandwidth_packages WHERE id=$1', [packageId])).rows[0] || null;
+    try {
+      pkg = (await pool.query('SELECT * FROM bandwidth_packages WHERE id=$1', [packageId])).rows[0] || null;
+    } catch (e: any) {
+      if (e?.code === '22P02') throw Object.assign(new Error('Package not found'), { status: 404 });
+      throw e;
+    }
     if (!pkg) throw Object.assign(new Error('Package not found'), { status: 404 });
     if (pkg.is_active !== true && String(pkg.is_active).toUpperCase() !== 'TRUE') {
       throw new ValidationError('This package is not available for purchase');
@@ -185,18 +293,21 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     }
   }
 
+  const configuredCurrency = String(b.currency || (await getSetting('general.currency', 'BDT').catch(() => 'BDT')) || 'BDT');
   const kernel = getKernel();
   const pluginMeta = kernel?.listPlugins().find((p: any) => p.type === 'PAYMENT_GATEWAY' && (p.id === gateway || p.id === `payment-${gateway}` || String(p.name || '').toLowerCase().includes(gateway)));
   const plugin = pluginMeta ? kernel?.getPlugin(pluginMeta.id)?.instance : null;
   const payment_ref = `PORTAL-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const cleanReturnUrl = safeReturnUrl(b.return_url, requestOrigin);
+  const cleanCancelUrl = safeReturnUrl(b.cancel_url, requestOrigin);
   // With no loaded plugin, a sandbox-allowed checkout is a synthetic URL, not
   // a failure. Keep the placeholder ok until a real plugin explicitly fails.
   let checkout: any = { ok: true, simulated: true };
   if (plugin && typeof plugin.createCheckoutSession === 'function') {
     try {
       checkout = await plugin.createCheckoutSession({
-        invoiceId: invoice?.id, paymentRef: payment_ref, amount, currency: b.currency || 'BDT', subscriber, invoice,
-        returnUrl: safeReturnUrl(b.return_url), cancelUrl: safeReturnUrl(b.cancel_url), webhookUrl: b.webhook_url,
+        invoiceId: invoice?.id, paymentRef: payment_ref, amount, currency: configuredCurrency, subscriber, invoice,
+        returnUrl: cleanReturnUrl, cancelUrl: cleanCancelUrl, webhookUrl: b.webhook_url,
         metadata: { ...(b.metadata || {}), purpose: purposeRaw, package_id: pkg?.id || null, package_name: pkg?.name || null },
         mode: (cfg?.mode || 'SANDBOX'), config: cfg?.config || {}, credentials: cfg?.credentials || {},
         webhookSecret: cfg?.webhook_secret || null,
@@ -217,7 +328,7 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     // handled by billing does that.
     checkout = {
       ...checkout, ok: true, gateway, simulated: true,
-      paymentUrl: checkout.paymentUrl || sandboxCheckoutUrl(payment_ref, amount, gateway, b.return_url),
+      paymentUrl: checkout.paymentUrl || sandboxCheckoutUrl(payment_ref, amount, gateway, b.return_url, requestOrigin),
       message: checkout.message || 'Sandbox checkout — payment is not confirmed until the gateway reports it.',
     };
   }
@@ -236,10 +347,11 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     purpose: purposeRaw,
     package_id: pkg?.id || null,
     package: packageView,
+    ...(cleanReturnUrl ? { return_to: cleanReturnUrl } : {}),
   };
   await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$9,$10::jsonb,$11,$12::uuid) RETURNING id, payment_ref, status`,
-    [payment_ref, invoice?.id || null, subId, gateway, b.method || 'portal', amount, b.currency || 'BDT', checkout_url, checkout.clientSecret || null, JSON.stringify(gatewayResponse), purposeRaw, pkg?.id || null]);
+    [payment_ref, invoice?.id || null, subId, gateway, b.method || 'portal', amount, configuredCurrency, checkout_url, checkout.clientSecret || null, JSON.stringify(gatewayResponse), purposeRaw, pkg?.id || null]);
   return {
     ok: true,
     payment_ref,

@@ -3,7 +3,7 @@ import { pool } from '../db';
 import { getSetting } from './settings';
 import { nextTicketNo } from '../utils/ticket-no';
 import { auditLog } from './audit';
-import { createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways } from './portal-payments';
+import { createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways, resolvePortalBrand } from './portal-payments';
 import { ValidationError } from '../routes/helpers';
 import { getJwtSecret } from '../security/token-secret';
 
@@ -55,7 +55,7 @@ export function callerIp(req: any): string {
   return socket || fwd;
 }
 
-const PUBLIC_SUB = `id, client_code, full_name, username, phone, package_name, bandwidth_mbps, monthly_bill, current_due, expiry_date, due_date, grace_until, status, suspension_stage, walled_garden, address, provisioning_mode`;
+const PUBLIC_SUB = `id, client_code, full_name, username, phone, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, due_date, grace_until, status, suspension_stage, suspension_reason, walled_garden, address, provisioning_mode, reseller_id`;
 
 /** Find the subscriber whose live session carries this IP (framed IP as seen
  *  by the router after masquerade, or the LAN/session IP we recorded). */
@@ -110,29 +110,14 @@ export async function buildCaptiveView(sub: any) {
     expired: !!expired,
     normalized_state: state.normalized_state,
     days_remaining: state.days_remaining,
+    advance_credit: Number(sub.excess_amount || 0),
     restricted: expired || String(sub.suspension_stage || '') === 'WALLED_GARDEN' || Number(sub.current_due || 0) > 0,
   };
 }
 
 /** Public branding + support contacts shown on the captive page. */
-export async function getPublicBrand() {
-  const keys = ['general.company_name', 'general.company_address', 'general.company_phone', 'general.company_email', 'general.support_whatsapp', 'general.support_hours', 'branding.portal_title', 'branding.logo_url', 'branding.primary_color', 'branding.secondary_color', 'general.currency', 'general.currency_symbol'];
-  const vals = await Promise.all(keys.map((k) => getSetting(k).catch(() => undefined)));
-  const g = (i: number, fb: any) => (vals[i] ?? fb);
-  return {
-    company_name: g(0, 'IzanDesk ISP'),
-    company_address: g(1, ''),
-    company_phone: g(2, ''),
-    company_email: g(3, ''),
-    support_whatsapp: g(4, ''),
-    support_hours: g(5, ''),
-    portal_title: g(6, 'IzanDesk Self-Care'),
-    logo_url: g(7, ''),
-    primary_color: g(8, '#6366f1'),
-    secondary_color: g(9, '#22d3ee'),
-    currency: g(10, 'BDT'),
-    currency_symbol: g(11, '৳'),
-  };
+export async function getPublicBrand(opts: { host?: string | null; resellerId?: string | null } = {}) {
+  return resolvePortalBrand(opts);
 }
 
 export async function getGateways() {

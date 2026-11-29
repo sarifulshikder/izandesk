@@ -13,12 +13,12 @@ import { buildMonthlyQuota, getSubscriberMonthlyUsage, radiusSessionEndSql } fro
 import { renderSimpleInvoicePdf } from '../integrations/pdf';
 import { nextTicketNo } from '../utils/ticket-no';
 import { hashPassword, verifyPassword, isHashed } from '../utils/password';
-import { validatePasswordPolicy } from '../integrations/settings';
+import { getCached, validatePasswordPolicy } from '../integrations/settings';
 import { createKycDocument, normalizeDocType, readKycDocument } from '../integrations/kyc';
 import { assertAllowedKycFileBuffer, sha256Buffer } from '../security/file-validation';
 import { encryptKycBuffer, secureUnlinkKycFile } from '../security/file-encryption';
 import { getPortalAcsStatus, updatePortalSubscriberWifi } from './acs';
-import { confirmSandboxCheckout, createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways } from '../integrations/portal-payments';
+import { confirmSandboxCheckout, createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways, resolvePortalBrand } from '../integrations/portal-payments';
 import { getJwtSecret } from '../security/token-secret';
 import { createRateLimiter } from '../security/rate-limit';
 
@@ -82,8 +82,30 @@ async function portalAuth(req: any, res: any, next: any) {
     if (!row || tokenVersion(row.portal_password || row.password) !== p.ver) throw new Error('stale');
     const session = (await pool.query('SELECT revoked_at, expires_at FROM portal_sessions WHERE id=$1 AND subscriber_id=$2', [p.jti, p.sub])).rows[0];
     if (!session || session.revoked_at || new Date(session.expires_at).getTime() <= Date.now()) throw new Error('revoked');
+    void pool.query('UPDATE portal_sessions SET last_seen_at=now() WHERE id=$1 AND subscriber_id=$2', [p.jti, p.sub]).catch(() => {});
     req.portal = p; next();
   } catch { return res.status(401).json({ message: 'Invalid or expired portal session' }); }
+}
+
+function reqOrigin(req: any): string | null {
+  const o = String(req?.headers?.origin || '').trim();
+  if (o) {
+    try {
+      const u = new URL(o);
+      if (u.protocol === 'http:' || u.protocol === 'https:') return u.origin;
+    } catch {}
+  }
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.get?.('host') || '').split(',')[0].trim();
+  if (host) return `${req.protocol || 'http'}://${host}`;
+  return null;
+}
+
+function reqHost(req: any): string {
+  return String(req?.headers?.['x-forwarded-host'] || req?.get?.('host') || '').split(',')[0].trim();
+}
+
+function isInvalidUuidErr(e: any): boolean {
+  return e?.code === '22P02';
 }
 
 // Login failures are counted in Redis (with an in-memory fallback), so a
@@ -98,9 +120,36 @@ function identifierKey(id: string, ip: string) {
 }
 
 async function getSubscriber(id: string) {
-  const r = await pool.query(`SELECT id, client_code, full_name, username, phone, email, status, package_name, bandwidth_mbps, monthly_bill, current_due, expiry_date, due_date, grace_until, address, connection_type, provisioning_mode, suspension_stage, walled_garden, created_at, nid_number, auto_pay_enabled, preferred_gateway, fup_exceeded, fup_applied_at, fup_exempt
+  const r = await pool.query(`SELECT id, client_code, full_name, username, phone, email, status, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, due_date, grace_until, address, connection_type, provisioning_mode, suspension_stage, suspension_reason, walled_garden, created_at, nid_number, auto_pay_enabled, preferred_gateway, fup_exceeded, fup_applied_at, fup_exempt, reseller_id
     FROM subscribers WHERE id=$1`, [id]);
   return r.rows[0] || null;
+}
+
+async function loadPortalAnnouncements(resellerId?: string | null) {
+  const items: any[] = [];
+  try {
+    const maint = await getCached('security.maintenance_mode', false);
+    if (maint) {
+      const msg = String(await getCached('security.maintenance_message', 'IzanDesk is under maintenance. Please try again later.') || 'Scheduled maintenance in progress.');
+      items.push({ id: 'maintenance', type: 'ANNOUNCEMENT', severity: 'WARNING', title: 'Maintenance notice', body: msg, created_at: null });
+    }
+  } catch {}
+  try {
+    const r = await pool.query(
+      `SELECT id, title, body, severity, created_at
+       FROM portal_announcements
+       WHERE is_active=true
+         AND (starts_at IS NULL OR starts_at <= now())
+         AND (ends_at IS NULL OR ends_at >= now())
+         AND ($1::uuid IS NULL AND reseller_id IS NULL OR $1::uuid IS NOT NULL AND (reseller_id IS NULL OR reseller_id=$1::uuid))
+       ORDER BY created_at DESC LIMIT 20`,
+      [resellerId || null],
+    );
+    for (const row of r.rows) {
+      items.push({ ...row, type: 'ANNOUNCEMENT' });
+    }
+  } catch {}
+  return items;
 }
 
 const RADIUS_FRESH_MS = 30 * 60 * 1000;
@@ -158,16 +207,31 @@ router.post('/logout', portalAuth, asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
+router.get('/brand', asyncHandler(async (req, res) => {
+  res.json({ ok: true, brand: await resolvePortalBrand({ host: reqHost(req) }) });
+}));
+
 /** List active portal sessions so customers can see and revoke other devices. */
 router.get('/sessions', portalAuth, asyncHandler(async (req, res) => {
-  const r = await pool.query(`SELECT id, ip_address, user_agent, created_at, expires_at, last_seen_at, revoked_at
-    FROM portal_sessions WHERE subscriber_id=$1 ORDER BY created_at DESC LIMIT 25`, [(req as any).portal.sub]);
+  const r = await pool.query(`SELECT id, ip_address, user_agent, created_at, expires_at, last_seen_at
+    FROM portal_sessions WHERE subscriber_id=$1 AND revoked_at IS NULL AND expires_at > now() ORDER BY created_at DESC LIMIT 25`, [(req as any).portal.sub]);
   res.json({ ok: true, data: r.rows, current_id: (req as any).portal.jti });
 }));
 
+router.post('/sessions/revoke-others', portalAuth, asyncHandler(async (req, res) => {
+  const p = (req as any).portal;
+  const r = await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE subscriber_id=$1 AND id<>$2 AND revoked_at IS NULL', [p.sub, p.jti]);
+  res.json({ ok: true, revoked: r.rowCount || 0 });
+}));
+
 router.delete('/sessions/:id', portalAuth, asyncHandler(async (req, res) => {
-  await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE id=$1 AND subscriber_id=$2', [req.params.id, (req as any).portal.sub]);
-  res.json({ ok: true });
+  try {
+    await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE id=$1 AND subscriber_id=$2', [req.params.id, (req as any).portal.sub]);
+    res.json({ ok: true });
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Session not found' });
+    throw e;
+  }
 }));
 
 router.get('/me', portalAuth, asyncHandler(async (req, res) => {
@@ -176,7 +240,7 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   // subscriber_sessions is authoritative. RADIUS is only an overlay while its
   // accounting update is fresh — an old OPEN row is not proof of a live session.
-  let session = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [id])).rows[0], sub);
+  let session = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, rx_bytes, tx_bytes, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [id])).rows[0], sub);
   try {
     const rad = (await pool.query(`
       SELECT username, framedipaddress::text as ip_address, acctstarttime, COALESCE(acctupdatetime, acctstarttime) as last_seen,
@@ -206,7 +270,7 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
   let quotaError: string | null = null;
   try {
     if (sub.package_name) {
-      pkg = (await pool.query('SELECT id,name,download_mbps,upload_mbps,price,data_cap_gb,fup_speed_mbps,description FROM bandwidth_packages WHERE name=$1 LIMIT 1', [sub.package_name])).rows[0] || null;
+      pkg = (await pool.query('SELECT id,name,download_mbps,upload_mbps,price,data_cap_gb,fup_speed_mbps,validity_value,validity_unit,description FROM bandwidth_packages WHERE name=$1 LIMIT 1', [sub.package_name])).rows[0] || null;
     }
     if (pkg?.data_cap_gb != null) {
       const usage = await getSubscriberMonthlyUsage(id, sub.username);
@@ -221,10 +285,19 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
   // self-care clients use for banners and purchase CTAs — no RADIUS secret is
   // ever part of this payload, and the portal token is independent of PPPoE.
   const state = await describePortalState(sub);
+  const brand = await resolvePortalBrand({ host: reqHost(req), resellerId: sub.reseller_id });
+  const advanceCredit = Number(sub.excess_amount || 0);
+  const subscriberOut = {
+    ...sub,
+    bandwidth_mbps: sub.bandwidth_mbps ?? pkg?.download_mbps ?? null,
+    advance_credit: advanceCredit,
+    ...state,
+  };
   res.json({
     ok: true,
-    subscriber: { ...sub, ...state },
-    session, package: pkg, quota,
+    subscriber: subscriberOut,
+    session, package: pkg, quota, brand,
+    advance_credit: advanceCredit,
     quota_error: quotaError || undefined,
     ...state,
   });
@@ -233,15 +306,26 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
 router.put('/profile', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
   const b = req.body || {};
-  const phone = b.phone == null ? null : String(b.phone).trim().slice(0, 30) || null;
-  const email = b.email == null ? null : String(b.email).trim().toLowerCase().slice(0, 160) || null;
-  const address = b.address == null ? null : String(b.address).trim().slice(0, 300) || null;
+  const hasPhone = Object.prototype.hasOwnProperty.call(b, 'phone');
+  const hasEmail = Object.prototype.hasOwnProperty.call(b, 'email');
+  const hasAddress = Object.prototype.hasOwnProperty.call(b, 'address');
+  const phone = hasPhone ? (b.phone == null ? null : String(b.phone).trim().slice(0, 30) || null) : undefined;
+  const email = hasEmail ? (b.email == null ? null : String(b.email).trim().toLowerCase().slice(0, 160) || null) : undefined;
+  const address = hasAddress ? (b.address == null ? null : String(b.address).trim().slice(0, 300) || null) : undefined;
   if (phone && !/^\+?[0-9][0-9\s-]{6,19}$/.test(phone)) return res.status(400).json({ message: 'Invalid phone number' });
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Invalid email address' });
   // NID/KYC identity is deliberately not self-editable here; customers upload
   // a document and staff verify it through the KYC workflow.
-  const r = await pool.query(`UPDATE subscribers SET phone=COALESCE($1,phone), email=COALESCE($2,email), address=COALESCE($3,address), updated_at=now() WHERE id=$4 RETURNING id, client_code, full_name, username, phone, email, status, package_name, address, nid_number`,
-    [phone, email, address, id]);
+  const r = await pool.query(
+    `UPDATE subscribers SET
+       phone = CASE WHEN $1::boolean THEN $2 ELSE phone END,
+       email = CASE WHEN $3::boolean THEN $4 ELSE email END,
+       address = CASE WHEN $5::boolean THEN $6 ELSE address END,
+       updated_at = now()
+     WHERE id=$7
+     RETURNING id, client_code, full_name, username, phone, email, status, package_name, address, nid_number`,
+    [hasPhone, phone ?? null, hasEmail, email ?? null, hasAddress, address ?? null, id],
+  );
   res.json({ ok: true, subscriber: r.rows[0] || await getSubscriber(id) });
 }));
 
@@ -265,28 +349,52 @@ router.post('/change-password', portalAuth, asyncHandler(async (req, res) => {
 
 router.get('/invoices', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
-  const r = await pool.query(`SELECT id, invoice_number, bill_month, period_start, period_end, issue_date, due_date, total_amount, paid_amount, due_amount, status, 'BDT' as currency FROM invoices WHERE subscriber_id=$1 ORDER BY issue_date DESC, created_at DESC LIMIT 100`, [id]);
+  const currency = String(await getCached('general.currency', 'BDT').catch(() => 'BDT') || 'BDT');
+  const r = await pool.query(`SELECT id, invoice_number, bill_month, period_start, period_end, issue_date, due_date, total_amount, paid_amount, due_amount, status, $2::text as currency FROM invoices WHERE subscriber_id=$1 ORDER BY issue_date DESC, created_at DESC LIMIT 100`, [id, currency]);
   res.json({ ok: true, data: r.rows });
 }));
 
 router.get('/invoices/:id', portalAuth, asyncHandler(async (req, res) => {
-  const inv = await getInvoiceWithItems(req.params.id);
-  if (!inv || String(inv.subscriber_id) !== String((req as any).portal.sub)) return res.status(404).json({ message: 'Invoice not found' });
-  res.json({ ok: true, invoice: inv });
+  try {
+    const inv = await getInvoiceWithItems(req.params.id);
+    if (!inv || String(inv.subscriber_id) !== String((req as any).portal.sub)) return res.status(404).json({ message: 'Invoice not found' });
+    const currency = String(await getCached('general.currency', 'BDT').catch(() => 'BDT') || 'BDT');
+    res.json({ ok: true, invoice: { ...inv, currency: inv.currency || currency } });
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Invoice not found' });
+    throw e;
+  }
 }));
 
 router.get('/invoices/:id/pdf', portalAuth, asyncHandler(async (req, res) => {
-  const inv = await getInvoiceWithItems(req.params.id);
-  if (!inv || String(inv.subscriber_id) !== String((req as any).portal.sub)) return res.status(404).json({ message: 'Invoice not found' });
-  const pdf = renderSimpleInvoicePdf(inv);
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="invoice-${inv.invoice_number || inv.id}.pdf"`);
-  res.send(pdf);
+  try {
+    const inv = await getInvoiceWithItems(req.params.id);
+    if (!inv || String(inv.subscriber_id) !== String((req as any).portal.sub)) return res.status(404).json({ message: 'Invoice not found' });
+    const currency = String(await getCached('general.currency', 'BDT').catch(() => 'BDT') || 'BDT');
+    const pdf = renderSimpleInvoicePdf({ ...inv, currency: inv.currency || currency });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="invoice-${inv.invoice_number || inv.id}.pdf"`);
+    res.send(pdf);
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Invoice not found' });
+    throw e;
+  }
 }));
 
 router.get('/payments', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
-  const r = await pool.query(`SELECT id, payment_ref, invoice_id, gateway, method, amount, currency, status, trx_id, purpose, package_id, created_at, verified_at FROM payments WHERE subscriber_id=$1 ORDER BY created_at DESC LIMIT 100`, [id]);
+  const r = await pool.query(
+    `SELECT p.id, p.payment_ref, p.invoice_id, i.invoice_number, p.gateway, p.method, p.amount, p.currency, p.status, p.trx_id, p.purpose, p.package_id,
+            bp.name AS package_name,
+            CASE WHEN upper(p.status)='PENDING' THEN p.checkout_url ELSE NULL END AS checkout_url,
+            p.created_at, p.verified_at
+     FROM payments p
+     LEFT JOIN invoices i ON i.id = p.invoice_id
+     LEFT JOIN bandwidth_packages bp ON bp.id = p.package_id
+     WHERE p.subscriber_id=$1
+     ORDER BY p.created_at DESC LIMIT 100`,
+    [id],
+  );
   res.json({ ok: true, data: r.rows });
 }));
 
@@ -319,7 +427,8 @@ router.post('/sandbox-checkout/confirm', asyncHandler(async (req, res) => {
 router.post('/payments/checkout', portalAuth, asyncHandler(async (req, res) => {
   const subId = (req as any).portal.sub;
   if (!(await checkoutAllowed(req, res, subId))) return;
-  const result = await createCheckoutForSubscriber(subId, req.body || {});
+  const b = req.body || {};
+  const result = await createCheckoutForSubscriber(subId, { ...b, public_origin: reqOrigin(req) });
   res.json(result);
 }));
 
@@ -342,9 +451,10 @@ router.post('/packages/:id/checkout', portalAuth, asyncHandler(async (req, res) 
     purpose: 'PACKAGE_PURCHASE',
     package_id: String(req.params.id || ''),
     method: b.method || 'portal',
+    public_origin: reqOrigin(req),
     return_url: b.return_url || (process.env.PORTAL_URL || process.env.PUBLIC_BASE_URL
       ? `${(process.env.PORTAL_URL || process.env.PUBLIC_BASE_URL).replace(/\/$/, '')}/portal`
-      : undefined),
+      : '/portal'),
   });
   res.json(result);
 }));
@@ -352,7 +462,7 @@ router.post('/packages/:id/checkout', portalAuth, asyncHandler(async (req, res) 
 router.get('/tickets', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  const r = await pool.query(`SELECT t.*, (SELECT COUNT(*)::int FROM ticket_comments c WHERE c.ticket_id=t.id) as comment_count
+  const r = await pool.query(`SELECT t.*, (SELECT COUNT(*)::int FROM ticket_comments c WHERE c.ticket_id=t.id AND COALESCE(c.is_internal,false)=false) as comment_count
     FROM tickets t WHERE t.subscriber_id=$1 ORDER BY t.created_at DESC LIMIT 100`, [sub.id]);
   res.json({ ok: true, data: r.rows });
 }));
@@ -361,12 +471,20 @@ router.post('/tickets', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   const b = req.body || {};
-  if (!b.subject) return res.status(400).json({ message: 'subject is required' });
-  const priority = String(b.priority || 'MEDIUM').toUpperCase();
+  const subject = String(b.subject || '').trim().slice(0, 200);
+  if (!subject) return res.status(400).json({ message: 'subject is required' });
+  const priority = String(b.priority || 'MEDIUM').trim().toUpperCase();
+  if (!['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(priority)) {
+    return res.status(400).json({ message: 'Invalid priority' });
+  }
+  const category = String(b.category || 'SUPPORT').trim().toUpperCase();
+  if (!['SUPPORT', 'BILLING', 'NETWORK', 'INSTALLATION', 'OTHER'].includes(category)) {
+    return res.status(400).json({ message: 'Invalid category' });
+  }
+  const description = b.description == null ? null : String(b.description).trim().slice(0, 5000) || null;
   const hours = priority === 'CRITICAL' ? 4 : priority === 'HIGH' ? 8 : priority === 'LOW' ? 48 : 24;
   const due = new Date(Date.now() + hours*3600*1000);
   const ticketNo = await nextTicketNo();
-  const gps = (sub as any).latitude && (sub as any).longitude ? `https://www.google.com/maps/search/?api=1&query=${(sub as any).latitude},${(sub as any).longitude}` : (sub.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(sub.address)}` : null);
   // try to include site coords if present
   const full = (await pool.query('SELECT latitude, longitude, address, reseller_id FROM subscribers WHERE id=$1', [sub.id])).rows[0] || {};
   const lat = full.latitude ?? null; const lng = full.longitude ?? null;
@@ -374,29 +492,40 @@ router.post('/tickets', portalAuth, asyncHandler(async (req, res) => {
   const gpsUrl = (lat!=null && lng!=null) ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` : (siteAddr ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(siteAddr)}` : null);
   const r = await pool.query(`INSERT INTO tickets(ticket_no,subscriber_id,reseller_id,subject,description,category,priority,status,sla_policy,sla_due_at,dispatch_status,site_latitude,site_longitude,site_address,gps_nav_url,source,created_by)
     VALUES($1,$2,$3,$4,$5,$6,$7,'OPEN',$8,$9,'UNASSIGNED',$10,$11,$12,$13,'PORTAL',$14) RETURNING *`,
-    [ticketNo, sub.id, full.reseller_id || null, b.subject, b.description||null, b.category||'SUPPORT', priority, `${priority} SLA`, due, lat, lng, siteAddr, gpsUrl, sub.client_code || sub.username || sub.id]);
+    [ticketNo, sub.id, full.reseller_id || null, subject, description, category, priority, `${priority} SLA`, due, lat, lng, siteAddr, gpsUrl, sub.client_code || sub.username || sub.id]);
   res.status(201).json({ ok: true, data: r.rows[0] });
 }));
 
 router.get('/tickets/:id', portalAuth, asyncHandler(async (req, res) => {
   const subId = (req as any).portal.sub;
-  const r = await pool.query(`SELECT * FROM tickets WHERE id=$1 AND subscriber_id=$2`, [req.params.id, subId]);
-  if (!r.rows[0]) return res.status(404).json({ message: 'Ticket not found' });
-  const comments = await pool.query(`SELECT id, ticket_id, author_name, author_role, body, is_internal, created_at FROM ticket_comments WHERE ticket_id=$1 AND COALESCE(is_internal,false)=false ORDER BY created_at ASC`, [req.params.id]);
-  res.json({ ok: true, data: { ...r.rows[0], comments: comments.rows } });
+  try {
+    const r = await pool.query(`SELECT * FROM tickets WHERE id=$1 AND subscriber_id=$2`, [req.params.id, subId]);
+    if (!r.rows[0]) return res.status(404).json({ message: 'Ticket not found' });
+    const comments = await pool.query(`SELECT id, ticket_id, author_name, author_role, body, is_internal, created_at FROM ticket_comments WHERE ticket_id=$1 AND COALESCE(is_internal,false)=false ORDER BY created_at ASC`, [req.params.id]);
+    res.json({ ok: true, data: { ...r.rows[0], comments: comments.rows } });
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Ticket not found' });
+    throw e;
+  }
 }));
 
 router.post('/tickets/:id/comments', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
   const b = req.body || {};
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  if (!b.body) return res.status(400).json({ message: 'body is required' });
-  const t = (await pool.query('SELECT id FROM tickets WHERE id=$1 AND subscriber_id=$2', [req.params.id, sub.id])).rows[0];
-  if (!t) return res.status(404).json({ message: 'Ticket not found' });
-  const r = await pool.query(`INSERT INTO ticket_comments(ticket_id,author_name,author_role,body,is_internal) VALUES($1,$2,'CUSTOMER',$3,false) RETURNING id, ticket_id, author_name, author_role, body, is_internal, created_at`,
-    [req.params.id, sub.full_name || sub.client_code || 'Customer', b.body]);
-  await pool.query('UPDATE tickets SET updated_at=now() WHERE id=$1', [req.params.id]);
-  res.status(201).json({ ok: true, data: r.rows[0] });
+  const body = String(b.body || '').trim().slice(0, 5000);
+  if (!body) return res.status(400).json({ message: 'body is required' });
+  try {
+    const t = (await pool.query('SELECT id FROM tickets WHERE id=$1 AND subscriber_id=$2', [req.params.id, sub.id])).rows[0];
+    if (!t) return res.status(404).json({ message: 'Ticket not found' });
+    const r = await pool.query(`INSERT INTO ticket_comments(ticket_id,author_name,author_role,body,is_internal) VALUES($1,$2,'CUSTOMER',$3,false) RETURNING id, ticket_id, author_name, author_role, body, is_internal, created_at`,
+      [req.params.id, sub.full_name || sub.client_code || 'Customer', body]);
+    await pool.query('UPDATE tickets SET updated_at=now() WHERE id=$1', [req.params.id]);
+    res.status(201).json({ ok: true, data: r.rows[0] });
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Ticket not found' });
+    throw e;
+  }
 }));
 
 router.get('/usage', portalAuth, asyncHandler(async (req, res) => {
@@ -510,10 +639,7 @@ router.get('/usage', portalAuth, asyncHandler(async (req, res) => {
 }));
 
 router.get('/announcements', asyncHandler(async (_req, res) => {
-  // simple announcements; can be DB-backed later
-  res.json({ ok: true, data: [
-    { id: 'welcome', title: 'Welcome to IzanDesk Self-Care', body: 'Manage your subscription, invoices, payments, tickets, usage and Wi-Fi settings from this portal.', created_at: new Date().toISOString() }
-  ]});
+  res.json({ ok: true, data: await loadPortalAnnouncements(null) });
 }));
 
 
@@ -553,7 +679,13 @@ router.get('/documents', portalAuth, asyncHandler(async (req, res) => {
 
 router.get('/documents/:docId/download', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
-  const r = await pool.query('SELECT * FROM kyc_documents WHERE id=$1 AND subscriber_id=$2', [req.params.docId, id]);
+  let r;
+  try {
+    r = await pool.query('SELECT * FROM kyc_documents WHERE id=$1 AND subscriber_id=$2', [req.params.docId, id]);
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Document not found' });
+    throw e;
+  }
   const doc = r.rows[0];
   if (!doc) return res.status(404).json({ message: 'Document not found' });
   const plain = readKycDocument(doc); // decrypted and authenticated before anything is sent
@@ -604,22 +736,26 @@ router.post('/documents', portalAuth, upload.single('file'), asyncHandler(async 
 
 router.get('/notifications', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
-  if (!sub) return res.json({ ok: true, data: [] });
+  if (!sub) return res.json({ ok: true, announcements: [], messages: [] });
   const phone = sub.phone ? String(sub.phone) : null;
+  const email = sub.email ? String(sub.email).toLowerCase() : null;
   let msgs: any[] = [];
   try {
-    const r = await pool.query(`SELECT id, channel_type, provider, recipient, subject, body, status, related_type, created_at, sent_at
-      FROM message_logs
-      WHERE ($1::text IS NOT NULL AND recipient = $1)
-         OR (related_type='SUBSCRIBER' AND related_id=$2)
-      ORDER BY created_at DESC LIMIT 50`, [phone, String(sub.id)]);
+    const r = await pool.query(
+      `SELECT id, channel_type, provider, recipient, subject, body, status, related_type, created_at, sent_at
+       FROM message_logs
+       WHERE ($1::text IS NOT NULL AND recipient = $1)
+          OR ($2::text IS NOT NULL AND lower(recipient) = $2)
+          OR (related_type IN ('SUBSCRIBER', 'VALIDITY_EXPIRY_REMINDER') AND related_id=$3)
+          OR (related_type='INVOICE_DUE_REMINDER' AND related_id IN (SELECT id::text FROM invoices WHERE subscriber_id=$4))
+       ORDER BY created_at DESC LIMIT 50`,
+      [phone, email, String(sub.id), sub.id],
+    );
     msgs = r.rows;
   } catch {}
-  const ann = [{ id: 'welcome', type:'ANNOUNCEMENT', title: 'Welcome to IzanDesk Self-Care', body: 'Manage subscription, invoices, payments, usage, tickets, documents and Wi-Fi from your portal.', created_at: new Date().toISOString() }];
+  const ann = await loadPortalAnnouncements(sub.reseller_id);
   res.json({ ok: true, announcements: ann, messages: msgs });
 }));
-
-
 
 router.get('/preferences', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
@@ -631,7 +767,13 @@ router.put('/preferences', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
   const b = req.body || {};
   const auto = b.auto_pay_enabled === true || b.auto_pay_enabled === 'true';
-  const gw = b.preferred_gateway ? String(b.preferred_gateway).toLowerCase() : null;
+  const gw = b.preferred_gateway ? String(b.preferred_gateway).toLowerCase().trim() : null;
+  if (gw) {
+    const enabled = await listEnabledGateways();
+    if (!enabled.some((g: any) => String(g.gateway).toLowerCase() === gw)) {
+      return res.status(400).json({ message: `Gateway '${gw}' is not available` });
+    }
+  }
   const r = await pool.query('UPDATE subscribers SET auto_pay_enabled=$1, preferred_gateway=$2, updated_at=now() WHERE id=$3 RETURNING auto_pay_enabled, preferred_gateway', [auto, gw, id]);
   res.json({ ok: true, preferences: r.rows[0] });
 }));
@@ -639,7 +781,7 @@ router.put('/preferences', portalAuth, asyncHandler(async (req, res) => {
 router.get('/live', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  let live = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [sub.id])).rows[0], sub);
+  let live = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, rx_bytes, tx_bytes, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [sub.id])).rows[0], sub);
   let liveError: string | null = null;
   try {
     const rad = (await pool.query(`
@@ -665,8 +807,6 @@ router.get('/live', portalAuth, asyncHandler(async (req, res) => {
   res.json({ ok: true, session: live, t: Date.now(), rate_available: false, ...(liveError ? { error: liveError } : {}) });
 }));
 
-
-
 router.get('/payment-methods', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
   const r = await pool.query(`SELECT id, gateway, label, masked_identifier, is_default, status, created_at, updated_at FROM saved_payment_methods WHERE subscriber_id=$1 ORDER BY is_default DESC, created_at DESC`, [id]);
@@ -678,9 +818,16 @@ router.post('/payment-methods', portalAuth, asyncHandler(async (req, res) => {
   const b = req.body || {};
   const gateway = String(b.gateway || '').toLowerCase().trim();
   if (!gateway) return res.status(400).json({ message: 'gateway is required' });
+  const enabled = await listEnabledGateways();
+  if (!enabled.some((g: any) => String(g.gateway).toLowerCase() === gateway)) {
+    return res.status(400).json({ message: `Gateway '${gateway}' is not available` });
+  }
   // Scaffolding: stores a method reference/label. Real tokenization/mandates must be established via gateway-specific flows/callbacks.
-  const label = b.label ? String(b.label).slice(0, 120) : null;
-  const masked = b.masked_identifier ? String(b.masked_identifier).slice(0, 120) : null;
+  const label = b.label ? String(b.label).trim().slice(0, 120) : null;
+  const masked = b.masked_identifier ? String(b.masked_identifier).trim().slice(0, 120) : null;
+  if (!label && !masked) {
+    return res.status(400).json({ message: 'Provide a label or masked reference for the payment method' });
+  }
   const tokenRef = b.token_ref ? String(b.token_ref).slice(0, 255) : null;
   const isDefault = !!b.is_default;
   if (isDefault) await pool.query('UPDATE saved_payment_methods SET is_default=false WHERE subscriber_id=$1', [id]);
@@ -690,10 +837,29 @@ router.post('/payment-methods', portalAuth, asyncHandler(async (req, res) => {
   res.status(201).json({ ok: true, data: r.rows[0], note: 'Saved as a payment method reference. Automatic charging requires gateway tokenization/mandate integration.' });
 }));
 
+router.patch('/payment-methods/:id/default', portalAuth, asyncHandler(async (req, res) => {
+  const subId = (req as any).portal.sub;
+  try {
+    const found = (await pool.query('SELECT id FROM saved_payment_methods WHERE id=$1 AND subscriber_id=$2', [req.params.id, subId])).rows[0];
+    if (!found) return res.status(404).json({ message: 'Payment method not found' });
+    await pool.query('UPDATE saved_payment_methods SET is_default=false WHERE subscriber_id=$1', [subId]);
+    const r = await pool.query('UPDATE saved_payment_methods SET is_default=true, updated_at=now() WHERE id=$1 AND subscriber_id=$2 RETURNING id,gateway,label,masked_identifier,is_default,status,created_at,updated_at', [req.params.id, subId]);
+    res.json({ ok: true, data: r.rows[0] });
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Payment method not found' });
+    throw e;
+  }
+}));
+
 router.delete('/payment-methods/:id', portalAuth, asyncHandler(async (req, res) => {
   const subId = (req as any).portal.sub;
-  await pool.query('DELETE FROM saved_payment_methods WHERE id=$1 AND subscriber_id=$2', [req.params.id, subId]);
-  res.json({ ok: true });
+  try {
+    await pool.query('DELETE FROM saved_payment_methods WHERE id=$1 AND subscriber_id=$2', [req.params.id, subId]);
+    res.json({ ok: true });
+  } catch (e: any) {
+    if (isInvalidUuidErr(e)) return res.status(404).json({ message: 'Payment method not found' });
+    throw e;
+  }
 }));
 
 // Customer-scoped TR-069 status and Wi-Fi update. The staff /api/acs routes

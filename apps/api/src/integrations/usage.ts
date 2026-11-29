@@ -179,7 +179,9 @@ export function buildMonthlyQuota(pkg: any, usage: MonthlyUsage, opts: { exempt?
   const capGb = Number(pkg.data_cap_gb);
   const capBytes = monthlyCapBytes(capGb);
   const used = Math.max(0, Number(usage?.used_bytes || 0));
-  const source = usage?.source === 'session_history' ? 'session_history' : 'radacct';
+  const source: UsageSource = usage?.source === 'session_history'
+    ? 'session_history'
+    : (usage?.source === 'none' ? 'none' : 'radacct');
   const quota: any = {
     period: 'current_month',
     cap_gb: capGb,

@@ -8,13 +8,14 @@ import { useAuth } from '@/lib/auth-context';
 import { useT } from '@/lib/use-translation';
 import { LanguageToggle } from '@/components/layout/language-toggle';
 import styles from './portal.module.css';
+import Link from 'next/link';
 import {
   Wifi, Receipt, CreditCard, Gauge, LogOut, RefreshCw, Download, User, LifeBuoy,
   BarChart3, Bell, KeyRound, Send, Package, FileText, Upload, Menu, X,
-  ShieldCheck, AlertTriangle, CheckCircle2, ArrowRight, MonitorSmartphone,
+  ShieldCheck, AlertTriangle, CheckCircle2, ArrowRight, MonitorSmartphone, Eye, EyeOff,
 } from 'lucide-react';
 
-const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtMoney = (v: any, symbol = '৳') => `${symbol}${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtBytes = (n: any) => {
   const x = Number(n || 0);
   if (x > 1e9) return `${(x / 1e9).toFixed(2)} GB`;
@@ -83,7 +84,12 @@ async function pfetch(path: string, opts: any = {}, token?: string) {
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(opts.headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.message || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const error: any = new Error(data?.message || `Request failed (${res.status})`);
+    error.status = res.status;
+    error.code = data?.code;
+    throw error;
+  }
   return data;
 }
 
@@ -102,17 +108,24 @@ export default function CustomerPortalPage() {
   const router = useRouter();
 
   const [token, setToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [login, setLogin] = useState({ id: '', password: '' });
+  const [showLoginPw, setShowLoginPw] = useState(false);
   const [me, setMe] = useState<any>(null);
+  const [brand, setBrand] = useState<any>(null);
   const [invoices, setInvoices] = useState<any[]>([]);
+  const [invoiceDetails, setInvoiceDetails] = useState<Record<string, any>>({});
+  const [expandedInvoice, setExpandedInvoice] = useState<string | null>(null);
   const [payments, setPayments] = useState<any[]>([]);
   const [gateways, setGateways] = useState<any[]>([]);
   const [tickets, setTickets] = useState<any[]>([]);
   const [usage, setUsage] = useState<any>(null);
   const [ann, setAnn] = useState<any[]>([]);
   const [packages, setPackages] = useState<any[]>([]);
+  const [planGateway, setPlanGateway] = useState('');
   const [documents, setDocuments] = useState<any[]>([]);
   const [reuploadFor, setReuploadFor] = useState<string | null>(null);
+  const [docMeta, setDocMeta] = useState({ document_number: '', issuer: '', expires_at: '' });
   const [notifications, setNotifications] = useState<any>({ announcements: [], messages: [] });
   const tab = portalTabFromPathname(pathname);
   const [msg, setMsg] = useState<string | null>(null);
@@ -122,7 +135,8 @@ export default function CustomerPortalPage() {
   const [wifi, setWifi] = useState({ device_id: '', ssid: '', password: '' });
   const [acs, setAcs] = useState<any>(null);
   const [profile, setProfile] = useState<any>({ phone: '', email: '', address: '' });
-  const [pw, setPw] = useState({ current_password: '', new_password: '' });
+  const [pw, setPw] = useState({ current_password: '', new_password: '', confirm_password: '' });
+  const [showPwFields, setShowPwFields] = useState(false);
   const [newTicket, setNewTicket] = useState({ subject: '', description: '', priority: 'MEDIUM', category: 'SUPPORT' });
   const [ticketDetail, setTicketDetail] = useState<any>(null);
   const [comment, setComment] = useState('');
@@ -140,7 +154,23 @@ export default function CustomerPortalPage() {
   const [sessions, setSessions] = useState<any[]>([]);
   const [dismissedAlerts, setDismissedAlerts] = useState<string[]>([]);
 
-  useEffect(() => { const saved = localStorage.getItem('portal_token'); if (saved) setToken(saved); }, []);
+  const currencySymbol = brand?.currency_symbol || '৳';
+  const money = useCallback((v: any) => fmtMoney(v, currencySymbol), [currencySymbol]);
+
+  useEffect(() => {
+    const saved = localStorage.getItem('portal_token');
+    if (saved) setToken(saved);
+    const flash = sessionStorage.getItem('portal_flash_msg');
+    if (flash) {
+      sessionStorage.removeItem('portal_flash_msg');
+      setMsg(flash);
+    }
+    setAuthReady(true);
+    fetch(`${getApiBaseUrl()}/api/portal/brand`).then(r => r.json()).then(d => {
+      const b = d?.brand || d;
+      if (b?.company_name) setBrand(b);
+    }).catch(() => {});
+  }, []);
 
   const load = useCallback(async (tkn = token) => {
     if (!tkn) return;
@@ -163,12 +193,14 @@ export default function CustomerPortalPage() {
         pfetch('/api/portal/sessions', {}, tkn).catch(() => ({ data: [], current_id: '' })),
       ]);
       setMe(m);
+      if (m?.brand?.company_name) setBrand(m.brand);
       setInvoices(inv.data || []);
       setPayments(pay.data || []);
       const gwList = Array.isArray(gw?.data) ? gw.data : Array.isArray(gw) ? gw : [];
       // Never invent a gateway on the client: the server's public list decides
       // what can be used, and checkout fails closed when none is enabled.
-      setGateways(gwList.filter((x: any) => x && x.gateway));
+      const validGateways = gwList.filter((x: any) => x && x.gateway);
+      setGateways(validGateways);
       setAcs(acsStatus);
       setWifi(w => ({ ...w, device_id: w.device_id || acsStatus?.devices?.[0]?.genieacs_id || '' }));
       setTickets(tix.data || []);
@@ -177,7 +209,9 @@ export default function CustomerPortalPage() {
       setPackages(pkgs.data || []);
       setDocuments(docs.data || []);
       setNotifications(notifs || { announcements: [], messages: [] });
-      setPrefs(prefRes.preferences || { auto_pay_enabled: false, preferred_gateway: '' });
+      const loadedPrefs = prefRes.preferences || { auto_pay_enabled: false, preferred_gateway: '' };
+      setPrefs(loadedPrefs);
+      setPlanGateway(curr => curr || (validGateways.some((g: any) => g.gateway === loadedPrefs.preferred_gateway) ? loadedPrefs.preferred_gateway : validGateways[0]?.gateway || ''));
       setLiveData(liveRes || null);
       setSavedMethods(pmRes.data || []);
       setSessions(sessRes.data || []);
@@ -186,9 +220,10 @@ export default function CustomerPortalPage() {
       setProfile({ phone: s.phone || '', email: s.email || '', address: s.address || '' });
     } catch (e: any) {
       setErr(e.message);
-      if (String(e.message).includes('session') || String(e.message).includes('token')) {
+      if (e?.status === 401) {
         localStorage.removeItem('portal_token');
         setToken(null);
+        setMe(null);
       }
     }
   }, [token]);
@@ -215,12 +250,24 @@ export default function CustomerPortalPage() {
     if (!token) return;
     const q = new URLSearchParams(window.location.search);
     const ref = q.get('payment_ref') || q.get('paymentRef') || q.get('ref');
-    if (!ref) return;
-    const callbackStatus = String(q.get('status') || '');
-    setCheckout({ payment_ref: ref, gateway: q.get('gateway') || 'gateway', checkout_url: null, simulated: false, fromCallback: true, trx_id: q.get('trx_id') || null });
-    if (/fail|cancel|declined|error/i.test(callbackStatus)) setErr(t('portal.payment.callbackFailed', { status: callbackStatus }));
+    const callbackStatus = String(q.get('status') || q.get('bkash') || '');
+    const callbackMsg = q.get('message');
+    if (!ref && !callbackStatus) return;
+    if (ref) {
+      setCheckout({
+        payment_ref: ref,
+        gateway: q.get('gateway') || (q.has('bkash') ? 'bkash' : 'gateway'),
+        checkout_url: null,
+        simulated: false,
+        fromCallback: true,
+        trx_id: q.get('trx_id') || q.get('trx') || q.get('trxID') || null,
+      });
+    }
+    if (/fail|cancel|declined|error/i.test(callbackStatus)) {
+      setErr(callbackMsg || t('portal.payment.callbackFailed', { status: callbackStatus }));
+    }
     const clean = new URL(window.location.href);
-    ['payment_ref', 'paymentRef', 'ref', 'status', 'trx_id', 'gateway', 'bkash', 'message', 'paymentID'].forEach(k => clean.searchParams.delete(k));
+    ['payment_ref', 'paymentRef', 'ref', 'status', 'trx_id', 'trx', 'trxID', 'gateway', 'bkash', 'message', 'paymentID'].forEach(k => clean.searchParams.delete(k));
     window.history.replaceState({}, '', `${clean.pathname}${clean.search}${clean.hash}`);
   }, [token, t]);
 
@@ -284,7 +331,7 @@ export default function CustomerPortalPage() {
   const logout = () => {
     const current = token;
     localStorage.removeItem('portal_token');
-    setToken(null); setMe(null); setMenuOpen(false); setCheckout(null);
+    setToken(null); setMe(null); setMenuOpen(false); setCheckout(null); setPaymentStatus(null);
     router.replace('/portal');
     if (current) void pfetch('/api/portal/logout', { method: 'POST' }, current).catch(() => {});
   };
@@ -294,7 +341,7 @@ export default function CustomerPortalPage() {
     setBusy(true); setErr(null); setMsg(null); setPaymentStatus(null);
     try {
       const r = await pfetch(path, { method: 'POST', body: JSON.stringify(body) }, token);
-      const url = r.checkout?.paymentUrl || r.checkout?.url || r.checkout_url || null;
+      const url = r.paymentUrl || r.url || r.checkout?.paymentUrl || r.checkout?.url || r.checkout_url || null;
       const ref = r.payment_ref || r.checkout?.payment_ref;
       if (!ref) throw new Error(t('portal.payment.noReference'));
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
@@ -324,7 +371,8 @@ export default function CustomerPortalPage() {
   };
 
   const buyPackage = async (pkg: any) => {
-    const gw = prefs.preferred_gateway || gateways[0]?.gateway;
+    const enabledPreferred = prefs.preferred_gateway && gateways.some(g => g.gateway === prefs.preferred_gateway) ? prefs.preferred_gateway : '';
+    const gw = (planGateway && gateways.some(g => g.gateway === planGateway) ? planGateway : '') || enabledPreferred || gateways[0]?.gateway;
     if (!gw) { setErr(t('portal.noGateway')); return; }
     await startCheckout(
       `/api/portal/packages/${encodeURIComponent(pkg.id)}/checkout`,
@@ -333,27 +381,74 @@ export default function CustomerPortalPage() {
     );
   };
 
+  const recheckCheckout = async (ref?: string) => {
+    const targetRef = ref || checkout?.payment_ref;
+    if (!token || !targetRef) return;
+    try {
+      const r = await pfetch(`/api/portal/payments/${encodeURIComponent(targetRef)}`, {}, token);
+      setPaymentStatus(r);
+      setErr(null);
+      const st = String(r?.payment?.status || '').toUpperCase();
+      const ns = String(r?.subscriber?.normalized_state || '').toUpperCase();
+      if (st === 'COMPLETED') {
+        await load(token);
+        setMsg(ns === 'ACTIVE'
+          ? t('portal.payment.restored', { date: fmtDate(r?.subscriber?.expiry_date, language) })
+          : t('portal.payment.pendingState', { state: ns || r?.subscriber?.status || 'PENDING' }));
+      } else if (st === 'FAILED') {
+        await load(token);
+        setErr(t('portal.payment.failed', { status: st.toLowerCase(), trx: r?.payment?.trx_id ? ` (${r.payment.trx_id})` : '' }));
+      }
+    } catch (e: any) { setErr(t('portal.payment.checkError', { message: e.message })); }
+  };
+
+  const toggleInvoiceDetail = async (invoiceId: string) => {
+    if (expandedInvoice === invoiceId) { setExpandedInvoice(null); return; }
+    setExpandedInvoice(invoiceId);
+    if (!token || invoiceDetails[invoiceId]) return;
+    try {
+      const r = await pfetch(`/api/portal/invoices/${encodeURIComponent(invoiceId)}`, {}, token);
+      const invData = r?.invoice || (r?.items ? r : null);
+      if (invData) {
+        setInvoiceDetails(prev => ({ ...prev, [invoiceId]: invData }));
+      }
+    } catch (e: any) { setErr(e.message); }
+  };
+
   const runSpeedtest = async () => {
     if (!token) return;
     setBusy(true); setErr(null); setSpeed(null);
+    const mapSpeedErr = (status: number) => {
+      if (status === 429) return t('portal.speedtest.rateLimited');
+      if (status === 401) return t('portal.speedtest.authError');
+      return t('portal.speedtest.failed');
+    };
     try {
       const base = getApiBaseUrl();
       const headers = { Authorization: `Bearer ${token}` };
       const t1 = performance.now();
       const dl = await fetch(`${base}/api/portal/speedtest/download?cb=${Date.now()}`, { cache: 'no-store', headers });
-      if (!dl.ok) throw new Error(t('portal.speedtest.authError'));
+      if (!dl.ok) throw new Error(mapSpeedErr(dl.status));
       const buf = await dl.arrayBuffer();
       const t2 = performance.now();
-      const downMbps = ((buf.byteLength * 8) / ((t2 - t1) / 1000)) / 1e6;
+      const downMbps = ((buf.byteLength * 8) / Math.max(0.001, (t2 - t1) / 1000)) / 1e6;
       const upData = new Uint8Array(1024 * 1024);
       const t3 = performance.now();
-      await fetch(`${base}/api/portal/speedtest/upload?cb=${Date.now()}`, { method: 'POST', body: upData, headers: { 'Content-Type': 'application/octet-stream', ...headers } });
+      const up = await fetch(`${base}/api/portal/speedtest/upload?cb=${Date.now()}`, { method: 'POST', body: upData, headers: { 'Content-Type': 'application/octet-stream', ...headers } });
+      if (!up.ok) throw new Error(mapSpeedErr(up.status));
       const t4 = performance.now();
-      const upMbps = ((upData.byteLength * 8) / ((t4 - t3) / 1000)) / 1e6;
-      const pingStart = performance.now();
-      await fetch(`${base}/api/health?cb=${Date.now()}`, { cache: 'no-store' });
+      const upMbps = ((upData.byteLength * 8) / Math.max(0.001, (t4 - t3) / 1000)) / 1e6;
+      const pings: number[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const pingStart = performance.now();
+        const pingRes = await fetch(`${base}/api/health`, { cache: 'no-store' });
+        if (pingRes.ok) pings.push(performance.now() - pingStart);
+      }
+      if (!pings.length) throw new Error(t('portal.speedtest.failed'));
+      pings.sort((a, b) => a - b);
+      const medianPing = pings[Math.floor(pings.length / 2)];
       setSpeed({
-        downMbps: +downMbps.toFixed(2), upMbps: +upMbps.toFixed(2), pingMs: +(performance.now() - pingStart).toFixed(1),
+        downMbps: +downMbps.toFixed(2), upMbps: +upMbps.toFixed(2), pingMs: +medianPing.toFixed(1),
         at: fmtDateTime(Date.now(), language),
       });
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
@@ -364,6 +459,7 @@ export default function CustomerPortalPage() {
     try {
       if (!token) throw new Error(t('portal.sessionExpired'));
       await pfetch('/api/portal/acs/wifi', { method: 'POST', body: JSON.stringify(wifi) }, token);
+      setWifi(w => ({ ...w, password: '' }));
       setMsg(t('portal.wifi.submitted'));
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -380,14 +476,20 @@ export default function CustomerPortalPage() {
 
   const changePassword = async () => {
     if (!token) return;
+    if (pw.new_password !== pw.confirm_password) {
+      setErr(t('portal.profile.passwordMismatch'));
+      return;
+    }
     setBusy(true); setErr(null); setMsg(null);
     try {
-      await pfetch('/api/portal/change-password', { method: 'POST', body: JSON.stringify(pw) }, token);
-      setPw({ current_password: '', new_password: '' });
+      await pfetch('/api/portal/change-password', { method: 'POST', body: JSON.stringify({ current_password: pw.current_password, new_password: pw.new_password }) }, token);
+      setPw({ current_password: '', new_password: '', confirm_password: '' });
+      const notice = t('portal.profile.passwordChanged');
+      sessionStorage.setItem('portal_flash_msg', notice);
       localStorage.removeItem('portal_token');
       setToken(null); setMe(null);
+      setMsg(notice);
       router.replace('/portal');
-      setMsg(t('portal.profile.passwordChanged'));
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
 
@@ -402,11 +504,21 @@ export default function CustomerPortalPage() {
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
 
+  const revokeOtherSessions = async () => {
+    if (!token) return;
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      await pfetch('/api/portal/sessions/revoke-others', { method: 'POST' }, token);
+      await load(token);
+      setMsg(t('portal.profile.othersRevoked'));
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+
   const createTicket = async () => {
     if (!token) return;
     setBusy(true); setErr(null); setMsg(null);
     try {
-      await pfetch('/api/portal/tickets', { method: 'POST', body: JSON.stringify(newTicket) }, token);
+      await pfetch('/api/portal/tickets', { method: 'POST', body: JSON.stringify({ ...newTicket, subject: newTicket.subject.trim(), description: newTicket.description.trim() }) }, token);
       setMsg(t('portal.tickets.submitted'));
       setNewTicket({ subject: '', description: '', priority: 'MEDIUM', category: 'SUPPORT' });
       await load(token);
@@ -424,7 +536,7 @@ export default function CustomerPortalPage() {
     if (!token || !ticketDetail || !comment.trim()) return;
     setBusy(true);
     try {
-      await pfetch(`/api/portal/tickets/${ticketDetail.id}/comments`, { method: 'POST', body: JSON.stringify({ body: comment }) }, token);
+      await pfetch(`/api/portal/tickets/${ticketDetail.id}/comments`, { method: 'POST', body: JSON.stringify({ body: comment.trim() }) }, token);
       setComment('');
       await openTicket(ticketDetail.id);
       await load(token);
@@ -449,21 +561,34 @@ export default function CustomerPortalPage() {
       fd.append('file', file);
       fd.append('doc_type', docType);
       if (reuploadFor) fd.append('reupload_of', reuploadFor);
+      if (docMeta.document_number.trim()) fd.append('document_number', docMeta.document_number.trim());
+      if (docMeta.issuer.trim()) fd.append('issuer', docMeta.issuer.trim());
+      if (docMeta.expires_at) fd.append('expires_at', docMeta.expires_at);
       const res = await fetch(`${getApiBaseUrl()}/api/portal/documents`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d?.message || t('portal.documents.uploadFailed'));
       setMsg(reuploadFor ? t('portal.documents.replacementDone') : t('portal.documents.uploadDone'));
       setReuploadFor(null);
+      setDocMeta({ document_number: '', issuer: '', expires_at: '' });
       await load(token);
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
 
-  const openDocument = async (url: string) => {
+  const openDocument = async (url: string, fallbackName = 'document') => {
     try {
       const res = await fetch(`${getApiBaseUrl()}${url}`, { headers: { Authorization: `Bearer ${token || ''}` } });
       if (!res.ok) throw new Error(t('portal.documents.openFailed'));
       const objectUrl = URL.createObjectURL(await res.blob());
-      window.open(objectUrl, '_blank', 'noopener,noreferrer');
+      const win = window.open(objectUrl, '_blank', 'noopener,noreferrer');
+      if (!win) {
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = fallbackName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     } catch (e: any) { setErr(e.message); }
   };
 
@@ -489,6 +614,16 @@ export default function CustomerPortalPage() {
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
 
+  const setDefaultPaymentMethod = async (id: string) => {
+    if (!token) return;
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      await pfetch(`/api/portal/payment-methods/${encodeURIComponent(id)}/default`, { method: 'PATCH' }, token);
+      setMsg(t('portal.profile.defaultUpdated'));
+      await load(token);
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+
   const removePaymentMethod = async (id: string) => {
     if (!token) return;
     setBusy(true); setErr(null);
@@ -498,6 +633,20 @@ export default function CustomerPortalPage() {
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
 
+  const brandName = brand?.company_name || 'IzanDesk';
+  const brandInitial = String(brandName).trim()[0]?.toUpperCase() || 'I';
+
+  if (!authReady || (token && !me && !err)) {
+    return (
+      <div className={`min-h-screen ${styles.loginPage} flex items-center justify-center p-6`}>
+        <div className={styles.loginCard} role="status" aria-live="polite">
+          <div className={styles.loginCardMark}>{brandInitial}</div>
+          <p className="text-sm text-muted-foreground text-center mt-2">{t('portal.loading')}</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!token || !me) {
     return (
       <div className={`min-h-screen ${styles.loginPage}`}>
@@ -505,8 +654,8 @@ export default function CustomerPortalPage() {
           <section className={styles.loginStory} aria-label={t('portal.login.kicker')}>
             <div className={styles.loginStoryTop}>
               <div className={styles.loginBrand}>
-                <span className={styles.loginMark}>I</span>
-                <span>IzanDesk</span>
+                <span className={styles.loginMark}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span>
+                <span>{brandName}</span>
               </div>
               <h2 className={styles.loginHeadline}>{t('portal.login.headline')}</h2>
               <p className={styles.loginLead}>{t('portal.login.lead')}</p>
@@ -526,7 +675,7 @@ export default function CustomerPortalPage() {
 
           <div className={styles.loginCard}>
             <div className={styles.loginCardTop}><LanguageToggle /></div>
-            <div className={styles.loginCardMark}>I</div>
+            <div className={styles.loginCardMark}>{brandInitial}</div>
             <h1 className={styles.loginCardTitle}>{t('portal.title')}</h1>
             <p className={styles.loginCardSubtitle}>{t('portal.subtitle')}</p>
             {err && <div className="alert alert-danger" role="alert">{err}</div>}
@@ -538,8 +687,16 @@ export default function CustomerPortalPage() {
               </label>
               <label className="block" htmlFor="portal-login-password">
                 <span className={styles.fieldLabel}>{t('portal.login.password')}</span>
-                <input id="portal-login-password" type="password" className={styles.fieldInput} autoComplete="current-password" value={login.password} onChange={e => setLogin({ ...login, password: e.target.value })} />
+                <div className="relative flex items-center">
+                  <input id="portal-login-password" type={showLoginPw ? 'text' : 'password'} className={`${styles.fieldInput} pr-10`} autoComplete="current-password" value={login.password} onChange={e => setLogin({ ...login, password: e.target.value })} />
+                  <button type="button" onClick={() => setShowLoginPw(v => !v)} aria-label={t(showLoginPw ? 'portal.login.hidePassword' : 'portal.login.showPassword')} className="absolute right-2.5 text-muted-foreground hover:text-foreground p-1">
+                    {showLoginPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </label>
+              <div className="flex justify-end">
+                <Link href="/forgot-password" className="text-xs text-primary hover:underline">{t('portal.login.forgotPassword')}</Link>
+              </div>
               <button type="submit" disabled={busy} className={styles.loginButton}>
                 {busy ? t('portal.login.busy') : t('portal.login.button')}
               </button>
@@ -577,7 +734,12 @@ export default function CustomerPortalPage() {
           : t('portal.state.default');
 
   const expiryMs = expiryDate ? new Date(expiryDate).getTime() : NaN;
-  const hoursLeft = Number.isFinite(expiryMs) ? Math.max(0, Math.floor((expiryMs - Date.now()) % 86400000) / 3600000 | 0) : 0;
+  const hoursLeft = (!needsRenewal && Number.isFinite(expiryMs) && expiryMs > Date.now())
+    ? Math.floor(((expiryMs - Date.now()) % 86400000) / 3600000)
+    : 0;
+  const isTerminated = normalizedState === 'TERMINATED' || String(sub.status || '').toUpperCase() === 'TERMINATED';
+  const advanceCredit = Number(me.advance_credit ?? sub.advance_credit ?? 0);
+  const displayAnnouncements = (Array.isArray(notifications?.announcements) && notifications.announcements.length ? notifications.announcements : ann) as any[];
   const validityCycleDays = (() => {
     const unit = String(packages.find(p => p.name === sub.package_name)?.validity_unit || me.package?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
     const value = Math.max(1, Number(packages.find(p => p.name === sub.package_name)?.validity_value || me.package?.validity_value || 1));
@@ -677,9 +839,9 @@ export default function CustomerPortalPage() {
       <header className={styles.topbar}>
         <div className={styles.topbarInner}>
           <div className={styles.topbarBrand}>
-            <span className={styles.mark}>I</span>
+            <span className={styles.mark}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span>
             <span className={styles.brandCopy}>
-              <strong>{t('portal.customerPortal')}</strong>
+              <strong>{brand?.company_name ? brandName : t('portal.customerPortal')}</strong>
               <small>{sub.client_code}</small>
             </span>
           </div>
@@ -700,8 +862,8 @@ export default function CustomerPortalPage() {
       <div className={styles.layout}>
         <aside className={styles.rail}>
           <div className={styles.railHead}>
-            <span className={styles.markLarge}>I</span>
-            <div><strong>{t('portal.brandSub')}</strong><small>{t('portal.selfCare')}</small></div>
+            <span className={styles.markLarge}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span>
+            <div><strong>{brandName}</strong><small>{t('portal.selfCare')}</small></div>
           </div>
           <div className={styles.railProfile}>
             <span className={styles.profileAvatar}>{initials}</span>
@@ -751,10 +913,12 @@ export default function CustomerPortalPage() {
                 <h2 className={styles.heroTitle}>{sub.package_name || t('portal.stat.package')}</h2>
                 <div className={styles.heroMeta}>
                   <span>{t('portal.expiry')} <b>{fmtDate(expiryDate, language)}</b></span>
-                  {Number.isFinite(expiryMs) && <span className={styles.statusPill}>{t('portal.validity.countdown', { days: daysRemaining ?? 0, hours: hoursLeft })}</span>}
+                  {Number.isFinite(expiryMs) && !needsRenewal && !isTerminated && expiryMs > Date.now() && (
+                    <span className={styles.statusPill}>{t('portal.validity.countdown', { days: daysRemaining ?? 0, hours: hoursLeft })}</span>
+                  )}
                   {daysRemaining !== null && <span>{daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')}</span>}
                 </div>
-                <p className={styles.heroNote}>{stateAction}</p>
+                <p className={styles.heroNote}>{isTerminated ? t('portal.plans.terminated') : stateAction}</p>
                 <div className={styles.heroActions}>
                   <button type="button" onClick={() => navigateTab('invoices')} className={styles.heroSecondary}><CreditCard className="w-4 h-4" />{t('portal.payNow')}</button>
                   <button type="button" onClick={() => navigateTab('plans')} className={styles.heroPrimary} data-testid="portal-buy-cta"><Package className="w-4 h-4" />{needsRenewal ? t('portal.buyRenew') : t('portal.viewPlans')}</button>
@@ -801,7 +965,17 @@ export default function CustomerPortalPage() {
                   {paymentStatus?.payment && <div className="text-xs text-muted-foreground">{String(paymentStatus.payment.status)} • {money(paymentStatus.payment.amount)} • {String(paymentStatus.payment.purpose || '').replaceAll('_', ' ')}{paymentStatus.payment.trx_id ? ` • ${paymentStatus.payment.trx_id}` : ''}</div>}
                   {paymentStatus?.subscriber && <div className="text-xs text-muted-foreground">{t('portal.payment.account', { state: paymentStatus.subscriber.normalized_state, date: fmtDate(paymentStatus.subscriber.expiry_date, language) })}</div>}
                 </div>
-                {polling && <span className="badge badge-info">{t('portal.payment.verifying')}</span>}
+                <div className="flex flex-wrap items-center gap-2">
+                  {checkout.checkout_url && String(paymentStatus?.payment?.status || 'PENDING').toUpperCase() === 'PENDING' && (
+                    <a href={checkout.checkout_url} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm">
+                      {t('portal.payment.openCheckout')}
+                    </a>
+                  )}
+                  <button type="button" onClick={() => void recheckCheckout(checkout.payment_ref)} className="btn btn-outline btn-sm">
+                    {t('portal.payment.checkStatus')}
+                  </button>
+                  {polling && <span className="badge badge-info">{t('portal.payment.verifying')}</span>}
+                </div>
               </div>
               {paymentStatus?.payment?.status === 'COMPLETED' && paymentStatus?.subscriber?.normalized_state === 'ACTIVE' && <div className="alert alert-success mt-3">{t('portal.payment.restored', { date: fmtDate(paymentStatus.subscriber.expiry_date, language) })}</div>}
               {paymentStatus?.payment?.status === 'COMPLETED' && paymentStatus?.subscriber?.normalized_state !== 'ACTIVE' && <div className="alert alert-warning mt-3">{t('portal.payment.pendingState', { state: paymentStatus.subscriber.normalized_state || paymentStatus.subscriber.status })}</div>}
@@ -875,6 +1049,7 @@ export default function CustomerPortalPage() {
                     <div><b>{t('portal.overview.expiry')}:</b> {fmtDate(expiryDate, language)}{daysRemaining !== null ? ` (${daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')})` : ''}</div>
                     <div><b>{t('portal.overview.connection')}:</b> {sub.connection_type} ({sub.provisioning_mode})</div>
                     <div><b>{t('portal.overview.monthlyBill')}:</b> {money(sub.monthly_bill)}</div>
+                    {advanceCredit > 0 && <div><b>{t('portal.overview.advanceCredit')}:</b> {money(advanceCredit)}</div>}
                     <div><b>{t('portal.overview.address')}:</b> {sub.address || '-'}</div>
                   </div>
                   <div className="p-3 rounded-xl bg-muted/30 border border-border/60 space-y-2" data-testid="portal-live-traffic">
@@ -883,7 +1058,7 @@ export default function CustomerPortalPage() {
                     <div className="text-xs">{t('portal.units.rx')} {fmtBytes(sess?.rx_bytes || 0)} • {t('portal.units.tx')} {fmtBytes(sess?.tx_bytes || 0)}
                       {liveRateUnavailable ? ` • ${t('portal.live.rateUnavailable')}` : ` • ↓${Math.round(Number(sess?.rx_bps || 0) / 1000)} ${t('portal.units.kbps')} ↑${Math.round(Number(sess?.tx_bps || 0) / 1000)} ${t('portal.units.kbps')}`}
                     </div>
-                    {sess?.uptime_seconds != null && <div className="text-xs text-muted-foreground">{t('portal.overview.uptime')}: {Math.round(Number(sess.uptime_seconds || 0) / 60)} {t('portal.units.minutes')}</div>}
+                    {isOnline && sess?.uptime_seconds != null && <div className="text-xs text-muted-foreground">{t('portal.overview.uptime')}: {Math.round(Number(sess.uptime_seconds || 0) / 60)} {t('portal.units.minutes')}</div>}
                     {liveHistory.length > 1 && !liveRateUnavailable && <div role="img" aria-label={t('portal.overview.liveRate')}>
                       <div className="text-[10px] text-muted-foreground mb-1">{t('portal.overview.liveRate')}</div>
                       <div className="flex items-end gap-0.5 h-10">
@@ -922,8 +1097,11 @@ export default function CustomerPortalPage() {
                     <div className="space-y-2">
                       {invoices.slice(0, 5).map(inv => (
                         <div key={inv.id} className="p-3 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-3">
-                          <div><div className="font-medium text-sm">{inv.invoice_number}</div><div className="text-xs text-muted-foreground">{inv.bill_month} • {t('portal.invoices.due')} {fmtDate(inv.due_date, language)}</div></div>
-                          <div className="text-right"><div className="font-semibold">{money(inv.due_amount || inv.total_amount)}</div><div className="text-xs text-muted-foreground">{inv.status}</div></div>
+                          <div><div className="font-medium text-sm">{inv.invoice_number}</div><div className="text-xs text-muted-foreground">{inv.bill_month} • {t('portal.invoices.dueAt')} {fmtDate(inv.due_date, language)}</div></div>
+                          <div className="text-right">
+                            <div className="font-semibold">{money(Number(inv.due_amount || 0) > 0 ? inv.due_amount : inv.total_amount)}</div>
+                            <div className="text-xs text-muted-foreground">{inv.status}</div>
+                          </div>
                         </div>
                       ))}
                       {!invoices.length && <div className="empty-state">{t('portal.overview.noInvoices')}</div>}
@@ -932,9 +1110,9 @@ export default function CustomerPortalPage() {
                 </div>
               </div>
 
-              {(notifications.announcements || ann).length > 0 && <div className="card p-4 border-info/30">
+              {displayAnnouncements.length > 0 && <div className="card p-4 border-info/30">
                 <div className="font-semibold flex items-center gap-2 mb-2"><Bell className="w-4 h-4 text-info" />{t('portal.announcements')}</div>
-                <div className="space-y-2">{((notifications.announcements || ann) as any[]).slice(0, 3).map((a: any, i: number) => (
+                <div className="space-y-2">{displayAnnouncements.slice(0, 3).map((a: any, i: number) => (
                   <div key={a.id || i} className="text-sm"><div className="font-medium">{a.title}</div><div className="text-muted-foreground">{a.body}</div></div>
                 ))}</div>
               </div>}
@@ -950,39 +1128,78 @@ export default function CustomerPortalPage() {
                     <input id="portal-advance-amount" type="number" min="1" max="100000" step="0.01" className="form-control" value={advanceAmount} onChange={e => setAdvanceAmount(e.target.value)} placeholder="0.00" />
                   </label>
                   <div className="flex flex-wrap gap-2">{gateways.slice(0, 5).map(g => (
-                    <button key={g.gateway} type="button" onClick={() => void payAdvance(g.gateway)} disabled={busy || !(Number(advanceAmount) > 0)} className="btn btn-primary btn-sm">{t('portal.invoices.payWith', { gateway: String(g.gateway).toUpperCase() })}</button>
+                    <button key={g.gateway} type="button" onClick={() => void payAdvance(g.gateway)} disabled={busy || polling || isTerminated || !(Number(advanceAmount) > 0)} className="btn btn-primary btn-sm">{t('portal.invoices.payWith', { gateway: String(g.gateway).toUpperCase() })}</button>
                   ))}</div>
                 </div>
-                <div className="text-xs text-muted-foreground">{t('portal.invoices.currentDue')}: <b>{money(sub.current_due)}</b>. {t('portal.invoices.confirmHint')}</div>
+                <div className="text-xs text-muted-foreground">
+                  {t('portal.invoices.currentDue')}: <b>{money(sub.current_due)}</b>
+                  {advanceCredit > 0 ? ` • ${t('portal.invoices.advanceBalance', { amount: money(advanceCredit) })}` : ''}
+                  . {t('portal.invoices.confirmHint')}
+                </div>
               </div>
               <div className="card p-4 space-y-3">
                 <h2 className="font-bold">{t('portal.invoices.list')}</h2>
-                {invoices.map(inv => (
-                  <div key={inv.id} className="p-3 rounded-xl bg-muted/30 border border-border/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    <div>
-                      <div className="font-medium">{inv.invoice_number} <span className="text-xs text-muted-foreground">({inv.status})</span></div>
-                      <div className="text-xs text-muted-foreground">{t('portal.invoices.period')} {inv.period_start ? fmtDate(inv.period_start, language) : ''} - {inv.period_end ? fmtDate(inv.period_end, language) : ''} • {t('portal.invoices.total')} {money(inv.total_amount)} • {t('portal.invoices.due')} {money(inv.due_amount)}</div>
+                {invoices.map(inv => {
+                  const detail = invoiceDetails[inv.id];
+                  const isExpanded = expandedInvoice === inv.id;
+                  return (
+                  <div key={inv.id} className="p-3 rounded-xl bg-muted/30 border border-border/60 space-y-2">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div>
+                        <div className="font-medium">{inv.invoice_number} <span className="text-xs text-muted-foreground">({inv.status})</span></div>
+                        <div className="text-xs text-muted-foreground">{t('portal.invoices.period')} {inv.period_start ? fmtDate(inv.period_start, language) : ''} - {inv.period_end ? fmtDate(inv.period_end, language) : ''} • {t('portal.invoices.total')} {money(inv.total_amount)} • {t('portal.invoices.due')} {money(inv.due_amount)}</div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => void toggleInvoiceDetail(inv.id)}>{isExpanded ? t('portal.invoices.hideDetails') : t('portal.invoices.details')}</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => void openDocument(`/api/portal/invoices/${inv.id}/pdf`, `${inv.invoice_number || 'invoice'}.pdf`)}><Download className="w-4 h-4" />PDF</button>
+                        {Number(inv.due_amount || 0) > 0 && gateways.slice(0, 4).map(g => (
+                          <button key={g.gateway} type="button" onClick={() => void payInvoice(inv, g.gateway)} disabled={busy || polling} className="btn btn-primary btn-sm">{t('portal.invoices.payWith', { gateway: String(g.gateway).toUpperCase() })}</button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => void openDocument(`/api/portal/invoices/${inv.id}/pdf`)}><Download className="w-4 h-4" />PDF</button>
-                      {Number(inv.due_amount || 0) > 0 && gateways.slice(0, 4).map(g => (
-                        <button key={g.gateway} type="button" onClick={() => void payInvoice(inv, g.gateway)} className="btn btn-primary btn-sm">{t('portal.invoices.payWith', { gateway: String(g.gateway).toUpperCase() })}</button>
+                    {isExpanded && <div className="pt-2 border-t border-border/60 text-xs space-y-1">
+                      <div className="font-semibold text-muted-foreground">{t('portal.invoices.items')}</div>
+                      {(detail?.items || []).map((item: any, idx: number) => (
+                        <div key={item.id || idx} className="flex items-center justify-between gap-2">
+                          <span>{item.description || item.title || item.item_type || '-'}</span>
+                          <span>{money(item.amount ?? item.total_amount ?? 0)}</span>
+                        </div>
                       ))}
-                    </div>
+                      {detail && !(detail.items || []).length && <div className="text-muted-foreground">{t('portal.invoices.noItems')}</div>}
+                    </div>}
                   </div>
-                ))}
+                  );
+                })}
                 {!invoices.length && <div className="empty-state">{t('portal.invoices.none')}</div>}
               </div>
             </div>}
 
             {tab === 'payments' && <div className="card p-4">
               <h2 className="font-bold mb-3">{t('portal.payments.history')}</h2>
-              <div className="space-y-2">{payments.map(p => (
-                <div key={p.id} className="p-3 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-3">
-                  <div><div className="font-medium text-sm">{p.payment_ref}</div><div className="text-xs text-muted-foreground">{String(p.gateway).toUpperCase()} • {p.trx_id || '-'} • {fmtDateTime(p.created_at, language)}</div></div>
-                  <div className="text-right"><div className="font-semibold">{money(p.amount)}</div><div className="text-xs text-muted-foreground">{p.status}</div></div>
+              <div className="space-y-2">{payments.map(p => {
+                const purposeKey = p.purpose ? `portal.payments.purpose.${String(p.purpose).toUpperCase()}` : '';
+                const purposeTranslated = purposeKey ? t(purposeKey) : '';
+                const purposeText = purposeTranslated && purposeTranslated !== purposeKey ? purposeTranslated : String(p.purpose || '').replaceAll('_', ' ');
+                const contextLabel = p.invoice_number || p.package_name || '';
+                const isPending = String(p.status || '').toUpperCase() === 'PENDING';
+                return (
+                <div key={p.id} className="p-3 rounded-xl bg-muted/30 border border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-sm">{p.payment_ref}{contextLabel ? ` • ${contextLabel}` : ''}</div>
+                    <div className="text-xs text-muted-foreground">{String(p.gateway).toUpperCase()}{purposeText ? ` • ${purposeText}` : ''} • {p.trx_id || '-'} • {fmtDateTime(p.created_at, language)}</div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {isPending && (
+                      <div className="flex items-center gap-2">
+                        {p.checkout_url && <a href={p.checkout_url} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm">{t('portal.payment.openCheckout')}</a>}
+                        <button type="button" onClick={() => { setCheckout({ payment_ref: p.payment_ref, gateway: p.gateway, checkout_url: p.checkout_url || null, package_name: p.package_name || null }); void recheckCheckout(p.payment_ref); }} className="btn btn-outline btn-sm">{t('portal.payment.checkStatus')}</button>
+                      </div>
+                    )}
+                    <div className="text-right"><div className="font-semibold">{money(p.amount)}</div><div className="text-xs text-muted-foreground">{p.status}</div></div>
+                  </div>
                 </div>
-              ))}{!payments.length && <div className="empty-state">{t('portal.payments.none')}</div>}</div>
+                );
+              })}{!payments.length && <div className="empty-state">{t('portal.payments.none')}</div>}</div>
             </div>}
 
             {tab === 'usage' && <div className="space-y-4">
@@ -1005,12 +1222,12 @@ export default function CustomerPortalPage() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="card p-4">
                   <h2 className="font-bold mb-3 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-info" />{t('portal.usage.daily')}</h2>
-                  <div className="space-y-2 max-h-[420px] overflow-auto">{usage?.error ? <div className="empty-state">{t('portal.usage.unavailable')}</div> : (usageDaily || []).map((d: any, i: number) => {
+                  <div className="space-y-2 max-h-[420px] overflow-auto">{usage?.error ? <div className="empty-state">{t('portal.usage.unavailable')}</div> : [...usageDaily].reverse().map((d: any, i: number) => {
                     const total = Number(d.rx_bytes || 0) + Number(d.tx_bytes || 0);
                     const max = Math.max(1, ...(usageDaily.map((x: any) => Number(x.rx_bytes || 0) + Number(x.tx_bytes || 0))));
-                    return <div key={i} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 text-sm">
+                    return <div key={d.day || i} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 text-sm">
                       <div className="flex items-center justify-between"><div><div className="font-medium">{d.day ? fmtDate(d.day, language) : '-'}</div><div className="text-xs text-muted-foreground">{d.sessions} {t('portal.units.sessions')} • {Math.round(Number(d.session_seconds || 0) / 60)} {t('portal.units.minutes')}</div></div><div className="text-right text-xs"><div>↓ {fmtBytes(d.rx_bytes)}</div><div>↑ {fmtBytes(d.tx_bytes)}</div></div></div>
-                      <div className="mt-2 h-1.5 rounded-full bg-border/60 overflow-hidden"><div className="h-full bg-info" style={{ width: `${Math.max(6, Math.round((total / max) * 100))}%` }} /></div>
+                      <div className="mt-2 h-1.5 rounded-full bg-border/60 overflow-hidden"><div className="h-full bg-info" style={{ width: `${total === 0 ? 0 : Math.max(4, Math.round((total / max) * 100))}%` }} /></div>
                     </div>;
                   })}{!usage?.error && !usageDaily.length && <div className="empty-state">{t('portal.usage.noDaily')}</div>}</div>
                 </div>
@@ -1037,14 +1254,14 @@ export default function CustomerPortalPage() {
                     <label className="block"><div className="form-label">{t('portal.tickets.category')}</div><select className="form-select w-full" value={newTicket.category} onChange={e => setNewTicket({ ...newTicket, category: e.target.value })}>{['SUPPORT', 'BILLING', 'NETWORK', 'INSTALLATION', 'OTHER'].map(p => <option key={p} value={p}>{p}</option>)}</select></label>
                   </div>
                   <label className="block" htmlFor="portal-ticket-description"><div className="form-label">{t('portal.tickets.description')}</div><textarea id="portal-ticket-description" className="form-control" value={newTicket.description} onChange={e => setNewTicket({ ...newTicket, description: e.target.value })} /></label>
-                  <button type="button" onClick={() => void createTicket()} disabled={busy || !newTicket.subject} className="btn btn-primary">{t('portal.tickets.submit')}</button>
+                  <button type="button" onClick={() => void createTicket()} disabled={busy || !newTicket.subject.trim()} className="btn btn-primary">{t('portal.tickets.submit')}</button>
                 </div>
                 <div className="card p-4">
                   <h2 className="font-bold mb-3">{t('portal.tickets.mine')}</h2>
                   <div className="space-y-2 max-h-[420px] overflow-auto">{tickets.map(ticket => (
                     <button key={ticket.id} type="button" onClick={() => void openTicket(ticket.id)} className={`w-full text-left p-3 rounded-xl border ${ticketDetail?.id === ticket.id ? 'border-primary bg-primary/5' : 'border-border/60 bg-muted/30 hover:bg-muted/50'}`}>
                       <div className="flex items-center justify-between gap-2"><div className="font-medium text-sm">{ticket.ticket_no} — {ticket.subject}</div><span className="badge badge-secondary">{ticket.status}</span></div>
-                      <div className="text-xs text-muted-foreground mt-1">{ticket.priority} • {ticket.category} • {fmtDateTime(ticket.created_at, language)}</div>
+                      <div className="text-xs text-muted-foreground mt-1">{ticket.priority} • {ticket.category} • {fmtDateTime(ticket.created_at, language)}{Number(ticket.comment_count || 0) > 0 ? ` • ${t('portal.tickets.repliesCount', { count: Number(ticket.comment_count) })}` : ''}</div>
                     </button>
                   ))}{!tickets.length && <div className="empty-state">{t('portal.tickets.none')}</div>}</div>
                 </div>
@@ -1053,7 +1270,7 @@ export default function CustomerPortalPage() {
                 <span className="empty-panel-icon"><LifeBuoy className="w-5 h-5" /></span>
                 <div><div className="text-sm font-semibold">{t('portal.tickets.select')}</div><p className="text-[11px] text-muted-foreground mt-1 max-w-[280px] leading-relaxed">{t('portal.tickets.selectBody')}</p></div>
               </div> : <div className="space-y-3">
-                <div><h2 className="font-bold">{ticketDetail.ticket_no}</h2><div className="text-sm">{ticketDetail.subject}</div><div className="text-xs text-muted-foreground mt-1">{ticketDetail.status} • {ticketDetail.priority} • {t('portal.tickets.sla')} {ticketDetail.sla_due_at ? fmtDateTime(ticketDetail.sla_due_at, language) : '-'}</div></div>
+                <div><h2 className="font-bold">{ticketDetail.ticket_no}</h2><div className="text-sm">{ticketDetail.subject}</div><div className="text-xs text-muted-foreground mt-1">{ticketDetail.status} • {ticketDetail.priority} • {t('portal.tickets.sla')} {ticketDetail.sla_due_at ? fmtDateTime(ticketDetail.sla_due_at, language) : '-'}{ticketDetail.assigned_to_name ? ` • ${t('portal.tickets.assignedTo', { name: ticketDetail.assigned_to_name })}` : ''}</div></div>
                 {ticketDetail.description && <div className="text-sm p-3 rounded-xl bg-muted/30 border border-border/60 whitespace-pre-wrap">{ticketDetail.description}</div>}
                 <div className="space-y-2 max-h-[320px] overflow-auto">{(ticketDetail.comments || []).map((c: any) => (
                   <div key={c.id} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 text-sm">
@@ -1061,22 +1278,37 @@ export default function CustomerPortalPage() {
                     <div className="whitespace-pre-wrap">{c.body}</div>
                   </div>
                 ))}{!(ticketDetail.comments || []).length && <div className="empty-state">{t('portal.tickets.noReplies')}</div>}</div>
-                <div className="flex gap-2"><label className="sr-only" htmlFor="portal-ticket-reply">{t('portal.tickets.reply')}</label><input id="portal-ticket-reply" className="form-control flex-1" placeholder={t('portal.tickets.reply')} value={comment} onChange={e => setComment(e.target.value)} /><button type="button" onClick={() => void addComment()} disabled={busy || !comment.trim()} aria-label={t('portal.tickets.reply')} className="btn btn-primary btn-icon"><Send className="w-4 h-4" /></button></div>
+                <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void addComment(); }}><label className="sr-only" htmlFor="portal-ticket-reply">{t('portal.tickets.reply')}</label><input id="portal-ticket-reply" className="form-control flex-1" placeholder={t('portal.tickets.reply')} value={comment} onChange={e => setComment(e.target.value)} /><button type="submit" disabled={busy || !comment.trim()} aria-label={t('portal.tickets.reply')} className="btn btn-primary btn-icon"><Send className="w-4 h-4" /></button></form>
               </div>}</div>
             </div>}
 
             {tab === 'plans' && <div className="card p-4 space-y-3">
               <h2 className="font-bold flex items-center gap-2"><Package className="w-4 h-4 text-info" />{t('portal.plans.buyRenew')}</h2>
               <p className="text-sm text-muted-foreground">{t('portal.plans.body', { name: sub.package_name || '-', speed: sub.bandwidth_mbps || '-' })}</p>
+              {isTerminated && <div className="alert alert-danger" role="status">{t('portal.plans.terminated')}</div>}
+              {!isTerminated && !gateways.length && <div className="alert alert-warning" role="status">{t('portal.plans.noGateway')}</div>}
+              {gateways.length > 1 && !isTerminated && (
+                <label className="block max-w-xs">
+                  <div className="form-label">{t('portal.payment.gatewayLabel')}</div>
+                  <select className="form-select w-full" value={planGateway} onChange={e => setPlanGateway(e.target.value)} data-testid="portal-plan-gateway">
+                    {gateways.map((g: any) => <option key={g.gateway} value={g.gateway}>{String(g.gateway).toUpperCase()}</option>)}
+                  </select>
+                </label>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {packages.map(p => <div key={p.id} className="card card-body-sm space-y-2" data-testid={`portal-plan-${p.id}`}>
-                  <div className="font-semibold">{p.name}</div>
-                  <div className="text-sm">{p.download_mbps}/{p.upload_mbps} {t('portal.units.mbps')} • <b>{money(p.price)}</b> • {validityLabel(p, t)}</div>
-                  <div className="text-xs text-muted-foreground">{p.data_cap_gb ? t('portal.plan.dataCap', { cap: Number(p.data_cap_gb) }) : t('portal.plan.unlimited')}{p.fup_speed_mbps ? ` • ${t('portal.plan.fup', { speed: p.fup_speed_mbps })}` : ''}</div>
-                  {p.description && <div className="text-xs text-muted-foreground">{p.description}</div>}
-                  <button type="button" onClick={() => void buyPackage(p)} disabled={busy || polling || !gateways.length} className="btn btn-primary btn-sm w-full mt-1" data-testid={`portal-buy-package-${p.id}`}>{sub.package_name === p.name ? t('portal.plans.renewNow') : t('portal.plans.buyThis')}</button>
-                  <button type="button" onClick={() => void requestPlan(p)} disabled={busy || sub.package_name === p.name} className="btn btn-outline btn-sm w-full">{sub.package_name === p.name ? t('portal.plans.current') : t('portal.plans.requestChange')}</button>
-                </div>)}
+                {packages.map(p => {
+                  const hasPrice = Number(p.price) > 0;
+                  return (
+                  <div key={p.id} className="card card-body-sm space-y-2" data-testid={`portal-plan-${p.id}`}>
+                    <div className="font-semibold">{p.name}</div>
+                    <div className="text-sm">{p.download_mbps}/{p.upload_mbps} {t('portal.units.mbps')} • <b>{money(p.price)}</b> • {validityLabel(p, t)}</div>
+                    <div className="text-xs text-muted-foreground">{p.data_cap_gb ? t('portal.plan.dataCap', { cap: Number(p.data_cap_gb) }) : t('portal.plan.unlimited')}{p.fup_speed_mbps ? ` • ${t('portal.plan.fup', { speed: p.fup_speed_mbps })}` : ''}</div>
+                    {p.description && <div className="text-xs text-muted-foreground">{p.description}</div>}
+                    <button type="button" onClick={() => void buyPackage(p)} disabled={busy || polling || !gateways.length || isTerminated || !hasPrice} className="btn btn-primary btn-sm w-full mt-1" data-testid={`portal-buy-package-${p.id}`}>{!hasPrice ? t('portal.plans.notAvailable') : sub.package_name === p.name ? t('portal.plans.renewNow') : t('portal.plans.buyThis')}</button>
+                    <button type="button" onClick={() => void requestPlan(p)} disabled={busy || isTerminated || sub.package_name === p.name} className="btn btn-outline btn-sm w-full">{sub.package_name === p.name ? t('portal.plans.current') : t('portal.plans.requestChange')}</button>
+                  </div>
+                  );
+                })}
                 {!packages.length && <div className="empty-state">{t('portal.plans.none')}</div>}
               </div>
             </div>}
@@ -1087,7 +1319,7 @@ export default function CustomerPortalPage() {
                 <div className="space-y-2">{documents.map(d => {
                   const tone = d.status === 'APPROVED' ? 'badge-success' : ['REJECTED', 'EXPIRED'].includes(String(d.status)) ? 'badge-danger' : d.status === 'RESUBMISSION_REQUIRED' ? 'badge-warning' : d.status === 'UNDER_REVIEW' ? 'badge-info' : 'badge-secondary';
                   return <div key={d.id} className="p-3 rounded-xl bg-muted/30 border border-border/60" data-testid={`portal-kyc-${d.id}`}>
-                    <div className="flex items-center justify-between gap-2"><button type="button" onClick={() => void openDocument(`/api/portal/documents/${d.id}/download`)} className="text-left"><div className="font-medium text-sm">{d.doc_type} — {d.file_name}</div></button><span className={`badge ${tone}`}>{String(d.status || 'PENDING').replaceAll('_', ' ')}</span></div>
+                    <div className="flex items-center justify-between gap-2"><button type="button" onClick={() => void openDocument(`/api/portal/documents/${d.id}/download`, d.file_name)} className="text-left"><div className="font-medium text-sm">{d.doc_type} — {d.file_name}</div></button><span className={`badge ${tone}`}>{String(d.status || 'PENDING').replaceAll('_', ' ')}</span></div>
                     <div className="text-xs text-muted-foreground mt-1">{d.uploaded_at ? fmtDateTime(d.uploaded_at, language) : ''}{d.reviewed_at ? ` · ${t('portal.documents.reviewed')} ${fmtDate(d.reviewed_at, language)}` : ''}{d.expires_at ? ` · ${t('portal.expiry')} ${fmtDate(d.expires_at, language)}` : ''}</div>
                     {d.rejection_reason && <div className="text-xs text-danger mt-2" data-testid={`portal-kyc-reason-${d.id}`}>{t('portal.documents.reviewNote')}: {d.rejection_reason}</div>}
                     {['REJECTED', 'RESUBMISSION_REQUIRED', 'EXPIRED'].includes(String(d.status)) && <button type="button" className="btn btn-outline btn-sm mt-2" onClick={() => { setReuploadFor(d.id); setDocType(d.doc_type); setMsg(t('portal.documents.selectReplacement')); }} data-testid={`portal-kyc-reupload-${d.id}`}>{t('portal.documents.uploadReplacement')}</button>}
@@ -1096,17 +1328,28 @@ export default function CustomerPortalPage() {
               </div>
               <div className="card p-4 space-y-3">
                 <h2 className="font-bold flex items-center gap-2"><Upload className="w-4 h-4 text-info" />{reuploadFor ? t('portal.documents.replacement') : t('portal.documents.upload')}</h2>
-                {reuploadFor && <div className="alert alert-warning !py-2 !text-xs" role="status">{t('portal.documents.replacementNote')}</div>}
+                {reuploadFor && <div className="alert alert-warning !py-2 !text-xs flex items-center justify-between gap-2" role="status">
+                  <span>{t('portal.documents.replacementNote')}</span>
+                  <button type="button" onClick={() => setReuploadFor(null)} className="btn btn-outline btn-sm">{t('portal.documents.cancelReplacement')}</button>
+                </div>}
                 <label className="block"><div className="form-label">{t('portal.documents.type')}</div><select className="form-select w-full" value={docType} onChange={e => setDocType(e.target.value)}>{['NID', 'PASSPORT', 'CONTRACT', 'PHOTO', 'UTILITY_BILL', 'TRADE_LICENSE', 'OTHER'].map(x => <option key={x} value={x}>{x}</option>)}</select></label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="block"><div className="form-label">{t('portal.documents.number')}</div><input className="form-control" value={docMeta.document_number} onChange={e => setDocMeta({ ...docMeta, document_number: e.target.value })} /></label>
+                  <label className="block"><div className="form-label">{t('portal.documents.issuer')}</div><input className="form-control" value={docMeta.issuer} onChange={e => setDocMeta({ ...docMeta, issuer: e.target.value })} /></label>
+                  <label className="block sm:col-span-2"><div className="form-label">{t('portal.documents.expiresAt')}</div><input type="date" className="form-control" value={docMeta.expires_at} onChange={e => setDocMeta({ ...docMeta, expires_at: e.target.value })} /></label>
+                </div>
                 <label className="block"><div className="form-label">{t('portal.documents.file')}</div><input type="file" className="form-control" onChange={e => { const f = e.target.files?.[0]; if (f) { void uploadDoc(f); e.currentTarget.value = ''; } }} disabled={busy} data-testid="portal-kyc-upload" /></label>
                 <p className="text-xs text-muted-foreground">{t('portal.documents.hint')}</p>
               </div>
             </div>}
 
             {tab === 'notifications' && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="card p-4"><h2 className="font-bold mb-3 flex items-center gap-2"><Bell className="w-4 h-4 text-info" />{t('portal.notifications.announcements')}</h2><div className="space-y-2">{((notifications.announcements || []) as any[]).map((a: any, i: number) => (
-                <div key={a.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60"><div className="font-medium text-sm">{a.title}</div><div className="text-sm mt-1">{a.body}</div></div>
-              ))}{!(notifications.announcements || []).length && <div className="empty-state">{t('portal.notifications.none')}</div>}</div></div>
+              <div className="card p-4"><h2 className="font-bold mb-3 flex items-center gap-2"><Bell className="w-4 h-4 text-info" />{t('portal.notifications.announcements')}</h2><div className="space-y-2">{displayAnnouncements.map((a: any, i: number) => (
+                <div key={a.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60">
+                  <div className="flex items-center justify-between gap-2"><div className="font-medium text-sm">{a.title}</div>{a.created_at && <span className="text-[11px] text-muted-foreground">{fmtDate(a.created_at, language)}</span>}</div>
+                  <div className="text-sm mt-1 whitespace-pre-wrap">{a.body}</div>
+                </div>
+              ))}{!displayAnnouncements.length && <div className="empty-state">{t('portal.notifications.none')}</div>}</div></div>
               <div className="card p-4"><h2 className="font-bold mb-3">{t('portal.notifications.messages')}</h2><div className="space-y-2 max-h-[480px] overflow-auto">{((notifications.messages || []) as any[]).map((m: any, i: number) => (
                 <div key={m.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60"><div className="flex items-center justify-between gap-2"><div className="text-xs text-muted-foreground">{String(m.channel_type || '').toUpperCase()} • {String(m.provider || '')}</div><div className="text-[10px] px-2 py-0.5 rounded-full border border-border/60">{m.status}</div></div>{m.subject && <div className="font-medium text-sm mt-1">{m.subject}</div>}<div className="text-sm mt-1 whitespace-pre-wrap">{m.body}</div><div className="text-xs text-muted-foreground mt-1">{fmtDateTime(m.sent_at || m.created_at, language)}</div></div>
               ))}{!(notifications.messages || []).length && <div className="empty-state">{t('portal.notifications.noMessages')}</div>}</div></div>
@@ -1131,17 +1374,31 @@ export default function CustomerPortalPage() {
                 {t('portal.wifi.status')}: <b>{acs?.configured ? (acs.reachable ? t('portal.wifi.reachable') : t('portal.wifi.unreachable')) : t('portal.wifi.notConfigured')}</b>
                 {acs?.devices?.length ? ` • ${t('portal.wifi.devices', { count: acs.devices.length })}` : ''}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="block"><div className="form-label">{t('portal.wifi.device')}</div>
-                  {acs?.devices?.length ? <select className="form-select w-full" value={wifi.device_id} onChange={e => setWifi({ ...wifi, device_id: e.target.value })}>
-                    <option value="">{t('portal.wifi.selectDevice')}</option>
-                    {acs.devices.map((d: any) => <option key={d.genieacs_id} value={d.genieacs_id}>{d.model_name || d.serial_number || d.genieacs_id}{d.status ? ` • ${d.status}` : ''}</option>)}
-                  </select> : <input className="form-control" value={wifi.device_id} onChange={e => setWifi({ ...wifi, device_id: e.target.value })} placeholder="ACS device id" />}
-                </label>
-                <label className="block"><div className="form-label">{t('portal.wifi.ssid')}</div><input className="form-control" value={wifi.ssid} onChange={e => setWifi({ ...wifi, ssid: e.target.value })} /></label>
-                <label className="block"><div className="form-label">{t('portal.wifi.password')}</div><input type="password" className="form-control" value={wifi.password} onChange={e => setWifi({ ...wifi, password: e.target.value })} /></label>
-              </div>
-              <button type="button" onClick={() => void saveWifi()} disabled={busy || !wifi.device_id || (!wifi.ssid && !wifi.password)} className="btn btn-primary">{t('portal.wifi.apply')}</button>
+              {!acs?.devices?.length ? (
+                <div className="empty-state">{t('portal.wifi.noDevices')}</div>
+              ) : (<>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block"><div className="form-label">{t('portal.wifi.device')}</div>
+                    <select className="form-select w-full" value={wifi.device_id} onChange={e => setWifi({ ...wifi, device_id: e.target.value })}>
+                      <option value="">{t('portal.wifi.selectDevice')}</option>
+                      {acs.devices.map((d: any) => <option key={d.genieacs_id} value={d.genieacs_id}>{d.model_name || d.serial_number || d.genieacs_id}{d.status ? ` • ${d.status}` : ''}</option>)}
+                    </select>
+                  </label>
+                  <label className="block"><div className="form-label">{t('portal.wifi.ssid')}</div><input className="form-control" value={wifi.ssid} onChange={e => setWifi({ ...wifi, ssid: e.target.value })} /></label>
+                  <label className="block"><div className="form-label">{t('portal.wifi.password')}</div><input type="password" className="form-control" value={wifi.password} onChange={e => setWifi({ ...wifi, password: e.target.value })} /></label>
+                </div>
+                {(() => {
+                  const selectedDev = acs.devices.find((d: any) => d.genieacs_id === wifi.device_id) || acs.devices[0];
+                  if (!selectedDev) return null;
+                  return (
+                    <div className="text-xs text-muted-foreground">
+                      {[selectedDev.manufacturer, selectedDev.model_name, selectedDev.serial_number].filter(Boolean).join(' • ')}
+                      {selectedDev.last_inform_at ? ` • ${t('portal.wifi.lastInform', { at: fmtDateTime(selectedDev.last_inform_at, language) })}` : ''}
+                    </div>
+                  );
+                })()}
+                <button type="button" onClick={() => void saveWifi()} disabled={busy || !wifi.device_id || (!wifi.ssid && !wifi.password)} className="btn btn-primary">{t('portal.wifi.apply')}</button>
+              </>)}
             </div>}
 
             {tab === 'profile' && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1158,15 +1415,27 @@ export default function CustomerPortalPage() {
 
               <div className="space-y-4">
                 <div className="card p-4 space-y-3">
-                  <h2 className="font-bold flex items-center gap-2"><KeyRound className="w-4 h-4 text-info" />{t('portal.profile.password')}</h2>
-                  <label className="block"><div className="form-label">{t('portal.profile.currentPassword')}</div><input type="password" className="form-control" autoComplete="current-password" value={pw.current_password} onChange={e => setPw({ ...pw, current_password: e.target.value })} /></label>
-                  <label className="block"><div className="form-label">{t('portal.profile.newPassword')}</div><input type="password" className="form-control" autoComplete="new-password" value={pw.new_password} onChange={e => setPw({ ...pw, new_password: e.target.value })} /></label>
-                  <button type="button" onClick={() => void changePassword()} disabled={busy || !pw.new_password} className="btn btn-primary">{t('portal.profile.updatePassword')}</button>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-bold flex items-center gap-2"><KeyRound className="w-4 h-4 text-info" />{t('portal.profile.password')}</h2>
+                    <button type="button" onClick={() => setShowPwFields(v => !v)} className="btn btn-outline btn-sm">
+                      {showPwFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {t(showPwFields ? 'portal.login.hidePassword' : 'portal.login.showPassword')}
+                    </button>
+                  </div>
+                  <label className="block"><div className="form-label">{t('portal.profile.currentPassword')}</div><input type={showPwFields ? 'text' : 'password'} className="form-control" autoComplete="current-password" value={pw.current_password} onChange={e => setPw({ ...pw, current_password: e.target.value })} /></label>
+                  <label className="block"><div className="form-label">{t('portal.profile.newPassword')}</div><input type={showPwFields ? 'text' : 'password'} className="form-control" autoComplete="new-password" value={pw.new_password} onChange={e => setPw({ ...pw, new_password: e.target.value })} /></label>
+                  <label className="block"><div className="form-label">{t('portal.profile.confirmPassword')}</div><input type={showPwFields ? 'text' : 'password'} className="form-control" autoComplete="new-password" value={pw.confirm_password} onChange={e => setPw({ ...pw, confirm_password: e.target.value })} /></label>
+                  <button type="button" onClick={() => void changePassword()} disabled={busy || !pw.new_password || !pw.confirm_password} className="btn btn-primary">{t('portal.profile.updatePassword')}</button>
                   <div className="text-xs text-muted-foreground p-3 rounded-xl bg-muted/30 border border-border/60">{t('portal.profile.passwordHint')}</div>
                 </div>
 
                 <div className="card p-4 space-y-3">
-                  <h2 className="font-bold flex items-center gap-2"><MonitorSmartphone className="w-4 h-4 text-info" />{t('portal.profile.sessions')}</h2>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-bold flex items-center gap-2"><MonitorSmartphone className="w-4 h-4 text-info" />{t('portal.profile.sessions')}</h2>
+                    {sessions.some(s => s.id !== currentId) && (
+                      <button type="button" onClick={() => void revokeOtherSessions()} disabled={busy} className="btn btn-outline btn-sm">{t('portal.profile.revokeOthers')}</button>
+                    )}
+                  </div>
                   <p className="text-xs text-muted-foreground">{t('portal.profile.sessionHint')}</p>
                   <div className="space-y-2">{sessions.map(s => (
                     <div key={s.id} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-2 text-sm">
@@ -1187,7 +1456,10 @@ export default function CustomerPortalPage() {
                     <div className="space-y-2">{savedMethods.map(m => (
                       <div key={m.id} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-2 text-sm">
                         <div><div className="font-medium">{String(m.gateway || '').toUpperCase()}{m.label ? ` • ${m.label}` : ''}{m.is_default ? <span className="text-[10px] text-info ml-1">{t('portal.profile.default')}</span> : ''}</div><div className="text-xs text-muted-foreground">{m.masked_identifier || t('portal.profile.referenceSaved')} • {m.status}</div></div>
-                        <button type="button" onClick={() => void removePaymentMethod(m.id)} className="btn btn-outline btn-sm">{t('portal.profile.remove')}</button>
+                        <div className="flex items-center gap-1.5">
+                          {!m.is_default && <button type="button" onClick={() => void setDefaultPaymentMethod(m.id)} disabled={busy} className="btn btn-outline btn-sm">{t('portal.profile.setDefault')}</button>}
+                          <button type="button" onClick={() => void removePaymentMethod(m.id)} disabled={busy} className="btn btn-outline btn-sm">{t('portal.profile.remove')}</button>
+                        </div>
                       </div>
                     ))}{!savedMethods.length && <div className="text-xs text-muted-foreground">{t('portal.profile.noMethods')}</div>}</div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
@@ -1196,7 +1468,7 @@ export default function CustomerPortalPage() {
                       <input className="form-control sm:col-span-2" aria-label={t('portal.profile.masked')} placeholder={t('portal.profile.masked')} value={newMethod.masked_identifier || ''} onChange={e => setNewMethod({ ...newMethod, masked_identifier: e.target.value })} />
                       <label className="flex items-center gap-2 text-xs sm:col-span-2"><input type="checkbox" checked={!!newMethod.is_default} onChange={e => setNewMethod({ ...newMethod, is_default: e.target.checked })} />{t('portal.profile.setDefault')}</label>
                     </div>
-                    <button type="button" onClick={() => void addPaymentMethod()} disabled={busy || !(newMethod.gateway || prefs.preferred_gateway || gateways[0]?.gateway)} className="btn btn-outline btn-sm mt-2">{t('portal.profile.saveMethod')}</button>
+                    <button type="button" onClick={() => void addPaymentMethod()} disabled={busy || !(newMethod.gateway || prefs.preferred_gateway || gateways[0]?.gateway) || !(newMethod.label?.trim() || newMethod.masked_identifier?.trim())} className="btn btn-outline btn-sm mt-2">{t('portal.profile.saveMethod')}</button>
                   </div>
                 </div>
               </div>
@@ -1217,6 +1489,14 @@ export default function CustomerPortalPage() {
                 <div className={styles.sideCard}>
                   <div className={styles.sideCardHead}><LifeBuoy className="w-4 h-4" />{t('portal.help.title')}</div>
                   <p className={styles.sideCardText}>{t('portal.help.body')}</p>
+                  {(brand?.company_phone || brand?.company_email || brand?.support_whatsapp || brand?.support_hours) && (
+                    <div className="text-xs text-muted-foreground space-y-0.5 mb-2">
+                      {brand?.company_phone && <div>{t('portal.profile.phone')}: {brand.company_phone}</div>}
+                      {brand?.company_email && <div>{t('portal.profile.email')}: {brand.company_email}</div>}
+                      {brand?.support_whatsapp && <div>WhatsApp: {brand.support_whatsapp}</div>}
+                      {brand?.support_hours && <div>{brand.support_hours}</div>}
+                    </div>
+                  )}
                   <button type="button" onClick={() => navigateTab('tickets')} className={`btn btn-outline btn-sm ${styles.sideAction}`}>{t('portal.getSupport')}</button>
                 </div>
               </div>
@@ -1236,7 +1516,7 @@ export default function CustomerPortalPage() {
       {menuOpen && <div className={styles.drawerScrim} onClick={() => setMenuOpen(false)}>
         <div className={styles.drawer} onClick={e => e.stopPropagation()}>
           <div className={styles.drawerHead}>
-            <div className={styles.brandGroup}><span className={styles.mark}>I</span><span className={styles.brandCopy}><strong>{t('portal.customerPortal')}</strong><small>{sub.client_code}</small></span></div>
+            <div className={styles.brandGroup}><span className={styles.mark}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span><span className={styles.brandCopy}><strong>{brand?.company_name ? brandName : t('portal.customerPortal')}</strong><small>{sub.client_code}</small></span></div>
             <button type="button" onClick={() => setMenuOpen(false)} aria-label={t('portal.menu.close')} className={styles.iconButton}><X className="w-4 h-4" /></button>
           </div>
           <nav className={styles.drawerNav} aria-label={t('portal.nav')}>{tabs.map(renderNavButton)}</nav>

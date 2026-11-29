@@ -774,11 +774,11 @@ export async function updatePortalSubscriberWifi(subscriberId: string, input: an
       payload: { parameterValues: params.map((p) => [p[0], String(p[0]).toLowerCase().includes('pass') ? '***' : p[1], p[2]]) },
       result: data,
       status: 'QUEUED',
-      created_by: null,
+      created_by: `portal:${subscriberId}`,
     });
     return { ok: true, device_id: deviceId, task: data };
   } catch (e: any) {
-    await logAction({ device_id: deviceId, action: 'WIFI_UPDATE', task_name: 'setParameterValues', status: 'FAILED', error_message: e?.message, created_by: null }).catch(() => {});
+    await logAction({ device_id: deviceId, action: 'WIFI_UPDATE', task_name: 'setParameterValues', status: 'FAILED', error_message: e?.message, created_by: `portal:${subscriberId}` }).catch(() => {});
     throw e;
   }
 }

@@ -8,8 +8,8 @@ import { LoginScreen } from './login-screen';
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const pathname = usePathname();
-  // Public/self-contained routes (customer portal, walled garden notice, password recovery) do not require admin auth
-  if (pathname?.startsWith('/portal') || pathname === '/walled-garden' || pathname === '/forgot-password') {
+  // Public/self-contained routes (customer portal, captive notices, password recovery) do not require admin auth
+  if (pathname?.startsWith('/portal') || pathname?.startsWith('/expired') || pathname?.startsWith('/walled-garden') || pathname?.startsWith('/forgot-password')) {
     return <>{children}</>;
   }
 

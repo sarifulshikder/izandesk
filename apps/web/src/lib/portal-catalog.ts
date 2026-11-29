@@ -256,6 +256,79 @@ portal.section.notifications|Announcements and account messages from IzanDesk.|I
 portal.section.speedtest|Measure your current download, upload and latency.|আপনার বর্তমান ডাউনলোড, আপলোড ও লেটেন্সি পরিমাপ করুন।
 portal.section.wifi|Manage your Wi-Fi name and password through your router.|রাউটারের মাধ্যমে আপনার ওয়াই-ফাই নাম ও পাসওয়ার্ড পরিচালনা করুন।
 portal.section.profile|Your contact details, preferences, payment methods and sessions.|আপনার যোগাযোগের তথ্য, পছন্দ, পেমেন্ট পদ্ধতি ও সেশন।
+portal.loading|Loading your portal…|আপনার পোর্টাল লোড হচ্ছে…
+portal.login.forgotPassword|Forgot password?|পাসওয়ার্ড ভুলে গেছেন?
+portal.login.showPassword|Show password|পাসওয়ার্ড দেখান
+portal.login.hidePassword|Hide password|পাসওয়ার্ড লুকান
+portal.overview.advanceCredit|Advance credit|অগ্রিম ক্রেডিট
+portal.invoices.advanceBalance|Advance balance: {amount}|অগ্রিম ব্যালেন্স: {amount}
+portal.invoices.details|Details|বিশদ
+portal.invoices.hideDetails|Hide details|বিশদ লুকান
+portal.invoices.items|Line items|ইনভয়েস আইটেম
+portal.invoices.noItems|No itemized breakdown available.|কোনো আইটেম বিবরণ পাওয়া যায়নি।
+portal.invoices.dueAt|Due date|পরিশোধের শেষ তারিখ
+portal.payment.openCheckout|Open payment page|পেমেন্ট পৃষ্ঠা খুলুন
+portal.payment.checkStatus|Check status|স্ট্যাটাস পরীক্ষা করুন
+portal.payment.gatewayLabel|Payment gateway|পেমেন্ট গেটওয়ে
+portal.payments.purpose|Purpose|উদ্দেশ্য
+portal.payments.purpose.INVOICE|Invoice|ইনভয়েস
+portal.payments.purpose.INVOICE_PAYMENT|Invoice payment|ইনভয়েস পেমেন্ট
+portal.payments.purpose.ADVANCE|Advance|অগ্রিম
+portal.payments.purpose.ADVANCE_PAYMENT|Advance payment|অগ্রিম পেমেন্ট
+portal.payments.purpose.PACKAGE_PURCHASE|Package renewal|প্যাকেজ রিনিউ
+portal.plans.noGateway|No online payment gateway is active right now.|এই মুহূর্তে কোনো অনলাইন পেমেন্ট গেটওয়ে সক্রিয় নেই।
+portal.plans.terminated|This account is terminated. Please contact support to reactivate.|এই অ্যাকাউন্টটি বন্ধ রয়েছে। পুনরায় সক্রিয় করতে সাপোর্টে যোগাযোগ করুন।
+portal.plans.notAvailable|Unavailable|অনুপলব্ধ
+portal.documents.number|Document number (optional)|নথি নম্বর (ঐচ্ছিক)
+portal.documents.issuer|Issuer / Authority (optional)|প্রদানকারী কর্তৃপক্ষ (ঐচ্ছিক)
+portal.documents.expiresAt|Expiry date (optional)|মেয়াদোত্তীর্ণ তারিখ (ঐচ্ছিক)
+portal.documents.cancelReplacement|Cancel replacement|প্রতিস্থাপন বাতিল
+portal.tickets.repliesCount|{count} replies|{count} টি উত্তর
+portal.tickets.assignedTo|Assigned to {name}|দায়িত্বপ্রাপ্ত: {name}
+portal.wifi.noDevices|No TR-069 router is linked to your account yet. Contact support if your router supports remote Wi-Fi setup.|আপনার অ্যাকাউন্টের সাথে এখনো কোনো TR-069 রাউটার লিংক করা নেই। রাউটারে দূরবর্তী ওয়াই-ফাই সেটআপ সমর্থিত হলে সাপোর্টে যোগাযোগ করুন।
+portal.wifi.lastInform|Last seen {at}|সর্বশেষ সংযুক্ত {at}
+portal.speedtest.failed|Speed test could not be completed. Please try again.|স্পিডটেস্ট সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।
+portal.speedtest.rateLimited|Too many speed tests in a short time. Please wait a minute before trying again.|অল্প সময়ে অনেক বেশি স্পিডটেস্ট চালানো হয়েছে। অনুগ্রহ করে এক মিনিট অপেক্ষা করুন।
+portal.profile.confirmPassword|Confirm new password|নতুন পাসওয়ার্ড নিশ্চিত করুন
+portal.profile.passwordMismatch|New password and confirmation do not match.|নতুন পাসওয়ার্ড এবং নিশ্চিতকরণ মেলেনি।
+portal.profile.revokeOthers|Sign out other devices|অন্যান্য ডিভাইস লগ আউট করুন
+portal.profile.othersRevoked|Signed out other devices.|অন্যান্য ডিভাইস লগ আউট করা হয়েছে।
+portal.profile.defaultUpdated|Default payment method updated.|ডিফল্ট পেমেন্ট পদ্ধতি আপডেট করা হয়েছে।
+portal.captive.titleExpired|Service suspended or expired|পরিষেবা স্থগিত বা মেয়াদোত্তীর্ণ
+portal.captive.titleWalledGarden|Internet access is restricted|ইন্টারনেট সংযোগ সীমাবদ্ধ
+portal.captive.subtitle|Renew online or verify your account to restore internet access immediately.|তাৎক্ষণিক ইন্টারনেট সংযোগ ফিরে পেতে অনলাইনে রিনিউ করুন বা অ্যাকাউন্ট যাচাই করুন।
+portal.captive.walledHint|Your connection has been placed in walled-garden mode (usually due to an unpaid invoice or expired plan). Sign in below to review your balance and restore service.|আপনার সংযোগটি ওয়াল্ড-গার্ডেন মোডে রাখা হয়েছে (সাধারণত বকেয়া ইনভয়েস বা মেয়াদোত্তীর্ণ প্ল্যানের কারণে)। বকেয়া দেখতে এবং সংযোগ ফিরিয়ে আনতে নিচে সাইন ইন করুন।
+portal.captive.signInTitle|Sign in to restore access|সংযোগ ফিরিয়ে আনতে সাইন ইন করুন
+portal.captive.usernamePlaceholder|Username or Client Code|ইউজারনেম বা ক্লায়েন্ট কোড
+portal.captive.passwordPlaceholder|Portal Password|পোর্টাল পাসওয়ার্ড
+portal.captive.checking|Checking…|যাচাই হচ্ছে…
+portal.captive.checkBalance|Check Balance & Packages|ব্যালেন্স ও প্যাকেজ দেখুন
+portal.captive.accountLabel|Account|অ্যাকাউন্ট
+portal.captive.statusLabel|Status|স্ট্যাটাস
+portal.captive.currentPlanLabel|Current Plan|বর্তমান প্ল্যান
+portal.captive.expiryLabel|Expiry|মেয়াদ
+portal.captive.balanceDueLabel|Balance Due|বকেয়া পরিমাণ
+portal.captive.advanceCreditLabel|Advance Credit|অগ্রিম ক্রেডিট
+portal.captive.signOut|Sign out|সাইন আউট
+portal.captive.unpaidTitle|Unpaid Invoices & Dues|বকেয়া ইনভয়েস ও বিল
+portal.captive.periodLabel|Period|সময়কাল
+portal.captive.dueLabel|Due|বকেয়া
+portal.captive.totalLabel|Total|মোট
+portal.captive.orPayAdvance|Or add advance credit directly|অথবা সরাসরি অগ্রিম ব্যালেন্স যোগ করুন
+portal.captive.advanceAmountPlaceholder|Advance amount|অগ্রিম পরিমাণ
+portal.captive.choosePackage|Select a package to activate / renew|সক্রিয় বা রিনিউ করতে একটি প্যাকেজ বেছে নিন
+portal.captive.noPackages|No packages available right now.|এই মুহূর্তে কোনো প্যাকেজ পাওয়া যাচ্ছে না।
+portal.captive.noGateways|No online payment gateway is active right now. Contact ISP billing support.|এই মুহূর্তে কোনো অনলাইন পেমেন্ট গেটওয়ে সক্রিয় নেই। আইএসপি বিলিং সাপোর্টে যোগাযোগ করুন।
+portal.captive.openPortal|Open Full Customer Portal|সম্পূর্ণ গ্রাহক পোর্টাল খুলুন
+portal.captive.payDueNow|Open Self-Care Billing|স্ব-পরিচর্যা বিলিং খুলুন
+portal.captive.supportHint|Paid offline or need help?|অফলাইনে পরিশোধ করেছেন বা সাহায্য প্রয়োজন?
+portal.captive.paymentTitle|Payment Status|পেমেন্টের অবস্থা
+portal.captive.verifyRedirect|Waiting for gateway verification…|গেটওয়ে যাচাইয়ের জন্য অপেক্ষা করা হচ্ছে…
+portal.captive.activated|Payment verified & service activated! You can now browse normally.|পেমেন্ট যাচাই হয়েছে ও পরিষেবা সক্রিয় হয়েছে! আপনি এখন স্বাভাবিকভাবে ব্রাউজ করতে পারেন।
+portal.captive.completedPending|Payment completed ({status}), still activating…|পেমেন্ট সম্পন্ন ({status}), সংযোগ সক্রিয় হচ্ছে…
+portal.captive.pendingPrompt|Payment is pending. Click below after finishing payment on the gateway.|পেমেন্ট পেন্ডিং আছে। গেটওয়েতে পরিশোধ শেষে নিচে ক্লিক করুন।
+portal.captive.recheck|Re-check Status|পুনরায় যাচাই করুন
+portal.captive.openCheckout|Open Payment Window|পেমেন্ট উইন্ডো খুলুন
 `;
 
 export const PORTAL_CATALOG: Record<string, PortalEntry> = ROWS.trim()

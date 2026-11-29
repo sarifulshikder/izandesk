@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Send, MessageSquare, Bot, Smartphone, FileText } from 'lucide-react';
+import { RefreshCw, Send, MessageSquare, Bot, Smartphone, FileText, Megaphone, Trash2, PlusCircle } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 
@@ -12,11 +12,15 @@ export default function MessagingPage() {
   const [channels, setChannels] = useState<AnyObj[]>([]);
   const [templates, setTemplates] = useState<AnyObj[]>([]);
   const [logs, setLogs] = useState<AnyObj[]>([]);
+  const [announcements, setAnnouncements] = useState<AnyObj[]>([]);
   const [, setLoading] = useState(false);
   const [err, setErr] = useState<string|null>(null);
   const [msg, setMsg] = useState<string|null>(null);
   const [test, setTest] = useState<any>({ channel_id:'', to:'', body:'Test SMS from IzanDesk Gateway Tester.', variables:'{}' });
   const [sending, setSending] = useState(false);
+  const [annForm, setAnnForm] = useState<any>({ title:'', body:'', is_active: true, starts_at:'', ends_at:'' });
+  const [annSaving, setAnnSaving] = useState(false);
+  const [editingAnn, setEditingAnn] = useState<AnyObj|null>(null);
 
   const canManage = ['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'].includes(String(user?.role));
 
@@ -24,12 +28,13 @@ export default function MessagingPage() {
     if (!token) return;
     setLoading(true); setErr(null);
     try {
-      const [c,t,l] = await Promise.all([
+      const [c,t,l,an] = await Promise.all([
         apiFetch<any>('/api/messaging/channels', {}, token),
         apiFetch<any>('/api/messaging/templates', {}, token),
         apiFetch<any>('/api/messaging/logs?limit=100', {}, token),
+        apiFetch<any>('/api/messaging/announcements', {}, token),
       ]);
-      setChannels(c.data || []); setTemplates(t.data || []); setLogs(l.data || []);
+      setChannels(c.data || []); setTemplates(t.data || []); setLogs(l.data || []); setAnnouncements(an.data || []);
       if (!test.channel_id && (c.data||[]).length) setTest((v:any)=>({...v, channel_id: c.data[0].id}));
     } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
   }, [token, test.channel_id]);
@@ -54,6 +59,51 @@ export default function MessagingPage() {
       await apiFetch(`/api/messaging/channels/${ch.id}`, { method:'PUT', body: JSON.stringify({ enabled: !ch.enabled }) }, token);
       await load();
     } catch(e:any){ setErr(e.message); }
+  };
+
+  const saveAnnouncement = async () => {
+    if (!token) return;
+    if (!annForm.title.trim() || !annForm.body.trim()) { setErr('Title and body are required.'); return; }
+    setAnnSaving(true); setErr(null); setMsg(null);
+    try {
+      const payload = {
+        title: annForm.title.trim(),
+        body: annForm.body.trim(),
+        is_active: Boolean(annForm.is_active),
+        starts_at: annForm.starts_at || null,
+        ends_at: annForm.ends_at || null,
+      };
+      if (editingAnn) {
+        await apiFetch(`/api/messaging/announcements/${editingAnn.id}`, { method: 'PUT', body: JSON.stringify(payload) }, token);
+        setMsg('Announcement updated.');
+      } else {
+        await apiFetch('/api/messaging/announcements', { method: 'POST', body: JSON.stringify(payload) }, token);
+        setMsg('Announcement created.');
+      }
+      setAnnForm({ title:'', body:'', is_active: true, starts_at:'', ends_at:'' });
+      setEditingAnn(null);
+      await load();
+    } catch(e:any){ setErr(e.message); } finally { setAnnSaving(false); }
+  };
+
+  const deleteAnnouncement = async (id: string) => {
+    if (!token || !confirm('Delete this announcement?')) return;
+    try {
+      await apiFetch(`/api/messaging/announcements/${id}`, { method: 'DELETE' }, token);
+      setMsg('Announcement deleted.');
+      await load();
+    } catch(e:any){ setErr(e.message); }
+  };
+
+  const startEditAnn = (ann: AnyObj) => {
+    setEditingAnn(ann);
+    setAnnForm({
+      title: ann.title || '',
+      body: ann.body || '',
+      is_active: ann.is_active !== false,
+      starts_at: ann.starts_at ? ann.starts_at.slice(0,16) : '',
+      ends_at: ann.ends_at ? ann.ends_at.slice(0,16) : '',
+    });
   };
 
   return (
@@ -155,6 +205,93 @@ export default function MessagingPage() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Portal Announcements */}
+      <div className="card p-4 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="card-title flex items-center gap-2"><Megaphone className="w-4 h-4 text-primary"/>Portal Announcements</h2>
+          <span className="text-xs text-muted-foreground">Shown to subscribers in the Self-Care Portal</span>
+        </div>
+
+        {/* Table of existing announcements */}
+        <div className="table-wrap overflow-auto max-h-[280px]">
+          <table className="table table-hover min-w-[640px]">
+            <thead className="sticky top-0 z-10">
+              <tr className="border-b border-border">
+                <th className="px-3 py-2.5">Title</th>
+                <th className="px-3 py-2.5">Active</th>
+                <th className="px-3 py-2.5">From</th>
+                <th className="px-3 py-2.5">Until</th>
+                <th className="px-3 py-2.5">Created</th>
+                <th className="px-3 py-2.5"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {announcements.map(a => (
+                <tr key={a.id} className="border-b border-border/50 align-middle">
+                  <td className="px-3 py-2.5 text-[12px] font-medium max-w-[220px]">
+                    <div className="truncate">{a.title}</div>
+                    <div className="text-muted-foreground text-[11px] truncate">{a.body}</div>
+                  </td>
+                  <td className="px-3 py-2.5 text-[11px]">
+                    <span className={`badge ${a.is_active ? 'badge-success' : 'badge-secondary'}`}>{a.is_active ? 'Active' : 'Inactive'}</span>
+                  </td>
+                  <td className="px-3 py-2.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.starts_at ? new Date(a.starts_at).toLocaleString() : '—'}</td>
+                  <td className="px-3 py-2.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.ends_at ? new Date(a.ends_at).toLocaleString() : '—'}</td>
+                  <td className="px-3 py-2.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.created_at ? new Date(a.created_at).toLocaleString() : '—'}</td>
+                  <td className="px-3 py-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <button onClick={() => startEditAnn(a)} disabled={!canManage} className="btn btn-outline btn-sm py-0.5 px-2 text-[11px]">Edit</button>
+                      <button onClick={() => deleteAnnouncement(a.id)} disabled={!canManage} className="btn btn-sm py-0.5 px-2 text-[11px] text-danger border border-danger/30 hover:bg-danger/10"><Trash2 className="w-3 h-3"/></button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!announcements.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No announcements yet. Create one below.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Create / Edit form */}
+        {canManage && (
+          <div className="border-t border-border pt-4 space-y-3">
+            <h3 className="text-sm font-semibold flex items-center gap-1.5">
+              <PlusCircle className="w-4 h-4 text-primary"/>
+              {editingAnn ? `Editing: ${editingAnn.title}` : 'New Announcement'}
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <label className="block text-sm md:col-span-2">
+                <div className="form-label">Title <span className="text-danger">*</span></div>
+                <input className="form-control" value={annForm.title} onChange={e=>setAnnForm({...annForm,title:e.target.value})} placeholder="e.g. Scheduled maintenance on Dec 1" />
+              </label>
+              <label className="block text-sm md:col-span-2">
+                <div className="form-label">Body / Message <span className="text-danger">*</span></div>
+                <textarea className="form-control min-h-[80px]" value={annForm.body} onChange={e=>setAnnForm({...annForm,body:e.target.value})} placeholder="Message shown to subscribers in the portal..." />
+              </label>
+              <label className="block text-sm">
+                <div className="form-label">Start Date/Time (optional)</div>
+                <input type="datetime-local" className="form-control" value={annForm.starts_at} onChange={e=>setAnnForm({...annForm,starts_at:e.target.value})} />
+              </label>
+              <label className="block text-sm">
+                <div className="form-label">End Date/Time (optional)</div>
+                <input type="datetime-local" className="form-control" value={annForm.ends_at} onChange={e=>setAnnForm({...annForm,ends_at:e.target.value})} />
+              </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                <input type="checkbox" className="form-checkbox" checked={annForm.is_active} onChange={e=>setAnnForm({...annForm,is_active:e.target.checked})} />
+                Active (visible to subscribers immediately)
+              </label>
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={saveAnnouncement} disabled={annSaving} className="btn btn-primary">
+                <Megaphone className="w-4 h-4"/>{annSaving ? 'Saving…' : editingAnn ? 'Update Announcement' : 'Create Announcement'}
+              </button>
+              {editingAnn && (
+                <button onClick={()=>{ setEditingAnn(null); setAnnForm({ title:'', body:'', is_active: true, starts_at:'', ends_at:'' }); }} className="btn btn-outline">Cancel</button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

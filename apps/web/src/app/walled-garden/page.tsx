@@ -1,43 +1,102 @@
 'use client';
 
-import React from 'react';
-import Link from 'next/link';
-import { AlertTriangle, CreditCard, Phone, MessageCircle, Mail, LifeBuoy, ExternalLink } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { getApiBaseUrl } from '@/lib/api';
+import { LanguageToggle } from '@/components/layout/language-toggle';
+import { useT } from '@/lib/use-translation';
+import { AlertTriangle, CreditCard, Home, Phone, Mail, MessageCircle } from 'lucide-react';
 
 export default function WalledGardenPage() {
+  const t = useT();
+  const [brand, setBrand] = useState<any>(null);
+
+  useEffect(() => {
+    fetch(`${getApiBaseUrl()}/api/portal/brand`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.brand) setBrand(d.brand); })
+      .catch(() => {});
+  }, []);
+
+  const brandName = brand?.company_name || 'IzanDesk';
+  const phone = String(brand?.company_phone || '');
+  const email = String(brand?.company_email || '');
+  const whatsapp = String(brand?.support_whatsapp || '').replace(/[^0-9]/g, '');
+
   return (
-    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-xl card overflow-hidden">
-        <div className="px-6 py-5 border-b border-border bg-card-cap/60 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-warning/10 text-warning border border-warning/20">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-          </span>
-          <div>
-            <span className="page-eyebrow">অ্যাকাউন্ট অ্যাক্সেস · নীতি নোটিশ</span>
-            <h1 className="text-[17px] font-bold text-foreground">সার্ভিস সীমাবদ্ধ</h1>
-          </div>
+    <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center p-4 sm:p-6 gap-4">
+      <div className="w-full max-w-xl">
+        <div className="flex justify-end mb-3">
+          <LanguageToggle />
         </div>
-        <div className="p-6 space-y-4">
-          <p className="text-[13px] text-muted-foreground leading-relaxed">
-            আপনার ইন্টারনেট অ্যাক্সেস বর্তমানে সীমাবদ্ধ কারণ আপনার অ্যাকাউন্টে বিল বাকি বা স্ট্যাটাস নীতির কারণে। আপনার অ্যাকাউন্ট ক্লিয়ার হলে সার্ভিস আটোমেটিকভাবে ফিরে যাবে।
-          </p>
-          <div className="alert alert-warning">
-            <div className="space-y-1.5">
-              <div className="font-semibold">পূর্ণ সার্ভিস ফিরিয়ে আনতে হলে</div>
-              <ul className="list-disc pl-5 space-y-1 text-[12px] leading-relaxed">
-                <li>আইজানডেস্ক বিলিং পোর্টাল বা উপলব্ধ পেমেন্ট মেথড (বিকাশ/নগদ/রকেট/কার্ড/পেপ্যাল) দিয়ে বাকি ইনভয়েস चुका করুন।</li>
-                <li>পেমেন্ট কনফার্ম হলে অটোমেটিক সার্ভিস চালু হবে (২ সেকেন্ডের কম) — ম্যানুয়াল কিছু করতে হবena।</li>
-                <li>আপনি যদি সম্প্রতিতে পেমেন্ট করেছেন এবং সার্ভিস না চলে, তাহলে PPPoE রিকানেক্ট করুন বা ক্লায়েন্ট আইডি/ইউজারনেম ও ট্রানজ্যাকশন রেফারেন্স দিয়ে সাপোর্টে যোগাযোগ করুন।</li>
-              </ul>
+
+        <div className="card overflow-hidden">
+          <div className="px-6 py-5 border-b border-border bg-card-cap/60 flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-warning/10 text-warning border border-warning/20">
+              <AlertTriangle className="w-5 h-5" />
+            </span>
+            <div>
+              <span className="page-eyebrow">{brandName} · {t('portal.selfCare')}</span>
+              <h1 className="text-[17px] font-bold text-foreground">
+                {t('portal.captive.titleWalledGarden')}
+              </h1>
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Link href="/billing" className="btn btn-primary justify-center">বিলিং / পেমেন্ট খুলুন</Link>
-            <Link href="/portal" className="btn btn-outline justify-center">পোর্টাল হোম</Link>
+
+          <div className="p-6 space-y-4">
+            <p className="text-[13px] text-muted-foreground leading-relaxed">
+              {t('portal.captive.walledHint')}
+            </p>
+
+            <div className="alert alert-warning">
+              <div className="font-semibold text-sm mb-1">
+                {t('portal.captive.subtitle')}
+              </div>
+              <ul className="list-disc pl-5 space-y-1 text-[12px] leading-relaxed">
+                <li>{t('portal.captive.supportHint')}</li>
+              </ul>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <a
+                href="/portal/pay-now"
+                className="btn btn-primary justify-center"
+              >
+                <CreditCard className="w-4 h-4" />
+                {t('portal.captive.payDueNow')}
+              </a>
+              <a href="/portal" className="btn btn-outline justify-center">
+                <Home className="w-4 h-4" />
+                {t('portal.captive.openPortal')}
+              </a>
+            </div>
+
+            <p className="text-[11px] text-muted-foreground leading-relaxed border-t border-border pt-3">
+              {t('portal.invoices.confirmHint')}
+            </p>
+
+            {(phone || email || whatsapp) && (
+              <div className="flex flex-wrap gap-2 text-[11px]">
+                {phone && (
+                  <a href={`tel:${phone}`} className="btn btn-outline btn-sm">
+                    <Phone className="w-3 h-3" />
+                    {phone}
+                  </a>
+                )}
+                {whatsapp && (
+                  <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm">
+                    <MessageCircle className="w-3 h-3" />
+                    WhatsApp
+                  </a>
+                )}
+                {email && (
+                  <a href={`mailto:${email}`} className="btn btn-outline btn-sm">
+                    <Mail className="w-3 h-3" />
+                    {email}
+                  </a>
+                )}
+              </div>
+            )}
           </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
-            আপনার আইএসপি রাউটার/NAS আপনাকে এই পেজে রিডাইরেক্ট করেছে কারণ আপনার অ্যাকাউন্ট রিস্ট্রিক্টেড (walled-garden) স্টেটে। বিল বাকি থাকা পর্যন্ত শুধু পেমেন্ট ও পোর্টাল সার্ভিস অ্যাক্সেসIBLE।
-          </p>
         </div>
       </div>
     </div>

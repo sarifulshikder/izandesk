@@ -361,7 +361,14 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
   const portalBase = process.env.PUBLIC_BASE_URL || process.env.PORTAL_URL || 'https://izandesk.duckdns.org';
   let portalOrigin = portalBase.replace(/\/$/, '');
   try { portalOrigin = new URL(portalBase).origin; } catch { /* keep configured base */ }
-  const back = `${portalOrigin.replace(/\/portal$/, '')}/portal`;
+  const originBase = portalOrigin.replace(/\/portal$/, '');
+  const backFor = (pr?: any) => {
+    const rt = String(pr?.gateway_response?.return_to || '');
+    if (rt === '/expired' || rt.endsWith('/expired')) return `${originBase}/expired`;
+    if (rt === '/walled-garden' || rt.endsWith('/walled-garden')) return `${originBase}/walled-garden`;
+    return `${originBase}/portal`;
+  };
+  const back = `${originBase}/portal`;
 
   if (!paymentID) return res.redirect(`${back}?bkash=error&message=${encodeURIComponent('Missing paymentID')}`);
   if (status && status !== 'success') {
@@ -374,13 +381,14 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
     const prr = await pool.query(`SELECT * FROM payments WHERE gateway='bkash' AND (gateway_response->>'paymentID'=$1 OR gateway_response->'raw'->'create'->>'paymentID'=$1) ORDER BY created_at DESC LIMIT 1`, [paymentID]);
     const pr = prr.rows[0];
     if (!pr) return res.redirect(`${back}?bkash=error&paymentID=${encodeURIComponent(paymentID)}&message=${encodeURIComponent('Payment record not found')}`);
+    const dest = backFor(pr);
     if (String(pr.status || '').toUpperCase() === 'COMPLETED') {
       // Repair path: a legacy callback could mark a reseller wallet recharge
       // COMPLETED before crediting the wallet. Crediting is ledger-idempotent.
       if (String(pr.gateway_response?.purpose || '').toUpperCase() === 'RESELLER_WALLET_RECHARGE') {
         try { await creditResellerWalletFromGatewayPayment({ paymentRef: pr.payment_ref }); } catch {}
       }
-      return res.redirect(`${back}?bkash=success&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent('Payment already completed')}`);
+      return res.redirect(`${dest}?bkash=success&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent('Payment already completed')}`);
     }
 
     const { exec } = await executeBkashPayment(paymentID, pr);
@@ -390,14 +398,14 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
     if (!ok) {
       await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`,
         [pr.id, JSON.stringify({ paymentID, bkash_execute: exec, callback: { paymentID, status, at: new Date().toISOString() } })]);
-      return res.redirect(`${back}?bkash=failed&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent(exec.statusMessage || exec.message || 'bKash execute not completed')}`);
+      return res.redirect(`${dest}?bkash=failed&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent(exec.statusMessage || exec.message || 'bKash execute not completed')}`);
     }
 
     const amount = Number(exec.amount || pr.amount || 0);
     if (!webhookAmountMatchesPayment(pr, amount)) {
       await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`,
         [pr.id, JSON.stringify({ paymentID, amount_mismatch: { provider_amount: amount, checkout_amount: pr.amount, at: new Date().toISOString() } })]);
-      return res.redirect(`${back}?bkash=error&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent('Paid amount does not match this checkout')}`);
+      return res.redirect(`${dest}?bkash=error&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent('Paid amount does not match this checkout')}`);
     }
     const result = await recordPaymentAndReactivate({
       gateway: 'bkash',
@@ -423,7 +431,7 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
     const msg = walletFailed
       ? `Payment received but wallet credit was not applied: ${result.reseller_wallet.reason || 'manual review required'}`
       : result.duplicate ? 'Payment already recorded' : 'Payment completed successfully';
-    return res.redirect(`${back}?bkash=${walletFailed ? 'error' : 'success'}&payment_ref=${encodeURIComponent(pr.payment_ref)}&trx=${encodeURIComponent(trxId || '')}&message=${encodeURIComponent(msg)}`);
+    return res.redirect(`${dest}?bkash=${walletFailed ? 'error' : 'success'}&payment_ref=${encodeURIComponent(pr.payment_ref)}&trx=${encodeURIComponent(trxId || '')}&message=${encodeURIComponent(msg)}`);
   } catch (e: any) {
     return res.redirect(`${back}?bkash=error&paymentID=${encodeURIComponent(paymentID)}&message=${encodeURIComponent(e.message || 'bKash execute failed')}`);
   }
