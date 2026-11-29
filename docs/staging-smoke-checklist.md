@@ -140,20 +140,26 @@ Review startup logs for:
 
 ### Portal & web
 
-- [ ] Portal login requires the real password; no client code/phone/username
-      fallback.
-- [ ] A customer can read only their own `/api/portal/acs/status` and can update
-      Wi-Fi only on their own subscription.
-- [ ] An EXPIRED subscriber can log into `/portal`, sees the expiry banner and a
-      Buy/Renew action, and can buy an active package from `/expired`.
-- [ ] After gateway return, the portal polls `/api/portal/payments/:ref` and
-      displays the new expiry plus "Internet restored" only when the backend
-      reports `ACTIVE`; a timeout does not claim success.
+- [ ] Portal login requires the real password; no client code/phone/username fallback.
+- [ ] `GET /api/portal/brand` (no auth) returns `ok:true` with company name, logo, colours and support contacts.
+- [ ] Brand resolver returns reseller white-label data when request host matches a reseller `custom_domain`.
+- [ ] A customer can read only their own `/api/portal/acs/status` and can update Wi-Fi only on their own subscription. Write operations record `created_by=portal:<subscriberId>` in the ACS audit.
+- [ ] `GET /api/portal/sessions` returns only non-revoked, non-expired rows. `POST /sessions/revoke-others` invalidates other sessions without touching the calling session. `DELETE /sessions/:id` removes a specific session.
+- [ ] `PUT /api/portal/profile` with empty string for phone/email/address stores `null` (not empty string).
+- [ ] `POST /api/portal/change-password` with wrong current password returns 400; with correct current password updates and invalidates other sessions.
+- [ ] `POST /api/portal/payments/checkout` for a TERMINATED subscriber returns 403.
+- [ ] `GET /api/portal/announcements` returns rows from `portal_announcements` table, not a hardcoded array. A maintenance-mode banner appears when maintenance mode is active.
+- [ ] `POST /api/portal/payment-methods` with an unknown or disabled gateway name returns 400.
+- [ ] `PATCH /api/portal/payment-methods/:id/default` sets the default flag and unsets it on others.
+- [ ] An EXPIRED subscriber can log into `/portal`, sees the expiry banner (`days_remaining=0` on the expiry date itself) and a Buy/Renew action, and can buy an active package from `/expired`.
+- [ ] `/expired` sign-in flow: `POST /api/portal/login` succeeds, then `GET /api/captive/me` uses the returned token.
+- [ ] `/walled-garden` page fetches and displays ISP brand and links to `/portal`.
+- [ ] `/forgot-password` page fetches and displays support contacts from brand.
+- [ ] bKash checkout stores `return_to` (`/expired` or `/walled-garden`) in `gateway_response`; callback redirects to the correct page on success/failure.
+- [ ] After gateway return, the portal polls `/api/portal/payments/:ref` and displays the new expiry plus "Internet restored" only when the backend reports `ACTIVE`; a timeout does not claim success.
 - [ ] CSV downloads require staff authentication.
-- [ ] No React "script tag while rendering" console error; light/dark theme is
-      applied before first paint and survives reload.
-- [ ] AI Copilot actions respect role capabilities and do not target arbitrary
-      subscriber IDs from free text.
+- [ ] No React "script tag while rendering" console error; light/dark theme is applied before first paint and survives reload.
+- [ ] AI Copilot actions respect role capabilities and do not target arbitrary subscriber IDs from free text.
 
 ### Operations
 

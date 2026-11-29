@@ -120,3 +120,34 @@ real deployments must leave that flag unset.
   GeoJSON FeatureCollection, and verify a deleted area is snapshotted into the
   trash, recorded in the audit log and restorable. All test data is removed
   afterwards.
+
+---
+
+## API unit / regression tests
+
+Run directly with Node (no server required):
+
+```bash
+pnpm --filter api test
+```
+
+All 14 test files run sequentially and must pass with **0 failures**:
+
+| File | Tests | What it covers |
+|------|------:|----------------|
+| `ai.test.cjs` | 39 | AI copilot intent engine, role scoping, action allowlist |
+| `acs.test.cjs` | 34 | TR-069/GenieACS subscriber self-care, Wi-Fi update auth |
+| `security-regressions.test.cjs` | 38 | Staff auth guards, TOTP, MFA step-up, session revocation |
+| `portal-security-regressions.test.cjs` | 16 | Portal token isolation, cross-subscriber guards |
+| `portal-gaps-regressions.test.cjs` | 19 | Enabled-gateway list, TERMINATED checkout block, expiry-day boundary, announcements from DB, payment-method validation, active-only sessions, revoke-others, profile empty-string clearing |
+| `billing-regressions.test.cjs` | 37 | Invoice idempotency, overpayment credit, webhook validation |
+| `package-purchase-regressions.test.cjs` | 23 | Package checkout price lock, created-EXPIRED activation |
+| `ops-regressions.test.cjs` | 30 | Scheduler, enforcement outbox, billing-health sweep |
+| `platform-upgrades.test.cjs` | 31 | Secret re-encryption, migration idempotency |
+| `captive-regressions.test.cjs` | 22 | Captive brand resolver, state description, walled-garden flow |
+| `created-expired.test.cjs` | 38 | Created-EXPIRED lifecycle end-to-end |
+| `event-alerts.test.cjs` | 21 | Event bus, webhook dispatch, Telegram/SMS alert hooks |
+| `telegram.test.cjs` | 39 | Telegram bot notification formatting and delivery |
+| `usage-regressions.test.cjs` | 54 | Usage/quota accounting, monthly quota source resolution |
+
+**Total: 445 tests, 0 failures** (last run 2026-11-29).

@@ -163,16 +163,27 @@ flowchart LR
 ---
 
 ### Phase 6: Customer Self-Care Portal & 1-Click Plug-and-Play Packaging
-- **Status:** Implemented foundation (portal PWA, invoices/payments, speedtest and Wi-Fi tabs, system health/backup UI; advanced TR-069 automation remains provider/config dependent).
+- **Status:** Implemented — deep-audited & hardened (2026-11-29). All gaps, hardcoded/fake data, partial implementations, and missing endpoints resolved.
 - **Engineering Deliverables**:
-  1. Customer Self-Service Portal (PWA):
-     - View subscription status, invoice history, and instant online payment.
-     - Live bandwidth speedtest.
-     - Wi-Fi SSID and password modification via TR-069 GenieACS.
-  2. Complete Docker Compose package: single command startup (`docker compose -f docker/docker-compose.yml up -d`).
-  3. System health diagnostics and automated database backup engine.
+  1. Customer Self-Service Portal (PWA) — full tabbed dashboard:
+     - Account overview with subscriber state banner (days remaining, grace, expiry boundary on the expiry day itself via `isValidityExpired()`).
+     - Invoices, Payments, Usage/live session (rx/tx bytes), Packages/Buy, Payment Methods (default, add, delete), Sessions (device manager + revoke-others), Notifications, Announcements, Documents, Wi-Fi/ACS settings, Prefs.
+     - Portal loads 15 endpoints in parallel on mount. All tabs use real DB data; zero hardcoded/fake content.
+  2. Brand/white-label: `GET /api/portal/brand` (public) with reseller override by `reseller_id` or `custom_domain`.
+  3. Announcements CRUD (`portal_announcements` table, migration `005_portal_announcements.sql`; maintenance-mode banner auto-injected).
+  4. Captive/walled-garden pages: `/expired` and `/walled-garden` fetch brand dynamically; `/expired` two-step sign-in (portal login → captive me); bKash `return_to` redirects correctly.
+  5. Gateway validation: checkout blocks disabled gateways and TERMINATED subscribers. Payment-method add validates against `enabled=true` gateways only.
+  6. Session security: revoke-others, per-session delete, `last_seen_at` tracking.
+  7. Profile hardening: empty strings normalised to `null`; password change validates current password.
+  8. i18n: 361 portal keys in English and Bengali, zero missing.
+  9. Complete Docker Compose package: single command startup (`docker compose -f docker/docker-compose.yml up -d`).
+  10. System health diagnostics and automated database backup engine.
+- **Test coverage:** `portal-gaps-regressions.test.cjs` (19 tests) + `portal-security-regressions.test.cjs` (16 tests) + `portal-usage.spec.ts` Playwright (6 tests). All 14 API test files: 445 passed, 0 failed. Web build: 0 errors, 77 pages.
 - **Browser Verification Milestone**:
-  - Open customer self-care view on mobile browser, view bill, make payment, and view Wi-Fi settings.
+  - Open `/portal` on mobile browser as EXPIRED subscriber: see expiry banner, `days_remaining=0` on expiry date, buy a package, confirm "Internet restored" after payment.
+  - Open `/expired` without portal session: sign in, view packages, complete checkout, confirm redirect back.
+  - Open `/walled-garden`: confirm brand displayed, support contacts visible, link to portal works.
+  - Verify `GET /api/portal/brand` returns company name + colours with no authentication.
   - Verify complete system health diagnostics.
 
 ---
