@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const admin = {
@@ -22,6 +23,12 @@ async function loginToken(request: APIRequestContext) {
   return body.token as string;
 }
 
+// Recharge creates payment history, which the subscriber DELETE API deliberately
+// preserves. Use the throwaway-fixture purge instead of leaving paid test rows.
+function purgeDisposableSubscriber(code: string) {
+  execFileSync('bash', ['scripts/cleanup-e2e-fixtures.sh', code], { stdio: 'pipe' });
+}
+
 test('created-EXPIRED subscriber shows recharge & activate, then ACTIVE after payment', async ({ page, request }) => {
   test.skip(!process.env.E2E_MUTATIONS, 'set E2E_MUTATIONS=1 to run created-EXPIRED mutation checks');
   const token = await loginToken(request);
@@ -33,10 +40,11 @@ test('created-EXPIRED subscriber shows recharge & activate, then ACTIVE after pa
   const pkg = list.find((p: any) => Number(p.price) > 0) || list[0];
   test.skip(!pkg, 'no bandwidth package available');
 
-  const uname = `e2e-ce-${Date.now()}`;
+  const code = `SC-E2E-${Date.now().toString().slice(-6)}`;
+  const uname = code;
   const createdRes = await request.post('/api/subscribers', {
     headers,
-    data: { full_name: 'E2E Created Expired', username: uname, password: 'secret123', package_name: pkg.name, provisioning_mode: 'RADIUS', status: 'ACTIVE' },
+    data: { full_name: 'E2E Created Expired', client_code: code, username: uname, password: 'secret123', package_name: pkg.name, provisioning_mode: 'RADIUS', status: 'ACTIVE' },
   });
   expect(createdRes.ok()).toBeTruthy();
   const created = await createdRes.json();
@@ -64,6 +72,6 @@ test('created-EXPIRED subscriber shows recharge & activate, then ACTIVE after pa
     await expect(page.getByText('ACTIVE', { exact: true }).first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('heading', { name: /Recharge & activate/i })).toHaveCount(0);
   } finally {
-    await request.delete(`/api/subscribers/${id}`, { headers }).catch(() => {});
+    purgeDisposableSubscriber(code);
   }
 });
