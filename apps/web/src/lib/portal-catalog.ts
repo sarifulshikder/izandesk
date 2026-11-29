@@ -53,6 +53,7 @@ portal.invoices.none|No invoices found.|কোনো ইনভয়েস প�
 portal.invoices.payWith|Pay with {gateway}|{gateway} দিয়ে পরিশোধ করুন
 portal.invoices.period|Period|সময়কাল
 portal.invoices.total|Total|মোট
+portal.live.rateUnavailable|Live rate unavailable|লাইভ হার পাওয়া যাচ্ছে না
 portal.menu|Open navigation|নেভিগেশন খুলুন
 portal.menu.close|Close navigation|নেভিগেশন বন্ধ করুন
 portal.nav|Portal navigation|পোর্টাল নেভিগেশন
@@ -155,16 +156,21 @@ portal.quickActions|Quick actions|দ্রুত পদক্ষেপ
 portal.sessionExpired|Your session has expired. Please sign in again.|আপনার সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন ইন করুন।
 portal.speedtest.authError|Speed test requires a valid portal session.|স্পিডটেস্টের জন্য বৈধ পোর্টাল সেশন প্রয়োজন।
 portal.speedtest.body|A quick check against the API. Results are indicative, not a guaranteed line rate.|API-র সাথে দ্রুত পরীক্ষা। ফলাফল নির্দেশক, গ্যারান্টিযুক্ত লাইন স্পিড নয়।
+portal.speedtest.download|Download|ডাউনলোড
 portal.speedtest.measured|Measured {at}|{at} এ পরিমাপ করা হয়েছে
+portal.speedtest.ping|Ping|পিং
 portal.speedtest.run|Run speed test|স্পিডটেস্ট চালান
 portal.speedtest.testing|Testing…|পরীক্ষা চলছে…
 portal.speedtest.title|Internet speed test|ইন্টারনেট স্পিডটেস্ট
+portal.speedtest.upload|Upload|আপলোড
 portal.stat.connection|Connection|সংযোগ
 portal.stat.due|Amount due|বাকি অর্থ
 portal.stat.dueHint|Pay online any time|যেকোনো সময় অনলাইনে পরিশোধ করুন
 portal.stat.package|Package|প্যাকেজ
 portal.stat.sessionHours|{hours} session hours this month|এই মাসে {hours} ঘণ্টা সেশন
+portal.stat.sessionHoursWindow|{hours} session hours in the selected usage window|নির্বাচিত ব্যবহার সময়কালে {hours} ঘণ্টা সেশন
 portal.stat.usage|Usage|ব্যবহার
+portal.status.unknown|Status unknown|স্ট্যাটাস অজানা
 portal.tickets.category|Category|বিভাগ
 portal.tickets.create|Create a ticket|টিকিট তৈরি করুন
 portal.tickets.description|Description|বর্ণনা
@@ -179,22 +185,35 @@ portal.tickets.sla|SLA due|SLA ডিউ
 portal.tickets.subject|Subject|বিষয়
 portal.tickets.submit|Submit ticket|টিকিট জমা দিন
 portal.tickets.submitted|Ticket submitted.|টিকিট জমা দেওয়া হয়েছে।
+portal.units.kbps|kbps|kbps
+portal.units.mbps|Mbps|Mbps
 portal.units.minutes|minutes|মিনিট
+portal.units.ms|ms|মিলিসেকেন্ড
+portal.units.rx|Download|ডাউনলোড
 portal.units.sessions|sessions|সেশন
+portal.units.tx|Upload|আপলোড
 portal.usage.daily|Daily use|দৈনিক ব্যবহার
 portal.usage.ended|Ended|শেষ
+portal.usage.exempt|Unlimited usage — no fair usage cap applies to this plan.|এই প্ল্যানে ব্যবহার অসীম — কোনো ন্যায্য ব্যবহার সীমা প্রযোজ্য নয়।
 portal.usage.fup|Fair usage policy|ন্যায্য ব্যবহার নীতি
 portal.usage.fupSpeed|Reduced speed {speed} Mbps after cap|সীমার পর {speed} Mbps গতি কমানো হবে
 portal.usage.noDaily|No daily usage yet.|এখনো দৈনিক ব্যবহার নেই।
 portal.usage.noSessions|No sessions recorded.|কোনো সেশন রেকর্ড হয়নি।
 portal.usage.open|Open|চলমান
 portal.usage.overCap|Cap exceeded|সীমা অতিক্রম
+portal.usage.period.day|daily|দৈনিক
+portal.usage.period.month|monthly|মাসিক
+portal.usage.period.rolling30|rolling 30 days|গত ৩০ দিন
+portal.usage.period.unknown|current|বর্তমান
+portal.usage.period.week|weekly|সাপ্তাহিক
+portal.usage.quotaUnavailable|Usage data is temporarily unavailable. Refresh to try again, or contact support if it persists.|ব্যবহারের তথ্য সাময়িকভাবে পাওয়া যাচ্ছে না। রিফ্রেশ করে আবার চেষ্টা করুন; সমস্যা থাকলে সাপোর্টে যোগাযোগ করুন।
 portal.usage.remaining|{bytes} remaining in this {period} cycle|এই {period} চক্রে {bytes} বাকি
 portal.usage.sessions|Session history|সেশন ইতিহাস
 portal.usage.start|Start|শুরু
 portal.usage.stop|End|শেষ
 portal.usage.throttled|Speed currently reduced|বর্তমানে গতি কমানো হয়েছে
-portal.usage.usedOf|{used} used of {cap} GB cap|{cap} GB এর মধ্যে {used} ব্যবহৃত
+portal.usage.unavailable|Usage data is temporarily unavailable. Try refreshing the page.|ব্যবহারের তথ্য সাময়িকভাবে পাওয়া যাচ্ছে না। পৃষ্ঠা রিফ্রেশ করে আবার চেষ্টা করুন।
+portal.usage.usedOf|{used} used of {cap} cap|{cap} এর মধ্যে {used} ব্যবহৃত
 portal.usage.withinCap|Within cap|সীমার মধ্যে
 portal.validity.countdown|{days} days, {hours} hours left|{days} দিন {hours} ঘণ্টা বাকি
 portal.validity.progress|Validity progress|মেয়াদ অগ্রগতি

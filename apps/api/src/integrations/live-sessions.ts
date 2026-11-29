@@ -27,17 +27,27 @@ export async function queryLiveSessionsPayload() {
        FROM subscriber_sessions ss
        LEFT JOIN network_routers r ON r.id=ss.router_id
        LEFT JOIN subscribers s ON s.id=ss.subscriber_id
-       ORDER BY ss.updated_at DESC LIMIT 50`,
+       ORDER BY ss.updated_at DESC LIMIT 200`,
     )
   ).rows;
+  // Display rows are bounded; dashboard totals come from a separate aggregate
+  // so sessions past the 200-row window still count.
+  const aggregate = (
+    await pool.query(
+      `SELECT COUNT(*) FILTER (WHERE status='ONLINE' AND updated_at >= now() - interval '10 minutes')::int AS online,
+              COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(rx_bps,0) ELSE 0 END),0)::bigint AS aggRxBps,
+              COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(tx_bps,0) ELSE 0 END),0)::bigint AS aggTxBps
+       FROM subscriber_sessions`,
+    )
+  ).rows[0] || {};
   const safeRows = rows.map((x: any) => ({ ...x, uptime: formatUptimeSec(Number(x.uptime_sec || 0)) }));
   return {
     t: Date.now(),
     sessions: safeRows,
     summary: {
-      online: safeRows.filter((r: any) => r.status === 'ONLINE').length,
-      aggRxBps: safeRows.reduce((a: number, r: any) => a + Number(r.rx_bps || 0), 0),
-      aggTxBps: safeRows.reduce((a: number, r: any) => a + Number(r.tx_bps || 0), 0),
+      online: Number(aggregate.online || 0),
+      aggRxBps: Number(aggregate.aggRxBps || 0),
+      aggTxBps: Number(aggregate.aggTxBps || 0),
     },
   };
 }

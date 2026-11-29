@@ -13,6 +13,7 @@ export type RouterSample = {
   memory_total_mb?: number | null;
   rx_bps?: number | null;
   tx_bps?: number | null;
+  rate_available?: boolean;
   active_sessions?: number | null;
 };
 
@@ -56,8 +57,8 @@ export async function recordRouterTelemetrySample(sample: RouterSample): Promise
       sample.cpu_load ?? null,
       sample.memory_used_mb ?? null,
       sample.memory_total_mb ?? null,
-      Math.max(0, Math.round(Number(sample.rx_bps || 0))),
-      Math.max(0, Math.round(Number(sample.tx_bps || 0))),
+      sample.rate_available === false ? null : Math.max(0, Math.round(Number(sample.rx_bps || 0))),
+      sample.rate_available === false ? null : Math.max(0, Math.round(Number(sample.tx_bps || 0))),
       Math.max(0, Math.round(Number(sample.active_sessions || 0))),
     ],
   ).catch(() => {});
@@ -148,8 +149,8 @@ export async function getSubscriberTelemetryHistory(subscriberId: string, hours 
             ROUND(AVG(tx_bps))::bigint AS tx_bps,
             MAX(rx_bps)::bigint AS peak_rx_bps,
             MAX(tx_bps)::bigint AS peak_tx_bps,
-            MAX(rx_bytes)::bigint AS rx_bytes,
-            MAX(tx_bytes)::bigint AS tx_bytes
+            COALESCE(SUM(COALESCE(rx_bytes,0)),0)::bigint AS rx_bytes,
+            COALESCE(SUM(COALESCE(tx_bytes,0)),0)::bigint AS tx_bytes
      FROM subscriber_session_history
      WHERE subscriber_id=$1 AND recorded_at >= now() - ($2 || ' hours')::interval
      GROUP BY 1

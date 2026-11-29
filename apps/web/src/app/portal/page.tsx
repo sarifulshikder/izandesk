@@ -34,6 +34,26 @@ const fmtDateTime = (v: any, language: string) => {
     return new Date(v).toLocaleString(language === 'bn' ? 'bn-BD' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   } catch { return String(v); }
 };
+type Translator = (key: string, vars?: Record<string, string | number>) => string;
+
+const sessionStatusLabel = (value: any, t: Translator) => {
+  const status = String(value || '').toUpperCase();
+  if (!status || status === 'UNKNOWN') return t('portal.status.unknown');
+  if (status === 'ONLINE') return t('portal.online');
+  if (status === 'OFFLINE') return t('portal.offline');
+  return status;
+};
+
+const quotaPeriodLabel = (value: any, t: Translator) => {
+  const raw = String(value || '');
+  const period = raw.toUpperCase();
+  if (period.includes('30')) return t('portal.usage.period.rolling30');
+  if (period.includes('MONTH')) return t('portal.usage.period.month');
+  if (period.includes('WEEK')) return t('portal.usage.period.week');
+  if (period.includes('DAY')) return t('portal.usage.period.day');
+  return raw.replaceAll('_', ' ').trim() || t('portal.usage.period.unknown');
+};
+
 const validityLabel = (p: any, t: (key: string, vars?: Record<string, string | number>) => string) => {
   const unit = String(p?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
   const value = Math.max(1, Number(p?.validity_value || 1));
@@ -107,7 +127,7 @@ export default function CustomerPortalPage() {
   const [ticketDetail, setTicketDetail] = useState<any>(null);
   const [comment, setComment] = useState('');
   const [docType, setDocType] = useState('NID');
-  const [live, setLive] = useState<any>(null);
+  const [liveData, setLiveData] = useState<any>(null);
   const [prefs, setPrefs] = useState<any>({ auto_pay_enabled: false, preferred_gateway: '' });
   const [liveHistory, setLiveHistory] = useState<any[]>([]);
   const [savedMethods, setSavedMethods] = useState<any[]>([]);
@@ -132,13 +152,13 @@ export default function CustomerPortalPage() {
         fetch(`${getApiBaseUrl()}/api/portal/gateways`).then(r => r.json()).catch(() => ({ data: [] })),
         pfetch('/api/portal/acs/status', {}, tkn).catch(() => ({ configured: false, reachable: false, devices: [] })),
         pfetch('/api/portal/tickets', {}, tkn).catch(() => ({ data: [] })),
-        pfetch('/api/portal/usage', {}, tkn).catch(() => ({ sessions: [], daily: [] })),
+        pfetch('/api/portal/usage', {}, tkn).catch(() => ({ sessions: [], daily: [], error: 'usage_unavailable' })),
         fetch(`${getApiBaseUrl()}/api/portal/announcements`).then(r => r.json()).catch(() => ({ data: [] })),
         pfetch('/api/portal/packages', {}, tkn).catch(() => ({ data: [] })),
         pfetch('/api/portal/documents', {}, tkn).catch(() => ({ data: [] })),
         pfetch('/api/portal/notifications', {}, tkn).catch(() => ({ announcements: [], messages: [] })),
         pfetch('/api/portal/preferences', {}, tkn).catch(() => ({ preferences: { auto_pay_enabled: false, preferred_gateway: '' } })),
-        pfetch('/api/portal/live', {}, tkn).catch(() => ({ session: null })),
+        pfetch('/api/portal/live', {}, tkn).catch(() => ({ session: null, rate_available: false, error: 'live_unavailable' })),
         pfetch('/api/portal/payment-methods', {}, tkn).catch(() => ({ data: [] })),
         pfetch('/api/portal/sessions', {}, tkn).catch(() => ({ data: [], current_id: '' })),
       ]);
@@ -158,7 +178,7 @@ export default function CustomerPortalPage() {
       setDocuments(docs.data || []);
       setNotifications(notifs || { announcements: [], messages: [] });
       setPrefs(prefRes.preferences || { auto_pay_enabled: false, preferred_gateway: '' });
-      setLive(liveRes.session || null);
+      setLiveData(liveRes || null);
       setSavedMethods(pmRes.data || []);
       setSessions(sessRes.data || []);
       if (liveRes.session) setLiveHistory(h => [...h.slice(-29), { t: Date.now(), rx: Number(liveRes.session.rx_bps || 0), tx: Number(liveRes.session.tx_bps || 0) }]);
@@ -181,7 +201,7 @@ export default function CustomerPortalPage() {
       try {
         const r = await pfetch('/api/portal/live', {}, token);
         const sess = r.session || null;
-        setLive(sess);
+        setLiveData(r);
         if (sess) setLiveHistory(h => [...h.slice(-29), { t: Date.now(), rx: Number(sess.rx_bps || 0), tx: Number(sess.tx_bps || 0) }]);
       } catch { /* live polling is best-effort */ }
     };
@@ -535,7 +555,8 @@ export default function CustomerPortalPage() {
   }
 
   const sub = me.subscriber || {};
-  const sess = live || me.session || null;
+  const sess = liveData?.session || me.session || null;
+  const liveRateUnavailable = !!(liveData?.error || liveData?.rate_available === false);
   const isOnline = String(sess?.status || '').toUpperCase() === 'ONLINE';
   const normalizedState = String(me.normalized_state || sub.normalized_state || sub.status || 'PENDING').toUpperCase();
   const expiryDate = me.expiry_date || sub.expiry_date || null;
@@ -566,17 +587,29 @@ export default function CustomerPortalPage() {
     ? Math.min(100, Math.max(0, 100 - (Math.max(0, expiryMs - Date.now()) / (validityCycleDays * 86400000)) * 100))
     : 0;
 
-  const monthUsage = (usage?.daily || []).reduce((a: any, d: any) => ({
+  const usageDaily = Array.isArray(usage?.daily) ? usage.daily : [];
+  const usageUnavailable = !!usage?.error;
+  const monthUsage = usageDaily.reduce((a: any, d: any) => ({
     rx: a.rx + Number(d.rx_bytes || 0), tx: a.tx + Number(d.tx_bytes || 0), sec: a.sec + Number(d.session_seconds || 0),
   }), { rx: 0, tx: 0, sec: 0 });
-  const chartDays = (usage?.daily || []).slice(-7);
+  // /api/portal/usage returns daily rows oldest → newest, so the last seven are
+  // the newest seven and keep that left-to-right order in the chart.
+  const chartDays = usageDaily.slice(-7);
+  const chartUsage = chartDays.reduce((a: any, d: any) => ({
+    rx: a.rx + Number(d.rx_bytes || 0), tx: a.tx + Number(d.tx_bytes || 0),
+  }), { rx: 0, tx: 0 });
   const chartMax = Math.max(1, ...chartDays.map((d: any) => Number(d.rx_bytes || 0) + Number(d.tx_bytes || 0)));
+
+  const quota = me.quota || null;
+  const quotaUnavailable = !!(me.quota_error || quota?.error || quota?.quota_error);
+  const quotaExempt = !!quota?.exempt;
+  const quotaThrottled = !quotaExempt && !!(quota?.throttled || sub.fup_exceeded);
 
   const rawAlerts: Array<{ id: string; tone: string; title: string; body: string; tab: PortalTab; cta: string }> = [];
   if (needsRenewal) rawAlerts.push({ id: 'renewal', tone: 'danger', title: t('portal.alert.renewal.title'), body: t('portal.state.renewal'), tab: 'plans', cta: t('portal.viewPlans') });
   else if (daysRemaining !== null && daysRemaining <= 7) rawAlerts.push({ id: 'soon', tone: 'warning', title: t('portal.alert.soon.title'), body: t('portal.state.soon'), tab: 'plans', cta: t('portal.viewPlans') });
   if (Number(sub.current_due || 0) > 0) rawAlerts.push({ id: 'due', tone: 'warning', title: t('portal.alert.due.title'), body: t('portal.alert.due.body', { amount: money(sub.current_due) }), tab: 'invoices', cta: t('portal.payNow') });
-  if (me.quota && (me.quota.over_cap || Number(me.quota.percent || 0) >= 80)) rawAlerts.push({ id: 'fup', tone: 'warning', title: t('portal.alert.fup.title'), body: t('portal.alert.fup.body', { percent: Number(me.quota.percent || 0).toFixed(1) }), tab: 'usage', cta: t('portal.usage') });
+  if (quota && !quota.error && !quota.quota_error && !quota.exempt && !me.quota_error && (quota.over_cap || Number(quota.percent || 0) >= 80)) rawAlerts.push({ id: 'fup', tone: 'warning', title: t('portal.alert.fup.title'), body: t('portal.alert.fup.body', { percent: Number(quota.percent || 0).toFixed(1) }), tab: 'usage', cta: t('portal.usage') });
   if (documents.some((d: any) => ['REJECTED', 'RESUBMISSION_REQUIRED', 'EXPIRED'].includes(String(d.status)))) rawAlerts.push({ id: 'kyc', tone: 'warning', title: t('portal.alert.kyc.title'), body: t('portal.alert.kyc.body'), tab: 'documents', cta: t('portal.documents') });
   if (checkout && String(paymentStatus?.payment?.status || 'PENDING').toUpperCase() === 'PENDING') rawAlerts.push({ id: 'payment', tone: 'info', title: t('portal.alert.payment.title'), body: t('portal.alert.payment.body', { ref: checkout.payment_ref }), tab: 'payments', cta: t('portal.payments') });
   if (acs?.configured && !acs?.reachable && acs?.devices?.length) rawAlerts.push({ id: 'acs', tone: 'info', title: t('portal.alert.acs.title'), body: t('portal.alert.acs.body'), tab: 'wifi', cta: t('portal.wifi') });
@@ -735,7 +768,7 @@ export default function CustomerPortalPage() {
                 <div className={styles.heroMeter} role="progressbar" aria-valuenow={Math.round(validityProgress)} aria-valuemin={0} aria-valuemax={100} aria-label={t('portal.validity.progress')}>
                   <div className={styles.heroMeterFill} style={{ width: `${validityProgress}%` }} />
                 </div>
-                <div className={styles.heroCountdown}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} Mbps • ` : ''}{sub.connection_type || '-'}</div>
+                <div className={styles.heroCountdown}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} ${t('portal.units.mbps')} • ` : ''}{sub.connection_type || '-'}</div>
               </div>
             </section>
             )}
@@ -790,7 +823,7 @@ export default function CustomerPortalPage() {
                 <span className={styles.metricBody}>
                   <span className={styles.metricLabel}>{t('portal.stat.package')}</span>
                   <span className={styles.metricValue}>{sub.package_name || '-'}</span>
-                  <span className={styles.metricHint}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} Mbps` : ''} {sub.connection_type}</span>
+                  <span className={styles.metricHint}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} ${t('portal.units.mbps')}` : ''} {sub.connection_type}</span>
                 </span>
               </div>
               <div className={styles.metricCard}>
@@ -805,8 +838,8 @@ export default function CustomerPortalPage() {
                 <span className={`${styles.metricIcon} ${styles.metricIconInfo}`}><BarChart3 className="w-4 h-4" /></span>
                 <span className={styles.metricBody}>
                   <span className={styles.metricLabel}>{t('portal.stat.usage')}</span>
-                  <span className={styles.metricValue}>↓ {fmtBytes(monthUsage.rx)} ↑ {fmtBytes(monthUsage.tx)}</span>
-                  <span className={styles.metricHint}>{t('portal.stat.sessionHours', { hours: Math.round(monthUsage.sec / 3600) })}</span>
+                  <span className={styles.metricValue} data-testid="portal-kpi-usage">{usageUnavailable ? '—' : `↓ ${fmtBytes(monthUsage.rx)} ↑ ${fmtBytes(monthUsage.tx)}`}</span>
+                  <span className={styles.metricHint}>{usageUnavailable ? t('portal.usage.unavailable') : t('portal.stat.sessionHoursWindow', { hours: Math.round(monthUsage.sec / 3600) })}</span>
                 </span>
               </div>
             </div>
@@ -844,19 +877,21 @@ export default function CustomerPortalPage() {
                     <div><b>{t('portal.overview.monthlyBill')}:</b> {money(sub.monthly_bill)}</div>
                     <div><b>{t('portal.overview.address')}:</b> {sub.address || '-'}</div>
                   </div>
-                  <div className="p-3 rounded-xl bg-muted/30 border border-border/60 space-y-2">
+                  <div className="p-3 rounded-xl bg-muted/30 border border-border/60 space-y-2" data-testid="portal-live-traffic">
                     <div className="text-xs text-muted-foreground">{t('portal.overview.liveTraffic')}</div>
-                    <div className="text-sm font-medium">{sess ? `${sess.status} • ${sess.ip_address || '-'}` : t('portal.noLiveSession')}</div>
-                    <div className="text-xs">RX {fmtBytes(sess?.rx_bytes || 0)} • TX {fmtBytes(sess?.tx_bytes || 0)} • ↓{Math.round(Number(sess?.rx_bps || 0) / 1000)} kbps ↑{Math.round(Number(sess?.tx_bps || 0) / 1000)} kbps</div>
+                    <div className="text-sm font-medium">{sess ? `${sessionStatusLabel(sess.status, t)} • ${sess.ip_address || '-'}` : t('portal.noLiveSession')}</div>
+                    <div className="text-xs">{t('portal.units.rx')} {fmtBytes(sess?.rx_bytes || 0)} • {t('portal.units.tx')} {fmtBytes(sess?.tx_bytes || 0)}
+                      {liveRateUnavailable ? ` • ${t('portal.live.rateUnavailable')}` : ` • ↓${Math.round(Number(sess?.rx_bps || 0) / 1000)} ${t('portal.units.kbps')} ↑${Math.round(Number(sess?.tx_bps || 0) / 1000)} ${t('portal.units.kbps')}`}
+                    </div>
                     {sess?.uptime_seconds != null && <div className="text-xs text-muted-foreground">{t('portal.overview.uptime')}: {Math.round(Number(sess.uptime_seconds || 0) / 60)} {t('portal.units.minutes')}</div>}
-                    {liveHistory.length > 1 && <div role="img" aria-label={t('portal.overview.liveRate')}>
+                    {liveHistory.length > 1 && !liveRateUnavailable && <div role="img" aria-label={t('portal.overview.liveRate')}>
                       <div className="text-[10px] text-muted-foreground mb-1">{t('portal.overview.liveRate')}</div>
                       <div className="flex items-end gap-0.5 h-10">
                         {liveHistory.slice(-24).map((h, i) => {
                           const max = Math.max(1, ...liveHistory.map(x => Math.max(x.rx, x.tx)));
                           return <div key={i} className="flex-1 flex flex-col justify-end gap-px h-full">
-                            <div className="w-full bg-info/70 rounded-sm" style={{ height: `${Math.max(2, (h.rx / max) * 100)}%` }} title={`RX ${Math.round(h.rx / 1000)} kbps`} />
-                            <div className="w-full bg-primary/70 rounded-sm" style={{ height: `${Math.max(2, (h.tx / max) * 100)}%` }} title={`TX ${Math.round(h.tx / 1000)} kbps`} />
+                            <div className="w-full bg-info/70 rounded-sm" style={{ height: `${Math.max(2, (h.rx / max) * 100)}%` }} title={`${t('portal.units.rx')} ${Math.round(h.rx / 1000)} ${t('portal.units.kbps')}`} />
+                            <div className="w-full bg-primary/70 rounded-sm" style={{ height: `${Math.max(2, (h.tx / max) * 100)}%` }} title={`${t('portal.units.tx')} ${Math.round(h.tx / 1000)} ${t('portal.units.kbps')}`} />
                           </div>;
                         })}
                       </div>
@@ -867,16 +902,20 @@ export default function CustomerPortalPage() {
                 <div className="space-y-4">
                   <div className="card p-4">
                     <h2 className="font-bold mb-3 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-info" />{t('portal.overview.usageChart')}</h2>
-                    {chartDays.length ? <div className="flex items-end gap-2 h-28" role="img" aria-label={t('portal.overview.usageChart')}>
+                    {usageUnavailable && <div className="alert alert-warning mb-3" role="status" data-testid="portal-overview-usage-unavailable">
+                      <div>{t('portal.usage.unavailable')}</div>
+                      <button type="button" onClick={() => void load(token)} className="btn btn-outline btn-sm mt-2">{t('portal.refresh')}</button>
+                    </div>}
+                    {!usageUnavailable && chartDays.length ? <div className="flex items-end gap-2 h-28" role="img" aria-label={t('portal.overview.usageChart')}>
                       {chartDays.map((d: any, i: number) => {
                         const total = Number(d.rx_bytes || 0) + Number(d.tx_bytes || 0);
-                        return <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                        return <div key={i} data-testid="portal-usage-chart-bar" data-day={d.day} className="flex-1 flex flex-col items-center gap-1">
                           <div className="w-full bg-info/70 rounded-t-md min-h-[3px]" style={{ height: `${Math.max(4, (total / chartMax) * 100)}%` }} title={fmtBytes(total)} />
                           <div className="text-[9px] text-muted-foreground whitespace-nowrap">{d.day ? new Date(d.day).toLocaleDateString(language === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short' }) : '-'}</div>
                         </div>;
                       })}
-                    </div> : <div className="empty-state">{t('portal.overview.noUsage')}</div>}
-                    <div className="text-xs text-muted-foreground mt-2">{t('portal.overview.last7Days')} • {fmtBytes(monthUsage.rx + monthUsage.tx)}</div>
+                    </div> : !usageUnavailable ? <div className="empty-state">{t('portal.overview.noUsage')}</div> : null}
+                    <div className="text-xs text-muted-foreground mt-2" data-testid="portal-chart-total">{t('portal.overview.last7Days')} • {usageUnavailable ? '—' : fmtBytes(chartUsage.rx + chartUsage.tx)}</div>
                   </div>
                   <div className="card p-4">
                     <h2 className="font-bold mb-3 flex items-center gap-2"><Receipt className="w-4 h-4 text-info" />{t('portal.overview.recentInvoices')}</h2>
@@ -947,36 +986,43 @@ export default function CustomerPortalPage() {
             </div>}
 
             {tab === 'usage' && <div className="space-y-4">
-              {me.quota && <div className="card p-4">
+              {quotaUnavailable && <div className="alert alert-warning" role="status" data-testid="portal-quota-unavailable">
+                <div>{t('portal.usage.quotaUnavailable')}</div>
+                <button type="button" onClick={() => void load(token)} className="btn btn-outline btn-sm mt-2">{t('portal.refresh')}</button>
+              </div>}
+              {usage?.error && <div className="alert alert-warning" role="status" data-testid="portal-usage-unavailable">{t('portal.usage.unavailable')}</div>}
+              {quota && !quotaUnavailable && <div className="card p-4">
                 <h2 className="font-bold mb-2">{t('portal.usage.fup')}</h2>
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm">
-                  <div>{t('portal.usage.usedOf', { used: fmtBytes(me.quota.used_bytes), cap: me.quota.cap_gb })}{me.quota.fup_speed_mbps ? ` • ${t('portal.usage.fupSpeed', { speed: me.quota.fup_speed_mbps })}` : ''}{sub.fup_exceeded ? ` • ${t('portal.usage.throttled')}` : ''}</div>
-                  <div className={me.quota.over_cap ? 'text-danger font-semibold' : 'text-success'}>{me.quota.over_cap ? t('portal.usage.overCap') : t('portal.usage.withinCap')} • {Number(me.quota.percent || 0).toFixed(2)}%</div>
-                </div>
-                <div className="mt-2 h-2.5 rounded-full bg-border/60 overflow-hidden"><div className={`${me.quota.over_cap ? 'bg-danger' : 'bg-info'} h-full`} style={{ width: `${Math.min(100, Number(me.quota.percent || 0))}%` }} /></div>
-                <div className="text-xs text-muted-foreground mt-1">{t('portal.usage.remaining', { bytes: fmtBytes(me.quota.remaining_bytes), period: String(me.quota.period || '').replace('_', ' ') })}</div>
+                {quotaExempt ? <div className="text-sm" data-testid="portal-quota-exempt">{t('portal.usage.exempt')}</div> : <>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm">
+                    <div>{t('portal.usage.usedOf', { used: fmtBytes(quota.used_bytes), cap: `${quota.cap_gb} GB` })}{quota.fup_speed_mbps ? ` • ${t('portal.usage.fupSpeed', { speed: quota.fup_speed_mbps })}` : ''}{quotaThrottled ? <span className="badge badge-warning ml-1">{t('portal.usage.throttled')}</span> : ''}</div>
+                    <div className={quota.over_cap ? 'text-danger font-semibold' : 'text-success'}>{quota.over_cap ? t('portal.usage.overCap') : t('portal.usage.withinCap')} • {Number(quota.percent || 0).toFixed(2)}%</div>
+                  </div>
+                  <div className="mt-2 h-2.5 rounded-full bg-border/60 overflow-hidden"><div className={`${quota.over_cap ? 'bg-danger' : 'bg-info'} h-full`} style={{ width: `${Math.min(100, Number(quota.percent || 0))}%` }} /></div>
+                  <div className="text-xs text-muted-foreground mt-1">{t('portal.usage.remaining', { bytes: fmtBytes(quota.remaining_bytes), period: quotaPeriodLabel(quota.period, t) })}</div>
+                </>}
               </div>}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="card p-4">
                   <h2 className="font-bold mb-3 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-info" />{t('portal.usage.daily')}</h2>
-                  <div className="space-y-2 max-h-[420px] overflow-auto">{(usage?.daily || []).map((d: any, i: number) => {
+                  <div className="space-y-2 max-h-[420px] overflow-auto">{usage?.error ? <div className="empty-state">{t('portal.usage.unavailable')}</div> : (usageDaily || []).map((d: any, i: number) => {
                     const total = Number(d.rx_bytes || 0) + Number(d.tx_bytes || 0);
-                    const max = Math.max(1, ...((usage?.daily || []).map((x: any) => Number(x.rx_bytes || 0) + Number(x.tx_bytes || 0))));
+                    const max = Math.max(1, ...(usageDaily.map((x: any) => Number(x.rx_bytes || 0) + Number(x.tx_bytes || 0))));
                     return <div key={i} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 text-sm">
                       <div className="flex items-center justify-between"><div><div className="font-medium">{d.day ? fmtDate(d.day, language) : '-'}</div><div className="text-xs text-muted-foreground">{d.sessions} {t('portal.units.sessions')} • {Math.round(Number(d.session_seconds || 0) / 60)} {t('portal.units.minutes')}</div></div><div className="text-right text-xs"><div>↓ {fmtBytes(d.rx_bytes)}</div><div>↑ {fmtBytes(d.tx_bytes)}</div></div></div>
                       <div className="mt-2 h-1.5 rounded-full bg-border/60 overflow-hidden"><div className="h-full bg-info" style={{ width: `${Math.max(6, Math.round((total / max) * 100))}%` }} /></div>
                     </div>;
-                  })}{!(usage?.daily || []).length && <div className="empty-state">{t('portal.usage.noDaily')}</div>}</div>
+                  })}{!usage?.error && !usageDaily.length && <div className="empty-state">{t('portal.usage.noDaily')}</div>}</div>
                 </div>
                 <div className="card p-4">
                   <h2 className="font-bold mb-3">{t('portal.usage.sessions')}</h2>
-                  <div className="space-y-2 max-h-[420px] overflow-auto">{(usage?.sessions || []).slice(0, 20).map((s: any, i: number) => (
+                  <div className="space-y-2 max-h-[420px] overflow-auto">{usage?.error ? <div className="empty-state">{t('portal.usage.unavailable')}</div> : (usage?.sessions || []).slice(0, 20).map((s: any, i: number) => (
                     <div key={i} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 text-sm">
                       <div className="flex items-center justify-between"><div className="font-medium">{s.ip_address || '-'}</div><div className="text-xs text-muted-foreground">{s.acctstoptime ? t('portal.usage.ended') : t('portal.usage.open')}</div></div>
                       <div className="text-xs text-muted-foreground mt-1">{t('portal.usage.start')}: {s.acctstarttime ? fmtDateTime(s.acctstarttime, language) : '-'}{s.acctstoptime ? ` • ${t('portal.usage.stop')}: ${fmtDateTime(s.acctstoptime, language)}` : ''}</div>
                       <div className="text-xs mt-1">↓ {fmtBytes(s.rx_bytes)} ↑ {fmtBytes(s.tx_bytes)} • {Math.round(Number(s.acctsessiontime || 0) / 60)} {t('portal.units.minutes')}{s.acctterminatecause ? ` • ${s.acctterminatecause}` : ''}</div>
                     </div>
-                  ))}{!(usage?.sessions || []).length && <div className="empty-state">{t('portal.usage.noSessions')}</div>}</div>
+                  ))}{!usage?.error && !(usage?.sessions || []).length && <div className="empty-state">{t('portal.usage.noSessions')}</div>}</div>
                 </div>
               </div>
             </div>}
@@ -1025,7 +1071,7 @@ export default function CustomerPortalPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {packages.map(p => <div key={p.id} className="card card-body-sm space-y-2" data-testid={`portal-plan-${p.id}`}>
                   <div className="font-semibold">{p.name}</div>
-                  <div className="text-sm">{p.download_mbps}/{p.upload_mbps} Mbps • <b>{money(p.price)}</b> • {validityLabel(p, t)}</div>
+                  <div className="text-sm">{p.download_mbps}/{p.upload_mbps} {t('portal.units.mbps')} • <b>{money(p.price)}</b> • {validityLabel(p, t)}</div>
                   <div className="text-xs text-muted-foreground">{p.data_cap_gb ? t('portal.plan.dataCap', { cap: Number(p.data_cap_gb) }) : t('portal.plan.unlimited')}{p.fup_speed_mbps ? ` • ${t('portal.plan.fup', { speed: p.fup_speed_mbps })}` : ''}</div>
                   {p.description && <div className="text-xs text-muted-foreground">{p.description}</div>}
                   <button type="button" onClick={() => void buyPackage(p)} disabled={busy || polling || !gateways.length} className="btn btn-primary btn-sm w-full mt-1" data-testid={`portal-buy-package-${p.id}`}>{sub.package_name === p.name ? t('portal.plans.renewNow') : t('portal.plans.buyThis')}</button>
@@ -1071,7 +1117,7 @@ export default function CustomerPortalPage() {
               <p className="text-sm text-muted-foreground">{t('portal.speedtest.body')}</p>
               <button type="button" onClick={() => void runSpeedtest()} disabled={busy} className="btn btn-primary">{busy ? t('portal.speedtest.testing') : t('portal.speedtest.run')}</button>
               {speed && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {[['download', `${speed.downMbps} Mbps`], ['upload', `${speed.upMbps} Mbps`], ['ping', `${speed.pingMs} ms`]].map(([key, value]) => (
+                {[['download', `${speed.downMbps} ${t('portal.units.mbps')}`], ['upload', `${speed.upMbps} ${t('portal.units.mbps')}`], ['ping', `${speed.pingMs} ${t('portal.units.ms')}`]].map(([key, value]) => (
                   <div key={key} className="card p-4"><div className="text-xs text-muted-foreground">{t(`portal.speedtest.${key}`)}</div><div className="text-xl font-black mt-1">{value}</div></div>
                 ))}
               </div>}

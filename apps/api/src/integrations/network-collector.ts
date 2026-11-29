@@ -1,4 +1,5 @@
 import { pool } from '../db';
+import { freshRadiusSessionSql, radiusSessionSeenAtSql } from './usage';
 import { mikrotikActiveSessions, mikrotikTelemetry } from './mikrotik';
 import { mikrotikErrorMessage } from './mikrotik-errors';
 import { emitConnectivityTransition, resolveEventAlert } from './event-alerts';
@@ -66,20 +67,27 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
   try {
     const subs = await pool.query(`SELECT s.id, s.username, s.full_name, s.client_code, s.status, s.connection_type, s.ip_address, s.mac_address, s.provisioning_mode, s.router_id
       FROM subscribers s WHERE s.username IS NOT NULL AND s.username <> ''`);
-    const prevRows = (await pool.query('SELECT username, router_id, status FROM subscriber_sessions').catch(() => ({ rows: [] as any[] }))).rows;
+    const prevRows = (await pool.query('SELECT username, router_id, status, rx_bytes, tx_bytes FROM subscriber_sessions').catch(() => ({ rows: [] as any[] }))).rows;
     const prevSessions = new Map(prevRows.map((r: any) => [`${r.username}|${r.router_id}`, String(r.status || '').toUpperCase()]));
+    const prevBytes = new Map(prevRows.map((r: any) => [`${r.username}|${r.router_id}`, { rx: Number(r.rx_bytes || 0), tx: Number(r.tx_bytes || 0) }]));
     const subsByUsername = new Map(subs.rows.filter((s: any) => s.username).map((s: any) => [String(s.username), s]));
     const allRouters = (await pool.query('SELECT * FROM network_routers ORDER BY created_at')).rows;
     const radiusRouters = allRouters.filter((r: any) => String(r.integration_mode).toUpperCase() === 'RADIUS' && r.is_enabled);
     const directRouters = allRouters.filter((r: any) => ['API', 'REST'].includes(String(r.integration_mode).toUpperCase()) && r.is_enabled);
 
-    const realMap = new Map<string, { router_id: string; address?: string; caller_id?: string; uptime?: string; rx_bps?: number; tx_bps?: number }>();
+    const realMap = new Map<string, { router_id: string; address?: string; caller_id?: string; uptime?: string; rx_bps?: number; tx_bps?: number; rx_bytes?: number; tx_bytes?: number; rx_delta_bytes?: number; tx_delta_bytes?: number; rate_available?: boolean }>();
     const failedRouters = new Set<string>();
     for (const rt of directRouters) {
       try {
         const actives = await mikrotikActiveSessions(rt);
         for (const a of (actives || [])) {
-          if (a && a.name) realMap.set(String(a.name), { router_id: rt.id, address: a.address, caller_id: a.caller_id, uptime: a.uptime, rx_bps: Number(a.rx_bps || 0), tx_bps: Number(a.tx_bps || 0) });
+          if (a && a.name) realMap.set(String(a.name), {
+            router_id: rt.id, address: a.address, caller_id: a.caller_id, uptime: a.uptime,
+            rx_bps: Number(a.rx_bps || 0), tx_bps: Number(a.tx_bps || 0),
+            rx_bytes: Number(a.rx_bytes || 0), tx_bytes: Number(a.tx_bytes || 0),
+            rx_delta_bytes: Number(a.rx_delta_bytes || 0), tx_delta_bytes: Number(a.tx_delta_bytes || 0),
+            rate_available: !!a.rate_available,
+          });
         }
       } catch (e: any) {
         failedRouters.add(String(rt.id));
@@ -109,29 +117,43 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
       if (failedRouters.has(String(rt.id))) continue;
 
       const isDirect = ['API', 'REST'].includes(String(rt.integration_mode || '').toUpperCase());
-      let online = false; let ip = s.ip_address; let mac = s.mac_address; let uptimeSec = 0; let rx = 0; let tx = 0;
+      let online = false; let ip = s.ip_address; let mac = s.mac_address; let uptimeSec = 0;
+      let rx = 0; let tx = 0; let rxBytes = 0; let txBytes = 0; let rxDelta = 0; let txDelta = 0;
       if (isDirect && real && real.router_id === rt.id) {
         online = true; ip = real.address || ip; mac = real.caller_id || mac;
         uptimeSec = parseUptimeSimple(real.uptime || '0s');
         rx = Number(real.rx_bps || 0); tx = Number(real.tx_bps || 0);
+        rxBytes = Number(real.rx_bytes || 0); txBytes = Number(real.tx_bytes || 0);
+        const before = prevBytes.get(`${uname}|${rt.id}`);
+        rxDelta = real.rate_available
+          ? Math.max(0, Number(real.rx_delta_bytes || 0))
+          : (before ? Math.max(0, rxBytes - before.rx) : 0);
+        txDelta = real.rate_available
+          ? Math.max(0, Number(real.tx_delta_bytes || 0))
+          : (before ? Math.max(0, txBytes - before.tx) : 0);
       } else if (isDirect && String(s.provisioning_mode || '').toUpperCase() === 'ROUTER') {
         online = false;
       } else {
         online = false; rx = 0; tx = 0; uptimeSec = 0;
       }
+      // rx_bytes/tx_bytes are cumulative counters. Never add bps to byte columns.
       await pool.query(`INSERT INTO subscriber_sessions(subscriber_id,router_id,username,ip_address,mac_address,rx_bps,tx_bps,rx_bytes,tx_bytes,status,uptime_sec,updated_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
-        ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=$1,ip_address=COALESCE($4,subscriber_sessions.ip_address),mac_address=COALESCE($5,subscriber_sessions.mac_address),rx_bps=$6,tx_bps=$7,rx_bytes=subscriber_sessions.rx_bytes+$6,tx_bytes=subscriber_sessions.tx_bytes+$7,status=$10,uptime_sec=$11,updated_at=now()`,
-        [s.id, rt.id, uname, ip || null, mac || null, rx, tx, rx * 5, tx * 5, online ? 'ONLINE' : 'OFFLINE', uptimeSec]);
+        ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=$1,ip_address=COALESCE($4,subscriber_sessions.ip_address),mac_address=COALESCE($5,subscriber_sessions.mac_address),rx_bps=$6,tx_bps=$7,rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),status=$10,uptime_sec=$11,updated_at=now()`,
+        [s.id, rt.id, uname, ip || null, mac || null, rx, tx, rxBytes, txBytes, online ? 'ONLINE' : 'OFFLINE', uptimeSec]);
       if (online) {
-        sessionSamples.push({ subscriber_id: s.id, router_id: rt.id, username: uname, status: 'ONLINE', rx_bps: rx, tx_bps: tx, rx_bytes: rx * 5, tx_bytes: tx * 5 });
+        // History buckets hold INTERVAL DELTAS (bytes since the previous poll).
+        sessionSamples.push({ subscriber_id: s.id, router_id: rt.id, username: uname, status: 'ONLINE', rx_bps: rx, tx_bps: tx, rx_bytes: rxDelta, tx_bytes: txDelta });
       }
     }
 
     // Overlay RADIUS accounting (radacct) for live sessions where available
     try {
-      const acct = await pool.query(`SELECT DISTINCT ON (username) username, framedipaddress::text as ip_address, nasipaddress::text as nas_ip, acctstarttime, acctupdatetime, acctsessiontime, acctinputoctets, acctoutputoctets
-        FROM radacct WHERE acctstoptime IS NULL ORDER BY username, acctupdatetime DESC NULLS LAST, acctstarttime DESC`);
+      const acct = await pool.query(`SELECT DISTINCT ON (a.username) a.username, a.framedipaddress::text as ip_address, a.nasipaddress::text as nas_ip, a.acctstarttime, a.acctupdatetime, a.acctsessiontime, a.acctinputoctets, a.acctoutputoctets,
+        ${radiusSessionSeenAtSql('a')} AS acct_seen_at
+        FROM radacct a
+        WHERE a.acctstoptime IS NULL AND ${freshRadiusSessionSql('a')}
+        ORDER BY a.username, a.acctupdatetime DESC NULLS LAST, a.acctstarttime DESC`);
       for (const a of acct.rows) {
         const uname = String(a.username || '');
         if (!uname) continue;
@@ -140,11 +162,19 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
         if (sub && String(sub.provisioning_mode || '').toUpperCase() === 'ROUTER' && sub.router_id) rt = allRouters.find((r: any) => r.id === sub.router_id) || rt;
         if (!rt) continue;
         const uptimeSec = Number(a.acctsessiontime || 0);
+        // Preserve the NAS's last accounting time instead of stamping stale RADIUS with now().
+        const acctSeenAt = a.acct_seen_at || null;
+        // radacct octets are cumulative: output = download (rx), input = upload (tx).
+        const acctRx = Number(a.acctoutputoctets || 0);
+        const acctTx = Number(a.acctinputoctets || 0);
+        const before = prevBytes.get(`${uname}|${rt.id}`);
+        const rxDelta = before ? Math.max(0, acctRx - before.rx) : 0;
+        const txDelta = before ? Math.max(0, acctTx - before.tx) : 0;
         await pool.query(`INSERT INTO subscriber_sessions(subscriber_id,router_id,username,ip_address,mac_address,rx_bps,tx_bps,rx_bytes,tx_bytes,status,uptime_sec,updated_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'ONLINE',$10,now())
-          ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=COALESCE($1,subscriber_sessions.subscriber_id),ip_address=COALESCE($4,subscriber_sessions.ip_address),status='ONLINE',rx_bps=0,tx_bps=0,rx_bytes=$8,tx_bytes=$9,uptime_sec=$10,updated_at=now()`,
-          [sub?.id || null, rt.id, uname, a.ip_address || sub?.ip_address || null, sub?.mac_address || null, 0, 0, Number(a.acctoutputoctets || 0), Number(a.acctinputoctets || 0), uptimeSec]);
-        sessionSamples.push({ subscriber_id: sub?.id || null, router_id: rt.id, username: uname, status: 'ONLINE', rx_bps: 0, tx_bps: 0, rx_bytes: Number(a.acctoutputoctets || 0), tx_bytes: Number(a.acctinputoctets || 0) });
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'ONLINE',$10,COALESCE($11, now()))
+          ON CONFLICT (username, router_id) DO UPDATE SET subscriber_id=COALESCE($1,subscriber_sessions.subscriber_id),ip_address=COALESCE($4,subscriber_sessions.ip_address),status='ONLINE',rx_bps=0,tx_bps=0,rx_bytes=GREATEST(subscriber_sessions.rx_bytes,$8),tx_bytes=GREATEST(subscriber_sessions.tx_bytes,$9),uptime_sec=$10,updated_at=COALESCE($11, now())`,
+          [sub?.id || null, rt.id, uname, a.ip_address || sub?.ip_address || null, sub?.mac_address || null, 0, 0, acctRx, acctTx, uptimeSec, acctSeenAt]);
+        sessionSamples.push({ subscriber_id: sub?.id || null, router_id: rt.id, username: uname, status: 'ONLINE', rx_bps: 0, tx_bps: 0, rx_bytes: rxDelta, tx_bytes: txDelta });
       }
     } catch (_e) { /* radacct not available */ }
 
@@ -173,8 +203,13 @@ export async function collectTelemetryOnce(): Promise<{ ok: boolean; routers: nu
       try {
         const live = await mikrotikTelemetry(row);
         const merged = { ...row, ...live, last_seen_at: new Date().toISOString() };
+        // A first/unavailable rate poll is not a measured zero. Store NULL so
+        // charts and health checks can distinguish it from a real idle router.
+        const rateAvailable = merged.rate_available !== false;
+        const rxBps = rateAvailable ? (merged.rx_bps ?? null) : null;
+        const txBps = rateAvailable ? (merged.tx_bps ?? null) : null;
         await pool.query('UPDATE network_routers SET cpu_load=$1,memory_used_mb=$2,memory_total_mb=$3,rx_bps=$4,tx_bps=$5,uptime_seconds=$6,status=$7,last_seen_at=COALESCE($8,last_seen_at),identity=COALESCE($9,identity),board_name=COALESCE($10,board_name),last_error=NULL,updated_at=now() WHERE id=$11',
-          [merged.cpu_load ?? row.cpu_load ?? null, merged.memory_used_mb ?? row.memory_used_mb ?? null, merged.memory_total_mb ?? row.memory_total_mb ?? null, merged.rx_bps ?? row.rx_bps ?? 0, merged.tx_bps ?? row.tx_bps ?? 0, merged.uptime_seconds ?? row.uptime_seconds ?? null, merged.status || row.status, merged.last_seen_at || null, merged.identity || null, merged.board_name || null, row.id]);
+          [merged.cpu_load ?? row.cpu_load ?? null, merged.memory_used_mb ?? row.memory_used_mb ?? null, merged.memory_total_mb ?? row.memory_total_mb ?? null, rxBps, txBps, merged.uptime_seconds ?? row.uptime_seconds ?? null, merged.status || row.status, merged.last_seen_at || null, merged.identity || null, merged.board_name || null, row.id]);
         await emitConnectivityTransition(
           'ROUTER_OFFLINE', 'ROUTER_ONLINE', row.status, merged.status || 'ONLINE',
           row.name || row.id, { router_id: row.id, host: row.host, mode: row.integration_mode },
@@ -186,8 +221,9 @@ export async function collectTelemetryOnce(): Promise<{ ok: boolean; routers: nu
           cpu_load: merged.cpu_load ?? null,
           memory_used_mb: merged.memory_used_mb ?? null,
           memory_total_mb: merged.memory_total_mb ?? null,
-          rx_bps: merged.rx_bps ?? 0,
-          tx_bps: merged.tx_bps ?? 0,
+          rx_bps: rxBps,
+          tx_bps: txBps,
+          rate_available: rateAvailable,
           active_sessions: sessCnt.rows[0]?.c || 0,
         });
       } catch (e: any) {

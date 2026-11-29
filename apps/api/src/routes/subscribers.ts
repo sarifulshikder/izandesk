@@ -31,6 +31,7 @@ import { assertAllowedKycFileBuffer, sha256Buffer } from '../security/file-valid
 import { encryptKycBuffer, secureUnlinkKycFile } from '../security/file-encryption';
 import { execFile } from 'child_process';
 import { getSubscriberTelemetryHistory } from '../integrations/telemetry-history';
+import { buildMonthlyQuota, getSubscriberMonthlyUsage } from '../integrations/usage';
 
 const router: Router = Router();
 
@@ -484,6 +485,7 @@ router.get('/area-health', asyncHandler(async (req, res) => {
     WITH online_subscribers AS (
       SELECT DISTINCT subscriber_id FROM subscriber_sessions
       WHERE status='ONLINE' AND subscriber_id IS NOT NULL
+        AND updated_at >= now() - interval '10 minutes'
     )
     SELECT a.id AS area_id, COALESCE(a.name, 'Unassigned') AS area_name,
       COUNT(s.id)::int AS total,
@@ -586,11 +588,8 @@ router.get('/:id', asyncHandler(async (req, res) => {
       pkg = (await pool.query('SELECT id,name,download_mbps,upload_mbps,price,data_cap_gb,fup_speed_mbps,validity_value,validity_unit FROM bandwidth_packages WHERE name=$1 LIMIT 1', [sub.package_name])).rows[0] || null;
     }
     if (pkg?.data_cap_gb != null) {
-      const u = (await pool.query(`SELECT COALESCE(SUM(COALESCE(acctinputoctets,0)+COALESCE(acctoutputoctets,0)),0)::bigint AS used_bytes
-        FROM radacct WHERE username=$1 AND acctstarttime >= date_trunc('month', now())`, [sub.username || ''])).rows[0];
-      const used = Number(u?.used_bytes || 0);
-      const capBytes = Number(pkg.data_cap_gb) * 1024 * 1024 * 1024;
-      quota = { period: 'current_month', cap_gb: Number(pkg.data_cap_gb), fup_speed_mbps: pkg.fup_speed_mbps, used_bytes: used, remaining_bytes: Math.max(0, capBytes - used), over_cap: used > capBytes, percent: capBytes > 0 ? Math.min(999, (used / capBytes) * 100) : 0 };
+      const usage = await getSubscriberMonthlyUsage(req.params.id, sub.username);
+      quota = buildMonthlyQuota(pkg, usage, { exempt: !!sub.fup_exempt, throttled: !!sub.fup_exceeded });
     }
   } catch {}
 

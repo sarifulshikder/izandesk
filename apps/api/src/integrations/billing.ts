@@ -10,6 +10,7 @@ import { auditLog } from './audit';
 import { getCached, getBusinessTimezone, getBusinessDateYmd, ymdInTimezone } from './settings';
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
 import { getJwtSecret } from '../security/token-secret';
+import { getSubscriberMonthlyUsage, monthlyCapBytes } from './usage';
 
 type AnyObj = Record<string, any>;
 
@@ -1299,38 +1300,62 @@ function fupRateString(mbps: number) {
   return `${m}M/${m}M`;
 }
 
+type FupDecision = {
+  capGb: number | null;
+  fupMbps: number | null;
+  usedBytes: number;
+  capBytes: number;
+  over: boolean;
+  billingRestricted: boolean;
+  exempt: boolean;
+  shouldFup: boolean;
+};
 
+/** Pure profile resolution shared by manual evaluation and the sweep: when a
+ *  subscriber has parental control, the FUP-limited variant preserves filtering.
+ *  Billing restrictions / exemption are decided in decideFupState(). */
+export function resolveFupProfile(sub: any, fupMbps: number | null, shouldFup: boolean): string | null {
+  const parental = parentalProfileFor(sub, shouldFup ? fupMbps : null);
+  if (parental) return parental;
+  if (!shouldFup || !(Number(fupMbps) > 0)) return null;
+  return `izn-fup-${Math.max(1, Math.round(Number(fupMbps) || 1))}m`;
+}
 
-export async function evaluateFupForSubscriber(subscriberId: string, opts: { forceAction?: 'APPLY'|'CLEAR'; reason?: string | null } = {}) {
-  const rows = (await pool.query(`
-    SELECT s.id, s.username, s.password, s.status, s.suspension_stage, s.walled_garden, s.ip_address, s.package_name, s.router_id, s.provisioning_mode, s.fup_exceeded, s.fup_exempt,
-           bp.profile_name, bp.data_cap_gb, bp.fup_speed_mbps,
-           COALESCE((SELECT SUM(COALESCE(acctinputoctets,0)+COALESCE(acctoutputoctets,0))::bigint FROM radacct r
-             WHERE (r.username=s.username OR r.username IN (SELECT username FROM subscribers ss WHERE ss.id=s.id AND ss.username IS NOT NULL))
-               AND r.acctstarttime >= date_trunc('month', now())),0) as used_bytes
-    FROM subscribers s
-    LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name
-    WHERE s.id=$1
-  `, [subscriberId])).rows;
-  const sub = rows[0];
-  if (!sub) throw new Error('Subscriber not found');
-  const capGb = sub.data_cap_gb != null ? Number(sub.data_cap_gb) : null;
-  const fupMbps = sub.fup_speed_mbps != null ? Number(sub.fup_speed_mbps) : null;
-  const used = Number(sub.used_bytes || 0);
-  const capBytes = capGb != null ? capGb * 1024 * 1024 * 1024 : null;
-  const over = capBytes != null && capBytes > 0 && fupMbps != null && fupMbps > 0 && used > capBytes;
-  const billingRestricted = String(sub.status).toUpperCase() !== 'ACTIVE' || ['WALLED_GARDEN','ISOLATED','SUSPENDED'].includes(String(sub.suspension_stage||'').toUpperCase()) || !!sub.walled_garden;
-  const exempt = !!sub.fup_exempt;
+export function decideFupState(sub: any, usedBytes: number, opts: { forceAction?: 'APPLY'|'CLEAR' } = {}): FupDecision {
+  const capGb = sub?.data_cap_gb != null ? Number(sub.data_cap_gb) : null;
+  const fupMbps = sub?.fup_speed_mbps != null ? Number(sub.fup_speed_mbps) : null;
+  const capBytes = monthlyCapBytes(capGb);
+  const used = Math.max(0, Number(usedBytes || 0));
+  const over = capBytes > 0 && !!fupMbps && fupMbps > 0 && used > capBytes;
+  const billingRestricted = String(sub?.status || '').toUpperCase() !== 'ACTIVE'
+    || ['WALLED_GARDEN', 'ISOLATED', 'SUSPENDED'].includes(String(sub?.suspension_stage || '').toUpperCase())
+    || !!sub?.walled_garden;
+  const exempt = !!sub?.fup_exempt;
   let shouldFup = over && !billingRestricted && !exempt;
   if (opts.forceAction === 'CLEAR') shouldFup = false;
-  if (opts.forceAction === 'APPLY') shouldFup = !!(fupMbps && !billingRestricted);
+  // An explicit admin APPLY is allowed to bypass the data cap, but never a
+  // billing restriction.
+  if (opts.forceAction === 'APPLY') shouldFup = !!fupMbps && !billingRestricted;
+  return { capGb, fupMbps, usedBytes: used, capBytes, over, billingRestricted, exempt, shouldFup };
+}
+
+const FUP_SUB_SELECT = `
+  SELECT s.id, s.username, s.password, s.status, s.suspension_stage, s.walled_garden, s.ip_address, s.package_name, s.router_id, s.provisioning_mode, s.fup_exceeded, s.fup_exempt,
+         bp.profile_name, bp.data_cap_gb, bp.fup_speed_mbps
+  FROM subscribers s
+  LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name`;
+
+/** One execution path for both the manual endpoint and the periodic sweep. */
+async function executeFupDecision(sub: any, d: FupDecision, opts: { forceAction?: 'APPLY'|'CLEAR'; reason?: string | null; usageSource?: string } = {}) {
   const was = !!sub.fup_exceeded;
-  if (shouldFup === was && !opts.forceAction) return { ok: true, changed: false, fup_exceeded: was, over_cap: over };
-  await pool.query('UPDATE subscribers SET fup_exceeded=$2, fup_applied_at=CASE WHEN $2 THEN now() ELSE NULL END, updated_at=now() WHERE id=$1', [sub.id, shouldFup]);
+  if (d.shouldFup === was && !opts.forceAction) {
+    return { ok: true, changed: false, fup_exceeded: was, over_cap: d.over, used_bytes: d.usedBytes };
+  }
+  await pool.query('UPDATE subscribers SET fup_exceeded=$2, fup_applied_at=CASE WHEN $2 THEN now() ELSE NULL END, updated_at=now() WHERE id=$1', [sub.id, d.shouldFup]);
   const effective: any = { ...sub, profile_name: sub.profile_name || sub.package_name || 'default' };
-  const rl = shouldFup ? fupRateString(fupMbps as number) : null;
+  const rl = d.shouldFup && d.fupMbps ? fupRateString(d.fupMbps) : null;
   let radiusSyncOk = true, coaOk: any = null, routerOk: any = null;
-  try { await syncSubscriberToRadiusDb(effective, { fupRateLimit: rl, fupExceeded: shouldFup }); } catch { radiusSyncOk = false; }
+  try { await syncSubscriberToRadiusDb(effective, { fupRateLimit: rl, fupExceeded: d.shouldFup }); } catch { radiusSyncOk = false; }
   try {
     const nas = await resolveNasForSubscriber(sub);
     if (nas?.radius_secret && nas?.host && sub.username) {
@@ -1342,13 +1367,19 @@ export async function evaluateFupForSubscriber(subscriberId: string, opts: { for
       }
     }
   } catch {}
+  // Direct router PPPoE (ROUTER mode): switch secret profile to the FUP (or
+  // FUP+parental) profile, and restore the package profile when clearing.
   try {
     if (String(sub.provisioning_mode||'').toUpperCase() === 'ROUTER' && sub.router_id && sub.username) {
       const rr = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0];
       if (rr && ['API','REST'].includes(String(rr.integration_mode||'').toUpperCase()) && rr.is_enabled !== false) {
-        if (shouldFup && fupMbps) {
-          const prof = `izn-fup-${Math.max(1, Math.round(Number(fupMbps)||1))}m`;
-          await mikrotikEnsureFupProfile(rr, { speedMbps: Number(fupMbps), profileName: prof }).catch(()=>{});
+        const prof = resolveFupProfile(sub, d.fupMbps, d.shouldFup);
+        if (prof) {
+          if (parentalProfileFor(sub, d.shouldFup ? d.fupMbps : null)) {
+            await mikrotikEnsureParentalProfile(rr, { profileName: prof, rateLimit: rl || undefined }).catch(()=>{});
+          } else if (d.shouldFup && d.fupMbps) {
+            await mikrotikEnsureFupProfile(rr, { speedMbps: Number(d.fupMbps), profileName: prof }).catch(()=>{});
+          }
           routerOk = await mikrotikSyncPppSecret(rr, { ...effective, profile_name: prof, profile: prof }).catch((e:any)=>({ ok:false, error: e.message }));
         } else {
           routerOk = await mikrotikSyncPppSecret(rr, { ...effective, profile_name: sub.profile_name || sub.package_name || 'default' }).catch((e:any)=>({ ok:false, error: e.message }));
@@ -1360,83 +1391,39 @@ export async function evaluateFupForSubscriber(subscriberId: string, opts: { for
   try {
     await pool.query(`INSERT INTO fup_enforcement_logs(subscriber_id, action, over_cap, used_bytes, cap_gb, fup_speed_mbps, details)
       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
-      [sub.id, shouldFup ? 'APPLIED' : 'CLEARED', over, used, capGb, fupMbps, JSON.stringify({ previous: was, rate_limit: rl, billing_restricted: billingRestricted, exempt, radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, router_mode: String(sub.provisioning_mode||'').toUpperCase()==='ROUTER', period: 'current_month', forced: opts.forceAction || null, reason: opts.reason || null })]);
+      [sub.id, d.shouldFup ? 'APPLIED' : 'CLEARED', d.over, d.usedBytes, d.capGb, d.fupMbps,
+       JSON.stringify({ previous: was, rate_limit: rl, billing_restricted: d.billingRestricted, exempt: d.exempt, radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, router_mode: String(sub.provisioning_mode||'').toUpperCase()==='ROUTER', period: 'current_month', source: opts.usageSource || null, forced: opts.forceAction || null, reason: opts.reason || null })]);
   } catch {}
-  return { ok: true, changed: shouldFup !== was || !!opts.forceAction, fup_exceeded: shouldFup, over_cap: over, used_bytes: used, cap_gb: capGb, fup_speed_mbps: fupMbps, enforcement: { radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null } };
+  return { ok: true, changed: true, fup_exceeded: d.shouldFup, over_cap: d.over, used_bytes: d.usedBytes, cap_gb: d.capGb, fup_speed_mbps: d.fupMbps, enforcement: { radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null } };
 }
 
+export async function evaluateFupForSubscriber(subscriberId: string, opts: { forceAction?: 'APPLY'|'CLEAR'; reason?: string | null } = {}) {
+  const rows = (await pool.query(`${FUP_SUB_SELECT} WHERE s.id=$1`, [subscriberId])).rows;
+  const sub = rows[0];
+  if (!sub) throw new Error('Subscriber not found');
+  const usage = await getSubscriberMonthlyUsage(String(sub.id), sub.username);
+  // A transient accounting failure must never clear an active FUP throttle.
+  // Explicit admin APPLY/CLEAR is still allowed to act without usage data.
+  if (!opts.forceAction && usage.error) {
+    return { ok: false, changed: false, skipped: 'usage_unavailable', error: usage.error, fup_exceeded: !!sub.fup_exceeded, over_cap: false, used_bytes: 0 };
+  }
+  return await executeFupDecision(sub, decideFupState(sub, usage.used_bytes, opts), { ...opts, usageSource: usage.source });
+}
 
 export async function runFupEnforcementSweep() {
-  // Best-effort: apply/remove RADIUS rate-limit for subscribers over monthly data cap (FUP).
-  // Billing suspension/walled-garden states take precedence and are not overridden.
-  const rows = (await pool.query(`
-    SELECT s.id, s.username, s.password, s.status, s.suspension_stage, s.walled_garden, s.ip_address, s.package_name, s.router_id, s.provisioning_mode, s.fup_exceeded, s.fup_exempt,
-           bp.profile_name, bp.data_cap_gb, bp.fup_speed_mbps,
-           COALESCE((SELECT SUM(COALESCE(acctinputoctets,0)+COALESCE(acctoutputoctets,0))::bigint FROM radacct r
-             WHERE (r.username=s.username OR r.username IN (SELECT username FROM subscribers ss WHERE ss.id=s.id AND ss.username IS NOT NULL))
-               AND r.acctstarttime >= date_trunc('month', now())),0) as used_bytes
-    FROM subscribers s
-    LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name
-    WHERE s.username IS NOT NULL AND s.username <> '' AND s.status <> 'TERMINATED'
-  `)).rows;
+  // Best-effort: apply/remove RADIUS rate-limit for subscribers over the Dhaka
+  // monthly cap. Billing suspension/walled-garden states take precedence.
+  const rows = (await pool.query(`${FUP_SUB_SELECT}
+    WHERE s.username IS NOT NULL AND s.username <> '' AND s.status <> 'TERMINATED'`)).rows;
   let applied = 0, cleared = 0, skipped = 0, errors = 0;
   for (const sub of rows) {
-    const capGb = sub.data_cap_gb != null ? Number(sub.data_cap_gb) : null;
-    const fupMbps = sub.fup_speed_mbps != null ? Number(sub.fup_speed_mbps) : null;
-    const used = Number(sub.used_bytes || 0);
-    const capBytes = capGb != null ? capGb * 1024 * 1024 * 1024 : null;
-    const over = capBytes != null && capBytes > 0 && fupMbps != null && fupMbps > 0 && used > capBytes;
-    const billingRestricted = String(sub.status).toUpperCase() !== 'ACTIVE' || ['WALLED_GARDEN','ISOLATED','SUSPENDED'].includes(String(sub.suspension_stage||'').toUpperCase()) || !!sub.walled_garden;
-    const exempt = !!sub.fup_exempt;
-    const shouldFup = over && !billingRestricted && !exempt;
-    const was = !!sub.fup_exceeded;
-    if (shouldFup === was) { skipped++; continue; }
     try {
-      await pool.query('UPDATE subscribers SET fup_exceeded=$2, fup_applied_at=CASE WHEN $2 THEN now() ELSE NULL END, updated_at=now() WHERE id=$1', [sub.id, shouldFup]);
-      const effective: any = { ...sub, profile_name: sub.profile_name || sub.package_name || 'default' };
-      const rl = shouldFup ? fupRateString(fupMbps as number) : null;
-      let radiusSyncOk = true, coaOk: any = null;
-      try { await syncSubscriberToRadiusDb(effective, { fupRateLimit: rl, fupExceeded: shouldFup }); } catch { radiusSyncOk = false; }
-      let routerOk: any = null;
-      try {
-        const nas = await resolveNasForSubscriber(sub);
-        if (nas?.radius_secret && nas?.host && sub.username) {
-          const coa = await sendCoaPacket({ host: nas.host, port: Number(nas.coa_port || 3799), secret: String(nas.radius_secret), username: sub.username, action: 'COA', attributes: rl ? { 'Mikrotik-Rate-Limit': rl } : {} });
-          coaOk = coa?.ok ?? null;
-          if (!coa.ok) {
-            const dc = await sendCoaPacket({ host: nas.host, port: Number(nas.coa_port || 3799), secret: String(nas.radius_secret), username: sub.username, action: 'DISCONNECT' }).catch(()=>null);
-            coaOk = dc?.ok ?? coaOk;
-          }
-        }
-      } catch {}
-      // Direct router PPPoE (ROUTER mode): switch secret profile to FUP profile or restore package profile
-      try {
-        if (String(sub.provisioning_mode||'').toUpperCase() === 'ROUTER' && sub.router_id && sub.username) {
-          const rr = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0];
-          if (rr && ['API','REST'].includes(String(rr.integration_mode||'').toUpperCase()) && rr.is_enabled !== false) {
-            const parentalProf = parentalProfileFor(sub, shouldFup ? fupMbps : null);
-            if (parentalProf) {
-              const speed = Math.max(1, Math.round(Number(fupMbps)||1));
-              const rate = shouldFup && fupMbps ? `${speed}M/${speed}M` : undefined;
-              await mikrotikEnsureParentalProfile(rr, { profileName: parentalProf, rateLimit: rate }).catch(()=>{});
-              routerOk = await mikrotikSyncPppSecret(rr, { ...effective, profile_name: parentalProf, profile: parentalProf }).catch((e:any)=>({ ok:false, error: e.message }));
-            } else if (shouldFup && fupMbps) {
-              const prof = `izn-fup-${Math.max(1, Math.round(Number(fupMbps)||1))}m`;
-              await mikrotikEnsureFupProfile(rr, { speedMbps: Number(fupMbps), profileName: prof }).catch(()=>{});
-              routerOk = await mikrotikSyncPppSecret(rr, { ...effective, profile_name: prof, profile: prof }).catch((e:any)=>({ ok:false, error: e.message }));
-            } else {
-              routerOk = await mikrotikSyncPppSecret(rr, { ...effective, profile_name: sub.profile_name || sub.package_name || 'default' }).catch((e:any)=>({ ok:false, error: e.message }));
-            }
-            try { await mikrotikDisconnectPppUser(rr, sub.username); } catch {}
-          }
-        }
-      } catch {}
-      try {
-        await pool.query(`INSERT INTO fup_enforcement_logs(subscriber_id, action, over_cap, used_bytes, cap_gb, fup_speed_mbps, details)
-          VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
-          [sub.id, shouldFup ? 'APPLIED' : 'CLEARED', over, used, capGb, fupMbps, JSON.stringify({ previous: was, rate_limit: rl, billing_restricted: billingRestricted, exempt, radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, router_mode: String(sub.provisioning_mode||'').toUpperCase()==='ROUTER', period: 'current_month' })]);
-      } catch {}
-      if (shouldFup) applied++; else cleared++;
+      const usage = await getSubscriberMonthlyUsage(String(sub.id), sub.username);
+      if (usage.error) { skipped++; continue; }
+      const decision = decideFupState(sub, usage.used_bytes);
+      const result = await executeFupDecision(sub, decision, { usageSource: usage.source });
+      if (!result.changed) skipped++;
+      else if (result.fup_exceeded) applied++; else cleared++;
     } catch { errors++; }
   }
   return { ok: true, evaluated: rows.length, applied, cleared, skipped, errors };

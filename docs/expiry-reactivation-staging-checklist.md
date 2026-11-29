@@ -232,6 +232,39 @@ Notifications (`alert_subscriber_lifecycle`, `alert_subscriber_connectivity`,
 `alert_device_connectivity`). Alert failures are advisory and never block
 payment, entitlement, or provisioning work.
 
+## 7b. Portal usage and live traffic data
+
+Customer usage comes from one shared helper so the portal, staff subscriber
+view, and FUP enforcement agree:
+
+- **Accounting first:** `radacct` is preferred, with session byte counters
+  allocated across the Dhaka billing month by overlap. `acctoutputoctets` is
+  download and `acctinputoctets` is upload, matching the customer labels.
+- **Derived fallback:** when `radacct` has no rows in the window, usage comes
+  from `subscriber_session_history` interval deltas. The same fallback feeds
+  `/api/portal/usage`, FUP checks, staff subscriber quota, and reseller
+  bandwidth reports. Empty history is reported as `source: 'none'` rather than
+  silently looking like zero usage. A transient accounting error never clears
+  an active FUP throttle.
+- **Month boundary:** month start is calculated in `Asia/Dhaka`, then converted
+  back to UTC for the query. PostgreSQL itself stays UTC so billing
+  `CURRENT_DATE` checks do not shift at Dhaka midnight.
+- **Caps are decimal GB:** `data_cap_gb` means `1e9` bytes, matching the portal's
+  GB/MB/KB formatter. `fup_exempt` suppresses both warnings and enforcement.
+- **Live rates:** MikroTik `/ppp/active` counters (`rx-byte` / `tx-byte`) are
+  sampled once per poll and converted to deltas and bps in process. A fresh
+  install reports `rate_available:false` until a second sample exists; the
+  portal shows "Live rate unavailable" instead of a fake `0 kbps` graph.
+- **Stale state:** a stale/unknown RADIUS session no longer becomes `ONLINE`.
+  Portal and live endpoints return `UNKNOWN`, and area health ignores rows
+  older than 10 minutes.
+
+RADIUS authentication writes to `radpostauth`, but this staging router is not
+currently sending Accounting-Request packets to port 1813, so `radacct` stays
+empty. The derived history fallback keeps the portal usable; to restore RADIUS
+as the primary source, enable interim accounting on the NAS/router and confirm
+`radacct` rows appear before disabling the fallback.
+
 ## 8. E2E command against this host
 
 ```bash

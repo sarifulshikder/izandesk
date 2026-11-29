@@ -10,6 +10,153 @@ export type RouterRow = any;
 const insecureAgent = new https.Agent({ rejectUnauthorized: false });
 const strictAgentCache = new Map<string, https.Agent>();
 
+// RouterOS /ppp/active reports cumulative byte counters. Rates are derived in
+// process between polls; no per-session monitor-traffic commands are issued.
+const SESSION_RATE_MIN_INTERVAL_MS = 1500;
+const sessionByteBaselines = new Map<string, { at: number; rx_bytes: number; tx_bytes: number }>();
+// Router aggregates use their own baselines so a telemetry poll can never
+// consume the session collector's interval and turn the next byte delta into 0.
+const routerAggregateByteBaselines = new Map<string, { at: number; rx_bytes: number; tx_bytes: number }>();
+type RouterRateSnapshot = { rx_bps: number | null; tx_bps: number | null; rate_available: boolean };
+const routerRateSnapshots = new Map<string, RouterRateSnapshot & { at: number }>();
+
+function routerRateKey(r: RouterRow, name: string): string {
+  return `${String(r?.id || r?.host || 'unknown')}|${String(name || '')}`;
+}
+
+function counterBytes(v: any): number {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/** Baseline is keyed by router id + session name and stores the poll timestamp. */
+function deriveSessionRates(router: RouterRow, name: string, rxBytes: number, txBytes: number, at: number, track = true) {
+  const key = routerRateKey(router, name);
+  const prev = sessionByteBaselines.get(key);
+  // A second poll within the same second (dashboard + collector) must not
+  // consume the baseline: the next real poll needs a usable time interval.
+  if (prev && at - prev.at < SESSION_RATE_MIN_INTERVAL_MS) {
+    return { download_bps: 0, upload_bps: 0, download_delta_bytes: 0, upload_delta_bytes: 0, rate_available: false };
+  }
+  if (track) {
+    sessionByteBaselines.set(key, { at, rx_bytes: rxBytes, tx_bytes: txBytes });
+    if (sessionByteBaselines.size > 4000) {
+      for (const [k, v] of sessionByteBaselines) if (at - v.at > 10 * 60 * 1000) sessionByteBaselines.delete(k);
+    }
+  }
+  if (!prev) {
+    return { download_bps: 0, upload_bps: 0, download_delta_bytes: 0, upload_delta_bytes: 0, rate_available: false };
+  }
+  const elapsed = (at - prev.at) / 1000;
+  if (!(elapsed > 0) || txBytes < prev.tx_bytes || rxBytes < prev.rx_bytes) {
+    // Counter reset (session reconnected): baseline is updated above; report no rate.
+    return { download_bps: 0, upload_bps: 0, download_delta_bytes: 0, upload_delta_bytes: 0, rate_available: false };
+  }
+  const downloadDelta = txBytes - prev.tx_bytes; // tx-byte is traffic TO the client
+  const uploadDelta = rxBytes - prev.rx_bytes;   // rx-byte is traffic FROM the client
+  return {
+    download_bps: Math.round((downloadDelta * 8) / elapsed),
+    upload_bps: Math.round((uploadDelta * 8) / elapsed),
+    download_delta_bytes: downloadDelta,
+    upload_delta_bytes: uploadDelta,
+    rate_available: true,
+  };
+}
+
+function mapActiveSessions(router: RouterRow, arr: any[]) {
+  const at = Date.now();
+  return (Array.isArray(arr) ? arr : []).map((x: any) => {
+    // RouterOS naming is from the router's perspective: tx-byte = download,
+    // rx-byte = upload. Keep the raw fields as well as portal-friendly aliases.
+    const rxCounter = counterBytes(x?.['rx-byte'] ?? x?.rx_byte ?? x?.rx_bytes);
+    const txCounter = counterBytes(x?.['tx-byte'] ?? x?.tx_byte ?? x?.tx_bytes);
+    const measured = deriveSessionRates(router, x?.name, rxCounter, txCounter, at);
+    return {
+      name: x?.name,
+      address: x?.address,
+      uptime: x?.uptime,
+      caller_id: x?.['caller-id'] || x?.caller_id,
+      service: x?.service,
+      encoding: x?.encoding,
+      'rx-byte': x?.['rx-byte'] ?? x?.rx_byte ?? null,
+      'tx-byte': x?.['tx-byte'] ?? x?.tx_byte ?? null,
+      rx_bytes: txCounter,
+      tx_bytes: rxCounter,
+      rx_delta_bytes: measured.download_delta_bytes,
+      tx_delta_bytes: measured.upload_delta_bytes,
+      rx_bps: measured.download_bps,
+      tx_bps: measured.upload_bps,
+      rate_available: measured.rate_available,
+    };
+  });
+}
+
+/** Raw /ppp/active read. No rate baselines are touched, so telemetry cannot
+ *  steal the interval that the session collector needs for its byte deltas. */
+async function readRawActiveSessions(r: RouterRow): Promise<any[]> {
+  const mode = String(r.integration_mode || 'API').toUpperCase();
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const arr: any = await restFetch(o, '/ppp/active').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/active'); throw e; });
+    return Array.isArray(arr) ? arr : [];
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let ok = false;
+  try {
+    const arr: any = await api.write('/ppp/active/print').catch(() => []);
+    ok = true;
+    return Array.isArray(arr) ? arr : [];
+  } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
+}
+
+function deriveAggregateRates(router: RouterRow, arr: any[], at: number): RouterRateSnapshot {
+  let downloadBps = 0;
+  let uploadBps = 0;
+  let available = 0;
+  for (const x of arr) {
+    const name = String(x?.name ?? x?.['.id'] ?? '');
+    if (!name) continue;
+    const key = routerRateKey(router, name);
+    const rxCounter = counterBytes(x?.['rx-byte'] ?? x?.rx_byte ?? x?.rx_bytes);
+    const txCounter = counterBytes(x?.['tx-byte'] ?? x?.tx_byte ?? x?.tx_bytes);
+    const prev = routerAggregateByteBaselines.get(key);
+    routerAggregateByteBaselines.set(key, { at, rx_bytes: rxCounter, tx_bytes: txCounter });
+    if (!prev || at - prev.at < SESSION_RATE_MIN_INTERVAL_MS) continue;
+    if (rxCounter < prev.rx_bytes || txCounter < prev.tx_bytes) continue; // session reconnected
+    const elapsed = (at - prev.at) / 1000;
+    // RouterOS tx-byte is traffic TO the client (download); rx-byte is upload.
+    downloadBps += ((txCounter - prev.tx_bytes) * 8) / elapsed;
+    uploadBps += ((rxCounter - prev.rx_bytes) * 8) / elapsed;
+    available++;
+  }
+  for (const [k, v] of routerAggregateByteBaselines) if (at - v.at > 10 * 60 * 1000) routerAggregateByteBaselines.delete(k);
+  if (!available) return { rx_bps: null, tx_bps: null, rate_available: false };
+  return {
+    rx_bps: Math.round(downloadBps),
+    tx_bps: Math.round(uploadBps),
+    rate_available: true,
+  };
+}
+
+/** Aggregate measured rates for a router. Uses one /ppp/active read, never
+ *  per-session monitor commands, and caches the result for very short windows.
+ *  The first poll and any unavailable poll report rate_available:false instead
+ *  of a fabricated zero. */
+export async function mikrotikAggregateSessionRates(router: RouterRow): Promise<RouterRateSnapshot> {
+  const key = String(router?.id || router?.host || 'unknown');
+  const cached = routerRateSnapshots.get(key);
+  if (cached && Date.now() - cached.at < 5000) {
+    return { rx_bps: cached.rx_bps, tx_bps: cached.tx_bps, rate_available: cached.rate_available };
+  }
+  let sessions: any[] = [];
+  try { sessions = await readRawActiveSessions(router); } catch { sessions = []; }
+  const result = sessions.length
+    ? deriveAggregateRates(router, sessions, Date.now())
+    : { rx_bps: null, tx_bps: null, rate_available: false };
+  routerRateSnapshots.set(key, { at: Date.now(), ...result });
+  return result;
+}
+
 function httpsAgentFor(o: any): https.Agent {
   if (!o.tlsVerify) return insecureAgent;
   const ca = String(o.ca || '').trim();
@@ -126,6 +273,7 @@ export async function mikrotikTelemetry(r: RouterRow) {
       const totalMem = Number(reso['total-memory'] || reso.total_memory || 0);
       const freeMem = Number(reso['free-memory'] || reso.free_memory || 0);
       const uptime = parseUptime(String(reso.uptime || '0s'));
+      const rates = await mikrotikAggregateSessionRates(r).catch(() => ({ rx_bps: null, tx_bps: null, rate_available: false }));
       recordPollMetric('mikrotik', true, Date.now() - started);
       return {
         status: 'ONLINE',
@@ -135,9 +283,12 @@ export async function mikrotikTelemetry(r: RouterRow) {
         uptime_seconds: uptime,
         identity: (ident as any).name || (ident as any).identity || r.identity,
         board_name: reso['board-name'] || reso.board_name || r.board_name,
-        rx_bps: 0, tx_bps: 0,
+        rx_bps: rates.rx_bps, tx_bps: rates.tx_bps, rate_available: rates.rate_available !== false,
       };
     }
+    // Collect active-session rates BEFORE acquiring the pooled API connection:
+    // that helper may borrow the same connection and would otherwise deadlock.
+    const rates = await mikrotikAggregateSessionRates(r).catch(() => ({ rx_bps: null, tx_bps: null, rate_available: false }));
     const api = await acquireMikrotikApi(r, 'API');
     let ok = false;
     try {
@@ -156,7 +307,7 @@ export async function mikrotikTelemetry(r: RouterRow) {
         uptime_seconds: uptime,
         identity: (ident && ident[0] && ident[0].name) || r.identity,
         board_name: reso['board-name'] || r.board_name,
-        rx_bps: 0, tx_bps: 0,
+        rx_bps: rates.rx_bps, tx_bps: rates.tx_bps, rate_available: rates.rate_available !== false,
       };
     } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
   } catch (e) {
@@ -202,25 +353,9 @@ function restSendHttps(o: any, method: string, path: string, body?: any): Promis
 }
 
 export async function mikrotikActiveSessions(r: RouterRow) {
-  const mode = String(r.integration_mode || 'API').toUpperCase();
-  if (mode === 'REST') {
-    const o = rosOpts(r, 'REST') as any;
-    const arr: any[] = await restFetch(o, '/ppp/active').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/active'); throw e; }) as any;
-    // Do not poll monitor-traffic per session here: it issues dozens of extra
-    // RouterOS commands on every dashboard refresh and adds avoidable CPU load.
-    // Session state comes from /ppp/active; live rates are left at 0.
-    return (arr || []).map(x => ({ name: x.name, address: x.address, uptime: x.uptime, caller_id: x['caller-id'] || x.caller_id, service: x.service, encoding: x.encoding, 'tx-byte': x['tx-byte'], 'rx-byte': x['rx-byte'], rx_bps: 0, tx_bps: 0 }));
-  }
-  const api = await acquireMikrotikApi(r, 'API');
-  let ok = false;
-  try {
-    const arr: any[] = await api.write('/ppp/active/print').catch(()=>[]) as any;
-    ok = true;
-    // Do not poll monitor-traffic per session here: it issues dozens of extra
-    // RouterOS commands on every dashboard refresh and adds avoidable CPU load.
-    // Session state comes from /ppp/active; live rates are left at 0.
-    return (arr || []).map(x => ({ name: x.name, address: x.address, uptime: x.uptime, caller_id: x['caller-id'], service: x.service, encoding: x.encoding, 'tx-byte': x['tx-byte'], 'rx-byte': x['rx-byte'], rx_bps: 0, tx_bps: 0 }));
-  } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
+  // One /ppp/active read; rates come from cumulative counters against the
+  // previous session-collector poll, never from per-session monitor commands.
+  return mapActiveSessions(r, await readRawActiveSessions(r));
 }
 
 function toBool(v: any): boolean {

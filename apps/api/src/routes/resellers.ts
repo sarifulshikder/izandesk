@@ -7,6 +7,7 @@ import { getGatewayConfig } from './billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { renderSimpleInvoicePdf } from '../integrations/pdf';
 import { nextTicketNo } from '../utils/ticket-no';
+import { dhakaMonthStartSql, radiusSessionEndSql } from '../integrations/usage';
 
 const router: Router = Router();
 
@@ -348,7 +349,7 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
   const ispShare = +(retail - charge).toFixed(2);
   try {
     await pool.query(`INSERT INTO reseller_share_entries(reseller_id, subscriber_id, payment_ref, wallet_transaction_id, retail_amount, partner_share, isp_share, margin_percent, package_name, period_month, metadata)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,date_trunc('month', now())::date,$10::jsonb)`,
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka'))::date,$10::jsonb)`,
       [resellerId, subscriber_id, pref, walletTx?.id || null, retail, charge, ispShare >= 0 ? ispShare : 0, marginPct, packageName, JSON.stringify({ retail, marginPct, wholesale: charge })]);
   } catch {}
   res.json({ ok: true, charged: charge, retail, margin_percent: marginPct, wholesale, balance: newBal, payment, wallet_transaction: walletTx, subscriber: { id: subscriber_id, current_due: newSubDue, expiry_date: expiryDate } });
@@ -402,7 +403,8 @@ router.get('/:id/dashboard', asyncHandler(async (req, res) => {
       COALESCE(SUM(p.amount) FILTER (WHERE upper(p.status) IN ('COMPLETED','SUCCESS','PAID')),0)::numeric(12,2) AS month_collected,
       COUNT(*) FILTER (WHERE upper(p.status) IN ('COMPLETED','SUCCESS','PAID'))::int AS month_payments
     FROM payments p JOIN subscribers s ON s.id=p.subscriber_id
-    WHERE s.reseller_id=$1 AND date_trunc('month', COALESCE(p.verified_at,p.created_at)) = date_trunc('month', now())`, [id]).catch(()=>({ rows: [{ month_collected: 0, month_payments: 0 }] } as any)),
+    WHERE s.reseller_id=$1 AND COALESCE(p.verified_at,p.created_at) >= ${dhakaMonthStartSql()}
+      AND COALESCE(p.verified_at,p.created_at) < ${dhakaMonthStartSql()} + interval '1 month'`, [id]).catch(()=>({ rows: [{ month_collected: 0, month_payments: 0 }] } as any)),
   ]);
   let online = 0;
   try {
@@ -926,16 +928,20 @@ router.get('/:id/search', asyncHandler(async (req, res) => {
 router.get('/:id/charts', asyncHandler(async (req, res) => {
   if (!(await ensureResellerAccess(req, res, req.params.id))) return;
   const id = req.params.id;
+  const dhakaParts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit' }).formatToParts(new Date());
+  const dhakaYear = Number(dhakaParts.find((p) => p.type === 'year')?.value || new Date().getUTCFullYear());
+  const dhakaMonth = Number(dhakaParts.find((p) => p.type === 'month')?.value || new Date().getUTCMonth() + 1);
   const months: string[] = [];
   for (let i = 5; i >= 0; i--) {
-    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i);
-    months.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);
+    const d = new Date(Date.UTC(dhakaYear, dhakaMonth - 1 - i, 1));
+    months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`);
   }
   const safe = async (q: string, params: any[] = []) => { try { return (await pool.query(q, params)).rows; } catch { return []; } };
-  const regs = await safe(`SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS m, COUNT(*)::int AS c FROM subscribers WHERE reseller_id=$1 AND created_at >= date_trunc('month', now()) - interval '5 months' GROUP BY 1`, [id]);
-  const exps = await safe(`SELECT to_char(date_trunc('month', expiry_date::date), 'YYYY-MM') AS m, COUNT(*)::int AS c FROM subscribers WHERE reseller_id=$1 AND expiry_date IS NOT NULL AND expiry_date::date >= (date_trunc('month', now()) - interval '5 months')::date GROUP BY 1`, [id]);
-  const renews = await safe(`SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS m, COUNT(*)::int AS c FROM reseller_wallet_transactions WHERE reseller_id=$1 AND type='SUBSCRIBER_RENEWAL' AND created_at >= date_trunc('month', now()) - interval '5 months' GROUP BY 1`, [id]);
-  const pays = await safe(`SELECT to_char(date_trunc('month', COALESCE(p.verified_at,p.created_at)), 'YYYY-MM') AS m, COALESCE(SUM(p.amount),0)::numeric(12,2) AS amount, COUNT(*)::int AS c FROM payments p JOIN subscribers s ON s.id=p.subscriber_id WHERE s.reseller_id=$1 AND upper(p.status) IN ('COMPLETED','SUCCESS','PAID') AND COALESCE(p.verified_at,p.created_at) >= date_trunc('month', now()) - interval '5 months' GROUP BY 1`, [id]);
+  const monthFloor = `${dhakaMonthStartSql()} - interval '5 months'`;
+  const regs = await safe(`SELECT to_char(date_trunc('month', created_at AT TIME ZONE 'Asia/Dhaka'), 'YYYY-MM') AS m, COUNT(*)::int AS c FROM subscribers WHERE reseller_id=$1 AND created_at >= ${monthFloor} GROUP BY 1`, [id]);
+  const exps = await safe(`SELECT to_char(date_trunc('month', expiry_date::timestamp AT TIME ZONE 'Asia/Dhaka'), 'YYYY-MM') AS m, COUNT(*)::int AS c FROM subscribers WHERE reseller_id=$1 AND expiry_date IS NOT NULL AND expiry_date::timestamp AT TIME ZONE 'Asia/Dhaka' >= ${monthFloor} GROUP BY 1`, [id]);
+  const renews = await safe(`SELECT to_char(date_trunc('month', created_at AT TIME ZONE 'Asia/Dhaka'), 'YYYY-MM') AS m, COUNT(*)::int AS c FROM reseller_wallet_transactions WHERE reseller_id=$1 AND type='SUBSCRIBER_RENEWAL' AND created_at >= ${monthFloor} GROUP BY 1`, [id]);
+  const pays = await safe(`SELECT to_char(date_trunc('month', COALESCE(p.verified_at,p.created_at) AT TIME ZONE 'Asia/Dhaka'), 'YYYY-MM') AS m, COALESCE(SUM(p.amount),0)::numeric(12,2) AS amount, COUNT(*)::int AS c FROM payments p JOIN subscribers s ON s.id=p.subscriber_id WHERE s.reseller_id=$1 AND upper(p.status) IN ('COMPLETED','SUCCESS','PAID') AND COALESCE(p.verified_at,p.created_at) >= ${monthFloor} GROUP BY 1`, [id]);
   const byM = (rows:any[], key='c') => Object.fromEntries(rows.map(r=>[r.m, key==='amount'?Number(r.amount||0):Number(r.c||0)]));
   const R = byM(regs), E = byM(exps), N = byM(renews), P = byM(pays), PA = byM(pays,'amount');
   res.json({ data: { months, registrations: months.map(m=>R[m]||0), expirations: months.map(m=>E[m]||0), renewals: months.map(m=>N[m]||0), payments_count: months.map(m=>P[m]||0), payments_amount: months.map(m=>PA[m]||0) } });
@@ -1104,12 +1110,16 @@ router.get('/:id/login-log', asyncHandler(async (req, res) => {
 // Top bandwidth consumers this month
 router.get('/:id/top-bandwidth', asyncHandler(async (req, res) => {
   if (!(await ensureResellerAccess(req, res, req.params.id))) return;
+  // subscriber_sessions holds the latest cumulative counter, not monthly
+  // traffic. Use recorded interval deltas inside the current Dhaka month.
   const rows = (await pool.query(`
     SELECT s.id, s.full_name, s.username, s.client_code, s.package_name,
            COALESCE(SUM(COALESCE(ss.rx_bytes,0)+COALESCE(ss.tx_bytes,0)),0)::bigint AS total_bytes,
            COALESCE(MAX(ss.rx_bps),0)::bigint AS peak_rx_bps,
            COALESCE(MAX(ss.tx_bps),0)::bigint AS peak_tx_bps
-    FROM subscribers s LEFT JOIN subscriber_sessions ss ON ss.subscriber_id=s.id
+    FROM subscribers s LEFT JOIN subscriber_session_history ss
+      ON (ss.subscriber_id=s.id OR ss.username=s.username)
+     AND ss.recorded_at >= ${dhakaMonthStartSql()}
     WHERE s.reseller_id=$1
     GROUP BY s.id ORDER BY total_bytes DESC LIMIT 10`, [req.params.id]).catch(()=>({ rows: [] } as any))).rows;
   res.json({ data: rows });
@@ -1259,7 +1269,7 @@ router.get('/:id/customers/:sid/detail', asyncHandler(async (req, res) => {
   if (!sub) return;
   const pid = req.params.sid;
   const q = (sql: string) => pool.query(sql, [pid]).catch(() => ({ rows: [] } as any));
-  const [online, invoices, payments, sessions, documents, logs, onu] = await Promise.all([
+  const [online, invoices, payments, sessions, documents, logs, onu, traffic] = await Promise.all([
     q(`SELECT * FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 20`),
     q(`SELECT * FROM invoices WHERE subscriber_id=$1 ORDER BY created_at DESC LIMIT 50`),
     q(`SELECT id, payment_ref, payment_type, method, amount, status, trx_id, verified_at, created_at FROM payments WHERE subscriber_id=$1 ORDER BY created_at DESC LIMIT 50`),
@@ -1268,19 +1278,44 @@ router.get('/:id/customers/:sid/detail', asyncHandler(async (req, res) => {
     q(`SELECT id, doc_type, file_name, mime_type, uploaded_at FROM kyc_documents WHERE subscriber_id=$1 ORDER BY uploaded_at DESC`),
     q(`SELECT id, created_at, action, actor_name, actor_role, details FROM audit_logs WHERE entity_type='subscriber' AND entity_id=$1 ORDER BY created_at DESC LIMIT 50`),
     q(`SELECT o.*, ol.name AS olt_name FROM onus o LEFT JOIN olts ol ON ol.id=o.olt_id WHERE o.subscriber_id=$1 ORDER BY o.updated_at DESC`),
+    // Full radacct history (no 50-row sample): allocate each session's
+    // cumulative octets across every Dhaka month it overlaps, then bucket in
+    // SQL. acctoutputoctets = download, acctinputoctets = upload.
+    q(`WITH rad_sessions AS (
+         SELECT r.*,
+                ${radiusSessionEndSql('r')} AS session_end,
+                (date_trunc('month', r.acctstarttime AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'Asia/Dhaka') AS start_month
+         FROM radacct r
+         WHERE r.username=(SELECT username FROM subscribers WHERE id=$1)
+           AND r.acctstarttime < now()
+       ), alloc AS (
+         SELECT rs.*, m.month_start,
+                LEAST(1::double precision, GREATEST(0::double precision,
+                  EXTRACT(EPOCH FROM (
+                    LEAST(rs.session_end, m.month_start + interval '1 month')
+                    - GREATEST(rs.acctstarttime, m.month_start)
+                  )) / NULLIF(
+                    COALESCE(NULLIF(rs.acctsessiontime,0)::double precision,
+                             EXTRACT(EPOCH FROM (rs.session_end - rs.acctstarttime))), 0)
+                )) AS fraction
+         FROM rad_sessions rs
+         CROSS JOIN LATERAL generate_series(
+           rs.start_month,
+           (date_trunc('month', rs.session_end AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'Asia/Dhaka'),
+           interval '1 month'
+         ) AS m(month_start)
+         WHERE m.month_start
+             >= ${dhakaMonthStartSql()} - interval '5 months'
+       )
+       SELECT to_char(date_trunc('month', month_start AT TIME ZONE 'Asia/Dhaka'), 'YYYY-MM') AS month,
+              COALESCE(SUM(COALESCE(acctoutputoctets,0)::double precision * fraction),0)::bigint AS download_bytes,
+              COALESCE(SUM(COALESCE(acctinputoctets,0)::double precision * fraction),0)::bigint AS upload_bytes
+       FROM alloc
+       GROUP BY 1 ORDER BY 1 ASC LIMIT 6`),
   ]);
-  const months = Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - (5 - i));
-    return d.toISOString().slice(0, 7);
-  });
-  const traffic = months.map(m => ({
-    month: m,
-    download_bytes: Number((sessions.rows as any[]).filter(r => String(r.acctstarttime || '').startsWith(m)).reduce((a, r) => a + Number(r.acctinputoctets || 0), 0)),
-    upload_bytes: Number((sessions.rows as any[]).filter(r => String(r.acctstarttime || '').startsWith(m)).reduce((a, r) => a + Number(r.acctoutputoctets || 0), 0)),
-  }));
   res.json({ data: {
     basic: safeSubscriber(sub), online: online.rows, onu: onu.rows, renewal: invoices.rows,
-    traffic, sessions: sessions.rows,
+    traffic: traffic.rows, sessions: sessions.rows,
     finance: { invoices: invoices.rows, payments: payments.rows,
       total_invoiced: (invoices.rows as any[]).reduce((a, r) => a + Number(r.total_amount || 0), 0),
       total_paid: (payments.rows as any[]).reduce((a, r) => a + Number(r.amount || 0), 0) },

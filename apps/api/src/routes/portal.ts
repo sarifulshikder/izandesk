@@ -9,6 +9,7 @@ import { pool } from '../db';
 import { auditLog } from '../integrations/audit';
 import { asyncHandler } from './helpers';
 import { getInvoiceWithItems } from '../integrations/billing';
+import { buildMonthlyQuota, getSubscriberMonthlyUsage, radiusSessionEndSql } from '../integrations/usage';
 import { renderSimpleInvoicePdf } from '../integrations/pdf';
 import { nextTicketNo } from '../utils/ticket-no';
 import { hashPassword, verifyPassword, isHashed } from '../utils/password';
@@ -102,6 +103,24 @@ async function getSubscriber(id: string) {
   return r.rows[0] || null;
 }
 
+const RADIUS_FRESH_MS = 30 * 60 * 1000;
+const SESSION_FRESH_MS = 10 * 60 * 1000;
+
+function freshEnough(ts: any, maxAgeMs: number): boolean {
+  if (!ts) return false;
+  const t = new Date(ts).getTime();
+  return Number.isFinite(t) && (Date.now() - t) >= 0 && (Date.now() - t) < maxAgeMs;
+}
+
+/** The portal never manufactures ONLINE from stale accounting data. DB session
+ *  state is authoritative; an OPEN radacct row may only overlay it when fresh. */
+function usableSession(row: any, sub: any) {
+  if (!row) return { status: 'UNKNOWN', ip_address: null, rx_bps: 0, tx_bps: 0, uptime_seconds: 0, updated_at: null, username: sub?.username || null };
+  const status = String(row.status || '').toUpperCase();
+  if (status === 'ONLINE' && !freshEnough(row.updated_at, SESSION_FRESH_MS)) return { ...row, status: 'UNKNOWN' };
+  return row;
+}
+
 router.post('/login', asyncHandler(async (req, res) => {
   const b = req.body || {};
   const id = String(b.client_code || b.username || b.phone || '').trim();
@@ -155,51 +174,49 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
   const sub = await getSubscriber(id);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  // prefer subscriber_sessions, but also derive live state from radacct open sessions (acctstoptime IS NULL and recent)
-  let session = (await pool.query(`SELECT status, rx_bps, tx_bps, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [id])).rows[0] || null;
+  // subscriber_sessions is authoritative. RADIUS is only an overlay while its
+  // accounting update is fresh — an old OPEN row is not proof of a live session.
+  let session = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [id])).rows[0], sub);
   try {
     const rad = (await pool.query(`
       SELECT username, framedipaddress::text as ip_address, acctstarttime, COALESCE(acctupdatetime, acctstarttime) as last_seen,
-             COALESCE(acctsessiontime,0) as uptime_seconds, COALESCE(acctinputoctets,0) as rx_bytes, COALESCE(acctoutputoctets,0) as tx_bytes
+             COALESCE(acctsessiontime,0) as uptime_seconds, COALESCE(acctoutputoctets,0) as rx_bytes, COALESCE(acctinputoctets,0) as tx_bytes
       FROM radacct
       WHERE (username=$1 OR username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
         AND acctstoptime IS NULL
       ORDER BY COALESCE(acctupdatetime, acctstarttime) DESC NULLS LAST, acctstarttime DESC NULLS LAST
       LIMIT 1
     `, [sub.username || '', id])).rows[0] || null;
-    if (rad) {
-      const lastSeen = rad.last_seen ? new Date(rad.last_seen).getTime() : 0;
-      const fresh = lastSeen && (Date.now() - lastSeen) < 30 * 60 * 1000; // 30 min freshness window
-      if (fresh || !session || String(session.status).toUpperCase() !== 'ONLINE') {
-        session = {
-          status: fresh ? 'ONLINE' : (session?.status || 'ONLINE'),
-          ip_address: rad.ip_address || session?.ip_address || null,
-          rx_bps: session?.rx_bps || 0,
-          tx_bps: session?.tx_bps || 0,
-          uptime_seconds: Number(rad.uptime_seconds || 0),
-          updated_at: rad.last_seen || session?.updated_at || null,
-          username: rad.username || session?.username || sub.username,
-          rx_bytes: Number(rad.rx_bytes || 0),
-          tx_bytes: Number(rad.tx_bytes || 0),
-          source: 'radacct',
-        };
-      }
+    if (rad && freshEnough(rad.last_seen, RADIUS_FRESH_MS)) {
+      session = {
+        ...session,
+        status: 'ONLINE',
+        ip_address: rad.ip_address || session?.ip_address || null,
+        uptime_seconds: Number(rad.uptime_seconds || 0),
+        updated_at: rad.last_seen || session?.updated_at || null,
+        username: rad.username || session?.username || sub.username,
+        rx_bytes: Number(rad.rx_bytes || 0),
+        tx_bytes: Number(rad.tx_bytes || 0),
+        source: 'radacct',
+      };
     }
   } catch {}
   let pkg: any = null;
   let quota: any = null;
+  let quotaError: string | null = null;
   try {
     if (sub.package_name) {
       pkg = (await pool.query('SELECT id,name,download_mbps,upload_mbps,price,data_cap_gb,fup_speed_mbps,description FROM bandwidth_packages WHERE name=$1 LIMIT 1', [sub.package_name])).rows[0] || null;
     }
     if (pkg?.data_cap_gb != null) {
-      const u = (await pool.query(`SELECT COALESCE(SUM(COALESCE(acctinputoctets,0)+COALESCE(acctoutputoctets,0)),0)::bigint AS used_bytes
-        FROM radacct WHERE (username=$1 OR username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL)) AND acctstarttime >= date_trunc('month', now())`, [sub.username || '', id])).rows[0];
-      const used = Number(u?.used_bytes || 0);
-      const capBytes = Number(pkg.data_cap_gb) * 1024 * 1024 * 1024;
-      quota = { period: 'current_month', cap_gb: Number(pkg.data_cap_gb), fup_speed_mbps: pkg.fup_speed_mbps, used_bytes: used, remaining_bytes: Math.max(0, capBytes - used), over_cap: used > capBytes, percent: capBytes > 0 ? Math.min(999, (used / capBytes) * 100) : 0 };
+      const usage = await getSubscriberMonthlyUsage(id, sub.username);
+      quota = buildMonthlyQuota(pkg, usage, { exempt: !!sub.fup_exempt, throttled: !!sub.fup_exceeded });
+      if (usage.source === 'none' && usage.error) quotaError = usage.error;
     }
-  } catch {}
+  } catch (e: any) {
+    quotaError = String(e?.message || e || 'quota unavailable');
+    quota = null;
+  }
   // A single normalized state (plus the underlying expiry/grace dates) is what
   // self-care clients use for banners and purchase CTAs — no RADIUS secret is
   // ever part of this payload, and the portal token is independent of PPPoE.
@@ -208,6 +225,7 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
     ok: true,
     subscriber: { ...sub, ...state },
     session, package: pkg, quota,
+    quota_error: quotaError || undefined,
     ...state,
   });
 }));
@@ -384,27 +402,111 @@ router.post('/tickets/:id/comments', portalAuth, asyncHandler(async (req, res) =
 router.get('/usage', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  const sessions = await pool.query(`
-    SELECT radacctid, username, acctstarttime, acctstoptime, acctsessiontime,
-           COALESCE(acctinputoctets,0) as rx_bytes, COALESCE(acctoutputoctets,0) as tx_bytes,
-           framedipaddress::text as ip_address, nasipaddress::text as nas_ip, acctterminatecause
-    FROM radacct
-    WHERE (username=$1 OR username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
-    ORDER BY acctstarttime DESC NULLS LAST
-    LIMIT 100
-  `, [sub.username || '', sub.id]).catch(()=>({ rows: [] as any[] }));
-  const daily = await pool.query(`
-    SELECT date_trunc('day', acctstarttime) as day,
-           COUNT(*)::int as sessions,
-           COALESCE(SUM(acctsessiontime),0)::bigint as session_seconds,
-           COALESCE(SUM(acctinputoctets),0)::bigint as rx_bytes,
-           COALESCE(SUM(acctoutputoctets),0)::bigint as tx_bytes
-    FROM radacct
-    WHERE (username=$1 OR username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
-      AND acctstarttime >= now() - interval '30 days'
-    GROUP BY 1 ORDER BY 1 DESC
-  `, [sub.username || '', sub.id]).catch(()=>({ rows: [] as any[] }));
-  res.json({ ok: true, sessions: sessions.rows, daily: daily.rows });
+  let sessions: any[] = [];
+  let daily: any[] = [];
+  let usageError: string | null = null;
+  let radErrors: string[] = [];
+  try {
+    // RouterOS/FreerADIUS output octets are bytes DOWNLOADed by the customer.
+    const r = await pool.query(`
+      SELECT radacctid, username, acctstarttime, acctstoptime, acctsessiontime,
+             COALESCE(acctoutputoctets,0) as rx_bytes, COALESCE(acctinputoctets,0) as tx_bytes,
+             framedipaddress::text as ip_address, nasipaddress::text as nas_ip, acctterminatecause
+      FROM radacct
+      WHERE (username=$1 OR username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
+      ORDER BY acctstarttime DESC NULLS LAST
+      LIMIT 100
+    `, [sub.username || '', sub.id]);
+    sessions = r.rows;
+  } catch (e: any) { radErrors.push(String(e?.message || e || 'session history unavailable')); }
+  try {
+    const r = await pool.query(`
+      WITH bounds AS (
+        SELECT generate_series(
+          date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka') - interval '29 days',
+          date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka'),
+          interval '1 day'
+        ) AS day
+      ), rad_sessions AS (
+        SELECT a.*, ${radiusSessionEndSql('a')} AS session_end
+        FROM radacct a
+        WHERE (a.username=$1 OR a.username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
+      ), daily_alloc AS (
+        SELECT b.day, a.radacctid, a.acctsessiontime, a.acctoutputoctets, a.acctinputoctets,
+               COALESCE(LEAST(1::double precision, GREATEST(0::double precision,
+                 EXTRACT(EPOCH FROM (
+                   LEAST(a.session_end, (b.day + interval '1 day') AT TIME ZONE 'Asia/Dhaka')
+                   - GREATEST(a.acctstarttime, b.day AT TIME ZONE 'Asia/Dhaka')
+                 )) / NULLIF(
+                   COALESCE(NULLIF(a.acctsessiontime,0)::double precision,
+                            EXTRACT(EPOCH FROM (a.session_end - a.acctstarttime))),
+                   0)
+               )), 1) AS fraction
+        FROM bounds b
+        JOIN rad_sessions a
+          ON a.acctstarttime < ((b.day + interval '1 day') AT TIME ZONE 'Asia/Dhaka')
+         AND a.session_end > (b.day AT TIME ZONE 'Asia/Dhaka')
+      )
+      SELECT b.day,
+             COUNT(DISTINCT a.radacctid)::int as sessions,
+             COALESCE(SUM(a.acctsessiontime::double precision * a.fraction),0)::bigint as session_seconds,
+             COALESCE(SUM(COALESCE(a.acctoutputoctets,0)::double precision * a.fraction),0)::bigint as rx_bytes,
+             COALESCE(SUM(COALESCE(a.acctinputoctets,0)::double precision * a.fraction),0)::bigint as tx_bytes
+      FROM bounds b LEFT JOIN daily_alloc a ON a.day=b.day
+      GROUP BY b.day ORDER BY 1 ASC LIMIT 30
+    `, [sub.username || '', sub.id]);
+    daily = r.rows;
+  } catch (e: any) {
+    radErrors.push(String(e?.message || e || 'daily usage unavailable'));
+  }
+
+  // Many staging NAS devices authenticate but never send Accounting-Request
+  // packets, leaving radacct empty. Use recorded interval deltas so the page
+  // reports real traffic from the same source the monthly quota uses.
+  let source: 'radacct' | 'session_history' | 'none' = 'radacct';
+  if (!sessions.length && !daily.length) {
+    source = 'none';
+    let histErrors: string[] = [];
+    try {
+      const r = await pool.query(`
+        SELECT username,
+               (date_trunc('day', recorded_at AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'Asia/Dhaka') as acctstarttime,
+               NULL::timestamptz as acctstoptime, 0::bigint as acctsessiontime,
+               SUM(COALESCE(rx_bytes,0))::bigint as rx_bytes,
+               SUM(COALESCE(tx_bytes,0))::bigint as tx_bytes,
+               NULL::text as ip_address, NULL::text as nas_ip, MAX(status) as acctterminatecause
+        FROM subscriber_session_history
+        WHERE recorded_at >= now() - interval '30 days'
+          AND (username=$1 OR ($2::text IS NOT NULL AND subscriber_id::text=$2::text))
+        GROUP BY 1, 2 ORDER BY 2 DESC NULLS LAST LIMIT 100
+      `, [sub.username || '', sub.id]);
+      sessions = r.rows;
+    } catch (e: any) { histErrors.push(String(e?.message || e || 'session history unavailable')); }
+    try {
+      const r = await pool.query(`
+        SELECT date_trunc('day', recorded_at AT TIME ZONE 'Asia/Dhaka') as day,
+               COUNT(DISTINCT username)::int as sessions, 0::bigint as session_seconds,
+               SUM(COALESCE(rx_bytes,0))::bigint as rx_bytes,
+               SUM(COALESCE(tx_bytes,0))::bigint as tx_bytes
+        FROM subscriber_session_history
+        WHERE recorded_at >= now() - interval '30 days'
+          AND (username=$1 OR ($2::text IS NOT NULL AND subscriber_id::text=$2::text))
+        GROUP BY 1 ORDER BY 1 ASC LIMIT 30
+      `, [sub.username || '', sub.id]);
+      daily = r.rows;
+    } catch (e: any) { histErrors.push(String(e?.message || e || 'daily usage unavailable')); }
+    if (sessions.length || daily.length) {
+      source = 'session_history';
+      // A successful derived source supersedes an empty/failed radacct read;
+      // only a total failure is surfaced as `error` to the customer.
+      usageError = null;
+    } else {
+      usageError = [...radErrors, ...histErrors].join('; ') || null;
+    }
+  } else if (radErrors.length) {
+    usageError = radErrors.join('; ');
+  }
+  res.json({ ok: true, sessions, daily, source, ...(usageError ? { error: usageError } : {}) });
 }));
 
 router.get('/announcements', asyncHandler(async (_req, res) => {
@@ -537,20 +639,30 @@ router.put('/preferences', portalAuth, asyncHandler(async (req, res) => {
 router.get('/live', portalAuth, asyncHandler(async (req, res) => {
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  const sess = (await pool.query(`SELECT status, rx_bps, tx_bps, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [sub.id])).rows[0] || null;
-  let live = sess;
+  let live = usableSession((await pool.query(`SELECT status, rx_bps, tx_bps, uptime_sec as uptime_seconds, ip_address, updated_at, username FROM subscriber_sessions WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 1`, [sub.id])).rows[0], sub);
+  let liveError: string | null = null;
   try {
     const rad = (await pool.query(`
       SELECT username, framedipaddress::text as ip_address, COALESCE(acctsessiontime,0) as uptime_seconds,
-             COALESCE(acctinputoctets,0) as rx_bytes, COALESCE(acctoutputoctets,0) as tx_bytes, COALESCE(acctupdatetime, acctstarttime) as last_seen
+             COALESCE(acctoutputoctets,0) as rx_bytes, COALESCE(acctinputoctets,0) as tx_bytes, COALESCE(acctupdatetime, acctstarttime) as last_seen
       FROM radacct WHERE (username=$1 OR username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL)) AND acctstoptime IS NULL
       ORDER BY COALESCE(acctupdatetime, acctstarttime) DESC NULLS LAST LIMIT 1`, [sub.username || '', sub.id])).rows[0];
-    if (rad) {
-      const fresh = rad.last_seen && (Date.now() - new Date(rad.last_seen).getTime()) < 30*60*1000;
-      live = { status: fresh ? 'ONLINE' : (sess?.status||'ONLINE'), ip_address: rad.ip_address || sess?.ip_address, rx_bps: sess?.rx_bps||0, tx_bps: sess?.tx_bps||0, uptime_seconds: Number(rad.uptime_seconds||0), rx_bytes: Number(rad.rx_bytes||0), tx_bytes: Number(rad.tx_bytes||0), updated_at: rad.last_seen || sess?.updated_at, source:'radacct' };
+    if (rad && freshEnough(rad.last_seen, RADIUS_FRESH_MS)) {
+      live = {
+        ...live,
+        status: 'ONLINE',
+        ip_address: rad.ip_address || live?.ip_address,
+        uptime_seconds: Number(rad.uptime_seconds || 0),
+        rx_bytes: Number(rad.rx_bytes || 0),
+        tx_bytes: Number(rad.tx_bytes || 0),
+        updated_at: rad.last_seen || live?.updated_at,
+        source: 'radacct',
+      };
     }
-  } catch {}
-  res.json({ ok: true, session: live, t: Date.now() });
+  } catch (e: any) { liveError = String(e?.message || e || 'RADIUS overlay unavailable'); }
+  // This endpoint does not poll a router; it only reports already-collected
+  // rates, so it must never claim a fresh measured rate.
+  res.json({ ok: true, session: live, t: Date.now(), rate_available: false, ...(liveError ? { error: liveError } : {}) });
 }));
 
 
