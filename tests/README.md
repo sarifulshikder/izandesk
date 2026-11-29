@@ -16,10 +16,13 @@ pnpm seed:e2e                 # idempotent demo fixtures for a fresh disposable 
 node scripts/smoke-security.mjs  # guards, TOTP, secret encryption, rate limiter (after api build)
 ```
 
-The self-care checkout and webhook smoke checks create throwaway `SC-E2E-*` /
-`SC-WH-*` subscribers. Both use `scripts/cleanup-e2e-fixtures.sh` in `finally` /
-`trap EXIT` so the subscriber, pending/completed payment, webhook event and
-RADIUS rows are removed even on failure.
+The self-care checkout, created-EXPIRED recharge and webhook smoke checks create
+throwaway `SC-E2E-*` / `SC-WH-*` subscribers. All use
+`scripts/cleanup-e2e-fixtures.sh` in `finally` / `trap EXIT` so the subscriber,
+pending/completed payment, webhook event and RADIUS rows are removed even on
+failure. The webhook smoke also asserts the RADIUS projection before and after
+reactivation: restricted/DISABLED before the verified payment, then `SYNCED`
+with a usable password and no walled-garden group afterwards.
 
 Tests target `http://localhost:3000` by default. For a fast, deterministic run
 against the Docker stack, start the optional built web server and point the suite

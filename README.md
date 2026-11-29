@@ -131,6 +131,28 @@ docker compose -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up 
 - Uses `docker/docker-compose.dev.yml` to override `web`/`api` commands for development.
 - Source is bind-mounted; if file-change events aren’t detected in your environment, set polling is enabled by default for web, or run `web`/`api` locally and keep infra in Docker.
 
+### Docker-only acceptance checks (dev/staging)
+
+These commands run against the compose stack only — no host systemd service and no
+production promotion. The public HTTPS URL continues to be served by Caddy from the
+`web` container on `:3000`; the `web-e2e` profile serves an isolated production build
+on `:3100` for deterministic Playwright runs.
+
+```bash
+# Full safe suite against the isolated built web container (starts/rebuilds :3100)
+pnpm test:e2e:docker
+
+# Core money path: signed webhook, idempotent replay and RADIUS reactivation
+BKASH_WEBHOOK_SECRET=... pnpm test:billing-webhook
+
+# Created-EXPIRED recharge path (mutating — only against disposable dev/staging data)
+E2E_MUTATIONS=1 E2E_BASE_URL=http://localhost:3100 \
+  pnpm exec playwright test tests/created-expired.spec.ts
+```
+
+Mutating checks only use `SC-E2E-*` / `SC-WH-*` fixtures and clean them up with
+`scripts/cleanup-e2e-fixtures.sh`; secret values stay in gitignored env files.
+
 ```bash
 # 1) Install deps
 pnpm install
