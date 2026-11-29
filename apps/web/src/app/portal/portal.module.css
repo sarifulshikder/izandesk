@@ -802,7 +802,11 @@
    -------------------------------------------------------------------------- */
 
 .workspace { display: grid; gap: 1rem; align-items: start; }
-@media (min-width: 1200px) { .workspace { grid-template-columns: minmax(0, 1fr) 280px; } }
+.workspaceSingle { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1200px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) 280px; }
+  .workspaceSingle { grid-template-columns: minmax(0, 1fr); }
+}
 
 .tabStack { display: grid; gap: 1rem; min-width: 0; }
 

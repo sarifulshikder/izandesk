@@ -42,6 +42,20 @@ const validityLabel = (p: any, t: (key: string, vars?: Record<string, string | n
   return t('portal.plan.calendarMonth');
 };
 
+const SECTION_COPY: Record<PortalTab, string> = {
+  overview: 'portal.hero.subtitle',
+  invoices: 'portal.section.invoices',
+  payments: 'portal.section.payments',
+  usage: 'portal.section.usage',
+  tickets: 'portal.section.tickets',
+  plans: 'portal.section.plans',
+  documents: 'portal.section.documents',
+  notifications: 'portal.section.notifications',
+  speedtest: 'portal.section.speedtest',
+  wifi: 'portal.section.wifi',
+  profile: 'portal.section.profile',
+};
+
 async function pfetch(path: string, opts: any = {}, token?: string) {
   const base = getApiBaseUrl();
   const res = await fetch(`${base}${path}`, {
@@ -582,6 +596,8 @@ export default function CustomerPortalPage() {
     ['profile', t('portal.profile'), User],
   ];
   const current = tabs.find(([key]) => key === tab) || tabs[0];
+  const sectionTitle = tab === 'invoices' ? t('portal.payNow') : current[1];
+  const sectionSubtitle = t(SECTION_COPY[tab]);
   const currentId = decodeJti(token);
   const navigateTab = (k: PortalTab) => {
     setMenuOpen(false);
@@ -677,11 +693,14 @@ export default function CustomerPortalPage() {
 
         <main className={styles.main}>
           <div className={styles.content}>
+            {err && <div className="alert alert-danger" role="alert">{err}</div>}
+            {msg && <div className="alert alert-success" role="status">{msg}</div>}
+
             <div className={styles.greeting}>
               <div>
-                <span className={styles.eyebrow}>{t('portal.selfCare')}</span>
-                <h1 className={styles.greetingTitle}>{t('portal.welcome', { name: sub.full_name, code: sub.client_code })}</h1>
-                <p className={styles.greetingText}>{t('portal.hero.subtitle')}</p>
+                <span className={styles.eyebrow}>{t('portal.selfCare')} · {current[1]}</span>
+                <h1 className={styles.greetingTitle}>{tab === 'overview' ? t('portal.welcome', { name: sub.full_name, code: sub.client_code }) : sectionTitle}</h1>
+                <p className={styles.greetingText}>{sectionSubtitle}</p>
               </div>
               <div className={styles.greetingMeta}>
                 <span className={`badge ${stateTone}`}>{normalizedState}</span>
@@ -689,6 +708,7 @@ export default function CustomerPortalPage() {
               </div>
             </div>
 
+            {tab === 'overview' && (
             <section className={styles.hero} data-testid="portal-status-banner" aria-label={t('portal.subscriptionStatus')}>
               <div className={styles.heroMain}>
                 <div className={styles.heroEyebrow}>
@@ -718,7 +738,9 @@ export default function CustomerPortalPage() {
                 <div className={styles.heroCountdown}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} Mbps • ` : ''}{sub.connection_type || '-'}</div>
               </div>
             </section>
+            )}
 
+            {tab === 'overview' && (<>
             {!gateways.length && <div className="alert alert-warning" data-testid="portal-no-gateway" role="status">{t('portal.noGateway')}</div>}
 
             {!!alerts.length && <section className={styles.alertStack} aria-label={t('portal.alerts.title')}>
@@ -736,6 +758,7 @@ export default function CustomerPortalPage() {
                 </div>
               ))}
             </section>}
+            </>)}
 
             {checkout && <div className={styles.checkoutCard} data-testid="portal-payment-status">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -752,6 +775,7 @@ export default function CustomerPortalPage() {
               {polling && <div className="text-xs text-muted-foreground mt-2">{t('portal.payment.checking')}</div>}
             </div>}
 
+            {tab === 'overview' && (
             <div className={styles.metricGrid}>
               <div className={styles.metricCard}>
                 <span className={`${styles.metricIcon} ${isOnline ? styles.metricIconSuccess : ''}`}><Wifi className="w-4 h-4" /></span>
@@ -786,8 +810,9 @@ export default function CustomerPortalPage() {
                 </span>
               </div>
             </div>
+            )}
 
-            <div className={styles.workspace}>
+            <div className={`${styles.workspace} ${tab === 'overview' ? '' : styles.workspaceSingle}`}>
               <div className={styles.tabStack}>
             {tab === 'overview' && <div className="space-y-4">
               <section aria-label={t('portal.quickActions')}>
@@ -1132,6 +1157,7 @@ export default function CustomerPortalPage() {
             </div>}
 
               </div>
+              {tab === 'overview' && (
               <div className={styles.sideColumn}>
                 <div className={styles.sideCard}>
                   <div className={styles.sideCardHead}><ShieldCheck className="w-4 h-4" />{t('portal.service.title')}</div>
@@ -1148,6 +1174,7 @@ export default function CustomerPortalPage() {
                   <button type="button" onClick={() => navigateTab('tickets')} className={`btn btn-outline btn-sm ${styles.sideAction}`}>{t('portal.getSupport')}</button>
                 </div>
               </div>
+              )}
             </div>
           </div>
         </main>

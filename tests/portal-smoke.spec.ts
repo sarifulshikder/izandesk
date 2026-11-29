@@ -1263,12 +1263,16 @@ test.describe('login page customer flow (opt-in)', () => {
       // Buy/renew is one click from the expired banner and opens the real plans page.
       await page.getByTestId('portal-buy-cta').click();
       await expect(page).toHaveURL(/\/portal\/plans$/);
+      await expect(page.getByRole('heading', { name: 'Plans', exact: true })).toBeVisible();
+      await expect(page.getByTestId('portal-status-banner')).toHaveCount(0);
       await expect(page.getByTestId(`portal-plan-${pkg.id}`)).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Buy or renew a package' })).toBeVisible();
 
       // Pay now is a real page too, and history restores the previous section.
-      await page.getByRole('button', { name: /Pay now/i }).first().click();
+      await page.locator('aside').getByRole('button', { name: 'Invoices', exact: true }).click();
       await expect(page).toHaveURL(/\/portal\/pay-now$/);
+      await expect(page.getByRole('heading', { name: 'Pay now', exact: true })).toBeVisible();
+      await expect(page.getByTestId('portal-status-banner')).toHaveCount(0);
       await page.goBack();
       await expect(page).toHaveURL(/\/portal\/plans$/);
       await expect(page.getByTestId(`portal-plan-${pkg.id}`)).toBeVisible();

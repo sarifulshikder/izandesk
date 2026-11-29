@@ -227,6 +227,16 @@ portal.help.title|Need a hand?|সহায়তা লাগবে?
 portal.help.body|Open a support ticket and our team will pick it up from here.|একটি সাপোর্ট টিকিট খুলুন, আমাদের দল এখান থেকেই দেখবে।
 portal.service.title|Service snapshot|পরিষেবার সারাংশ
 portal.service.line|Speed and live session details stay in sync with billing.|গতি ও লাইভ সেশনের তথ্য বিলিংয়ের সাথে সমন্বিত থাকে।
+portal.section.invoices|Review invoices and pay securely from one place.|ইনভয়েস দেখুন এবং এক জায়গায় নিরাপদে পরিশোধ করুন।
+portal.section.payments|Every verified payment, with its reference and status.|প্রতিটি যাচাইকৃত পেমেন্ট, তার রেফারেন্স ও স্ট্যাটাসসহ।
+portal.section.usage|See how much data you used and where your plan stands.|আপনি কত ডেটা ব্যবহার করেছেন এবং আপনার প্ল্যান কোথায় আছে তা দেখুন।
+portal.section.tickets|Support requests and their conversations, all in one thread.|সাপোর্ট অনুরোধ ও তাদের কথোপকথন, একই থ্রেডে।
+portal.section.plans|Choose a package and restore your connection in one step.|একটি প্ল্যান বেছে নিন এবং এক ধাপে সংযোগ ফিরিয়ে আনুন।
+portal.section.documents|Identity documents reviewed by our verification team.|আমাদের যাচাই দল দ্বারা পর্যালোচিত পরিচয় নথি।
+portal.section.notifications|Announcements and account messages from IzanDesk.|IzanDesk থেকে ঘোষণা ও অ্যাকাউন্ট বার্তা।
+portal.section.speedtest|Measure your current download, upload and latency.|আপনার বর্তমান ডাউনলোড, আপলোড ও লেটেন্সি পরিমাপ করুন।
+portal.section.wifi|Manage your Wi-Fi name and password through your router.|রাউটারের মাধ্যমে আপনার ওয়াই-ফাই নাম ও পাসওয়ার্ড পরিচালনা করুন।
+portal.section.profile|Your contact details, preferences, payment methods and sessions.|আপনার যোগাযোগের তথ্য, পছন্দ, পেমেন্ট পদ্ধতি ও সেশন।
 `;
 
 export const PORTAL_CATALOG: Record<string, PortalEntry> = ROWS.trim()
