@@ -354,8 +354,12 @@ async function executeBkashPayment(paymentID: string, paymentRow?: any) {
 router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
   const paymentID = String(req.query.paymentID || req.query.paymentId || req.query.payment_id || '').trim();
   const status = String(req.query.status || '').toLowerCase();
-  const portalBase = process.env.PORTAL_URL || process.env.PUBLIC_BASE_URL || 'https://izandesk.duckdns.org';
-  const back = `${portalBase.replace(/\/$/, '')}/portal`;
+  // PORTAL_URL may already include `/portal`; derive the origin so redirects
+  // never become `/portal/portal`.
+  const portalBase = process.env.PUBLIC_BASE_URL || process.env.PORTAL_URL || 'https://izandesk.duckdns.org';
+  let portalOrigin = portalBase.replace(/\/$/, '');
+  try { portalOrigin = new URL(portalBase).origin; } catch { /* keep configured base */ }
+  const back = `${portalOrigin.replace(/\/portal$/, '')}/portal`;
 
   if (!paymentID) return res.redirect(`${back}?bkash=error&message=${encodeURIComponent('Missing paymentID')}`);
   if (status && status !== 'success') {

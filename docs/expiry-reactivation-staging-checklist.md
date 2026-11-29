@@ -32,10 +32,18 @@ Payment gateway settings (per chosen gateway):
 - Webhook endpoint: `https://izandesk.duckdns.org/api/billing/webhooks/<gateway>`
 - Webhook secret: must be configured; unsigned events are rejected.
 - bKash callback URL: `https://izandesk.duckdns.org/api/billing/payments/bkash/callback`
-  - The plugin/callback config must override captive `return_url=/expired`.
+  - Register this exact URL in the bKash sandbox merchant portal. Otherwise
+    bKash `create` returns `2049 Invalid Merchant Callback URL`.
+  - The plugin/callback config must override captive `return_url=/expired`;
+    a customer return URL is never sent as the bKash callback.
+- bKash sandbox credentials are supplied to the API container via
+  `BKASH_SANDBOX_APP_KEY`, `BKASH_SANDBOX_APP_SECRET`,
+  `BKASH_SANDBOX_USERNAME`, `BKASH_SANDBOX_PASSWORD`,
+  `BKASH_SANDBOX_BASE_URL` and `BKASH_CALLBACK_URL` in `docker/.env`.
+  Sandbox credentials are enough to open the hosted bKash checkout page.
 - Public checkout fails closed when the gateway is disabled or unconfigured.
 
-For **staging only**, simulated checkout can be enabled:
+For **staging only**, a local simulated checkout can be enabled:
 
 ```bash
 PORTAL_SANDBOX_CHECKOUT=1
@@ -43,11 +51,13 @@ PORTAL_SANDBOX_CHECKOUT=1
 
 It only works when the gateway row has `mode=SANDBOX`. Never enable this in production.
 
-When a sandbox checkout is created, the API now returns a same-origin page such as
-`https://izandesk.duckdns.org/portal/sandbox-checkout?payment_ref=...&amount=...`.
-That page asks the API to submit a server-signed webhook; the browser never sees the
-webhook secret and cannot approve a payment by itself. The old
-`sandbox-payments.izandesk.local` URL is removed because public DNS cannot resolve it.
+With valid credentials and a registered callback, the portal opens the bKash-hosted
+checkout URL returned by bKash. The same-origin page at
+`/portal/sandbox-checkout?payment_ref=...&amount=...` is only the fallback when
+bKash credentials are absent or checkout creation fails. It asks the API to submit a
+server-signed webhook; the browser never sees the webhook secret and cannot approve a
+payment by itself. The old `sandbox-payments.izandesk.local` URL is removed because
+public DNS cannot resolve it.
 
 ## 3. Fast database verification
 

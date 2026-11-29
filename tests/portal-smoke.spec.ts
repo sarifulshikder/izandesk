@@ -1278,27 +1278,35 @@ test.describe('login page customer flow (opt-in)', () => {
       await expect(page.getByTestId(`portal-plan-${pkg.id}`)).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Buy or renew a package' })).toBeVisible();
 
-      // Renew now must open a reachable public sandbox page, never an internal
-      // hostname. The page submits a server-signed webhook and reactivates.
+      // Renew now must open a reachable public checkout, never an internal host.
+      // With bKash credentials configured this is the bKash-hosted page; without
+      // them (staging fallback) it is the same-origin sandbox confirmation page.
       await page.getByTestId(`portal-buy-package-${pkg.id}`).click();
       await expect.poll(async () => String(await page.evaluate(() => (window as any).__lastOpenedUrl || '')))
-        .toContain('/portal/sandbox-checkout?');
+        .not.toBe('');
       const checkoutUrl = String(await page.evaluate(() => (window as any).__lastOpenedUrl || ''));
+      const checkout = new URL(checkoutUrl);
       expect(checkoutUrl).not.toContain('.local');
-      const checkoutPath = new URL(checkoutUrl).pathname + new URL(checkoutUrl).search;
-      expect(new URL(checkoutUrl).searchParams.get('payment_ref')).toMatch(/^PORTAL-/);
+      expect(checkout.searchParams.get('payment_ref')).toMatch(/^PORTAL-/);
 
-      await page.goto(checkoutPath);
-      await expect(page.getByRole('heading', { name: 'Sandbox checkout' })).toBeVisible();
-      await page.getByTestId('sandbox-confirm').click();
-      await expect(page.getByTestId('sandbox-success')).toBeVisible({ timeout: 30_000 });
-      await expect(page).toHaveURL(/\/portal$/);
-      await expect(page.getByTestId('portal-status-banner')).toContainText('ACTIVE');
+      if (checkout.pathname === '/portal/sandbox-checkout') {
+        await page.goto(`${checkout.pathname}${checkout.search}`);
+        await expect(page.getByRole('heading', { name: 'Sandbox checkout' })).toBeVisible();
+        await page.getByTestId('sandbox-confirm').click();
+        await expect(page.getByTestId('sandbox-success')).toBeVisible({ timeout: 30_000 });
+        await expect(page).toHaveURL(/\/portal$/);
+        await expect(page.getByTestId('portal-status-banner')).toContainText('ACTIVE');
 
-      // The sandbox page returned to the overview; reopen Plans so the history
-      // check below starts from a known section.
-      await page.locator('aside').getByRole('button', { name: 'Plans', exact: true }).click();
-      await expect(page).toHaveURL(/\/portal\/plans$/);
+        // The sandbox page returned to the overview; reopen Plans so the history
+        // check below starts from a known section.
+        await page.locator('aside').getByRole('button', { name: 'Plans', exact: true }).click();
+        await expect(page).toHaveURL(/\/portal\/plans$/);
+      } else {
+        // Hosted bKash checkout needs interactive OTP/PIN, so only the redirect
+        // target is asserted here; the payment remains PENDING for cleanup.
+        expect(checkout.host).toMatch(/(^|\.)bka\.sh$|bkash/i);
+        await expect(page).toHaveURL(/\/portal\/plans$/);
+      }
 
       // Pay now is a real page too, and history restores the previous section.
       await page.locator('aside').getByRole('button', { name: 'Invoices', exact: true }).click();

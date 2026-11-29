@@ -105,9 +105,11 @@ real deployments must leave that flag unset.
   usage charts, authenticated speed test, device picker, session revocation and
   a profile form that cannot edit staff-verified NID data. Sections are real
   URLs (`/portal/pay-now`, `/portal/plans`, `/portal/profile`, …), so nav clicks,
-  browser history and shared links all open the requested section. Sandbox checkout
-  also opens a same-origin `/portal/sandbox-checkout` page and completes only through
-  a server-signed webhook; no internal `.local` host is exposed to customers.
+  browser history and shared links all open the requested section. Checkout opens
+  the bKash-hosted page when sandbox credentials and a registered callback are
+  configured; otherwise the staging fallback opens a same-origin
+  `/portal/sandbox-checkout` page that completes only through a server-signed
+  webhook. No internal `.local` host is exposed to customers.
 - Portal tokens are revocable: logout and password changes reject an old token immediately. Checkout responses expose only the server-owned amount/reference/URL and never the raw payment row, gateway token or client secret. (Opt-in) those mutations and the sanitized checkout shape are exercised against disposable subscribers.
 - (Opt-in) unsigned bKash cancel/fail redirects are treated as hints only: they
   never complete a pending payment or leak its reference, and provider amount

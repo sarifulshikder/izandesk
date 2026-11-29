@@ -34,6 +34,9 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       API_PORT: ${API_PORT:-4000}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env before starting the stack}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      PORTAL_URL: ${PORTAL_URL:-}
+      CAPTIVE_PORTAL_BASE_URL: ${CAPTIVE_PORTAL_BASE_URL:-}
       WEB_ORIGIN: ${WEB_ORIGIN:-}
       ALLOW_LAN_ORIGINS: ${ALLOW_LAN_ORIGINS:-true}
       DISABLE_DEMO_ACCOUNTS: ${DISABLE_DEMO_ACCOUNTS:-true}
@@ -73,6 +76,14 @@ services:
       GENIEACS_URL: ${GENIEACS_URL:-}
       GENIEACS_USER: ${GENIEACS_USER:-}
       GENIEACS_PASS: ${GENIEACS_PASS:-}
+      # bKash tokenized checkout. Sandbox credentials are enough to open the
+      # hosted bKash page; values live in docker/.env and are never committed.
+      BKASH_SANDBOX_APP_KEY: ${BKASH_SANDBOX_APP_KEY:-}
+      BKASH_SANDBOX_APP_SECRET: ${BKASH_SANDBOX_APP_SECRET:-}
+      BKASH_SANDBOX_USERNAME: ${BKASH_SANDBOX_USERNAME:-}
+      BKASH_SANDBOX_PASSWORD: ${BKASH_SANDBOX_PASSWORD:-}
+      BKASH_SANDBOX_BASE_URL: ${BKASH_SANDBOX_BASE_URL:-}
+      BKASH_CALLBACK_URL: ${BKASH_CALLBACK_URL:-https://izandesk.duckdns.org/api/billing/payments/bkash/callback}
     # Lets the container reach host-published services (e.g. a standalone
     # GenieACS on 7557) when they are not on this compose project's network.
     extra_hosts:
