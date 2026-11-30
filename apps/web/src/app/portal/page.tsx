@@ -846,6 +846,14 @@ export default function CustomerPortalPage() {
     if (pathname !== href) router.push(href);
   };
 
+  const openFocus = () => {
+    setFocusSamples([]);
+    setFocusError(null);
+    setFocusPaused(false);
+    setMenuOpen(false);
+    setFocusOpen(true);
+  };
+
   const initials = String(sub.full_name || 'IZ').trim().split(/\s+/).slice(0, 2).map((part: string) => part[0] || '').join('').toUpperCase() || 'IZ';
 
   const navGroups: Array<{ label: string; items: Array<[PortalTab, string, any]> }> = [
@@ -923,6 +931,12 @@ export default function CustomerPortalPage() {
                 {group.items.map(renderNavButton)}
               </div>
             ))}
+            <button type="button" onClick={openFocus} data-testid="portal-live-nav"
+              className={`${styles.navItem} ${focusOpen ? styles.navItemActive : ''}`}>
+              <Activity className="w-4 h-4" aria-hidden="true" />
+              <span>{t('portal.overview.liveTraffic')}</span>
+              {focusOpen && <span className={styles.navDot} aria-hidden="true" />}
+            </button>
           </nav>
           <div className={styles.railFooter}>
             <button type="button" onClick={() => void load(token)} className={styles.railAction}><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
@@ -1115,7 +1129,7 @@ export default function CustomerPortalPage() {
                         })}
                       </div>
                     </div>}
-                    {!liveRateUnavailable && <button type="button" onClick={() => { setFocusSamples([]); setFocusPaused(false); setFocusOpen(true); }} className="btn btn-outline btn-sm mt-2">{t('portal.live.open')}</button>}
+                    {!liveRateUnavailable && <button type="button" onClick={openFocus} className="btn btn-outline btn-sm mt-2">{t('portal.live.open')}</button>}
                   </div>
                 </div>
 
@@ -1553,6 +1567,9 @@ export default function CustomerPortalPage() {
 
       <nav className={styles.mobileDock} aria-label={t('portal.nav')}>
         {dockItems.map(renderDockButton)}
+        <button type="button" onClick={openFocus} data-testid="portal-live-dock" className={`${styles.dockItem} ${focusOpen ? styles.dockItemActive : ''}`}>
+          <Activity className="w-4 h-4" aria-hidden="true" /><span>{t('portal.overview.liveTraffic')}</span>
+        </button>
         <button type="button" onClick={() => setMenuOpen(true)} aria-expanded={menuOpen} className={styles.dockItem}>
           <Menu className="w-4 h-4" aria-hidden="true" /><span>{t('portal.more')}</span>
         </button>
@@ -1564,7 +1581,12 @@ export default function CustomerPortalPage() {
             <div className={styles.brandGroup}><span className={styles.mark}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span><span className={styles.brandCopy}><strong>{brand?.company_name ? brandName : t('portal.customerPortal')}</strong><small>{sub.client_code}</small></span></div>
             <button type="button" onClick={() => setMenuOpen(false)} aria-label={t('portal.menu.close')} className={styles.iconButton}><X className="w-4 h-4" /></button>
           </div>
-          <nav className={styles.drawerNav} aria-label={t('portal.nav')}>{tabs.map(renderNavButton)}</nav>
+          <nav className={styles.drawerNav} aria-label={t('portal.nav')}>
+            {tabs.map(renderNavButton)}
+            <button type="button" onClick={openFocus} data-testid="portal-live-drawer" className={styles.navItem}>
+              <Activity className="w-4 h-4" aria-hidden="true" /><span>{t('portal.overview.liveTraffic')}</span>
+            </button>
+          </nav>
           <div className={styles.drawerFooter}>
             <button type="button" onClick={() => { void load(token); setMenuOpen(false); }} className={styles.railAction}><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
             <button type="button" onClick={logout} className={styles.railAction}><LogOut className="w-4 h-4" />{t('portal.logout')}</button>
