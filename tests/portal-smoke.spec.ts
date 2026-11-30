@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { purgeDisposableSubscriber } from './helpers/disposable';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const admin = {
@@ -108,11 +108,6 @@ async function removeResellerSubscriber(request: APIRequestContext, fixture: { i
 
 // The DELETE API intentionally keeps subscribers with payment history, so the
 // self-care fixture (which creates a pending checkout) needs a direct DB purge.
-// The script only accepts throwaway SC-E2E-* / SC-WH-* codes.
-function purgeDisposableSubscriber(code: string) {
-  execFileSync('bash', ['scripts/cleanup-e2e-fixtures.sh', code], { stdio: 'pipe' });
-}
-
 test.describe('reseller portal', () => {
   test('all 17 portal tabs render without console or API errors', async ({ page }) => {
     const errors = watchErrors(page);

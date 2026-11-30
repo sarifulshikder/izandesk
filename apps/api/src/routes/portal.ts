@@ -24,6 +24,9 @@ import { createRateLimiter } from '../security/rate-limit';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 
 const router: Router = Router();
+// Subscription state, payments and measured rates must never be replayed by
+// a browser/proxy cache. Express ETags alone are not enough here.
+router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 const JWT_SECRET = getJwtSecret();
 const uploadDir = path.resolve(__dirname, '../../../uploads/kyc');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
@@ -89,14 +92,16 @@ async function portalAuth(req: any, res: any, next: any) {
 }
 
 function reqOrigin(req: any): string | null {
-  const o = String(req?.headers?.origin || '').trim();
-  if (o) {
+  const configured = String(process.env.PUBLIC_BASE_URL || process.env.PORTAL_URL || '').trim();
+  if (configured) {
     try {
-      const u = new URL(o);
+      const u = new URL(configured);
       if (u.protocol === 'http:' || u.protocol === 'https:') return u.origin;
     } catch {}
   }
-  const host = String(req?.headers?.['x-forwarded-host'] || req?.get?.('host') || '').split(',')[0].trim();
+  // Never derive a trusted origin from client-supplied Origin/X-Forwarded-Host.
+  // Prefer an operator-configured public origin; Host is the fallback.
+  const host = String(req?.get?.('host') || '').split(',')[0].trim();
   if (host) return `${req.protocol || 'http'}://${host}`;
   return null;
 }
@@ -116,7 +121,27 @@ const portalLoginLimiter = createRateLimiter('portal-login', 4, 15 * 60 * 1000);
 const portalLoginIpLimiter = createRateLimiter('portal-login-ip', 40, 15 * 60 * 1000);
 const portalCheckoutLimiter = createRateLimiter('portal-checkout', 12, 60 * 1000);
 const portalSpeedtestLimiter = createRateLimiter('portal-speedtest', 20, 60 * 1000);
-const portalFocusLimiter = createRateLimiter('portal-live-focus', 90, 60 * 1000);
+const portalFocusLimiter = createRateLimiter('portal-live-focus', 240, 60 * 1000);
+const portalReadLimiter = createRateLimiter('portal-read', 180, 60 * 1000);
+const portalWriteLimiter = createRateLimiter('portal-write', 30, 60 * 1000);
+const portalUploadLimiter = createRateLimiter('portal-upload', 10, 60 * 1000);
+
+async function writeAllowed(req: any, res: any, subId: string, upload = false): Promise<boolean> {
+  const limiter = upload ? portalUploadLimiter : portalWriteLimiter;
+  const limit = await limiter.checkDistributed(identifierKey(subId, String(req.ip || 'unknown')));
+  if (limit.allowed) return true;
+  res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+  res.status(429).json({ message: 'Too many requests. Please wait before trying again.' });
+  return false;
+}
+
+async function readAllowed(req: any, res: any, subId: string): Promise<boolean> {
+  const limit = await portalReadLimiter.checkDistributed(identifierKey(subId, String(req.ip || 'unknown')));
+  if (limit.allowed) return true;
+  res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+  res.status(429).json({ message: 'Too many requests. Please wait a moment.' });
+  return false;
+}
 function identifierKey(id: string, ip: string) {
   return crypto.createHash('sha256').update(`${id.toLowerCase()}|${ip}`).digest('hex').slice(0, 32);
 }
@@ -247,6 +272,7 @@ router.delete('/sessions/:id', portalAuth, asyncHandler(async (req, res) => {
 
 router.get('/me', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
+  if (!(await readAllowed(req, res, id))) return;
   const sub = await getSubscriber(id);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   // subscriber_sessions is authoritative. RADIUS is only an overlay while its
@@ -273,6 +299,7 @@ router.get('/me', portalAuth, asyncHandler(async (req, res) => {
         rx_bytes: Number(rad.rx_bytes || 0),
         tx_bytes: Number(rad.tx_bytes || 0),
         source: 'radacct',
+        source_label: 'last reported',
       };
     }
   } catch {}
@@ -346,6 +373,7 @@ router.put('/profile', portalAuth, asyncHandler(async (req, res) => {
 
 router.post('/change-password', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
+  if (!(await writeAllowed(req, res, id))) return;
   const b = req.body || {};
   const newPass = String(b.new_password || b.password || '');
   const cur = String(b.current_password || '');
@@ -426,17 +454,18 @@ async function checkoutAllowed(req: any, res: any, subId: string) {
   return false;
 }
 
-/** Public sandbox confirmation: the checkout page lives on the portal origin,
- *  but payment completion still goes through the signed billing webhook. */
-router.post('/sandbox-checkout/confirm', asyncHandler(async (req, res) => {
+/** Sandbox confirmation: requires the subscriber's portal token and ownership
+ *  of the payment; completion still goes through the signed billing webhook. */
+router.post('/sandbox-checkout/confirm', portalAuth, asyncHandler(async (req, res) => {
   const ref = String(req.body?.payment_ref || '').trim();
   if (!ref) return res.status(400).json({ message: 'payment_ref is required' });
-  const limit = await portalCheckoutLimiter.checkDistributed(identifierKey(`sandbox:${ref}`, String(req.ip || 'unknown')));
+  const subId = (req as any).portal.sub;
+  const limit = await portalCheckoutLimiter.checkDistributed(identifierKey(`sandbox:${subId}:${ref}`, String(req.ip || 'unknown')));
   if (!limit.allowed) {
     res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
     return res.status(429).json({ message: 'Too many confirmation attempts. Please wait before trying again.' });
   }
-  res.json(await confirmSandboxCheckout(ref));
+  res.json(await confirmSandboxCheckout(ref, subId));
 }));
 
 router.post('/payments/checkout', portalAuth, asyncHandler(async (req, res) => {
@@ -483,6 +512,7 @@ router.get('/tickets', portalAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post('/tickets', portalAuth, asyncHandler(async (req, res) => {
+  if (!(await writeAllowed(req, res, (req as any).portal.sub))) return;
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   const b = req.body || {};
@@ -544,7 +574,9 @@ router.post('/tickets/:id/comments', portalAuth, asyncHandler(async (req, res) =
 }));
 
 router.get('/usage', portalAuth, asyncHandler(async (req, res) => {
-  const sub = await getSubscriber((req as any).portal.sub);
+  const subId = (req as any).portal.sub;
+  if (!(await readAllowed(req, res, subId))) return;
+  const sub = await getSubscriber(subId);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   let sessions: any[] = [];
   let daily: any[] = [];
@@ -558,6 +590,7 @@ router.get('/usage', portalAuth, asyncHandler(async (req, res) => {
              framedipaddress::text as ip_address, nasipaddress::text as nas_ip, acctterminatecause
       FROM radacct
       WHERE (username=$1 OR username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
+        AND acctstarttime >= now() - interval '31 days'
       ORDER BY acctstarttime DESC NULLS LAST
       LIMIT 100
     `, [sub.username || '', sub.id]);
@@ -575,6 +608,7 @@ router.get('/usage', portalAuth, asyncHandler(async (req, res) => {
         SELECT a.*, ${radiusSessionEndSql('a')} AS session_end
         FROM radacct a
         WHERE (a.username=$1 OR a.username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
+          AND a.acctstarttime >= now() - interval '31 days'
       ), daily_alloc AS (
         SELECT b.day, a.radacctid, a.acctsessiontime, a.acctoutputoctets, a.acctinputoctets,
                COALESCE(LEAST(1::double precision, GREATEST(0::double precision,
@@ -669,6 +703,7 @@ router.get('/packages', portalAuth, asyncHandler(async (_req, res) => {
 }));
 
 router.post('/package-request', portalAuth, asyncHandler(async (req, res) => {
+  if (!(await writeAllowed(req, res, (req as any).portal.sub))) return;
   const sub = await getSubscriber((req as any).portal.sub);
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   const b = req.body || {};
@@ -722,6 +757,7 @@ router.get('/documents/:docId/download', portalAuth, asyncHandler(async (req, re
 
 router.post('/documents', portalAuth, upload.single('file'), asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
+  if (!(await writeAllowed(req, res, id, true))) return;
   if (!(req as any).file) return res.status(400).json({ message: 'file is required' });
   const f = (req as any).file;
   assertAllowedKycFileBuffer(f.buffer, f.mimetype);
@@ -764,10 +800,17 @@ router.get('/notifications', portalAuth, asyncHandler(async (req, res) => {
     const r = await pool.query(
       `SELECT id, channel_type, provider, recipient, subject, body, status, related_type, created_at, sent_at
        FROM message_logs
-       WHERE ($1::text IS NOT NULL AND recipient = $1)
-          OR ($2::text IS NOT NULL AND lower(recipient) = $2)
-          OR (related_type IN ('SUBSCRIBER', 'VALIDITY_EXPIRY_REMINDER') AND related_id=$3)
+       WHERE (related_type IN ('SUBSCRIBER', 'VALIDITY_EXPIRY_REMINDER') AND related_id=$3)
           OR (related_type='INVOICE_DUE_REMINDER' AND related_id IN (SELECT id::text FROM invoices WHERE subscriber_id=$4))
+          OR (
+             related_id IS NULL
+             AND (($1::text IS NOT NULL AND recipient = $1) OR ($2::text IS NOT NULL AND lower(recipient) = $2))
+             -- Shared/reused phone or email must never expose another customer's messages.
+             AND NOT EXISTS (
+               SELECT 1 FROM subscribers s2 WHERE s2.id <> $4
+                 AND (($1::text IS NOT NULL AND s2.phone = $1) OR ($2::text IS NOT NULL AND lower(s2.email) = $2))
+             )
+          )
        ORDER BY created_at DESC LIMIT 50`,
       [phone, email, String(sub.id), sub.id],
     );
@@ -819,6 +862,7 @@ router.get('/live', portalAuth, asyncHandler(async (req, res) => {
         tx_bytes: Number(rad.tx_bytes || 0),
         updated_at: rad.last_seen || live?.updated_at,
         source: 'radacct',
+        source_label: 'last reported',
       };
     }
   } catch (e: any) { liveError = String(e?.message || e || 'RADIUS overlay unavailable'); }
@@ -860,6 +904,7 @@ router.get('/payment-methods', portalAuth, asyncHandler(async (req, res) => {
 
 router.post('/payment-methods', portalAuth, asyncHandler(async (req, res) => {
   const id = (req as any).portal.sub;
+  if (!(await writeAllowed(req, res, id))) return;
   const b = req.body || {};
   const gateway = String(b.gateway || '').toLowerCase().trim();
   if (!gateway) return res.status(400).json({ message: 'gateway is required' });

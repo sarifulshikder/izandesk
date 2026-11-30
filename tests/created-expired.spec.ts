@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { purgeDisposableSubscriber } from './helpers/disposable';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const admin = {
@@ -24,11 +24,6 @@ async function loginToken(request: APIRequestContext) {
 }
 
 // Recharge creates payment history, which the subscriber DELETE API deliberately
-// preserves. Use the throwaway-fixture purge instead of leaving paid test rows.
-function purgeDisposableSubscriber(code: string) {
-  execFileSync('bash', ['scripts/cleanup-e2e-fixtures.sh', code], { stdio: 'pipe' });
-}
-
 test('created-EXPIRED subscriber shows recharge & activate, then ACTIVE after payment', async ({ page, request }) => {
   test.skip(!process.env.E2E_MUTATIONS, 'set E2E_MUTATIONS=1 to run created-EXPIRED mutation checks');
   const token = await loginToken(request);

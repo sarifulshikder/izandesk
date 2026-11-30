@@ -44,6 +44,20 @@ const fmtDateTime = (v: any, language: string) => {
 };
 type Translator = (key: string, vars?: Record<string, string | number>) => string;
 
+const ENUM_KEYS: Record<string, string> = {
+  LOW: 'portal.enum.low', MEDIUM: 'portal.enum.medium', HIGH: 'portal.enum.high', CRITICAL: 'portal.enum.critical',
+  SUPPORT: 'portal.enum.support', BILLING: 'portal.enum.billing', NETWORK: 'portal.enum.network',
+  INSTALLATION: 'portal.enum.installation', OTHER: 'portal.enum.other',
+  PAID: 'portal.enum.paid', DUE: 'portal.enum.due', PENDING: 'portal.enum.pending',
+  COMPLETED: 'portal.enum.completed', FAILED: 'portal.enum.failed', OPEN: 'portal.enum.open', CLOSED: 'portal.enum.closed',
+  ACTIVE: 'portal.enum.active', EXPIRED: 'portal.enum.expired', SUSPENDED: 'portal.enum.suspended',
+  APPROVED: 'portal.enum.approved', REJECTED: 'portal.enum.rejected',
+};
+const enumLabel = (value: any, t: Translator) => {
+  const key = ENUM_KEYS[String(value || '').toUpperCase().replace(/[^A-Z0-9_]+/g, '_')];
+  return key ? t(key) : String(value || '-').replaceAll('_', ' ');
+};
+
 const sessionStatusLabel = (value: any, t: Translator) => {
   const status = String(value || '').toUpperCase();
   if (!status || status === 'UNKNOWN') return t('portal.status.unknown');
@@ -88,6 +102,8 @@ async function pfetch(path: string, opts: any = {}, token?: string) {
   const base = getApiBaseUrl();
   const res = await fetch(`${base}${path}`, {
     ...opts,
+    cache: 'no-store',
+    signal: (opts?.signal as AbortSignal) || (AbortSignal.timeout ? AbortSignal.timeout(15_000) : undefined),
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(opts.headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
@@ -165,7 +181,10 @@ export default function CustomerPortalPage() {
   const [paymentStatus, setPaymentStatus] = useState<any>(null);
   const [polling, setPolling] = useState(false);
   const [sessions, setSessions] = useState<any[]>([]);
-  const [dismissedAlerts, setDismissedAlerts] = useState<string[]>([]);
+  const [dismissedAlerts, setDismissedAlerts] = useState<string[]>(() => {
+    try { return typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('portal_dismissed_alerts') || '[]') : []; }
+    catch { return []; }
+  });
 
   const currencySymbol = brand?.currency_symbol || '৳';
   const money = useCallback((v: any) => fmtMoney(v, currencySymbol), [currencySymbol]);
@@ -188,10 +207,16 @@ export default function CustomerPortalPage() {
   const load = useCallback(async (tkn = token) => {
     if (!tkn) return;
     try {
-      const [m, inv, pay, gw, acsStatus, tix, usg, an, pkgs, docs, notifs, prefRes, liveRes, pmRes, sessRes] = await Promise.all([
-        pfetch('/api/portal/me', {}, tkn),
-        pfetch('/api/portal/invoices', {}, tkn),
-        pfetch('/api/portal/payments', {}, tkn),
+      // /me is the only critical request: render as soon as it lands and let
+      // optional panels fail independently instead of blocking the whole portal.
+      const m = await pfetch('/api/portal/me', {}, tkn);
+      setMe(m);
+      if (m?.brand?.company_name) setBrand(m.brand);
+      const s = m.subscriber || {};
+      setProfile({ phone: s.phone || '', email: s.email || '', address: s.address || '' });
+      const [inv, pay, gw, acsStatus, tix, usg, an, pkgs, docs, notifs, prefRes, liveRes, pmRes, sessRes] = await Promise.all([
+        pfetch('/api/portal/invoices', {}, tkn).catch(() => ({ data: [] })),
+        pfetch('/api/portal/payments', {}, tkn).catch(() => ({ data: [] })),
         fetch(`${getApiBaseUrl()}/api/portal/gateways`).then(r => r.json()).catch(() => ({ data: [] })),
         pfetch('/api/portal/acs/status', {}, tkn).catch(() => ({ configured: false, reachable: false, devices: [] })),
         pfetch('/api/portal/tickets', {}, tkn).catch(() => ({ data: [] })),
@@ -205,8 +230,6 @@ export default function CustomerPortalPage() {
         pfetch('/api/portal/payment-methods', {}, tkn).catch(() => ({ data: [] })),
         pfetch('/api/portal/sessions', {}, tkn).catch(() => ({ data: [], current_id: '' })),
       ]);
-      setMe(m);
-      if (m?.brand?.company_name) setBrand(m.brand);
       setInvoices(inv.data || []);
       setPayments(pay.data || []);
       const gwList = Array.isArray(gw?.data) ? gw.data : Array.isArray(gw) ? gw : [];
@@ -229,8 +252,6 @@ export default function CustomerPortalPage() {
       setSavedMethods(pmRes.data || []);
       setSessions(sessRes.data || []);
       if (liveRes.session) setLiveHistory(h => [...h.slice(-29), { t: Date.now(), rx: Number(liveRes.session.rx_bps || 0), tx: Number(liveRes.session.tx_bps || 0) }]);
-      const s = m.subscriber || {};
-      setProfile({ phone: s.phone || '', email: s.email || '', address: s.address || '' });
     } catch (e: any) {
       setErr(e.message);
       if (e?.status === 401) {
@@ -271,9 +292,21 @@ export default function CustomerPortalPage() {
   useEffect(() => {
     if (!focusOpen || focusPaused || !token) return;
     void focusPoll();
-    const iv = setInterval(() => { void focusPoll(); }, 1000);
+    const iv = setInterval(() => { if (!document.hidden) void focusPoll(); }, 1000);
     return () => clearInterval(iv);
   }, [focusOpen, focusPaused, focusPoll]);
+
+  useEffect(() => {
+    if (!focusOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFocusOpen(false); };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [focusOpen]);
 
   const focusView = useMemo(() => {
     const view = focusSamples.slice(-focusWindow);
@@ -349,9 +382,9 @@ export default function CustomerPortalPage() {
       } catch (e: any) {
         if (!done) setErr(t('portal.payment.checkError', { message: e.message }));
       }
-      if (attempts >= 30) {
+      if (attempts >= 60) {
         finish();
-        setErr(t('portal.payment.stillPending', { ref }));
+        setErr(`${t('portal.payment.stillPending', { ref })} ${t('portal.payment.stillPendingHint')}`);
       }
     };
     void poll();
@@ -435,10 +468,8 @@ export default function CustomerPortalPage() {
       const st = String(r?.payment?.status || '').toUpperCase();
       const ns = String(r?.subscriber?.normalized_state || '').toUpperCase();
       if (st === 'COMPLETED') {
+        // The checkout card already renders the completion message.
         await load(token);
-        setMsg(ns === 'ACTIVE'
-          ? t('portal.payment.restored', { date: fmtDate(r?.subscriber?.expiry_date, language) })
-          : t('portal.payment.pendingState', { state: ns || r?.subscriber?.status || 'PENDING' }));
       } else if (st === 'FAILED') {
         await load(token);
         setErr(t('portal.payment.failed', { status: st.toLowerCase(), trx: r?.payment?.trx_id ? ` (${r.payment.trx_id})` : '' }));
@@ -691,6 +722,22 @@ export default function CustomerPortalPage() {
     );
   }
 
+  if (token && !me && err) {
+    return (
+      <div className={`min-h-screen ${styles.loginPage} flex items-center justify-center p-6`}>
+        <div className={`${styles.loginCard} max-w-md`} role="alert">
+          <div className="text-lg font-bold">{t('portal.loadFailed.title')}</div>
+          <p className="text-sm text-muted-foreground mt-2">{err}</p>
+          <p className="text-xs text-muted-foreground mt-1">{t('portal.loadFailed.hint')}</p>
+          <div className="flex gap-2 mt-4">
+            <button type="button" onClick={() => { setErr(null); void load(token); }} className="btn btn-primary btn-sm">{t('portal.refresh')}</button>
+            <button type="button" onClick={logout} className="btn btn-outline btn-sm">{t('portal.logout')}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!token || !me) {
     return (
       <div className={`min-h-screen ${styles.loginPage}`}>
@@ -864,7 +911,7 @@ export default function CustomerPortalPage() {
 
   const dockItems: Array<[PortalTab, string, any]> = [
     ['overview', t('portal.overview'), Wifi],
-    ['invoices', t('portal.payNow'), CreditCard],
+    ['invoices', t('portal.invoices'), CreditCard],
     ['plans', t('portal.plans'), Package],
     ['usage', t('portal.usage'), BarChart3],
   ];
@@ -956,7 +1003,7 @@ export default function CustomerPortalPage() {
                 <p className={styles.greetingText}>{sectionSubtitle}</p>
               </div>
               <div className={styles.greetingMeta}>
-                <span className={`badge ${stateTone}`}>{normalizedState}</span>
+                <span className={`badge ${stateTone}`}>{enumLabel(normalizedState, t)}</span>
                 <span className={styles.connectionChip}>{isOnline ? t('portal.online') : t('portal.offline')}</span>
               </div>
             </div>
@@ -965,7 +1012,7 @@ export default function CustomerPortalPage() {
             <section className={styles.hero} data-testid="portal-status-banner" aria-label={t('portal.subscriptionStatus')}>
               <div className={styles.heroMain}>
                 <div className={styles.heroEyebrow}>
-                  <span className={styles.statusPill}>{normalizedState}</span>
+                  <span className={styles.statusPill}>{enumLabel(normalizedState, t)}</span>
                   <span>{t('portal.subscriptionStatus')}</span>
                 </div>
                 <h2 className={styles.heroTitle}>{sub.package_name || t('portal.stat.package')}</h2>
@@ -1008,7 +1055,11 @@ export default function CustomerPortalPage() {
                   </div>
                   <div className={styles.alertActions}>
                     <button type="button" onClick={() => navigateTab(a.tab)} className="btn btn-outline btn-sm inline-flex items-center gap-1">{a.cta}<ArrowRight className="w-3 h-3" /></button>
-                    <button type="button" onClick={() => setDismissedAlerts(d => [...d, a.id])} aria-label={t('portal.dismiss')} className={styles.iconButton}><X className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => setDismissedAlerts((d) => {
+                      const next = [...d, a.id];
+                      try { localStorage.setItem('portal_dismissed_alerts', JSON.stringify(next)); } catch {}
+                      return next;
+                    })} aria-label={t('portal.dismiss')} className={styles.iconButton}><X className="w-4 h-4" /></button>
                   </div>
                 </div>
               ))}
@@ -1103,7 +1154,7 @@ export default function CustomerPortalPage() {
                   <h2 className="font-bold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-info" />{t('portal.overview.subscription')}</h2>
                   <div className="text-sm space-y-2">
                     <div><b>{t('portal.overview.account')}:</b> {sub.client_code} • {sub.username || '-'}</div>
-                    <div><b>{t('portal.overview.status')}:</b> <span className={`badge ${stateTone}`}>{normalizedState}</span>{sub.status && String(sub.status).toUpperCase() !== normalizedState ? ` (${sub.status})` : ''}{sub.suspension_stage && sub.suspension_stage !== 'NONE' ? ` (${sub.suspension_stage})` : ''}</div>
+                    <div><b>{t('portal.overview.status')}:</b> <span className={`badge ${stateTone}`}>{enumLabel(normalizedState, t)}</span>{sub.status && String(sub.status).toUpperCase() !== normalizedState ? ` (${sub.status})` : ''}{sub.suspension_stage && sub.suspension_stage !== 'NONE' ? ` (${sub.suspension_stage})` : ''}</div>
                     <div><b>{t('portal.overview.expiry')}:</b> {fmtDate(expiryDate, language)}{daysRemaining !== null ? ` (${daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')})` : ''}</div>
                     <div><b>{t('portal.overview.connection')}:</b> {sub.connection_type} ({sub.provisioning_mode})</div>
                     <div><b>{t('portal.overview.monthlyBill')}:</b> {money(sub.monthly_bill)}</div>
@@ -1115,6 +1166,7 @@ export default function CustomerPortalPage() {
                     <div className="text-sm font-medium">{sess ? `${sessionStatusLabel(sess.status, t)} • ${sess.ip_address || '-'}` : t('portal.noLiveSession')}</div>
                     <div className="text-xs">{t('portal.units.rx')} {fmtBytes(sess?.rx_bytes || 0)} • {t('portal.units.tx')} {fmtBytes(sess?.tx_bytes || 0)}
                       {liveRateUnavailable ? ` • ${t('portal.live.rateUnavailable')}` : ` • ↓${Math.round(Number(sess?.rx_bps || 0) / 1000)} ${t('portal.units.kbps')} ↑${Math.round(Number(sess?.tx_bps || 0) / 1000)} ${t('portal.units.kbps')}`}
+                      {sess?.source === 'radacct' ? ` • ${t('portal.live.lastReported')}` : ''}
                     </div>
                     {isOnline && sess?.uptime_seconds != null && <div className="text-xs text-muted-foreground">{t('portal.overview.uptime')}: {Math.round(Number(sess.uptime_seconds || 0) / 60)} {t('portal.units.minutes')}</div>}
                     {liveHistory.length > 1 && !liveRateUnavailable && <div role="img" aria-label={t('portal.overview.liveRate')}>
@@ -1158,7 +1210,7 @@ export default function CustomerPortalPage() {
                           <div><div className="font-medium text-sm">{inv.invoice_number}</div><div className="text-xs text-muted-foreground">{inv.bill_month} • {t('portal.invoices.dueAt')} {fmtDate(inv.due_date, language)}</div></div>
                           <div className="text-right">
                             <div className="font-semibold">{money(Number(inv.due_amount || 0) > 0 ? inv.due_amount : inv.total_amount)}</div>
-                            <div className="text-xs text-muted-foreground">{inv.status}</div>
+                            <div className="text-xs text-muted-foreground">{enumLabel(inv.status, t)}</div>
                           </div>
                         </div>
                       ))}
@@ -1204,7 +1256,7 @@ export default function CustomerPortalPage() {
                   <div key={inv.id} className="p-3 rounded-xl bg-muted/30 border border-border/60 space-y-2">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div>
-                        <div className="font-medium">{inv.invoice_number} <span className="text-xs text-muted-foreground">({inv.status})</span></div>
+                        <div className="font-medium">{inv.invoice_number} <span className="text-xs text-muted-foreground">({enumLabel(inv.status, t)})</span></div>
                         <div className="text-xs text-muted-foreground">{t('portal.invoices.period')} {inv.period_start ? fmtDate(inv.period_start, language) : ''} - {inv.period_end ? fmtDate(inv.period_end, language) : ''} • {t('portal.invoices.total')} {money(inv.total_amount)} • {t('portal.invoices.due')} {money(inv.due_amount)}</div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1253,7 +1305,7 @@ export default function CustomerPortalPage() {
                         <button type="button" onClick={() => { setCheckout({ payment_ref: p.payment_ref, gateway: p.gateway, checkout_url: p.checkout_url || null, package_name: p.package_name || null }); void recheckCheckout(p.payment_ref); }} className="btn btn-outline btn-sm">{t('portal.payment.checkStatus')}</button>
                       </div>
                     )}
-                    <div className="text-right"><div className="font-semibold">{money(p.amount)}</div><div className="text-xs text-muted-foreground">{p.status}</div></div>
+                    <div className="text-right"><div className="font-semibold">{money(p.amount)}</div><div className="text-xs text-muted-foreground">{enumLabel(p.status, t)}</div></div>
                   </div>
                 </div>
                 );
@@ -1308,8 +1360,8 @@ export default function CustomerPortalPage() {
                   <h2 className="font-bold flex items-center gap-2"><LifeBuoy className="w-4 h-4 text-info" />{t('portal.tickets.create')}</h2>
                   <label className="block" htmlFor="portal-ticket-subject"><div className="form-label">{t('portal.tickets.subject')}</div><input id="portal-ticket-subject" className="form-control" value={newTicket.subject} onChange={e => setNewTicket({ ...newTicket, subject: e.target.value })} /></label>
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="block"><div className="form-label">{t('portal.tickets.priority')}</div><select className="form-select w-full" value={newTicket.priority} onChange={e => setNewTicket({ ...newTicket, priority: e.target.value })}>{['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map(p => <option key={p} value={p}>{p}</option>)}</select></label>
-                    <label className="block"><div className="form-label">{t('portal.tickets.category')}</div><select className="form-select w-full" value={newTicket.category} onChange={e => setNewTicket({ ...newTicket, category: e.target.value })}>{['SUPPORT', 'BILLING', 'NETWORK', 'INSTALLATION', 'OTHER'].map(p => <option key={p} value={p}>{p}</option>)}</select></label>
+                    <label className="block"><div className="form-label">{t('portal.tickets.priority')}</div><select className="form-select w-full" value={newTicket.priority} onChange={e => setNewTicket({ ...newTicket, priority: e.target.value })}>{['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map(p => <option key={p} value={p}>{enumLabel(p, t)}</option>)}</select></label>
+                    <label className="block"><div className="form-label">{t('portal.tickets.category')}</div><select className="form-select w-full" value={newTicket.category} onChange={e => setNewTicket({ ...newTicket, category: e.target.value })}>{['SUPPORT', 'BILLING', 'NETWORK', 'INSTALLATION', 'OTHER'].map(p => <option key={p} value={p}>{enumLabel(p, t)}</option>)}</select></label>
                   </div>
                   <label className="block" htmlFor="portal-ticket-description"><div className="form-label">{t('portal.tickets.description')}</div><textarea id="portal-ticket-description" className="form-control" value={newTicket.description} onChange={e => setNewTicket({ ...newTicket, description: e.target.value })} /></label>
                   <button type="button" onClick={() => void createTicket()} disabled={busy || !newTicket.subject.trim()} className="btn btn-primary">{t('portal.tickets.submit')}</button>
@@ -1318,8 +1370,8 @@ export default function CustomerPortalPage() {
                   <h2 className="font-bold mb-3">{t('portal.tickets.mine')}</h2>
                   <div className="space-y-2 max-h-[420px] overflow-auto">{tickets.map(ticket => (
                     <button key={ticket.id} type="button" onClick={() => void openTicket(ticket.id)} className={`w-full text-left p-3 rounded-xl border ${ticketDetail?.id === ticket.id ? 'border-primary bg-primary/5' : 'border-border/60 bg-muted/30 hover:bg-muted/50'}`}>
-                      <div className="flex items-center justify-between gap-2"><div className="font-medium text-sm">{ticket.ticket_no} — {ticket.subject}</div><span className="badge badge-secondary">{ticket.status}</span></div>
-                      <div className="text-xs text-muted-foreground mt-1">{ticket.priority} • {ticket.category} • {fmtDateTime(ticket.created_at, language)}{Number(ticket.comment_count || 0) > 0 ? ` • ${t('portal.tickets.repliesCount', { count: Number(ticket.comment_count) })}` : ''}</div>
+                      <div className="flex items-center justify-between gap-2"><div className="font-medium text-sm">{ticket.ticket_no} — {ticket.subject}</div><span className="badge badge-secondary">{enumLabel(ticket.status, t)}</span></div>
+                      <div className="text-xs text-muted-foreground mt-1">{enumLabel(ticket.priority, t)} • {enumLabel(ticket.category, t)} • {fmtDateTime(ticket.created_at, language)}{Number(ticket.comment_count || 0) > 0 ? ` • ${t('portal.tickets.repliesCount', { count: Number(ticket.comment_count) })}` : ''}</div>
                     </button>
                   ))}{!tickets.length && <div className="empty-state">{t('portal.tickets.none')}</div>}</div>
                 </div>
@@ -1328,7 +1380,7 @@ export default function CustomerPortalPage() {
                 <span className="empty-panel-icon"><LifeBuoy className="w-5 h-5" /></span>
                 <div><div className="text-sm font-semibold">{t('portal.tickets.select')}</div><p className="text-[11px] text-muted-foreground mt-1 max-w-[280px] leading-relaxed">{t('portal.tickets.selectBody')}</p></div>
               </div> : <div className="space-y-3">
-                <div><h2 className="font-bold">{ticketDetail.ticket_no}</h2><div className="text-sm">{ticketDetail.subject}</div><div className="text-xs text-muted-foreground mt-1">{ticketDetail.status} • {ticketDetail.priority} • {t('portal.tickets.sla')} {ticketDetail.sla_due_at ? fmtDateTime(ticketDetail.sla_due_at, language) : '-'}{ticketDetail.assigned_to_name ? ` • ${t('portal.tickets.assignedTo', { name: ticketDetail.assigned_to_name })}` : ''}</div></div>
+                <div><h2 className="font-bold">{ticketDetail.ticket_no}</h2><div className="text-sm">{ticketDetail.subject}</div><div className="text-xs text-muted-foreground mt-1">{enumLabel(ticketDetail.status, t)} • {enumLabel(ticketDetail.priority, t)} • {t('portal.tickets.sla')} {ticketDetail.sla_due_at ? fmtDateTime(ticketDetail.sla_due_at, language) : '-'}{ticketDetail.assigned_to_name ? ` • ${t('portal.tickets.assignedTo', { name: ticketDetail.assigned_to_name })}` : ''}</div></div>
                 {ticketDetail.description && <div className="text-sm p-3 rounded-xl bg-muted/30 border border-border/60 whitespace-pre-wrap">{ticketDetail.description}</div>}
                 <div className="space-y-2 max-h-[320px] overflow-auto">{(ticketDetail.comments || []).map((c: any) => (
                   <div key={c.id} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 text-sm">
@@ -1377,7 +1429,7 @@ export default function CustomerPortalPage() {
                 <div className="space-y-2">{documents.map(d => {
                   const tone = d.status === 'APPROVED' ? 'badge-success' : ['REJECTED', 'EXPIRED'].includes(String(d.status)) ? 'badge-danger' : d.status === 'RESUBMISSION_REQUIRED' ? 'badge-warning' : d.status === 'UNDER_REVIEW' ? 'badge-info' : 'badge-secondary';
                   return <div key={d.id} className="p-3 rounded-xl bg-muted/30 border border-border/60" data-testid={`portal-kyc-${d.id}`}>
-                    <div className="flex items-center justify-between gap-2"><button type="button" onClick={() => void openDocument(`/api/portal/documents/${d.id}/download`, d.file_name)} className="text-left"><div className="font-medium text-sm">{d.doc_type} — {d.file_name}</div></button><span className={`badge ${tone}`}>{String(d.status || 'PENDING').replaceAll('_', ' ')}</span></div>
+                    <div className="flex items-center justify-between gap-2"><button type="button" onClick={() => void openDocument(`/api/portal/documents/${d.id}/download`, d.file_name)} className="text-left"><div className="font-medium text-sm">{enumLabel(d.doc_type, t)} — {d.file_name}</div></button><span className={`badge ${tone}`}>{String(d.status || 'PENDING').replaceAll('_', ' ')}</span></div>
                     <div className="text-xs text-muted-foreground mt-1">{d.uploaded_at ? fmtDateTime(d.uploaded_at, language) : ''}{d.reviewed_at ? ` · ${t('portal.documents.reviewed')} ${fmtDate(d.reviewed_at, language)}` : ''}{d.expires_at ? ` · ${t('portal.expiry')} ${fmtDate(d.expires_at, language)}` : ''}</div>
                     {d.rejection_reason && <div className="text-xs text-danger mt-2" data-testid={`portal-kyc-reason-${d.id}`}>{t('portal.documents.reviewNote')}: {d.rejection_reason}</div>}
                     {['REJECTED', 'RESUBMISSION_REQUIRED', 'EXPIRED'].includes(String(d.status)) && <button type="button" className="btn btn-outline btn-sm mt-2" onClick={() => { setReuploadFor(d.id); setDocType(d.doc_type); setMsg(t('portal.documents.selectReplacement')); }} data-testid={`portal-kyc-reupload-${d.id}`}>{t('portal.documents.uploadReplacement')}</button>}
@@ -1409,7 +1461,7 @@ export default function CustomerPortalPage() {
                 </div>
               ))}{!displayAnnouncements.length && <div className="empty-state">{t('portal.notifications.none')}</div>}</div></div>
               <div className="card p-4"><h2 className="font-bold mb-3">{t('portal.notifications.messages')}</h2><div className="space-y-2 max-h-[480px] overflow-auto">{((notifications.messages || []) as any[]).map((m: any, i: number) => (
-                <div key={m.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60"><div className="flex items-center justify-between gap-2"><div className="text-xs text-muted-foreground">{String(m.channel_type || '').toUpperCase()} • {String(m.provider || '')}</div><div className="text-[10px] px-2 py-0.5 rounded-full border border-border/60">{m.status}</div></div>{m.subject && <div className="font-medium text-sm mt-1">{m.subject}</div>}<div className="text-sm mt-1 whitespace-pre-wrap">{m.body}</div><div className="text-xs text-muted-foreground mt-1">{fmtDateTime(m.sent_at || m.created_at, language)}</div></div>
+                <div key={m.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60"><div className="flex items-center justify-between gap-2"><div className="text-xs text-muted-foreground">{String(m.channel_type || '').toUpperCase()} • {String(m.provider || '')}</div><div className="text-[10px] px-2 py-0.5 rounded-full border border-border/60">{enumLabel(m.status, t)}</div></div>{m.subject && <div className="font-medium text-sm mt-1">{m.subject}</div>}<div className="text-sm mt-1 whitespace-pre-wrap">{m.body}</div><div className="text-xs text-muted-foreground mt-1">{fmtDateTime(m.sent_at || m.created_at, language)}</div></div>
               ))}{!(notifications.messages || []).length && <div className="empty-state">{t('portal.notifications.noMessages')}</div>}</div></div>
             </div>}
 
@@ -1506,6 +1558,7 @@ export default function CustomerPortalPage() {
                 <div className="card p-4 space-y-3">
                   <h2 className="font-bold flex items-center gap-2"><CreditCard className="w-4 h-4 text-info" />{t('portal.profile.prefs')}</h2>
                   <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!prefs.auto_pay_enabled} onChange={e => setPrefs({ ...prefs, auto_pay_enabled: e.target.checked })} />{t('portal.profile.autoPay')}</label>
+                  <p className="text-[11px] text-warning">{t('portal.profile.autoPayNote')}</p>
                   <label className="block"><div className="form-label">{t('portal.profile.preferredGateway')}</div><select className="form-select w-full" value={prefs.preferred_gateway || ''} onChange={e => setPrefs({ ...prefs, preferred_gateway: e.target.value })}><option value="">{t('portal.profile.selectGateway')}</option>{gateways.map(g => <option key={g.gateway} value={g.gateway}>{String(g.gateway).toUpperCase()}</option>)}</select></label>
                   <button type="button" onClick={() => void savePrefs()} disabled={busy} className="btn btn-primary">{t('portal.profile.savePrefs')}</button>
                   <div className="text-xs text-muted-foreground">{t('portal.profile.autoPayHint')}</div>
@@ -1513,7 +1566,7 @@ export default function CustomerPortalPage() {
                     <div className="font-semibold text-sm mb-2">{t('portal.profile.savedMethods')}</div>
                     <div className="space-y-2">{savedMethods.map(m => (
                       <div key={m.id} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-2 text-sm">
-                        <div><div className="font-medium">{String(m.gateway || '').toUpperCase()}{m.label ? ` • ${m.label}` : ''}{m.is_default ? <span className="text-[10px] text-info ml-1">{t('portal.profile.default')}</span> : ''}</div><div className="text-xs text-muted-foreground">{m.masked_identifier || t('portal.profile.referenceSaved')} • {m.status}</div></div>
+                        <div><div className="font-medium">{String(m.gateway || '').toUpperCase()}{m.label ? ` • ${m.label}` : ''}{m.is_default ? <span className="text-[10px] text-info ml-1">{t('portal.profile.default')}</span> : ''}</div><div className="text-xs text-muted-foreground">{m.masked_identifier || t('portal.profile.referenceSaved')} • {enumLabel(m.status, t)}</div></div>
                         <div className="flex items-center gap-1.5">
                           {!m.is_default && <button type="button" onClick={() => void setDefaultPaymentMethod(m.id)} disabled={busy} className="btn btn-outline btn-sm">{t('portal.profile.setDefault')}</button>}
                           <button type="button" onClick={() => void removePaymentMethod(m.id)} disabled={busy} className="btn btn-outline btn-sm">{t('portal.profile.remove')}</button>
@@ -1538,11 +1591,6 @@ export default function CustomerPortalPage() {
                 <div className={styles.sideCard}>
                   <div className={styles.sideCardHead}><ShieldCheck className="w-4 h-4" />{t('portal.service.title')}</div>
                   <p className={styles.sideCardText}>{t('portal.service.line')}</p>
-                  <div className={styles.sideList}>
-                    <div className={styles.sideRow}><span>{t('portal.stat.connection')}</span><span>{isOnline ? t('portal.online') : t('portal.offline')}</span></div>
-                    <div className={styles.sideRow}><span>{t('portal.stat.package')}</span><span>{sub.package_name || '-'}</span></div>
-                    <div className={styles.sideRow}><span>{t('portal.expiry')}</span><span>{fmtDate(expiryDate, language)}</span></div>
-                  </div>
                 </div>
                 <div className={styles.sideCard}>
                   <div className={styles.sideCardHead}><LifeBuoy className="w-4 h-4" />{t('portal.help.title')}</div>

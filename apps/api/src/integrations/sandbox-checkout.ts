@@ -28,13 +28,14 @@ export function safeReturnTo(value: unknown, overrideOrigin?: string | null): st
   const fallback = '/portal';
   if (!value) return fallback;
   const raw = String(value).trim();
-  if (!raw) return fallback;
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  if (!raw || raw.includes('\\') || /[\r\n]/.test(raw)) return fallback;
+  const allowed = publicBaseUrl(overrideOrigin);
   try {
-    const candidate = new URL(raw);
+    const candidate = new URL(raw, allowed);
     if (!['http:', 'https:'].includes(candidate.protocol)) return fallback;
-    if (candidate.origin !== publicBaseUrl(overrideOrigin)) return fallback;
-    return `${candidate.pathname}${candidate.search}${candidate.hash}` || fallback;
+    if (candidate.origin !== allowed) return fallback;
+    const dest = `${candidate.pathname}${candidate.search}${candidate.hash}` || fallback;
+    return dest.startsWith('/') && !dest.startsWith('//') ? dest : fallback;
   } catch {
     return fallback;
   }

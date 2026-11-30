@@ -168,14 +168,18 @@ function safeReturnUrl(value: any, requestOrigin?: string | null): string | unde
   if (!value) return undefined;
   try {
     const raw = String(value);
-    if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
-    const candidate = new URL(raw);
-    if (!['http:', 'https:'].includes(candidate.protocol)) return undefined;
+    // Backslashes are treated as slashes by browsers: "/\evil.com" would
+    // otherwise escape to https://evil.com while looking like a local path.
+    if (!raw || raw.includes('\\') || /[\r\n]/.test(raw)) return undefined;
     const bases = [process.env.PORTAL_URL, process.env.PUBLIC_BASE_URL, requestOrigin]
       .filter(Boolean)
       .map((base) => { try { return new URL(String(base)).origin; } catch { return null; } })
-      .filter(Boolean);
-    return bases.includes(candidate.origin) ? candidate.toString() : undefined;
+      .filter((v): v is string => !!v);
+    const reference = bases[0] || 'https://izandesk.local';
+    const candidate = new URL(raw, reference);
+    if (!['http:', 'https:'].includes(candidate.protocol)) return undefined;
+    if (!bases.includes(candidate.origin)) return undefined;
+    return candidate.toString();
   } catch { return undefined; }
 }
 
@@ -371,12 +375,17 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
  * amount: both come from the stored PENDING payment row, and the webhook route
  * still performs signature verification, payment binding and idempotency.
  */
-export async function confirmSandboxCheckout(paymentRef: string) {
+export async function confirmSandboxCheckout(paymentRef: string, expectedSubscriberId?: string) {
   const ref = String(paymentRef || '').trim();
   if (!ref) throw new ValidationError('payment_ref is required');
 
   const payment = (await pool.query('SELECT * FROM payments WHERE payment_ref=$1', [ref])).rows[0] || null;
   if (!payment) throw Object.assign(new Error('Payment not found'), { status: 404 });
+  // The confirming browser must own this payment. A bare payment_ref is not
+  // an authorization token (refs leak via history, referrers and logs).
+  if (expectedSubscriberId && String(payment.subscriber_id || '') !== String(expectedSubscriberId)) {
+    throw httpError(403, 'This payment does not belong to your account');
+  }
   const gateway = String(payment.gateway || 'bkash').toLowerCase();
   const cfg = (await pool.query('SELECT * FROM payment_gateway_configs WHERE gateway=$1', [gateway])).rows[0] || null;
   if (cfg && cfg.enabled === false) {

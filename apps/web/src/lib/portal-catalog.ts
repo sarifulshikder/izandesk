@@ -54,14 +54,55 @@ portal.invoices.payWith|Pay with {gateway}|{gateway} দিয়ে পরিশ�
 portal.invoices.period|Period|সময়কাল
 portal.invoices.total|Total|মোট
 portal.live.rateUnavailable|Live rate unavailable|লাইভ হার পাওয়া যাচ্ছে না
+portal.live.lastReported|last reported (RADIUS)|শেষ রিপোর্ট (RADIUS)
+portal.sandbox.eyebrow|IzanDesk · Sandbox payment|IzanDesk · স্যান্ডবক্স পেমেন্ট
+portal.sandbox.title|Sandbox checkout|স্যান্ডবক্স চেকআউট
+portal.sandbox.warning|Test payment only. No real money is collected.|শুধু পরীক্ষামূলক পেমেন্ট। কোনো বাস্তব অর্থ নেওয়া হয় না।
+portal.sandbox.amount|Amount|অর্থ
+portal.sandbox.gateway|Gateway|গেটওয়ে
+portal.sandbox.reference|Payment reference|পেমেন্ট রেফারেন্স
+portal.sandbox.success|Payment verified and your account has been updated. Returning to the portal…|পেমেন্ট যাচাই হয়েছে এবং আপনার অ্যাকাউন্ট আপডেট হয়েছে। পোর্টালে ফিরে যাচ্ছি…
+portal.sandbox.return|Return to portal|পোর্টালে ফিরুন
+portal.sandbox.confirm|Confirm sandbox payment|স্যান্ডবক্স পেমেন্ট নিশ্চিত করুন
+portal.sandbox.verifying|Verifying…|যাচাই করা হচ্ছে…
+portal.sandbox.incomplete|This checkout link is incomplete. Please return to the portal and start a new payment.|এই চেকআউট লিংকটি অসম্পূর্ণ। অনুগ্রহ করে পোর্টালে ফিরে নতুন পেমেন্ট শুরু করুন।
+portal.sandbox.back|Back to portal|পোর্টালে ফিরে যান
+portal.sandbox.footer|The server verifies the amount and records the payment; this page cannot approve it by itself.|সার্ভার অর্থ যাচাই ও পেমেন্ট রেকর্ড করে; এই পেজ নিজে থেকে অনুমোদন দিতে পারে না।
+portal.sandbox.sessionExpired|Your portal session has expired. Please sign in again to confirm this payment.|আপনার পোর্টাল সেশনের মেয়াদ শেষ। এই পেমেন্ট নিশ্চিত করতে আবার সাইন ইন করুন।
+portal.sandbox.missingRef|Missing payment reference. Please return to the portal and try again.|পেমেন্ট রেফারেন্স নেই। পোর্টালে ফিরে আবার চেষ্টা করুন।
+portal.sandbox.failed|Sandbox confirmation failed|স্যান্ডবক্স নিশ্চিতকরণ ব্যর্থ
+portal.profile.autoPayNote|Auto-pay is not enabled: saved methods are references only and cannot charge automatically.|অটো-পে চালু নেই: সংরক্ষিত মেথড শুধু রেফারেন্স, স্বয়ংক্রিয়ভাবে চার্জ করতে পারে না।
+portal.enum.low|Low|কম
+portal.enum.medium|Medium|মধ্যম
+portal.enum.high|High|বেশি
+portal.enum.critical|Critical|জরুরি
+portal.enum.support|Support|সহায়তা
+portal.enum.billing|Billing|বিলিং
+portal.enum.network|Network|নেটওয়ার্ক
+portal.enum.installation|Installation|ইনস্টলেশন
+portal.enum.other|Other|অন্যান্য
+portal.enum.paid|Paid|পরিশোধিত
+portal.enum.due|Due|বকেয়া
+portal.enum.pending|Pending|অপেক্ষমান
+portal.enum.completed|Completed|সম্পন্ন
+portal.enum.failed|Failed|ব্যর্থ
+portal.enum.open|Open|খোলা
+portal.enum.closed|Closed|বন্ধ
+portal.enum.active|Active|সক্রিয়
+portal.enum.expired|Expired|মেয়াদোত্তীর্ণ
+portal.enum.suspended|Suspended|স্থগিত
+portal.enum.approved|Approved|অনুমোদিত
+portal.enum.rejected|Rejected|প্রত্যাখ্যাত
 portal.live.open|Live traffic popup|লাইভ ট্রাফিক পপআপ
 portal.live.pause|Pause|বিরতি
 portal.live.resume|Resume|চালু
 portal.live.peak|Peak|সর্বোচ্চ
 portal.live.avg|Average|গড়
-portal.live.now|Now|এখন
 portal.live.window|Window|সময়সীমা
 portal.live.unavailable|Live traffic is unavailable right now|এখন লাইভ ট্রাফিক পাওয়া যাচ্ছে না
+portal.loadFailed.title|Could not load your portal|আপনার পোর্টাল লোড করা যায়নি
+portal.loadFailed.hint|Your session is still valid. Check your connection and retry.|আপনার সেশন এখনো বৈধ। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।
+portal.payment.stillPendingHint|You can keep this page open or check again later with the same reference.|আপনি এই পেজ খোলা রাখতে পারেন বা একই রেফারেন্স দিয়ে পরে আবার দেখতে পারেন।
 portal.menu|Open navigation|নেভিগেশন খুলুন
 portal.menu.close|Close navigation|নেভিগেশন বন্ধ করুন
 portal.nav|Portal navigation|পোর্টাল নেভিগেশন
