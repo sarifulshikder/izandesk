@@ -215,7 +215,7 @@ export default function SubscriberLivePage() {
         </div>
         <div className={`dash-stat ${latency?.ok ? (Number(latency.latency_ms) < 50 ? 'dash-stat-success' : Number(latency.latency_ms) < 120 ? 'dash-stat-warning' : 'dash-stat-danger') : 'dash-stat-secondary'}`}>
           <span className="dash-stat-icon"><Signal className="w-4 h-4"/></span>
-          <span className="dash-stat-body"><span className="dash-stat-label">Latency (Ping)</span><span className="dash-stat-value">{latency ? (latency.ok ? `${latency.latency_ms ?? '-'} ms` : 'Unreachable') : (bw.ip_address ? 'Checking...' : '-')}</span><span className="dash-stat-hint">Target: {bw.ip_address || sub.ip_address || 'No IP'}</span></span>
+          <span className="dash-stat-body"><span className="dash-stat-label">Latency (Ping)</span><span className="dash-stat-value">{latency ? (latency.ok ? `${latency.latency_ms ?? '-'} ms` : 'Unreachable') : '—'}</span><span className="dash-stat-hint">{latency ? `Target: ${bw.ip_address || sub.ip_address || 'No IP'}` : 'Run Probe now for RTT'}</span></span>
         </div>
       </div>
 
