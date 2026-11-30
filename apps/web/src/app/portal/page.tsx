@@ -1111,7 +1111,7 @@ export default function CustomerPortalPage() {
                     <div><b>{t('portal.overview.address')}:</b> {sub.address || '-'}</div>
                   </div>
                   <div className="p-3 rounded-xl bg-muted/30 border border-border/60 space-y-2" data-testid="portal-live-traffic">
-                    <div className="text-xs text-muted-foreground">{t('portal.overview.liveTraffic')}</div>
+                    <div className="text-xs text-muted-foreground">{t('portal.overview.liveSession')}</div>
                     <div className="text-sm font-medium">{sess ? `${sessionStatusLabel(sess.status, t)} • ${sess.ip_address || '-'}` : t('portal.noLiveSession')}</div>
                     <div className="text-xs">{t('portal.units.rx')} {fmtBytes(sess?.rx_bytes || 0)} • {t('portal.units.tx')} {fmtBytes(sess?.tx_bytes || 0)}
                       {liveRateUnavailable ? ` • ${t('portal.live.rateUnavailable')}` : ` • ↓${Math.round(Number(sess?.rx_bps || 0) / 1000)} ${t('portal.units.kbps')} ↑${Math.round(Number(sess?.tx_bps || 0) / 1000)} ${t('portal.units.kbps')}`}
@@ -1129,7 +1129,6 @@ export default function CustomerPortalPage() {
                         })}
                       </div>
                     </div>}
-                    {!liveRateUnavailable && <button type="button" onClick={openFocus} className="btn btn-outline btn-sm mt-2">{t('portal.live.open')}</button>}
                   </div>
                 </div>
 

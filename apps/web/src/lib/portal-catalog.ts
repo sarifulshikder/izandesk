@@ -76,6 +76,7 @@ portal.overview.connection|Connection|সংযোগ
 portal.overview.expiry|Expiry|মেয়াদ
 portal.overview.last7Days|Last 7 days|গত ৭ দিন
 portal.overview.liveRate|Live traffic rate|লাইভ ট্রাফিক হার
+portal.overview.liveSession|Live session|লাইভ সেশন
 portal.overview.liveTraffic|Live traffic|লাইভ ট্রাফিক
 portal.overview.monthlyBill|Monthly bill|মাসিক বিল
 portal.overview.noInvoices|No recent invoices.|সাম্প্রতিক কোনো ইনভয়েস নেই।
