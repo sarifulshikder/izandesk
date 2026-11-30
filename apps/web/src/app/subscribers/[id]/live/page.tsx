@@ -39,6 +39,7 @@ export default function SubscriberLivePage() {
   const [diagLoading, setDiagLoading] = useState(false);
   const [focusSamples, setFocusSamples] = useState<any[]>([]);
   const [focusOn, setFocusOn] = useState(false);
+  const [focusWindow, setFocusWindow] = useState(60); // seconds: 30s / 1m / 2m / 5m
   const [probing, setProbing] = useState(false);
   const [diagMsg, setDiagMsg] = useState<string | null>(null);
   const [ticketNo, setTicketNo] = useState<string | null>(null);
@@ -84,7 +85,7 @@ export default function SubscriberLivePage() {
     focusInFlight.current = true;
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/diagnostics/focus-poll`, { method: 'POST' }, token);
-      if (r.ok) setFocusSamples((s) => [...s.slice(-29), r]);
+      if (r.ok) setFocusSamples((s) => [...s.slice(-299), r]); // up to 5 min at 1s
     } catch (e: any) { setDiagMsg(e.message || 'Focused poll failed'); }
     finally { focusInFlight.current = false; }
   }, [token, id]);
@@ -92,8 +93,8 @@ export default function SubscriberLivePage() {
   useEffect(() => {
     if (!focusOn) return;
     void focusPoll();
-    const iv = setInterval(() => { void focusPoll(); }, 2000);
-    const stop = setTimeout(() => setFocusOn(false), 60_000);
+    const iv = setInterval(() => { void focusPoll(); }, 1000);
+    const stop = setTimeout(() => setFocusOn(false), 5 * 60_000);
     return () => { clearInterval(iv); clearTimeout(stop); };
   }, [focusOn, focusPoll]);
 
@@ -155,6 +156,14 @@ export default function SubscriberLivePage() {
   const onus = data?.onu?.linked || [];
   const equipment = data?.onu?.equipment || [];
   const latency = latencyState ?? data?.latency;
+  const focusView = useMemo(() => {
+    const view = focusSamples.slice(-focusWindow);
+    const stat = (key: string) => {
+      const vals = view.map((s) => Number(s[key] || 0));
+      return { peak: vals.length ? Math.max(...vals) : 0, avg: vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0 };
+    };
+    return { view, rx: stat('rx_bps'), tx: stat('tx_bps') };
+  }, [focusSamples, focusWindow]);
 
   const chart = useMemo(() => {
     const W = 700, H = 180, pad = 10;
@@ -248,7 +257,10 @@ export default function SubscriberLivePage() {
           <div className="flex flex-wrap gap-2">
             <button onClick={() => void loadDiag()} className="btn btn-outline btn-sm"><RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`}/>Refresh</button>
             <button onClick={() => void runProbe()} disabled={probing} className="btn btn-outline btn-sm"><Play className="w-3.5 h-3.5"/>{probing ? 'Probing…' : 'Probe now'}</button>
-            <button onClick={() => setFocusOn((v) => !v)} className={`btn btn-sm ${focusOn ? 'btn-danger' : 'btn-primary'}`}>{focusOn ? <><Square className="w-3.5 h-3.5"/>Stop 60s</> : <><Activity className="w-3.5 h-3.5"/>Focus 60s</>}</button>
+            <select className="form-select !w-auto !h-8 !text-xs" value={focusWindow} onChange={(e) => setFocusWindow(Number(e.target.value))} title="Chart window">
+              <option value={30}>30 s</option><option value={60}>1 min</option><option value={120}>2 min</option><option value={300}>5 min</option>
+            </select>
+            <button onClick={() => setFocusOn((v) => !v)} className={`btn btn-sm ${focusOn ? 'btn-danger' : 'btn-primary'}`}>{focusOn ? <><Square className="w-3.5 h-3.5"/>Pause</> : <><Play className="w-3.5 h-3.5"/>Start live</>}</button>
             <button onClick={() => void copyEvidence()} className="btn btn-outline btn-sm"><Copy className="w-3.5 h-3.5"/>Copy evidence</button>
             <button onClick={() => void logTicket()} className="btn btn-outline btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>Log ticket{ticketNo ? ` (${ticketNo})` : ''}</button>
           </div>
@@ -268,11 +280,21 @@ export default function SubscriberLivePage() {
           <DiagMetric label="ONU optical Rx" value={diag?.onu?.rx_power_dbm != null ? `${Number(diag.onu.rx_power_dbm).toFixed(2)} dBm` : '-'} hint={diag?.onu?.olt_name || 'no linked ONU'} tone={rxClass(diag?.onu?.rx_power_dbm)} />
         </div>
 
-        {focusSamples.length > 1 && (
-          <div>
-            <div className="text-xs font-semibold text-muted-foreground mb-2">Focused SNMP samples (2s)</div>
-            <div className="w-full h-28 rounded-xl border border-border/60 bg-muted/20 p-2">
-              <FocusChart samples={focusSamples} />
+        {focusView.view.length > 1 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold">Live traffic</span>
+                <span className={`badge ${focusOn ? 'badge-success' : 'badge-secondary'}`}>{focusOn ? '● LIVE · 1s' : 'PAUSED'}</span>
+                <span className="text-[10px] text-muted-foreground">last {focusWindow}s · SNMP from NAS</span>
+              </div>
+              <div className="flex gap-3 text-[11px] tabular-nums">
+                <span className="text-teal">↓ now {fmtBps(Number(focusView.view[focusView.view.length - 1]?.rx_bps || 0))} · peak {fmtBps(focusView.rx.peak)} · avg {fmtBps(focusView.rx.avg)}</span>
+                <span className="text-indigo">↑ now {fmtBps(Number(focusView.view[focusView.view.length - 1]?.tx_bps || 0))} · peak {fmtBps(focusView.tx.peak)} · avg {fmtBps(focusView.tx.avg)}</span>
+              </div>
+            </div>
+            <div className="w-full h-36 rounded-xl border border-border/60 bg-muted/20 p-2">
+              <FocusChart samples={focusView.view} />
             </div>
           </div>
         )}
@@ -474,7 +496,7 @@ export default function SubscriberLivePage() {
         <div className="text-xs text-muted-foreground flex items-start gap-2"><AlertTriangle className="w-4 h-4 mt-0.5 text-warning"/>Optical/ONU telemetry is polled from the OLT (via SNMP over the tunnel). Refresh or run OLT discovery/telemetry if values look stale.</div>
       </div>
 
-      <div className="text-xs text-muted-foreground">Live bandwidth updates every 5s from stored session state; use Focus 60s for 2s SNMP sampling and Probe now for RTT/loss. Last fetched: {data?.fetched_at ? new Date(data.fetched_at).toLocaleString() : '-'}</div>
+      <div className="text-xs text-muted-foreground">Live bandwidth updates every 5s from stored session state; use Start live for 1s SNMP sampling and Probe now for RTT/loss. Last fetched: {data?.fetched_at ? new Date(data.fetched_at).toLocaleString() : '-'}</div>
     </div>
   );
 }
@@ -521,8 +543,14 @@ function FocusChart({ samples }: { samples: any[] }) {
   const txPts = vals.map((s, i) => `${x(i)},${y(Number(s.tx_bps || 0))}`).join(' ');
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full" preserveAspectRatio="none" aria-label="Focused traffic samples">
-      <polyline fill="none" stroke="#06B6D4" strokeWidth="2" points={rxPts} />
-      <polyline fill="none" stroke="#6366F1" strokeWidth="2" points={txPts} />
+      <defs>
+        <linearGradient id="ltRx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#06B6D4" stopOpacity="0.35"/><stop offset="100%" stopColor="#06B6D4" stopOpacity="0.02"/></linearGradient>
+        <linearGradient id="ltTx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6366F1" stopOpacity="0.28"/><stop offset="100%" stopColor="#6366F1" stopOpacity="0.02"/></linearGradient>
+      </defs>
+      <polygon points={`0,${H} ${txPts} ${W},${H}`} fill="url(#ltTx)" />
+      <polygon points={`0,${H} ${rxPts} ${W},${H}`} fill="url(#ltRx)" />
+      <polyline fill="none" stroke="#6366F1" strokeWidth="2" strokeLinecap="round" points={txPts} />
+      <polyline fill="none" stroke="#06B6D4" strokeWidth="2.5" strokeLinecap="round" points={rxPts} />
     </svg>
   );
 }
