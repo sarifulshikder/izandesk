@@ -734,6 +734,30 @@ export async function getPortalAcsStatus(subscriberId: string) {
   }
 }
 
+/** Operator-facing CPE/Wi-Fi snapshot for the subscriber diagnostics panel. */
+export async function getAcsDiagnosticsForSubscriber(subscriberId: string) {
+  const devices = (await pool.query(
+    `SELECT genieacs_id, serial_number, manufacturer, model_name, status, last_inform_at
+     FROM acs_devices WHERE subscriber_id=$1 ORDER BY updated_at DESC LIMIT 5`,
+    [subscriberId],
+  ).catch(() => ({ rows: [] as any[] }))).rows;
+  const cfg = await getAcsConfig().catch(() => ({ configured: false } as any));
+  const base = { configured: !!cfg.configured, devices: [] as any[] };
+  if (!cfg.configured || !devices.length) return { ...base, linked: devices };
+  const out: any[] = [];
+  for (const d of devices.slice(0, 2)) {
+    try {
+      const data = await acsFetch(`/devices/${qs({ query: { _id: d.genieacs_id } })}`);
+      const device = Array.isArray(data) ? data[0] : data;
+      if (!device) { out.push({ ...d, error: 'Not found in GenieACS' }); continue; }
+      out.push({ ...d, diagnostics: buildDiagnostics(device), summary: pickDeviceSummary(device) });
+    } catch (e: any) {
+      out.push({ ...d, error: String(e?.message || e || 'ACS query failed') });
+    }
+  }
+  return { ...base, linked: devices, devices: out };
+}
+
 export async function updatePortalSubscriberWifi(subscriberId: string, input: any) {
   const deviceId = String(input?.device_id || input?.deviceId || '').trim();
   if (!deviceId) {

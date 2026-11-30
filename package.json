@@ -13,6 +13,7 @@
     "test:e2e:mutations": "E2E_MUTATIONS=1 playwright test",
     "test:mcp": "node scripts/smoke-mcp.mjs",
     "test:snmp": "node scripts/smoke-snmp.mjs",
+    "test:diagnostics": "node scripts/smoke-diagnostics.mjs",
     "test:billing-webhook": "bash scripts/smoke-billing-webhook.sh",
     "seed:e2e": "node scripts/seed-e2e-fixtures.mjs"
   },

@@ -1,103 +1,138 @@
 /**
- * SNMP-based per-subscriber traffic collection for MikroTik routers.
+ * SNMP-based per-subscriber traffic and quality collection for MikroTik routers.
  *
  * Strategy (no login/logout churn):
- *   1. Walk IF-MIB::ifDescr  (.1.3.6.1.2.1.2.2.1.2) → map ifIndex → interface name.
- *      PPPoE interfaces on RouterOS are named "<ppp-username>" or "pppoe-out<n>/<username>".
- *   2. For each matched PPP interface: read ifInOctets / ifOutOctets / ifHCInOctets /
- *      ifHCOutOctets (64-bit counters preferred) and ifOperStatus.
- *   3. Diff counters against the previous poll (stored in-process) and divide by elapsed
- *      seconds to compute bps.  Counter wraps are handled by assuming a wrap at 2^32 (32-bit)
- *      or 2^64 (HC counters).
- *   4. Write rx_bytes, tx_bytes, rx_bps, tx_bps back to subscriber_sessions.
+ *   1. Walk IF-MIB::ifDescr → ifIndex → interface name (cached briefly).
+ *      RouterOS names PPPoE interfaces "<pppoe-USERNAME>" in IF-MIB.
+ *   2. For each matched PPP interface read HC octets (64-bit preferred),
+ *      oper status, discards and error counters.
+ *   3. Diff every counter against the previous poll (memory + Redis so an API
+ *      restart does not blank the rates) and derive bps / drops / errors.
+ *   4. Write rates + snmp_collected_at to subscriber_sessions and interval
+ *      deltas to subscriber_session_quality for troubleshooting and alerts.
  *
- * RouterOS PPPoE interface naming conventions supported:
- *   • "<username>"                 (direct, most common)
- *   • "pppoe-out<n>/<username>"    (some profiles)
- *   • "<username>@domain"          (with realm suffix)
+ * RouterOS IF-MIB direction: ifInOctets = client→router (upload),
+ * ifOutOctets = router→client (download). IzanDesk stores subscriber-centric:
+ * rx_bytes = download, tx_bytes = upload.
  */
 
 import snmp = require('net-snmp');
 import { pool } from '../db';
 import { decryptSecretValue } from '../security/secret-store';
+import { redisDel, redisGetJson, redisSetJson } from '../infra/redis';
+import { emitSubscriberEvent } from './billing';
+import { recordSubscriberQualitySamples } from './telemetry-history';
 
-// IF-MIB OIDs
 // net-snmp requires OIDs WITHOUT a leading dot; a leading dot makes
 // getBulk/subtree fail immediately with "not a valid OID string".
-const OID_IF_DESCR            = '1.3.6.1.2.1.2.2.1.2';    // ifDescr (string)
-const OID_IF_OPER_STATUS       = '1.3.6.1.2.1.2.2.1.8';    // ifOperStatus (1=up, 2=down)
-const OID_IF_IN_OCTETS         = '1.3.6.1.2.1.2.2.1.10';   // ifInOctets  (32-bit)
-const OID_IF_OUT_OCTETS        = '1.3.6.1.2.1.2.2.1.16';   // ifOutOctets (32-bit)
-const OID_IF_HC_IN_OCTETS      = '1.3.6.1.2.1.31.1.1.1.6'; // ifHCInOctets  (64-bit, prefer)
-const OID_IF_HC_OUT_OCTETS     = '1.3.6.1.2.1.31.1.1.1.10';// ifHCOutOctets (64-bit, prefer)
+const OID_IF_DESCR         = '1.3.6.1.2.1.2.2.1.2';    // ifDescr
+const OID_IF_OPER_STATUS   = '1.3.6.1.2.1.2.2.1.8';    // 1 = up
+const OID_IF_IN_OCTETS     = '1.3.6.1.2.1.2.2.1.10';   // 32-bit
+const OID_IF_OUT_OCTETS    = '1.3.6.1.2.1.2.2.1.16';   // 32-bit
+const OID_IF_HC_IN_OCTETS  = '1.3.6.1.2.1.31.1.1.1.6'; // 64-bit, preferred
+const OID_IF_HC_OUT_OCTETS = '1.3.6.1.2.1.31.1.1.1.10';// 64-bit, preferred
+const OID_IF_IN_DISCARDS   = '1.3.6.1.2.1.2.2.1.13';   // congestion / buffer drops
+const OID_IF_OUT_DISCARDS  = '1.3.6.1.2.1.2.2.1.19';   // queue drops
+const OID_IF_IN_ERRORS     = '1.3.6.1.2.1.2.2.1.14';   // physical / CRC errors
+const OID_IF_OUT_ERRORS    = '1.3.6.1.2.1.2.2.1.20';
 
-/** Per-username baseline for counter-diff bps calculation. */
+const WRAP32 = 4294967296n;
+const WRAP64 = 1n << 64n;
+const BASELINE_TTL_SEC = 15 * 60;
+const BASELINE_MAX_AGE_MS = 5 * 60 * 1000;
+const IF_MAP_TTL_MS = 15 * 1000;
+
 interface CounterBaseline {
-  at: number;        // Date.now() ms
-  rxBytes: bigint;   // cumulative in-octets (download on RouterOS: ifIn = from client = upload; see note)
-  txBytes: bigint;   // cumulative out-octets
+  at: number;
+  rxBytes: bigint;
+  txBytes: bigint;
+  inDiscards: bigint;
+  outDiscards: bigint;
+  inErrors: bigint;
+  outErrors: bigint;
 }
 
-/**
- * NOTE on RouterOS PPPoE direction convention:
- *   RouterOS names bytes FROM the client as "rx" and TO the client as "tx".
- *   SNMP IF-MIB uses the NAS interface perspective:
- *     ifInOctets  = bytes received BY the router interface = bytes sent BY the client = upload
- *     ifOutOctets = bytes sent BY the router interface = bytes received BY the client = download
- *
- *   IzanDesk uses ISP/subscriber-centric naming:
- *     rx_bytes = download (bytes from internet TO subscriber)
- *     tx_bytes = upload   (bytes from subscriber TO internet)
- *
- *   Therefore:
- *     rx_bytes (download) ← ifOutOctets (HC preferred)
- *     tx_bytes (upload)   ← ifInOctets  (HC preferred)
- */
+export interface SnmpTrafficResult {
+  username: string;
+  rxBytes: bigint;
+  txBytes: bigint;
+  rxBps: number;
+  txBps: number;
+  rxDeltaBytes: bigint;
+  txDeltaBytes: bigint;
+  inDiscards: bigint;   // per-interval delta
+  outDiscards: bigint;  // per-interval delta
+  inErrors: bigint;     // per-interval delta
+  outErrors: bigint;    // per-interval delta
+  online: boolean;
+}
 
-// In-process counter baselines: routerId → username → baseline
+type RouterDef = { id: string; host: string; snmp_community: string; snmp_port: number };
+type PlanDef = { username: string; subscriber_id: string | null; down: number; up: number };
+
+// routerId → username → baseline (in-process; mirrored to Redis)
 const baselines = new Map<string, Map<string, CounterBaseline>>();
+// routerId → cached SNMP session (no connect/login churn on every poll)
+const snmpSessions = new Map<string, { session: any; signature: string }>();
+// routerId → briefly cached ifDescr walk
+const interfaceMaps = new Map<string, { at: number; map: Map<number, string> }>();
+// Alert streak counter: avoid a single bad sample paging NOC.
+const alertStreaks = new Map<string, { slow: number; loss: number }>();
 
-/** SNMP session factory (SNMPv2c). */
 function createSnmpSession(host: string, community: string, port: number): any {
   return snmp.createSession(host, community, {
-    port,
-    retries: 1,
-    timeout: 4000,
-    version: snmp.Version2c,
+    port, retries: 1, timeout: 4000, version: snmp.Version2c,
   });
 }
 
-/** Promise-wrapper for session.get(oids). */
+function snmpSignature(router: RouterDef, community: string): string {
+  return [router.host, Number(router.snmp_port || 161), community].join('|');
+}
+
+/** Reuse one SNMP session per router; recreate it if credentials/host changed. */
+function getSnmpSession(router: RouterDef, communityOverride?: string): any {
+  const community = String(communityOverride || '').trim()
+    || decryptSecretValue(router.snmp_community)
+    || 'public';
+  const signature = snmpSignature(router, community);
+  const cached = snmpSessions.get(router.id);
+  if (cached && cached.signature === signature) return cached.session;
+  if (cached) { try { cached.session.close(); } catch { /* ignore */ } }
+  const session = createSnmpSession(router.host, community, Number(router.snmp_port || 161));
+  snmpSessions.set(router.id, { session, signature });
+  return session;
+}
+
+function closeSnmpSession(routerId: string): void {
+  const cached = snmpSessions.get(routerId);
+  if (cached) { try { cached.session.close(); } catch { /* ignore */ } }
+  snmpSessions.delete(routerId);
+  interfaceMaps.delete(routerId);
+}
+
 function snmpGet(session: any, oids: string[]): Promise<any[]> {
   return new Promise((resolve, reject) => {
-    session.get(oids, (err: any, varbinds: any[]) => {
-      if (err) return reject(err);
-      resolve(varbinds || []);
-    });
+    session.get(oids, (err: any, varbinds: any[]) => err ? reject(err) : resolve(varbinds || []));
   });
 }
 
-/** Promise-wrapper for session.subtree(oid). Returns array of varbinds. */
 function snmpWalk(session: any, oid: string): Promise<any[]> {
   return new Promise((resolve) => {
     const result: any[] = [];
     session.subtree(
-      oid,
-      20, // maxRepetitions
+      oid, 20,
       (vbs: any[]) => { for (const vb of vbs) if (!snmp.isVarbindError(vb)) result.push(vb); },
-      (err: any) => resolve(result), // always resolve; caller decides what to do with empty
+      () => resolve(result), // resolve even on error; caller decides what to do with an empty walk
     );
   });
 }
 
-/** Convert a varbind value to BigInt safely (handles Counter32, Counter64, Integer, Gauge32). */
 function vbToBigInt(vb: any): bigint {
   if (!vb || snmp.isVarbindError(vb)) return 0n;
   const v = vb.value;
   if (typeof v === 'bigint') return v;
   if (typeof v === 'number') return BigInt(Math.max(0, v));
   if (v && typeof v === 'object' && 'high' in v && 'low' in v) {
-    // Counter64 as {high, low} from net-snmp
     return (BigInt(v.high >>> 0) << 32n) | BigInt(v.low >>> 0);
   }
   if (Buffer.isBuffer(v)) {
@@ -108,20 +143,13 @@ function vbToBigInt(vb: any): bigint {
   return BigInt(Number(v) || 0);
 }
 
-/** Extract ifIndex from a full OID string (last segment). */
 function ifIndexFromOid(oid: string): number {
-  const parts = oid.split('.');
-  return Number(parts[parts.length - 1]) || 0;
+  return Number(String(oid).split('.').pop()) || 0;
 }
 
-/** Normalise PPPoE interface name → possible bare usernames.
- *  RouterOS shows the subscriber username directly as the ifDescr for PPPoE interfaces.
- *  We keep the original name as first candidate so usernames containing '@' or '/'
- *  are never mangled when the exact name is already active. */
+/** RouterOS ifDescr → possible bare usernames (exact name first). */
 function usernameCandidates(ifDescr: string): string[] {
   const raw = String(ifDescr || '').trim();
-  // RouterOS dynamic PPPoE interfaces are named "<pppoe-USERNAME>" in IF-MIB
-  // (angle brackets included), or "pppoe-out<n>/<username>" on some profiles.
   const unwrapped = raw.replace(/^<\s*([^>]+?)\s*>$/, '$1').trim();
   const stripped = unwrapped
     .replace(/^pppoe-out\d+\//i, '')
@@ -129,221 +157,306 @@ function usernameCandidates(ifDescr: string): string[] {
     .replace(/^pppoe-/i, '')
     .trim();
   const candidates = [raw, unwrapped, stripped];
-  // Some usernames carry a realm suffix; keep the full name as a candidate too
-  // because IzanDesk itself stores usernames like "Ac010@Alomgir".
   if (stripped.includes('@')) candidates.push(stripped.replace(/@[^@\s]+$/, '').trim());
   return [...new Set(candidates.filter(Boolean))];
 }
 
-export interface SnmpTrafficResult {
-  username: string;
-  rxBytes: bigint;   // cumulative download (ifOutOctets)
-  txBytes: bigint;   // cumulative upload   (ifInOctets)
-  rxBps: number;     // bits/sec download
-  txBps: number;     // bits/sec upload
-  rxDeltaBytes: bigint; // bytes since previous poll (history buckets)
-  txDeltaBytes: bigint; // bytes since previous poll (history buckets)
-  online: boolean;   // ifOperStatus == 1 (up)
+function counterDelta(current: bigint, previous: bigint, wrap: bigint): bigint {
+  return current >= previous ? current - previous : wrap - previous + current;
+}
+
+async function loadBaselines(routerId: string): Promise<Map<string, CounterBaseline>> {
+  const existing = baselines.get(routerId);
+  if (existing) return existing;
+  let restored = new Map<string, CounterBaseline>();
+  try {
+    const cached = await redisGetJson<any>(`iz:snmp:baselines:${routerId}`);
+    if (cached && typeof cached === 'object') {
+      const now = Date.now();
+      for (const [username, b] of Object.entries<any>(cached)) {
+        if (!b || now - Number(b.at) > BASELINE_MAX_AGE_MS) continue;
+        restored.set(username, {
+          at: Number(b.at),
+          rxBytes: BigInt(b.rxBytes || 0), txBytes: BigInt(b.txBytes || 0),
+          inDiscards: BigInt(b.inDiscards || 0), outDiscards: BigInt(b.outDiscards || 0),
+          inErrors: BigInt(b.inErrors || 0), outErrors: BigInt(b.outErrors || 0),
+        });
+      }
+    }
+  } catch { /* Redis optional */ }
+  baselines.set(routerId, restored);
+  return restored;
+}
+
+async function saveBaselines(routerId: string, map: Map<string, CounterBaseline>): Promise<void> {
+  const serialized: Record<string, any> = {};
+  for (const [username, b] of map) {
+    serialized[username] = {
+      at: b.at,
+      rxBytes: b.rxBytes.toString(), txBytes: b.txBytes.toString(),
+      inDiscards: b.inDiscards.toString(), outDiscards: b.outDiscards.toString(),
+      inErrors: b.inErrors.toString(), outErrors: b.outErrors.toString(),
+    };
+  }
+  await redisSetJson(`iz:snmp:baselines:${routerId}`, serialized, BASELINE_TTL_SEC).catch(() => false);
+  baselines.set(routerId, map);
+}
+
+/** ifDescr walk is cached for a few seconds so a focused poll is cheap. */
+async function getInterfaceMap(session: any, routerId: string): Promise<Map<number, string>> {
+  const cached = interfaceMaps.get(routerId);
+  if (cached && Date.now() - cached.at < IF_MAP_TTL_MS && cached.map.size) return cached.map;
+  const vbs = await snmpWalk(session, OID_IF_DESCR);
+  const map = new Map<number, string>();
+  for (const vb of vbs) {
+    const name = typeof vb.value === 'string' ? vb.value
+      : Buffer.isBuffer(vb.value) ? vb.value.toString('utf8')
+      : String(vb.value || '');
+    map.set(ifIndexFromOid(String(vb.oid)), name);
+  }
+  if (map.size) interfaceMaps.set(routerId, { at: Date.now(), map });
+  return map;
 }
 
 /**
- * Poll one router via SNMP and return per-subscriber traffic counters.
- * Returns empty array if SNMP is unreachable or disabled.
+ * Poll one router via SNMP and return per-subscriber counters + quality deltas.
  */
-export async function snmpPollRouter(router: {
-  id: string;
-  host: string;
-  snmp_community: string;
-  snmp_port: number;
-}, activeUsernames: Set<string>): Promise<SnmpTrafficResult[]> {
-  const community = decryptSecretValue(router.snmp_community) || 'public';
-  const port = Number(router.snmp_port || 161);
-  const session = createSnmpSession(router.host, community, port);
-
+export async function snmpPollRouter(router: RouterDef, activeUsernames: Set<string>): Promise<SnmpTrafficResult[]> {
+  const session = getSnmpSession(router);
   try {
     const now = Date.now();
+    const interfaces = await getInterfaceMap(session, router.id);
+    if (!interfaces.size) return [];
 
-    // 1. Walk ifDescr to find PPPoE interfaces for our active subscribers
-    const descrVbs = await snmpWalk(session, OID_IF_DESCR);
-    if (!descrVbs.length) return [];
-
-    // Build ifIndex → username for only the subscribers we care about
     const ifIndexToUsername = new Map<number, string>();
-    for (const vb of descrVbs) {
-      const name = typeof vb.value === 'string' ? vb.value
-        : Buffer.isBuffer(vb.value) ? vb.value.toString('utf8')
-        : String(vb.value || '');
+    for (const [idx, name] of interfaces) {
       const username = usernameCandidates(name).find((u) => activeUsernames.has(u));
-      if (username) {
-        ifIndexToUsername.set(ifIndexFromOid(String(vb.oid)), username);
-      }
+      if (username) ifIndexToUsername.set(idx, username);
     }
-
     if (!ifIndexToUsername.size) return [];
 
     const indexes = Array.from(ifIndexToUsername.keys());
-
-    // 2. Batch-get HC counters + oper-status for matched interfaces
     const oids: string[] = [];
     for (const idx of indexes) {
       oids.push(
-        `${OID_IF_HC_IN_OCTETS}.${idx}`,
-        `${OID_IF_HC_OUT_OCTETS}.${idx}`,
+        `${OID_IF_HC_IN_OCTETS}.${idx}`, `${OID_IF_HC_OUT_OCTETS}.${idx}`,
         `${OID_IF_OPER_STATUS}.${idx}`,
-        // Fallback 32-bit counters (also fetched; used only if HC returns 0)
-        `${OID_IF_IN_OCTETS}.${idx}`,
-        `${OID_IF_OUT_OCTETS}.${idx}`,
+        `${OID_IF_IN_OCTETS}.${idx}`, `${OID_IF_OUT_OCTETS}.${idx}`,
+        `${OID_IF_IN_DISCARDS}.${idx}`, `${OID_IF_OUT_DISCARDS}.${idx}`,
+        `${OID_IF_IN_ERRORS}.${idx}`, `${OID_IF_OUT_ERRORS}.${idx}`,
       );
     }
 
-    // net-snmp get() has a practical limit of ~20-25 OIDs. Batch in chunks.
-    const CHUNK = 20;
     const allVbs: any[] = [];
-    for (let i = 0; i < oids.length; i += CHUNK) {
-      const chunk = oids.slice(i, i + CHUNK);
-      const vbs = await snmpGet(session, chunk).catch(() => [] as any[]);
+    for (let i = 0; i < oids.length; i += 20) {
+      const vbs = await snmpGet(session, oids.slice(i, i + 20)).catch(() => [] as any[]);
       allVbs.push(...vbs);
     }
 
-    // Index results by OID suffix (ifIndex)
-    const hcIn  = new Map<number, bigint>();
-    const hcOut = new Map<number, bigint>();
-    const in32  = new Map<number, bigint>();
-    const out32 = new Map<number, bigint>();
-    const oper  = new Map<number, number>();
-
+    const values = new Map<string, Map<number, bigint>>();
+    const oper = new Map<number, number>();
     for (const vb of allVbs) {
       if (!vb || snmp.isVarbindError(vb)) continue;
       const oidStr = String(vb.oid);
       const idx = ifIndexFromOid(oidStr);
       if (!idx) continue;
-      if (oidStr.startsWith(OID_IF_HC_IN_OCTETS + '.'))  hcIn.set(idx, vbToBigInt(vb));
-      else if (oidStr.startsWith(OID_IF_HC_OUT_OCTETS + '.')) hcOut.set(idx, vbToBigInt(vb));
-      else if (oidStr.startsWith(OID_IF_OPER_STATUS + '.'))   oper.set(idx, Number(vb.value));
-      else if (oidStr.startsWith(OID_IF_IN_OCTETS + '.'))     in32.set(idx, vbToBigInt(vb));
-      else if (oidStr.startsWith(OID_IF_OUT_OCTETS + '.'))    out32.set(idx, vbToBigInt(vb));
+      const prefix = oidStr.slice(0, oidStr.lastIndexOf('.'));
+      if (prefix === OID_IF_OPER_STATUS) { oper.set(idx, Number(vb.value)); continue; }
+      let bucket = values.get(prefix);
+      if (!bucket) { bucket = new Map<number, bigint>(); values.set(prefix, bucket); }
+      bucket.set(idx, vbToBigInt(vb));
     }
+    const val = (oid: string, idx: number) => values.get(oid)?.get(idx) ?? 0n;
 
-    // 3. Compute per-subscriber results
-    const routerBaselines = baselines.get(router.id) ?? new Map<string, CounterBaseline>();
-    baselines.set(router.id, routerBaselines);
-
+    const routerBaselines = await loadBaselines(router.id);
     const results: SnmpTrafficResult[] = [];
 
     for (const [idx, username] of ifIndexToUsername) {
       const online = (oper.get(idx) ?? 2) === 1;
-
-      // Prefer HC (64-bit) counters; fall back to 32-bit
-      const rawRxBytes = (hcOut.get(idx) ?? 0n) > 0n ? (hcOut.get(idx)!) : (out32.get(idx) ?? 0n);
-      const rawTxBytes = (hcIn.get(idx)  ?? 0n) > 0n ? (hcIn.get(idx)!)  : (in32.get(idx)  ?? 0n);
+      const hcRx = val(OID_IF_HC_OUT_OCTETS, idx);
+      const hcTx = val(OID_IF_HC_IN_OCTETS, idx);
+      const rxBytes = hcRx > 0n ? hcRx : val(OID_IF_OUT_OCTETS, idx);
+      const txBytes = hcTx > 0n ? hcTx : val(OID_IF_IN_OCTETS, idx);
+      const rawInDiscards = val(OID_IF_IN_DISCARDS, idx);
+      const rawOutDiscards = val(OID_IF_OUT_DISCARDS, idx);
+      const rawInErrors = val(OID_IF_IN_ERRORS, idx);
+      const rawOutErrors = val(OID_IF_OUT_ERRORS, idx);
 
       const prev = routerBaselines.get(username);
-      routerBaselines.set(username, { at: now, rxBytes: rawRxBytes, txBytes: rawTxBytes });
+      routerBaselines.set(username, {
+        at: now, rxBytes, txBytes,
+        inDiscards: rawInDiscards, outDiscards: rawOutDiscards,
+        inErrors: rawInErrors, outErrors: rawOutErrors,
+      });
 
-      let rxBps = 0;
-      let txBps = 0;
-      let rxDeltaBytes = 0n;
-      let txDeltaBytes = 0n;
-
+      let rxDeltaBytes = 0n, txDeltaBytes = 0n, inDiscards = 0n, outDiscards = 0n, inErrors = 0n, outErrors = 0n;
+      let rxBps = 0, txBps = 0;
       if (prev && online) {
         const elapsedSec = (now - prev.at) / 1000;
         if (elapsedSec > 0) {
-          const WRAP32 = 4294967296n;
-          const WRAP64 = 1n << 64n;
-          const wrapRx = (hcOut.get(idx) ?? 0n) > 0n ? WRAP64 : WRAP32;
-          const wrapTx = (hcIn.get(idx) ?? 0n) > 0n ? WRAP64 : WRAP32;
-          rxDeltaBytes = rawRxBytes >= prev.rxBytes
-            ? rawRxBytes - prev.rxBytes
-            : wrapRx - prev.rxBytes + rawRxBytes;
-          txDeltaBytes = rawTxBytes >= prev.txBytes
-            ? rawTxBytes - prev.txBytes
-            : wrapTx - prev.txBytes + rawTxBytes;
-
+          rxDeltaBytes = counterDelta(rxBytes, prev.rxBytes, hcRx > 0n ? WRAP64 : WRAP32);
+          txDeltaBytes = counterDelta(txBytes, prev.txBytes, hcTx > 0n ? WRAP64 : WRAP32);
+          inDiscards = counterDelta(rawInDiscards, prev.inDiscards, WRAP32);
+          outDiscards = counterDelta(rawOutDiscards, prev.outDiscards, WRAP32);
+          inErrors = counterDelta(rawInErrors, prev.inErrors, WRAP32);
+          outErrors = counterDelta(rawOutErrors, prev.outErrors, WRAP32);
           rxBps = Math.round((Number(rxDeltaBytes) * 8) / elapsedSec);
           txBps = Math.round((Number(txDeltaBytes) * 8) / elapsedSec);
         }
       }
 
-      results.push({ username, rxBytes: rawRxBytes, txBytes: rawTxBytes, rxBps, txBps, rxDeltaBytes, txDeltaBytes, online });
+      results.push({
+        username, rxBytes, txBytes, rxBps, txBps, rxDeltaBytes, txDeltaBytes,
+        inDiscards, outDiscards, inErrors, outErrors, online,
+      });
     }
-
+    await saveBaselines(router.id, routerBaselines);
     return results;
-  } finally {
-    try { session.close(); } catch { /* ignore */ }
+  } catch (e: any) {
+    // A dead/cached socket must not keep failing every poll.
+    closeSnmpSession(router.id);
+    throw e;
   }
 }
 
+/** Plan speeds and subscriber ids for the usernames we just measured. */
+async function planMap(usernames: string[]): Promise<Map<string, PlanDef>> {
+  const map = new Map<string, PlanDef>();
+  if (!usernames.length) return map;
+  try {
+    const r = await pool.query(
+      `SELECT s.username, s.id::text AS subscriber_id,
+              COALESCE(bp.download_mbps, s.bandwidth_mbps, 0)::numeric AS down,
+              COALESCE(bp.upload_mbps, s.bandwidth_mbps, 0)::numeric AS up
+       FROM subscribers s LEFT JOIN bandwidth_packages bp ON bp.name = s.package_name
+       WHERE s.username = ANY($1::text[])`, [usernames],
+    );
+    for (const row of r.rows) map.set(String(row.username), {
+      username: String(row.username), subscriber_id: row.subscriber_id || null,
+      down: Number(row.down || 0), up: Number(row.up || 0),
+    });
+  } catch { /* plan speed is advisory */ }
+  return map;
+}
+
+/** Persist rates, quality deltas and (when warranted) NOC alerts. */
+async function persistSnmpResults(
+  results: SnmpTrafficResult[],
+  plans: Map<string, PlanDef>,
+  routerId?: string | null,
+): Promise<void> {
+  const now = new Date();
+  const quality: any[] = [];
+  for (const r of results) {
+    if (!r.online) continue; // session collector owns ONLINE/OFFLINE state
+    const plan = plans.get(r.username);
+    await pool.query(
+      `UPDATE subscriber_sessions
+       SET rx_bytes = GREATEST(rx_bytes, $1), tx_bytes = GREATEST(tx_bytes, $2),
+           rx_bps = $3, tx_bps = $4, snmp_collected_at = $5, updated_at = now()
+       WHERE username = $6`,
+      [r.rxBytes, r.txBytes, r.rxBps, r.txBps, now, r.username],
+    ).catch(() => {/* row may not exist yet; session poller will create it */});
+    quality.push({
+      subscriber_id: plan?.subscriber_id || null,
+      router_id: routerId || null,
+      username: r.username,
+      rx_bps: r.rxBps, tx_bps: r.txBps,
+      rx_delta_bytes: r.rxDeltaBytes, tx_delta_bytes: r.txDeltaBytes,
+      in_discards: r.inDiscards, out_discards: r.outDiscards,
+      in_errors: r.inErrors, out_errors: r.outErrors,
+      plan_down_mbps: plan?.down || null, plan_up_mbps: plan?.up || null,
+      source: 'snmp',
+    });
+    await evaluateQuality(r, plan);
+  }
+  await recordSubscriberQualitySamples(quality);
+}
+
+/** Two consecutive bad samples are required before an alert is raised. */
+async function evaluateQuality(r: SnmpTrafficResult, plan: PlanDef | undefined): Promise<void> {
+  if (!plan?.subscriber_id) return;
+  const nearLimit = (plan.down > 0 && r.rxBps >= plan.down * 1_000_000 * 0.9)
+    || (plan.up > 0 && r.txBps >= plan.up * 1_000_000 * 0.9);
+  const drops = Number(r.inDiscards + r.outDiscards);
+  const errors = Number(r.inErrors + r.outErrors);
+  const streak = alertStreaks.get(r.username) || { slow: 0, loss: 0 };
+  streak.slow = nearLimit && drops > 0 ? streak.slow + 1 : 0;
+  streak.loss = errors > 0 && !nearLimit ? streak.loss + 1 : 0;
+  alertStreaks.set(r.username, streak);
+  const details = {
+    reason: nearLimit ? 'throughput near plan limit with interface drops' : 'interface errors',
+    username: r.username,
+    rx_bps: r.rxBps, tx_bps: r.txBps,
+    plan_down_mbps: plan.down, plan_up_mbps: plan.up,
+    discards: drops, errors,
+  };
+  if (streak.slow === 2) await emitSubscriberEvent('SUBSCRIBER_SLOW', plan.subscriber_id, details);
+  if (streak.loss === 2) await emitSubscriberEvent('SUBSCRIBER_PACKET_LOSS', plan.subscriber_id, details);
+}
+
 /**
- * Run SNMP traffic poll for all SNMP-enabled routers and write results into
- * subscriber_sessions.  Called from the network-collector session loop.
- *
- * @param activeUsernames  Set of usernames that the RouterOS API already found ONLINE
- *                         (we only poll SNMP for currently-active PPP sessions to keep
- *                         the ifDescr walk fast on large routers).
+ * Poll all SNMP-enabled routers. Called from the session collector after the
+ * API/RADIUS session writes so measured rates are not overwritten.
  */
 export async function runSnmpTrafficCollection(
-  routers: Array<{ id: string; host: string; snmp_enabled: boolean; snmp_community: string; snmp_port: number }>,
+  routers: Array<RouterDef & { snmp_enabled: boolean }>,
   activeUsernames: Set<string>,
 ): Promise<Map<string, SnmpTrafficResult>> {
-  /** username → result (last-write-wins across routers) */
   const collected = new Map<string, SnmpTrafficResult>();
-
   for (const rt of routers) {
     if (!rt.snmp_enabled) continue;
     try {
       const results = await snmpPollRouter(rt, activeUsernames);
-      // Drop baselines for sessions that went away, otherwise a subscriber
-      // reconnecting minutes later would be charged the whole idle gap as rate.
+      await persistSnmpResults(results, await planMap(results.map((r) => r.username)), rt.id);
       const routerBaselines = baselines.get(rt.id);
       if (routerBaselines) {
         const stillActive = new Set(results.map((r) => r.username));
         for (const username of routerBaselines.keys()) {
           if (!stillActive.has(username)) routerBaselines.delete(username);
         }
+        await saveBaselines(rt.id, routerBaselines);
       }
       for (const r of results) collected.set(r.username, r);
     } catch (e: any) {
       console.warn(`[SNMP] router ${rt.id} (${rt.host}) poll failed: ${e.message}`);
     }
   }
-
-  // Write results into subscriber_sessions
-  if (collected.size) {
-    const now = new Date();
-    for (const [username, r] of collected) {
-      // A down PPP interface is not a usable live rate. The session collector
-      // remains authoritative for ONLINE/OFFLINE state.
-      if (!r.online) continue;
-      await pool.query(
-        `UPDATE subscriber_sessions
-         SET rx_bytes = GREATEST(rx_bytes, $1),
-             tx_bytes = GREATEST(tx_bytes, $2),
-             rx_bps   = $3,
-             tx_bps   = $4,
-             snmp_collected_at = $5,
-             updated_at = now()
-         WHERE username = $6`,
-        [r.rxBytes, r.txBytes, r.rxBps, r.txBps, now, username],
-      ).catch(() => {/* row may not exist yet; session poller will create it next tick */});
-    }
-  }
-
   return collected;
 }
 
 /**
- * Lightweight connectivity/config check used by the "Test SNMP" button.
- * It walks ifDescr once and reports how many subscriber PPPoE interfaces were
- * recognised, without changing any counters or session rows.
+ * On-demand focused poll of ONE subscriber (staff diagnostics panel). Uses the
+ * same cached session/baselines as the collector, so a 2s refresh computes a
+ * real delta instead of stealing the collector's interval.
  */
+export async function snmpPollSubscriber(subscriberId: string): Promise<SnmpTrafficResult | null> {
+  const sub = (await pool.query('SELECT id, username, router_id FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  if (!sub?.username) return null;
+  const sess = (await pool.query(
+    'SELECT router_id FROM subscriber_sessions WHERE subscriber_id=$1 OR username=$2 ORDER BY updated_at DESC LIMIT 1',
+    [subscriberId, sub.username],
+  )).rows[0];
+  const routerId = sess?.router_id || sub.router_id;
+  if (!routerId) return null;
+  const rt = (await pool.query(
+    'SELECT id, host, snmp_enabled, snmp_community, snmp_port FROM network_routers WHERE id=$1', [routerId],
+  )).rows[0];
+  if (!rt?.snmp_enabled) return null;
+  const results = await snmpPollRouter(rt, new Set([String(sub.username)]));
+  const result = results.find((x) => x.username === sub.username) || null;
+  if (result) await persistSnmpResults([result], await planMap([result.username]), String(rt.id));
+  return result;
+}
+
+/** SNMP v2c reachability check for the router "Test SNMP" button. */
 export async function snmpProbeRouter(
   router: { host: string; snmp_community: string; snmp_port: number },
   activeUsernames: Set<string>,
   communityOverride?: string,
 ): Promise<{ ok: boolean; interfaces: number; matched: number; sample: string[]; error?: string }> {
   const community = String(communityOverride || '').trim()
-    || decryptSecretValue(router.snmp_community)
-    || 'public';
+    || decryptSecretValue(router.snmp_community) || 'public';
   const session = createSnmpSession(router.host, community, Number(router.snmp_port || 161));
   try {
     const vbs = await snmpWalk(session, OID_IF_DESCR);
@@ -365,7 +478,9 @@ export async function snmpProbeRouter(
   }
 }
 
-/** Clear baselines for a router (call when router is disabled/deleted). */
+/** Clear baselines and close the cached socket when a router is disabled/deleted. */
 export function clearSnmpBaselines(routerId: string): void {
   baselines.delete(routerId);
+  closeSnmpSession(routerId);
+  void redisDel(`iz:snmp:baselines:${routerId}`);
 }

@@ -18,6 +18,8 @@ export type EventAlertKey =
   | 'SUBSCRIBER_REACTIVATED'
   | 'SUBSCRIBER_OFFLINE'
   | 'SUBSCRIBER_ONLINE'
+  | 'SUBSCRIBER_SLOW'
+  | 'SUBSCRIBER_PACKET_LOSS'
   | 'ROUTER_OFFLINE'
   | 'ROUTER_ONLINE'
   | 'OLT_OFFLINE'
@@ -69,6 +71,14 @@ const SPECS: Record<EventAlertKey, Spec> = {
   SUBSCRIBER_ONLINE: {
     source: 'SUBSCRIBER_CONNECTIVITY', severity: 'INFO', category: 'subscriber_connectivity', dedupeMinutes: 120,
     title: (l) => `Subscriber back online: ${l}`,
+  },
+  SUBSCRIBER_SLOW: {
+    source: 'SUBSCRIBER_QUALITY', severity: 'WARNING', category: 'subscriber_connectivity', dedupeMinutes: 60,
+    title: (l) => `Slow connection / congestion: ${l}`,
+  },
+  SUBSCRIBER_PACKET_LOSS: {
+    source: 'SUBSCRIBER_QUALITY', severity: 'WARNING', category: 'subscriber_connectivity', dedupeMinutes: 60,
+    title: (l) => `Interface errors / packet loss: ${l}`,
   },
   ROUTER_OFFLINE: {
     source: 'DEVICE_CONNECTIVITY', severity: 'CRITICAL', category: 'device_connectivity', dedupeMinutes: 30,

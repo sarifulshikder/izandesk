@@ -1,6 +1,6 @@
 import { pool } from '../db';
 import { freshRadiusSessionSql, radiusSessionSeenAtSql } from './usage';
-import { mikrotikActiveSessions, mikrotikTelemetry } from './mikrotik';
+import { mikrotikActiveSessions, mikrotikPing, mikrotikTelemetry } from './mikrotik';
 import { mikrotikErrorMessage } from './mikrotik-errors';
 import { emitConnectivityTransition, resolveEventAlert } from './event-alerts';
 import { emitSubscriberEvent, tryAcquireSchedulerLock } from './billing';
@@ -371,6 +371,34 @@ export async function collectOltOpticalOnce(): Promise<{ ok: boolean; olts: numb
   }
 }
 
+/** Synthetic RTT/jitter/loss from each NAS toward upstream targets. Shows
+ *  whether a customer complaint is line-specific or router/area-wide. */
+export async function collectRouterQualityOnce(): Promise<{ ok: boolean; routers: number; samples: number }> {
+  try {
+    const routers = (await pool.query(
+      `SELECT * FROM network_routers WHERE is_enabled=true AND upper(integration_mode) IN ('API','REST') ORDER BY created_at ASC`,
+    )).rows;
+    const targets = String(process.env.DIAG_UPSTREAM_TARGETS || '1.1.1.1,8.8.8.8')
+      .split(',').map((s) => s.trim()).filter((s) => /^[a-zA-Z0-9.:_-]+$/.test(s)).slice(0, 3);
+    let samples = 0;
+    for (const router of routers) {
+      for (const target of targets) {
+        const p = await mikrotikPing(router, target, 3).catch(() => null);
+        if (!p) continue;
+        await pool.query(
+          `INSERT INTO router_probe_results(router_id, target, source, packets_sent, packets_received, loss_pct, rtt_min_ms, rtt_avg_ms, rtt_max_ms, jitter_ms)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [router.id, p.target, p.source, p.packets_sent, p.packets_received, p.loss_pct, p.rtt_min_ms, p.rtt_avg_ms, p.rtt_max_ms, p.jitter_ms],
+        ).catch(() => {});
+        samples += 1;
+      }
+    }
+    return { ok: true, routers: routers.length, samples };
+  } catch (e: any) {
+    return { ok: false, routers: 0, samples: 0, error: e?.message || String(e) } as any;
+  }
+}
+
 export function startNetworkCollector() {
   if (LITE_MODE) {
     console.log('[NetworkCollector] lite mode: collectors disabled (set IZAN_LITE=false to enable)');
@@ -408,14 +436,26 @@ export function startNetworkCollector() {
     } catch (e: any) { console.warn('[NetworkCollector] olt-optical error:', e.message); }
   };
 
+  const runRouterQuality = async () => {
+    try {
+      await withSchedulerRun('collector:router-quality', async () => {
+        const locked = await tryAcquireSchedulerLock('collector:router-quality', 4 * 60 * 1000).catch(() => false);
+        if (!locked) return { skipped: 'lock' };
+        return await collectRouterQualityOnce();
+      });
+    } catch (e: any) { console.warn('[NetworkCollector] router-quality error:', e.message); }
+  };
+
   registerQueueHandler('network', 'sessions-collect', runSessions);
   registerQueueHandler('network', 'telemetry-collect', runTelemetry);
   registerQueueHandler('network', 'olt-telemetry-sweep', runOltOptical);
+  registerQueueHandler('network', 'router-quality-sweep', runRouterQuality);
 
   if (isQueuesActive()) {
     if (SESSIONS_COLLECTOR_MS > 0) void scheduleRecurringJob('network', 'sched:sessions-collect', 'sessions-collect', SESSIONS_COLLECTOR_MS);
     if (TELEMETRY_COLLECTOR_MS > 0) void scheduleRecurringJob('network', 'sched:telemetry-collect', 'telemetry-collect', TELEMETRY_COLLECTOR_MS);
     void scheduleRecurringJob('network', 'sched:olt-optical', 'olt-telemetry-sweep', 5 * 60 * 1000);
+    void scheduleRecurringJob('network', 'sched:router-quality', 'router-quality-sweep', 5 * 60 * 1000);
     console.log('[NetworkCollector] scheduled via BullMQ workers');
     return;
   }
@@ -431,4 +471,5 @@ export function startNetworkCollector() {
     console.log(`[NetworkCollector] telemetry every ${Math.round(TELEMETRY_COLLECTOR_MS / 1000)}s`);
   }
   setInterval(runOltOptical, 5 * 60 * 1000).unref?.();
+  setInterval(runRouterQuality, 5 * 60 * 1000).unref?.();
 }

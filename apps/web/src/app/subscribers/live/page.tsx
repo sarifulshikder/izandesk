@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Activity, Wifi, ArrowDown, ArrowUp, Search, Router } from 'lucide-react';
@@ -25,6 +26,9 @@ function fmtUptime(sec: any) {
 
 export default function LiveSubscribersPage() {
   const { token } = useAuth();
+  const router = useRouter();
+  const [lookup, setLookup] = useState('');
+  const [lookupResults, setLookupResults] = useState<AnyObj[]>([]);
   const [sessions, setSessions] = useState<AnyObj[]>([]);
   const [summary, setSummary] = useState<AnyObj>({ online: 0, total: 0, aggRxBps: 0, aggTxBps: 0 });
   const [loading, setLoading] = useState(false);
@@ -57,6 +61,16 @@ export default function LiveSubscribersPage() {
     });
   }, [sessions, q, status]);
 
+  const findSubscriber = async () => {
+    if (!token || !lookup.trim()) return;
+    try {
+      const res = await apiFetch<{ data: AnyObj[] }>(`/api/subscribers?q=${encodeURIComponent(lookup.trim())}&limit=5`, {}, token);
+      const rows = res.data || [];
+      setLookupResults(rows);
+      if (rows.length === 1) router.push(`/subscribers/${rows[0].id}/live`);
+    } catch { setLookupResults([]); }
+  };
+
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
@@ -68,6 +82,27 @@ export default function LiveSubscribersPage() {
         <div className="page-actions">
           <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
         </div>
+      </div>
+
+      <div className="card p-3 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-muted-foreground">Customer called? Find by phone / client code / username:</span>
+        <input
+          className="form-control !w-[260px]"
+          placeholder="e.g. 01923774843 or IZN-00072"
+          value={lookup}
+          onChange={(e) => setLookup(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') void findSubscriber(); }}
+        />
+        <button onClick={() => void findSubscriber()} className="btn btn-primary btn-sm"><Search className="w-3.5 h-3.5"/>Open live diagnostics</button>
+        {lookupResults.length > 1 && (
+          <div className="w-full flex flex-wrap gap-2 pt-1">
+            {lookupResults.map((s) => (
+              <Link key={s.id} href={`/subscribers/${s.id}/live`} className="text-xs px-2 py-1 rounded-lg border border-border hover:bg-muted">
+                {s.full_name || s.username} <span className="font-mono text-muted-foreground">{s.client_code || s.phone || ''}</span>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
 
       {error && <div className="alert alert-danger">{error}</div>}

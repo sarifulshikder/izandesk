@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { ArrowLeft, RefreshCw, Wifi, Activity, Gauge, Globe, KeyRound, Signal, Server, AlertTriangle, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Wifi, Activity, Gauge, Globe, KeyRound, Signal, Server, AlertTriangle, Eye, EyeOff, Stethoscope, Copy, Play, Square } from 'lucide-react';
 
 function fmtBps(bps: number) {
   const n = Number(bps || 0);
@@ -32,28 +32,32 @@ export default function SubscriberLivePage() {
   const [showPass, setShowPass] = useState(false);
   const [bwHistory, setBwHistory] = useState<Array<{ t: number; rx: number; tx: number }>>([]);
   const [latencyState, setLatencyState] = useState<any>(null);
-  const lastPingAt = useRef(0);
   const inFlight = useRef(false);
 
-  const load = useCallback(async (opts?: { ping?: boolean; silent?: boolean }) => {
+  // On-demand call-handling diagnostics (separate from the 5s cached live poll)
+  const [diag, setDiag] = useState<any>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [focusSamples, setFocusSamples] = useState<any[]>([]);
+  const [focusOn, setFocusOn] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const [diagMsg, setDiagMsg] = useState<string | null>(null);
+  const [ticketNo, setTicketNo] = useState<string | null>(null);
+  const focusInFlight = useRef(false);
+
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
     if (!token || !id) return;
-    if (inFlight.current && opts?.silent) return; // avoid piling up 1s polls
-    const ping = opts?.ping ?? false;
+    if (inFlight.current && opts?.silent) return; // avoid piling up fast polls
     inFlight.current = true;
     if (!opts?.silent) setLoading(true);
     if (!opts?.silent) setError(null);
     try {
-      const res = await apiFetch<any>(`/api/subscribers/${id}/live${ping ? '' : '?ping=0'}`, {}, token);
+      // Never use the ping=1 variant here: it also triggers a slow OLT FDB
+      // walk and blocks the whole page. Active RTT comes from diagnostics/probe.
+      const res = await apiFetch<any>(`/api/subscribers/${id}/live?ping=0`, {}, token);
       setData(res);
       const rx = Number(res?.bandwidth?.rx_bps || 0);
       const tx = Number(res?.bandwidth?.tx_bps || 0);
       setBwHistory(h => [...h.slice(-59), { t: Date.now(), rx, tx }]); // last 60s
-      if (ping) {
-        lastPingAt.current = Date.now();
-        setLatencyState(res?.latency ?? null);
-      } else if (res?.latency) {
-        setLatencyState(res.latency);
-      }
     } catch (e: any) {
       if (!opts?.silent) setError(e.message || 'Failed to load live data');
     } finally {
@@ -62,19 +66,88 @@ export default function SubscriberLivePage() {
     }
   }, [token, id]);
 
+  const loadDiag = useCallback(async () => {
+    if (!token || !id) return;
+    setDiagLoading(true);
+    try {
+      const res = await apiFetch<any>(`/api/subscribers/${id}/diagnostics`, {}, token);
+      setDiag(res);
+      setDiagMsg(null);
+    } catch (e: any) { setDiagMsg(e.message || 'Failed to load diagnostics'); }
+    finally { setDiagLoading(false); }
+  }, [token, id]);
+
+  useEffect(() => { if (token && id) void loadDiag(); }, [token, id, loadDiag]);
+
+  const focusPoll = useCallback(async () => {
+    if (!token || !id || focusInFlight.current) return;
+    focusInFlight.current = true;
+    try {
+      const r = await apiFetch<any>(`/api/subscribers/${id}/diagnostics/focus-poll`, { method: 'POST' }, token);
+      if (r.ok) setFocusSamples((s) => [...s.slice(-29), r]);
+    } catch (e: any) { setDiagMsg(e.message || 'Focused poll failed'); }
+    finally { focusInFlight.current = false; }
+  }, [token, id]);
+
+  useEffect(() => {
+    if (!focusOn) return;
+    void focusPoll();
+    const iv = setInterval(() => { void focusPoll(); }, 2000);
+    const stop = setTimeout(() => setFocusOn(false), 60_000);
+    return () => { clearInterval(iv); clearTimeout(stop); };
+  }, [focusOn, focusPoll]);
+
+  const runProbe = async () => {
+    if (!token || !id) return;
+    setProbing(true); setDiagMsg(null);
+    try {
+      await apiFetch<any>(`/api/subscribers/${id}/diagnostics/probe`, { method: 'POST' }, token);
+      await loadDiag();
+    } catch (e: any) { setDiagMsg(e.message || 'Probe failed'); }
+    finally { setProbing(false); }
+  };
+
+  const copyEvidence = async () => {
+    try {
+      await navigator.clipboard.writeText(String(diag?.evidence || ''));
+      setDiagMsg('Evidence copied to clipboard');
+    } catch { setDiagMsg('Clipboard unavailable — select the evidence text manually'); }
+  };
+
+  const logTicket = async () => {
+    if (!token || !id || !diag?.evidence) return;
+    try {
+      const r = await apiFetch<any>('/api/tickets', {
+        method: 'POST',
+        body: JSON.stringify({
+          subject: `Slow internet report — ${diag?.subscriber?.client_code || ''} ${diag?.subscriber?.username || ''}`.trim(),
+          description: diag.evidence,
+          subscriber_id: id,
+          category: 'NETWORK',
+          priority: 'HIGH',
+          source: 'LIVE_DIAGNOSTICS',
+        }),
+      }, token);
+      setTicketNo(r?.data?.ticket_no || null);
+      setDiagMsg(r?.data?.ticket_no ? `Ticket ${r.data.ticket_no} created with evidence` : 'Ticket created');
+    } catch (e: any) { setDiagMsg(e.message || 'Failed to create ticket'); }
+  };
+
   useEffect(() => {
     if (!token || !id) return;
     let cancelled = false;
-    const tick = async (forcePing = false) => {
-      if (cancelled) return;
-      const now = Date.now();
-      const shouldPing = forcePing || (now - lastPingAt.current > 15000);
-      await load({ ping: shouldPing, silent: true });
-    };
-    load({ ping: true });
-    const t = setInterval(() => { tick(false); }, 5000);
+    void load({ silent: true });
+    const t = setInterval(() => { if (!cancelled) void load({ silent: true }); }, 5000);
     return () => { cancelled = true; clearInterval(t); };
   }, [token, id, load]);
+
+  // RTT comes from the on-demand NAS probe (no slow OLT lookup on page load).
+  useEffect(() => {
+    const target = diag?.session?.ip_address || diag?.subscriber?.ip_address;
+    const probe = diag?.probes?.find((p: any) => p.target === target);
+    if (!probe) return;
+    setLatencyState({ ok: Number(probe.loss_pct || 0) === 0, latency_ms: probe.rtt_avg_ms ?? null });
+  }, [diag]);
 
   const sub = data?.subscriber || {};
   const bw = data?.bandwidth || {};
@@ -112,7 +185,7 @@ export default function SubscriberLivePage() {
         </div>
         <div className="page-actions">
           <Link href="/subscribers/live" className="btn btn-outline"><Activity className="w-4 h-4"/>All Live Sessions</Link>
-          <button onClick={() => load({ ping: true })} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>Refresh</button>
+          <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>Refresh</button>
         </div>
       </div>
 
@@ -140,7 +213,7 @@ export default function SubscriberLivePage() {
       <div className="card p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
           <div>
-            <h2 className="font-bold flex items-center gap-2"><Activity className="w-4 h-4 text-primary"/>Live Bandwidth (1s updates)</h2>
+            <h2 className="font-bold flex items-center gap-2"><Activity className="w-4 h-4 text-primary"/>Live Bandwidth (5s updates)</h2>
             <p className="text-xs text-muted-foreground">Real-time RX/TX throughput for this subscriber (last ~60 seconds)</p>
           </div>
           <div className="flex items-center gap-2 text-xs">
@@ -161,8 +234,97 @@ export default function SubscriberLivePage() {
           </svg>
           <div className="absolute bottom-2 left-3 text-[10px] font-mono text-muted-foreground flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-            <span>Updating every 1s • Peak scale {fmtBps(chart.max)} • RX cyan / TX indigo</span>
+            <span>Updating every 5s • Peak scale {fmtBps(chart.max)} • RX cyan / TX indigo</span>
           </div>
+        </div>
+      </div>
+
+      <div className="card p-5 space-y-4 border-primary/25">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-bold flex items-center gap-2"><Stethoscope className="w-4 h-4 text-primary"/>Call-handling Diagnostics</h2>
+            <p className="text-xs text-muted-foreground">Live router-side evidence: measured rate vs plan, drops/errors, active probes and node load. Use this while the customer is on the phone.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => void loadDiag()} className="btn btn-outline btn-sm"><RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`}/>Refresh</button>
+            <button onClick={() => void runProbe()} disabled={probing} className="btn btn-outline btn-sm"><Play className="w-3.5 h-3.5"/>{probing ? 'Probing…' : 'Probe now'}</button>
+            <button onClick={() => setFocusOn((v) => !v)} className={`btn btn-sm ${focusOn ? 'btn-danger' : 'btn-primary'}`}>{focusOn ? <><Square className="w-3.5 h-3.5"/>Stop 60s</> : <><Activity className="w-3.5 h-3.5"/>Focus 60s</>}</button>
+            <button onClick={() => void copyEvidence()} className="btn btn-outline btn-sm"><Copy className="w-3.5 h-3.5"/>Copy evidence</button>
+            <button onClick={() => void logTicket()} className="btn btn-outline btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>Log ticket{ticketNo ? ` (${ticketNo})` : ''}</button>
+          </div>
+        </div>
+        {diagMsg && <div className="alert alert-warning">
+          {diagMsg}
+        </div>}
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <DiagMetric label="Measured down" value={fmtBps(Number(diag?.session?.rx_bps || 0))} hint={diag?.rate_available ? 'SNMP · fresh' : 'not fresh'} tone="info" />
+          <DiagMetric label="Measured up" value={fmtBps(Number(diag?.session?.tx_bps || 0))} hint="live interface" tone="indigo" />
+          <DiagMetric label="Plan down / up" value={diag?.plan?.download_mbps ? `${diag.plan.download_mbps} / ${diag.plan.upload_mbps ?? '-'} Mbps` : 'Not configured'} hint={diag?.router_plan?.down ? 'from RouterOS' : 'no rate-limit found'} tone="primary" />
+          <DiagMetric label="Interface drops" value={String(Number(diag?.quality?.[0]?.in_discards || 0) + Number(diag?.quality?.[0]?.out_discards || 0))} hint="last SNMP poll" tone={Number(diag?.quality?.[0]?.out_discards || 0) > 0 ? 'warning' : 'success'} />
+          <DiagMetric label="Interface errors" value={String(Number(diag?.quality?.[0]?.in_errors || 0) + Number(diag?.quality?.[0]?.out_errors || 0))} hint="CRC / physical" tone={Number(diag?.quality?.[0]?.in_errors || 0) > 0 ? 'danger' : 'success'} />
+          <DiagMetric label="Subscriber RTT" value={diag?.probes?.find((p: any) => p.target === (diag?.session?.ip_address || diag?.subscriber?.ip_address))?.rtt_avg_ms != null ? `${diag.probes.find((p: any) => p.target === (diag?.session?.ip_address || diag?.subscriber?.ip_address))?.rtt_avg_ms} ms` : '-'} hint="NAS → subscriber" tone="info" />
+          <DiagMetric label="Upstream loss" value={`${Number(diag?.probes?.find((p: any) => p.target === '1.1.1.1')?.loss_pct || 0).toFixed(1)}%`} hint="to 1.1.1.1 / 8.8.8.8" tone={Number(diag?.probes?.find((p: any) => p.target === '1.1.1.1')?.loss_pct || 0) > 1 ? 'danger' : 'success'} />
+          <DiagMetric label="ONU optical Rx" value={diag?.onu?.rx_power_dbm != null ? `${Number(diag.onu.rx_power_dbm).toFixed(2)} dBm` : '-'} hint={diag?.onu?.olt_name || 'no linked ONU'} tone={rxClass(diag?.onu?.rx_power_dbm)} />
+        </div>
+
+        {focusSamples.length > 1 && (
+          <div>
+            <div className="text-xs font-semibold text-muted-foreground mb-2">Focused SNMP samples (2s)</div>
+            <div className="w-full h-28 rounded-xl border border-border/60 bg-muted/20 p-2">
+              <FocusChart samples={focusSamples} />
+            </div>
+          </div>
+        )}
+
+        {diag?.router?.router && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="p-3 rounded-xl border border-border/60 bg-muted/20">
+              <div className="text-xs font-semibold mb-2">Router / NAS context — {diag.router.router.name}</div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <Info label="Online sessions" value={`${diag.router.totals?.online ?? 0} / ${diag.router.totals?.total ?? 0}`} />
+                <Info label="Aggregate traffic" value={`↓${fmtBps(Number(diag.router.totals?.agg_rx_bps || 0))} ↑${fmtBps(Number(diag.router.totals?.agg_tx_bps || 0))}`} />
+                <Info label="Router CPU" value={`${Number(diag.router.router.cpu_load || 0).toFixed(1)}%`} />
+                <Info label="Status" value={diag.router.router.status || '-'} />
+                <Info label="Upstream RTT" value={diag.router.probes?.[0]?.rtt_avg_ms != null ? `${diag.router.probes[0].rtt_avg_ms} ms` : '-'} />
+                <Info label="Upstream loss" value={diag.router.probes?.[0] ? `${Number(diag.router.probes[0].loss_pct || 0).toFixed(1)}%` : '-'} />
+              </div>
+            </div>
+            <div className="p-3 rounded-xl border border-border/60 bg-muted/20">
+              <div className="text-xs font-semibold mb-2">Top talkers on this NAS</div>
+              <div className="space-y-1 max-h-32 overflow-auto">
+                {(diag.router.top_talkers || []).slice(0, 6).map((t: any, i: number) => (
+                  <div key={t.username || i} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-mono">{t.username}</span>
+                    <span className="shrink-0 tabular-nums">↓{fmtBps(Number(t.rx_bps || 0))}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {diag?.cpe?.linked?.length > 0 && (
+          <div className="p-3 rounded-xl border border-border/60 bg-muted/20">
+            <div className="text-xs font-semibold mb-2">CPE / Wi-Fi (TR-069)</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {(diag.cpe.devices?.length ? diag.cpe.devices : diag.cpe.linked).map((d: any, i: number) => (
+                <div key={d.genieacs_id || i} className="text-xs p-2 rounded-lg bg-card/60 border border-border/60">
+                  <div className="font-semibold truncate">{[d.manufacturer, d.model_name].filter(Boolean).join(' ') || d.serial_number || 'CPE'}</div>
+                  <div className="text-muted-foreground">Status: {d.status || '-'} · Last inform: {d.last_inform_at ? new Date(d.last_inform_at).toLocaleString() : '-'}</div>
+                  {d.diagnostics?.wifi_associations?.length > 0 && (
+                    <div className="mt-1">Wi-Fi clients: {d.diagnostics.wifi_associations.length} · best RSSI: {Math.max(...d.diagnostics.wifi_associations.map((w: any) => Number(w.signal_strength || 0)))}</div>
+                  )}
+                  {d.error && <div className="text-warning mt-1">{d.error}</div>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <div className="text-xs font-semibold text-muted-foreground mb-1">Copyable evidence (for ticket / customer)</div>
+          <pre className="text-[11px] whitespace-pre-wrap p-3 rounded-xl bg-muted/30 border border-border max-h-48 overflow-auto">{diag?.evidence || (diagLoading ? 'Loading…' : 'No evidence yet')}</pre>
         </div>
       </div>
 
@@ -312,7 +474,7 @@ export default function SubscriberLivePage() {
         <div className="text-xs text-muted-foreground flex items-start gap-2"><AlertTriangle className="w-4 h-4 mt-0.5 text-warning"/>Optical/ONU telemetry is polled from the OLT (via SNMP over the tunnel). Refresh or run OLT discovery/telemetry if values look stale.</div>
       </div>
 
-      <div className="text-xs text-muted-foreground">Live bandwidth updates every 1s (latency refreshed periodically, ping skipped on fast polls). Last fetched: {data?.fetched_at ? new Date(data.fetched_at).toLocaleString() : '-'}</div>
+      <div className="text-xs text-muted-foreground">Live bandwidth updates every 5s from stored session state; use Focus 60s for 2s SNMP sampling and Probe now for RTT/loss. Last fetched: {data?.fetched_at ? new Date(data.fetched_at).toLocaleString() : '-'}</div>
     </div>
   );
 }
@@ -331,4 +493,36 @@ function rxClass(v: any) {
   if (n >= -24) return 'text-success';
   if (n >= -27) return 'text-warning';
   return 'text-danger';
+}
+
+function DiagMetric({ label, value, hint, tone = 'primary' }: { label: string; value: any; hint?: string; tone?: string }) {
+  const color = String(tone).startsWith('text-') ? tone
+    : tone === 'danger' ? 'text-danger'
+    : tone === 'warning' ? 'text-warning'
+    : tone === 'success' ? 'text-success'
+    : tone === 'info' ? 'text-teal'
+    : tone === 'indigo' ? 'text-indigo' : 'text-primary';
+  return (
+    <div className="p-2.5 rounded-xl border border-border/70 bg-muted/20">
+      <div className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className={`mt-1 text-base font-black tabular-nums ${color}`}>{value ?? '-'}</div>
+      {hint && <div className="text-[10px] text-muted-foreground truncate">{hint}</div>}
+    </div>
+  );
+}
+
+function FocusChart({ samples }: { samples: any[] }) {
+  const vals = samples.slice(-30);
+  const W = 700, H = 100, pad = 6;
+  const max = Math.max(1, ...vals.map((s) => Math.max(Number(s.rx_bps || 0), Number(s.tx_bps || 0))));
+  const x = (i: number) => vals.length === 1 ? W / 2 : (i / (vals.length - 1)) * W;
+  const y = (v: number) => H - pad - (v / max) * (H - pad * 2);
+  const rxPts = vals.map((s, i) => `${x(i)},${y(Number(s.rx_bps || 0))}`).join(' ');
+  const txPts = vals.map((s, i) => `${x(i)},${y(Number(s.tx_bps || 0))}`).join(' ');
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full" preserveAspectRatio="none" aria-label="Focused traffic samples">
+      <polyline fill="none" stroke="#06B6D4" strokeWidth="2" points={rxPts} />
+      <polyline fill="none" stroke="#6366F1" strokeWidth="2" points={txPts} />
+    </svg>
+  );
 }

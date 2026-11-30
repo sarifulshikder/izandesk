@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db';
 import { freshRadiusSessionSql, radiusSessionSeenAtSql } from '../integrations/usage';
 import { asyncHandler, sanitizeRouter, sanitizeRouters, networkGuard, hasNetworkWrite } from './helpers';
-import { mikrotikTest, mikrotikTelemetry, mikrotikActiveSessions, mikrotikSyncPackage, mikrotikListPppSecrets, mikrotikListPppProfiles, mikrotikListHotspotUsers, mikrotikListHotspotProfiles, mikrotikSyncPppSecret, mikrotikProvisionWalledGardenRedirect } from '../integrations/mikrotik';
+import { mikrotikTest, mikrotikTelemetry, mikrotikActiveSessions, mikrotikSyncPackage, mikrotikListPppSecrets, mikrotikListPppProfiles, mikrotikListHotspotUsers, mikrotikListHotspotProfiles, mikrotikSyncPppSecret, mikrotikProvisionWalledGardenRedirect, mikrotikProfileSpeeds } from '../integrations/mikrotik';
 import { invalidateMikrotikApi } from '../integrations/mikrotik-manager';
 import { mikrotikErrorMessage } from '../integrations/mikrotik-errors';
 import { syncNasForRouter, removeNasForRouter, syncAllRadiusNas, probeRadiusNas } from '../integrations/radius';
@@ -273,6 +273,22 @@ router.post('/routers/:id/snmp-test', asyncHandler(async (req, res) => {
     message: `SNMP reachable: ${probe.interfaces} interface(s), ${probe.matched} subscriber PPPoE interface(s) matched.`,
     ...probe,
   });
+}));
+
+/** Pull PPP profile rate-limits into bandwidth packages for plan-vs-live checks. */
+router.post('/routers/:id/sync-plan-speeds', asyncHandler(async (req, res) => {
+  const r = await pool.query('SELECT * FROM network_routers WHERE id=$1', [req.params.id]);
+  if (!r.rows[0]) return res.status(404).json({ message: 'Router not found' });
+  const profiles = await mikrotikProfileSpeeds(r.rows[0]);
+  let updated = 0;
+  for (const p of profiles) {
+    const res2 = await pool.query(
+      'UPDATE bandwidth_packages SET download_mbps=$1, upload_mbps=$2, updated_at=now() WHERE name=$3',
+      [p.down, p.up, p.name],
+    ).catch(() => ({ rowCount: 0 }));
+    updated += Number(res2.rowCount || 0);
+  }
+  res.json({ ok: true, found: profiles.length, updated, profiles });
 }));
 
 // Bandwidth packages

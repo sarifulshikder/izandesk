@@ -2,6 +2,7 @@ import { RouterOSAPI } from 'node-routeros';
 import { acquireMikrotikApi, releaseMikrotikApi, invalidateMikrotikApi } from './mikrotik-manager';
 import { isTransientMikrotikError, normalizeMikrotikError } from './mikrotik-errors';
 import * as https from 'https';
+import { execFile } from 'child_process';
 import { decryptSecretValue } from '../security/secret-store';
 import { recordPollMetric } from '../infra/metrics';
 
@@ -1108,4 +1109,170 @@ export async function mikrotikDisconnectPppUser(r: RouterRow, username: string) 
     }
     return { ok: true, mode: 'API', removed };
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+}
+
+/** Read the effective PPP profile/secret rate-limit for one subscriber.
+ *  RouterOS stores it as rx/tx (upload/download) in Mbps. */
+export async function mikrotikPppPlan(r: RouterRow, username: string): Promise<{ down: number | null; up: number | null }> {
+  const mode = String(r?.integration_mode || 'API').toUpperCase();
+  let secret: any = null;
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const arr: any[] = await restFetch(o, '/ppp/secret').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/secret'); throw e; }) as any;
+    secret = (Array.isArray(arr) ? arr : []).find((x: any) => String(x.name) === username);
+  } else {
+    const api = await acquireMikrotikApi(r, 'API');
+    let ok = true;
+    try {
+      const arr: any[] = await api.write('/ppp/secret/print').catch(() => []) as any;
+      ok = true;
+      secret = (arr || []).find((x: any) => String(x.name) === username);
+    } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
+  }
+  const limit = String(secret?.['rate-limit'] || secret?.rate_limit || '').trim();
+  if (!limit) return { down: null, up: null };
+  const parts = limit.split(/\s+/)[0].split('/');
+  const up = parseRateLimitMbps(parts[0] || '');
+  const down = parseRateLimitMbps(parts[1] || parts[0] || '');
+  return { down: down || null, up: up || null };
+}
+
+/** Read PPP profile rate-limits so IzanDesk packages can be synced with the
+ *  speeds actually enforced on the NAS. RouterOS format is rx/tx (up/down). */
+export async function mikrotikProfileSpeeds(r: RouterRow): Promise<Array<{ name: string; down: number; up: number; rate_limit: string }>> {
+  const mode = String(r?.integration_mode || 'API').toUpperCase();
+  let rows: any[] = [];
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const arr: any = await restFetch(o, '/ppp/profile').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/profile'); throw e; });
+    rows = Array.isArray(arr) ? arr : [];
+  } else {
+    const api = await acquireMikrotikApi(r, 'API');
+    let ok = true;
+    try {
+      const arr: any = await api.write('/ppp/profile/print').catch(() => []);
+      ok = true;
+      rows = Array.isArray(arr) ? arr : [];
+    } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
+  }
+  return rows.map((x: any) => {
+    const rate_limit = String(x?.['rate-limit'] || x?.rate_limit || '').trim();
+    const parts = rate_limit.split(/\s+/)[0].split('/');
+    return {
+      name: String(x?.name || ''),
+      rate_limit,
+      up: parts[0] ? parseRateLimitMbps(parts[0]) : 0,
+      down: parts[1] ? parseRateLimitMbps(parts[1]) : (parts[0] ? parseRateLimitMbps(parts[0]) : 0),
+    };
+  }).filter((x) => x.name && x.down > 0 && x.up > 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Active latency / jitter / loss probe (from the NAS toward a target)   */
+/* ------------------------------------------------------------------ */
+
+export type PingResult = {
+  ok: boolean;
+  source: 'mikrotik' | 'icmp';
+  target: string;
+  packets_sent: number;
+  packets_received: number;
+  loss_pct: number;
+  rtt_min_ms: number | null;
+  rtt_avg_ms: number | null;
+  rtt_max_ms: number | null;
+  jitter_ms: number | null;
+  error?: string;
+};
+
+function parseRtt(raw: any): number | null {
+  const s = String(raw ?? '').trim();
+  const m = s.match(/([\d.]+)\s*(ms|s|us|µs)/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return null;
+  const unit = m[2].toLowerCase();
+  if (unit === 's') return Math.round(n * 1000 * 100) / 100;
+  if (unit === 'us' || unit === 'µs') return Math.round((n / 1000) * 100) / 100;
+  return Math.round(n * 100) / 100;
+}
+
+function stdDev(values: number[]): number | null {
+  if (values.length < 2) return null;
+  const avg = values.reduce((a, b) => a + b, 0) / values.length;
+  const variance = values.reduce((a, b) => a + (b - avg) ** 2, 0) / values.length;
+  return Math.round(Math.sqrt(variance) * 100) / 100;
+}
+
+/** Run an on-demand ping from the router (or host fallback) and return loss/RTT. */
+export async function mikrotikPing(r: RouterRow, target: string, count = 5): Promise<PingResult> {
+  const safeTarget = String(target || '').trim();
+  const empty: PingResult = {
+    ok: false, source: 'mikrotik', target: safeTarget, packets_sent: count,
+    packets_received: 0, loss_pct: 100,
+    rtt_min_ms: null, rtt_avg_ms: null, rtt_max_ms: null, jitter_ms: null,
+  };
+  if (!/^[a-zA-Z0-9.:_-]+$/.test(safeTarget)) return { ...empty, error: 'Invalid target' };
+
+  const mode = String(r?.integration_mode || 'API').toUpperCase();
+  try {
+    let rows: any[] = [];
+    if (mode === 'REST') {
+      const o = rosOpts(r, 'REST') as any;
+      const res: any = await restSend(o, 'POST', '/tool/ping', { address: safeTarget, count, interval: '100ms' });
+      rows = Array.isArray(res) ? res : [res];
+    } else {
+      const api = await acquireMikrotikApi(r, 'API');
+      let ok = true;
+      try {
+        const res: any = await api.write('/tool/ping', [`=address=${safeTarget}`, `=count=${count}`, '=interval=100ms']);
+        ok = true;
+        rows = Array.isArray(res) ? res : [];
+      } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
+    }
+    const times = rows.map((x: any) => parseRtt(x?.time ?? x?.rtt ?? x?.['min-rtt'])).filter((v: any): v is number => v != null);
+    const summary: any = rows.find((x: any) => x && (x['packet-loss'] !== undefined || x['min-rtt'] !== undefined)) || {};
+    const lossRaw = String(summary['packet-loss'] ?? '').replace('%', '');
+    const lossPct = lossRaw !== '' && Number.isFinite(Number(lossRaw)) ? Number(lossRaw) : (times.length ? 0 : 100);
+    const min = parseRtt(summary['min-rtt']) ?? (times.length ? Math.min(...times) : null);
+    const max = parseRtt(summary['max-rtt']) ?? (times.length ? Math.max(...times) : null);
+    const avg = parseRtt(summary['avg-rtt']) ?? (times.length ? Math.round((times.reduce((a, b) => a + b, 0) / times.length) * 100) / 100 : null);
+    const jitter = parseRtt(summary['std-dev']) ?? stdDev(times);
+    const received = times.length || Math.max(0, Math.round(count * (1 - lossPct / 100)));
+    return {
+      ok: true, source: 'mikrotik', target: safeTarget,
+      packets_sent: count, packets_received: received, loss_pct: Math.max(0, Math.min(100, lossPct)),
+      rtt_min_ms: min, rtt_avg_ms: avg, rtt_max_ms: max, jitter_ms: jitter,
+    };
+  } catch (e: any) {
+    // RouterOS API not available (e.g. RADIUS-only NAS): fall back to host ICMP.
+    return pingFallback(safeTarget, count, e?.message);
+  }
+}
+
+function pingFallback(target: string, count: number, reason?: string): Promise<PingResult> {
+  return new Promise((resolve) => {
+    const child = execFile('ping', ['-c', String(Math.min(10, count)), '-W', '1', target], { timeout: Math.max(4000, count * 1200) }, (err, stdout) => {
+      const out = String(stdout || '');
+      const times = [...out.matchAll(/time[=<]([\d.]+)\s*ms/gi)].map((m) => Number(m[1])).filter(Number.isFinite);
+      const lossMatch = out.match(/(\d+(?:\.\d+)?)%\s*packet loss/i);
+      const statsMatch = out.match(/=\s*([\d.]+)\/([\d.]+)\/([\d.]+)(?:\/([\d.]+))?\s*ms/);
+      const loss = lossMatch ? Number(lossMatch[1]) : (err ? 100 : 0);
+      resolve({
+        ok: times.length > 0 && !err, source: 'icmp', target,
+        packets_sent: count, packets_received: times.length,
+        loss_pct: loss,
+        rtt_min_ms: statsMatch ? Number(statsMatch[1]) : (times.length ? Math.min(...times) : null),
+        rtt_avg_ms: statsMatch ? Number(statsMatch[2]) : (times.length ? Math.round((times.reduce((a, b) => a + b, 0) / times.length) * 100) / 100 : null),
+        rtt_max_ms: statsMatch ? Number(statsMatch[3]) : (times.length ? Math.max(...times) : null),
+        jitter_ms: statsMatch?.[4] ? Number(statsMatch[4]) : stdDev(times),
+        ...(err || !times.length ? { error: reason || String(err?.message || 'ICMP probe unavailable') } : {}),
+      });
+    });
+    child.on('error', () => resolve({
+      ok: false, source: 'icmp', target, packets_sent: count, packets_received: 0,
+      loss_pct: 100, rtt_min_ms: null, rtt_avg_ms: null, rtt_max_ms: null, jitter_ms: null,
+      error: reason || 'ICMP probe unavailable',
+    }));
+  });
 }

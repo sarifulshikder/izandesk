@@ -15,7 +15,8 @@ import crypto = require('crypto');
 import XLSX = require('xlsx');
 import PDFDocument = require('pdfkit');
 import { hashPassword, verifyPassword, generateNtPasswordHash, isHashed, sanitizePassword } from '../utils/password';
-import { mikrotikRemovePppSecret } from '../integrations/mikrotik';
+import { mikrotikPing, mikrotikPppPlan, mikrotikRemovePppSecret } from '../integrations/mikrotik';
+import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
 import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integrations/radius';
 import { applyProvisioningState, renewSubscriber, emitSubscriberEvent } from '../integrations/billing';
@@ -30,10 +31,15 @@ import {
 import { assertAllowedKycFileBuffer, sha256Buffer } from '../security/file-validation';
 import { encryptKycBuffer, secureUnlinkKycFile } from '../security/file-encryption';
 import { execFile } from 'child_process';
-import { getSubscriberTelemetryHistory } from '../integrations/telemetry-history';
+import { getSubscriberTelemetryHistory, recordSubscriberProbeResults } from '../integrations/telemetry-history';
+import { createRateLimiter } from '../security/rate-limit';
 import { buildMonthlyQuota, getSubscriberMonthlyUsage } from '../integrations/usage';
+import { getAcsDiagnosticsForSubscriber } from './acs';
 
 const router: Router = Router();
+// Active diagnostics touch a live NAS; keep operator-triggered runs bounded.
+const diagProbeLimiter = createRateLimiter('diag-probe', 20, 60_000);
+const diagFocusLimiter = createRateLimiter('diag-focus', 120, 60_000);
 
 // SRZone-parity subscriber columns appended to the base INSERT/UPDATE statements.
 const EXTRA_SUBSCRIBER_TEXT = [
@@ -1759,6 +1765,166 @@ router.get('/:id/live', asyncHandler(async (req, res) => {
     latency,
     onu: { linked: onus, equipment },
     fetched_at: new Date().toISOString(),
+  });
+}));
+
+/* ------------------------------------------------------------------ */
+/* Subscriber live diagnostics (call-center troubleshooting view)       */
+/* ------------------------------------------------------------------ */
+
+function buildEvidenceText(sub: any, session: any, plan: any, quality: any[], probes: any[], routerCtx: any): string {
+  const fmt = (v: any, unit = '') => `${Number(v || 0).toLocaleString('en-US')}${unit}`;
+  const lines = [
+    `IzanDesk live evidence — ${new Date().toISOString()}`,
+    `Subscriber: ${sub?.client_code || '-'} / ${sub?.full_name || '-'} / ${sub?.username || '-'}`,
+    `Account status: ${sub?.status || '-'} · Package: ${sub?.package_name || '-'} · FUP: ${sub?.fup_exceeded ? 'throttled' : 'normal'}`,
+    `Session: ${session?.status || 'UNKNOWN'} · IP ${session?.ip_address || '-'} · Router ${routerCtx?.router?.name || '-'} (${routerCtx?.router?.host || '-'})`,
+    `Measured now: ↓ ${fmt(session?.rx_bps, ' bps')} · ↑ ${fmt(session?.tx_bps, ' bps')} · source ${session?.snmp_collected_at ? 'SNMP' : 'session store'}`,
+    `Plan: ↓ ${plan?.download_mbps ?? '-'} Mbps · ↑ ${plan?.upload_mbps ?? '-'} Mbps`,
+  ];
+  const q = quality[0];
+  if (q) lines.push(`Quality (last poll): discards ↓${fmt(q.in_discards)} ↑${fmt(q.out_discards)} · errors ↓${fmt(q.in_errors)} ↑${fmt(q.out_errors)}`);
+  for (const p of (probes || []).slice(0, 4)) {
+    lines.push(`Probe ${p.target}: loss ${Number(p.loss_pct || 0).toFixed(1)}% · RTT avg ${p.rtt_avg_ms ?? '-'} ms · jitter ${p.jitter_ms ?? '-'} ms (${p.source})`);
+  }
+  return lines.join('\n');
+}
+
+router.get('/:id/diagnostics', asyncHandler(async (req, res) => {
+  if (!(await assertSubscriberOwnership(req, res, String(req.params.id)))) return;
+  const id = String(req.params.id);
+  const subRes = await pool.query(`
+    SELECT s.id, s.client_code, s.full_name, s.username, s.phone, s.status, s.package_name,
+           s.bandwidth_mbps, s.fup_exceeded, s.fup_applied_at, s.provisioning_mode,
+           s.router_id, s.ip_address, r.name AS router_name, r.host AS router_host,
+           r.integration_mode AS router_mode, r.status AS router_status
+    FROM subscribers s LEFT JOIN network_routers r ON r.id = s.router_id WHERE s.id = $1
+  `, [id]);
+  const sub = subRes.rows[0];
+  if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
+
+  const [sessionRes, qualityRes, probeRes, onuRes, planRes, cpeRes] = await Promise.all([
+    pool.query(`SELECT ss.*, r.name AS router_name FROM subscriber_sessions ss
+      LEFT JOIN network_routers r ON r.id = ss.router_id
+      WHERE ss.subscriber_id = $1 OR ($2::text IS NOT NULL AND $2::text <> '' AND ss.username = $2)
+      ORDER BY CASE WHEN ss.status='ONLINE' THEN 0 ELSE 1 END, ss.updated_at DESC LIMIT 1`, [id, sub.username || null]),
+    pool.query(`SELECT * FROM subscriber_session_quality
+      WHERE subscriber_id = $1 OR ($2::text IS NOT NULL AND $2::text <> '' AND username = $2)
+      ORDER BY recorded_at DESC LIMIT 120`, [id, sub.username || null]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`SELECT * FROM subscriber_probe_results
+      WHERE subscriber_id = $1 ORDER BY recorded_at DESC LIMIT 12`, [id]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`SELECT o.rx_power_dbm, o.tx_power_dbm, o.temperature_c, o.distance_m, o.status, o.last_seen_at, ol.name AS olt_name
+      FROM onus o LEFT JOIN olts ol ON ol.id = o.olt_id WHERE o.subscriber_id = $1
+      ORDER BY o.updated_at DESC NULLS LAST LIMIT 1`, [id]).catch(() => ({ rows: [] as any[] })),
+    pool.query(`SELECT name, download_mbps, upload_mbps, fup_speed_mbps, data_cap_gb FROM bandwidth_packages WHERE name = $1 LIMIT 1`, [sub.package_name || '']).catch(() => ({ rows: [] as any[] })),
+    getAcsDiagnosticsForSubscriber(id).catch(() => ({ configured: false, devices: [], linked: [] })),
+  ]);
+  const session = sessionRes.rows[0] || null;
+  const routerId = session?.router_id || sub.router_id || null;
+  let routerCtx: any = null;
+  if (routerId) {
+    const [rt, talkers, totals, routerProbes] = await Promise.all([
+      pool.query(`SELECT id, name, host, integration_mode, status, cpu_load, memory_used_mb, memory_total_mb, rx_bps AS router_rx_bps, tx_bps AS router_tx_bps, uptime_seconds FROM network_routers WHERE id=$1`, [routerId]).catch(() => ({ rows: [] as any[] })),
+      pool.query(`SELECT ss.username, s.full_name, s.client_code, ss.rx_bps, ss.tx_bps, ss.status
+        FROM subscriber_sessions ss LEFT JOIN subscribers s ON s.id = ss.subscriber_id
+        WHERE ss.router_id=$1 ORDER BY GREATEST(COALESCE(ss.rx_bps,0), COALESCE(ss.tx_bps,0)) DESC LIMIT 10`, [routerId]).catch(() => ({ rows: [] as any[] })),
+      pool.query(`SELECT COUNT(*) FILTER (WHERE status='ONLINE')::int AS online, COUNT(*)::int AS total,
+        COALESCE(SUM(rx_bps),0)::bigint AS agg_rx_bps, COALESCE(SUM(tx_bps),0)::bigint AS agg_tx_bps
+        FROM subscriber_sessions WHERE router_id=$1`, [routerId]).catch(() => ({ rows: [{}] as any[] })),
+      pool.query(`SELECT target, loss_pct, rtt_avg_ms, jitter_ms, recorded_at FROM router_probe_results
+        WHERE router_id=$1 ORDER BY recorded_at DESC LIMIT 10`, [routerId]).catch(() => ({ rows: [] as any[] })),
+    ]);
+    routerCtx = { router: rt.rows[0] || null, top_talkers: talkers.rows, totals: totals.rows[0] || {}, probes: routerProbes.rows };
+  }
+
+  const rateAvailable = String(session?.status || '').toUpperCase() === 'ONLINE'
+    && !!session?.snmp_collected_at
+    && (Date.now() - new Date(session.snmp_collected_at).getTime()) < 3 * 60 * 1000;
+
+  // Billing packages often have no speed fields; read the effective PPP
+  // rate-limit from RouterOS so "measured vs plan" still works.
+  let routerPlan: { down: number | null; up: number | null } | null = null;
+  const dbPlan = planRes.rows[0] || null;
+  if (routerId && sub.username && (!dbPlan?.download_mbps || !dbPlan?.upload_mbps)) {
+    try {
+      const rtRow = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [routerId])).rows[0];
+      if (rtRow && ['API', 'REST'].includes(String(rtRow.integration_mode || '').toUpperCase())) {
+        routerPlan = await mikrotikPppPlan(rtRow, String(sub.username));
+      }
+    } catch { /* effective plan is advisory */ }
+  }
+  const effectivePlan = {
+    ...(dbPlan || {}),
+    download_mbps: dbPlan?.download_mbps ?? routerPlan?.down ?? null,
+    upload_mbps: dbPlan?.upload_mbps ?? routerPlan?.up ?? null,
+  };
+
+  const quality = qualityRes.rows;
+  const probes = probeRes.rows;
+  res.json({
+    ok: true,
+    subscriber: sub,
+    plan: effectivePlan,
+    router_plan: routerPlan,
+    session,
+    rate_available: rateAvailable,
+    quality,
+    probes,
+    onu: onuRes.rows[0] || null,
+    cpe: cpeRes,
+    router: routerCtx,
+    evidence: buildEvidenceText(sub, session, effectivePlan, quality, probes, routerCtx),
+    fetched_at: new Date().toISOString(),
+  });
+}));
+
+/** On-demand latency/jitter/loss from the NAS to the subscriber and upstreams. */
+router.post('/:id/diagnostics/probe', asyncHandler(async (req, res) => {
+  const id = String(req.params.id);
+  if (!(await assertSubscriberOwnership(req, res, id))) return;
+  const limit = await diagProbeLimiter.checkDistributed(`${req.ip || 'unknown'}|${id}`);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+    return res.status(429).json({ message: 'Too many probes. Please wait before testing again.' });
+  }
+  const sub = (await pool.query('SELECT id, username, ip_address, router_id FROM subscribers WHERE id=$1', [id])).rows[0];
+  if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
+  const sess = (await pool.query('SELECT router_id, ip_address FROM subscriber_sessions WHERE subscriber_id=$1 OR ($2::text IS NOT NULL AND username=$2) ORDER BY updated_at DESC LIMIT 1', [id, sub.username || null])).rows[0];
+  const routerId = sess?.router_id || sub.router_id;
+  const router = routerId ? (await pool.query('SELECT * FROM network_routers WHERE id=$1', [routerId])).rows[0] : null;
+  if (!router) return res.status(422).json({ ok: false, message: 'No router/NAS assigned to this subscriber' });
+  const targets = [sess?.ip_address || sub.ip_address || null,
+    ...String(process.env.DIAG_UPSTREAM_TARGETS || '1.1.1.1,8.8.8.8').split(',').map((s) => s.trim())]
+    .filter((t): t is string => !!t && /^[a-zA-Z0-9.:_-]+$/.test(t));
+  const results = await Promise.all(targets.slice(0, 4).map((target) => mikrotikPing(router, target, 5).catch((e: any) => ({
+    ok: false, source: 'mikrotik', target, packets_sent: 5, packets_received: 0, loss_pct: 100,
+    rtt_min_ms: null, rtt_avg_ms: null, rtt_max_ms: null, jitter_ms: null, error: String(e?.message || e),
+  }))));
+  await recordSubscriberProbeResults(results.map((p: any) => ({
+    subscriber_id: id, router_id: String(routerId), target: p.target, source: p.source,
+    packets_sent: p.packets_sent, packets_received: p.packets_received, loss_pct: p.loss_pct,
+    rtt_min_ms: p.rtt_min_ms, rtt_avg_ms: p.rtt_avg_ms, rtt_max_ms: p.rtt_max_ms, jitter_ms: p.jitter_ms,
+  })));
+  res.json({ ok: true, results, recorded_at: new Date().toISOString() });
+}));
+
+/** One high-resolution SNMP sample for the operator-focused live panel. */
+router.post('/:id/diagnostics/focus-poll', asyncHandler(async (req, res) => {
+  const id = String(req.params.id);
+  if (!(await assertSubscriberOwnership(req, res, id))) return;
+  const limit = await diagFocusLimiter.checkDistributed(`${req.ip || 'unknown'}|${id}`);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+    return res.status(429).json({ message: 'Too many focused polls. Please wait before retrying.' });
+  }
+  const sample = await snmpPollSubscriber(id);
+  if (!sample) return res.status(422).json({ ok: false, message: 'SNMP not enabled on this router or no active session' });
+  res.json({
+    ok: true, at: new Date().toISOString(), online: sample.online,
+    rx_bps: sample.rxBps, tx_bps: sample.txBps,
+    rx_delta_bytes: Number(sample.rxDeltaBytes), tx_delta_bytes: Number(sample.txDeltaBytes),
+    in_discards: Number(sample.inDiscards), out_discards: Number(sample.outDiscards),
+    in_errors: Number(sample.inErrors), out_errors: Number(sample.outErrors),
   });
 }));
 

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network, Radio } from 'lucide-react';
+import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network, Radio, Gauge } from 'lucide-react';
 
 const modeBadge = (m: string) => m === 'RADIUS' ? 'badge badge-purple' : m === 'REST' ? 'badge badge-teal' : 'badge badge-info';
 const statusBadge = (s: string) => String(s || '').toUpperCase() === 'ONLINE' ? 'badge badge-success' : String(s || '').toUpperCase() === 'OFFLINE' ? 'badge badge-danger' : 'badge badge-secondary';
@@ -60,6 +60,14 @@ export default function RoutersPage() {
     try {
       const r = await apiFetch<any>(`/api/network/routers/${rtr.id}/snmp-test`, { method: 'POST' }, token);
       setError(null); alert(r.message || 'SNMP OK');
+    } catch (e: any) { setError(e.message); }
+  };
+  const syncPlanSpeeds = async (rtr: any) => {
+    if (!token) return;
+    try {
+      const r = await apiFetch<any>(`/api/network/routers/${rtr.id}/sync-plan-speeds`, { method: 'POST' }, token);
+      setError(null);
+      alert(`Profile rate-limits found: ${r.found || 0}. Packages updated: ${r.updated || 0}.`);
     } catch (e: any) { setError(e.message); }
   };
   const provisionWalledGarden = async (rtr: any) => {
@@ -175,6 +183,7 @@ export default function RoutersPage() {
                     <Link href={`/routers/${r.id}`} className="p-2 rounded-lg hover:bg-muted" title="Open 360° view"><ExternalLink className="w-4 h-4"/></Link>
                     <button onClick={()=>testConn(r.id)} className="p-2 rounded-lg hover:bg-muted" title="Test connection"><Play className="w-4 h-4"/></button>
                     <button onClick={()=>testSnmp(r)} className="p-2 rounded-lg hover:bg-teal/10 text-teal" title="Test SNMP"><Radio className="w-4 h-4"/></button>
+                    <button onClick={()=>syncPlanSpeeds(r)} className="p-2 rounded-lg hover:bg-info/10 text-info" title="Sync plan speeds from router"><Gauge className="w-4 h-4"/></button>
                     {m !== 'RADIUS' && <button onClick={()=>openImport(r)} className="p-2 rounded-lg hover:bg-teal/10 text-teal" title="Import from MikroTik"><Download className="w-4 h-4"/></button>}
                     {m !== 'RADIUS' && <button onClick={()=>provisionWalledGarden(r)} className="p-2 rounded-lg hover:bg-warning/10 text-warning" title="Provision walled-garden"><Globe className="w-4 h-4"/></button>}
                     <button onClick={()=>{setForm({...r, integration_mode: m, radius_secret: r.radius_secret||'', coa_port: r.coa_port||3799, nas_identifier: r.nas_identifier||'', snmp_community: '', snmp_port: r.snmp_port||161}); setModal(r);}} className="p-2 rounded-lg hover:bg-muted" title="Edit"><Pencil className="w-4 h-4"/></button>

@@ -28,6 +28,38 @@ export type SessionSample = {
   tx_bytes?: number | null;
 };
 
+export type QualitySample = {
+  subscriber_id?: string | null;
+  router_id?: string | null;
+  username: string;
+  rx_bps?: number | null;
+  tx_bps?: number | null;
+  rx_delta_bytes?: number | null;
+  tx_delta_bytes?: number | null;
+  in_discards?: number | null;
+  out_discards?: number | null;
+  in_errors?: number | null;
+  out_errors?: number | null;
+  queue_drops?: number | null;
+  plan_down_mbps?: number | null;
+  plan_up_mbps?: number | null;
+  source?: string | null;
+};
+
+export type ProbeSample = {
+  subscriber_id?: string | null;
+  router_id?: string | null;
+  target: string;
+  source?: string | null;
+  packets_sent?: number | null;
+  packets_received?: number | null;
+  loss_pct?: number | null;
+  rtt_min_ms?: number | null;
+  rtt_avg_ms?: number | null;
+  rtt_max_ms?: number | null;
+  jitter_ms?: number | null;
+};
+
 export type OnuOpticalSample = {
   onu_id: string;
   olt_id: string;
@@ -86,6 +118,70 @@ export async function recordSubscriberSessionSamples(samples: SessionSample[]): 
   }
   await pool.query(
     `INSERT INTO subscriber_session_history(subscriber_id, router_id, username, status, rx_bps, tx_bps, rx_bytes, tx_bytes)
+     VALUES ${values.join(',')}`,
+    params,
+  ).catch(() => {});
+}
+
+/** Drops/errors and measured rates for one subscriber poll. Values are
+ *  interval deltas (counters), never cumulative octets. */
+export async function recordSubscriberQualitySamples(samples: QualitySample[]): Promise<void> {
+  const rows = (samples || []).filter((s) => s && s.username);
+  if (!rows.length) return;
+  const values: string[] = [];
+  const params: any[] = [];
+  for (const s of rows.slice(0, 500)) {
+    const base = params.length;
+    params.push(
+      s.subscriber_id || null,
+      s.router_id || null,
+      String(s.username),
+      Math.max(0, Math.round(Number(s.rx_bps || 0))),
+      Math.max(0, Math.round(Number(s.tx_bps || 0))),
+      Math.max(0, Math.round(Number(s.rx_delta_bytes || 0))),
+      Math.max(0, Math.round(Number(s.tx_delta_bytes || 0))),
+      Math.max(0, Math.round(Number(s.in_discards || 0))),
+      Math.max(0, Math.round(Number(s.out_discards || 0))),
+      Math.max(0, Math.round(Number(s.in_errors || 0))),
+      Math.max(0, Math.round(Number(s.out_errors || 0))),
+      Math.max(0, Math.round(Number(s.queue_drops || 0))),
+      s.plan_down_mbps ?? null,
+      s.plan_up_mbps ?? null,
+      s.source || 'snmp',
+    );
+    values.push(`($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13},$${base + 14},$${base + 15})`);
+  }
+  await pool.query(
+    `INSERT INTO subscriber_session_quality(subscriber_id, router_id, username, rx_bps, tx_bps, rx_delta_bytes, tx_delta_bytes, in_discards, out_discards, in_errors, out_errors, queue_drops, plan_down_mbps, plan_up_mbps, source)
+     VALUES ${values.join(',')}`,
+    params,
+  ).catch(() => {});
+}
+
+export async function recordSubscriberProbeResults(samples: ProbeSample[]): Promise<void> {
+  const rows = (samples || []).filter((s) => s && s.target);
+  if (!rows.length) return;
+  const values: string[] = [];
+  const params: any[] = [];
+  for (const s of rows.slice(0, 20)) {
+    const base = params.length;
+    params.push(
+      s.subscriber_id || null,
+      s.router_id || null,
+      String(s.target),
+      s.source || 'mikrotik',
+      Math.max(0, Math.round(Number(s.packets_sent || 0))),
+      Math.max(0, Math.round(Number(s.packets_received || 0))),
+      Math.max(0, Number(s.loss_pct || 0)),
+      s.rtt_min_ms ?? null,
+      s.rtt_avg_ms ?? null,
+      s.rtt_max_ms ?? null,
+      s.jitter_ms ?? null,
+    );
+    values.push(`($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`);
+  }
+  await pool.query(
+    `INSERT INTO subscriber_probe_results(subscriber_id, router_id, target, source, packets_sent, packets_received, loss_pct, rtt_min_ms, rtt_avg_ms, rtt_max_ms, jitter_ms)
      VALUES ${values.join(',')}`,
     params,
   ).catch(() => {});
