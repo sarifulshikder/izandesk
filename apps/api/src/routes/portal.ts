@@ -21,6 +21,7 @@ import { getPortalAcsStatus, updatePortalSubscriberWifi } from './acs';
 import { confirmSandboxCheckout, createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways, resolvePortalBrand } from '../integrations/portal-payments';
 import { getJwtSecret } from '../security/token-secret';
 import { createRateLimiter } from '../security/rate-limit';
+import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 
 const router: Router = Router();
 const JWT_SECRET = getJwtSecret();
@@ -115,6 +116,7 @@ const portalLoginLimiter = createRateLimiter('portal-login', 4, 15 * 60 * 1000);
 const portalLoginIpLimiter = createRateLimiter('portal-login-ip', 40, 15 * 60 * 1000);
 const portalCheckoutLimiter = createRateLimiter('portal-checkout', 12, 60 * 1000);
 const portalSpeedtestLimiter = createRateLimiter('portal-speedtest', 20, 60 * 1000);
+const portalFocusLimiter = createRateLimiter('portal-live-focus', 90, 60 * 1000);
 function identifierKey(id: string, ip: string) {
   return crypto.createHash('sha256').update(`${id.toLowerCase()}|${ip}`).digest('hex').slice(0, 32);
 }
@@ -828,6 +830,26 @@ router.get('/live', portalAuth, asyncHandler(async (req, res) => {
   // This endpoint never polls a router; it only reports already-collected rates.
   // They count as live only while the SNMP collector timestamp is fresh.
   res.json({ ok: true, session: live, t: Date.now(), rate_available: rateAvailable, ...(liveError ? { error: liveError } : {}) });
+}));
+
+/** High-frequency SNMP sample for the customer's own live-traffic popup. */
+router.post('/live/focus', portalAuth, asyncHandler(async (req, res) => {
+  const subId = (req as any).portal.sub;
+  const limit = await portalFocusLimiter.checkDistributed(`${req.ip || 'unknown'}|${subId}`);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+    return res.status(429).json({ message: 'Live traffic refresh limit reached. Please wait a moment.' });
+  }
+  const sample = await snmpPollSubscriber(subId);
+  if (!sample || !sample.online) {
+    return res.status(422).json({ ok: false, message: 'Live traffic is unavailable for this connection right now' });
+  }
+  res.json({
+    ok: true, at: new Date().toISOString(),
+    rx_bps: sample.rxBps, tx_bps: sample.txBps,
+    in_discards: Number(sample.inDiscards), out_discards: Number(sample.outDiscards),
+    in_errors: Number(sample.inErrors), out_errors: Number(sample.outErrors),
+  });
 }));
 
 router.get('/payment-methods', portalAuth, asyncHandler(async (req, res) => {

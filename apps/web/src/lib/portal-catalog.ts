@@ -54,6 +54,14 @@ portal.invoices.payWith|Pay with {gateway}|{gateway} দিয়ে পরিশ�
 portal.invoices.period|Period|সময়কাল
 portal.invoices.total|Total|মোট
 portal.live.rateUnavailable|Live rate unavailable|লাইভ হার পাওয়া যাচ্ছে না
+portal.live.open|Live traffic popup|লাইভ ট্রাফিক পপআপ
+portal.live.pause|Pause|বিরতি
+portal.live.resume|Resume|চালু
+portal.live.peak|Peak|সর্বোচ্চ
+portal.live.avg|Average|গড়
+portal.live.now|Now|এখন
+portal.live.window|Window|সময়সীমা
+portal.live.unavailable|Live traffic is unavailable right now|এখন লাইভ ট্রাফিক পাওয়া যাচ্ছে না
 portal.menu|Open navigation|নেভিগেশন খুলুন
 portal.menu.close|Close navigation|নেভিগেশন বন্ধ করুন
 portal.nav|Portal navigation|পোর্টাল নেভিগেশন

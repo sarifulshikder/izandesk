@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { getApiBaseUrl } from '@/lib/api';
 import { portalHref, portalTabFromPathname, type PortalTab } from '@/lib/portal-navigation';
@@ -12,7 +12,7 @@ import Link from 'next/link';
 import {
   Wifi, Receipt, CreditCard, Gauge, LogOut, RefreshCw, Download, User, LifeBuoy,
   BarChart3, Bell, KeyRound, Send, Package, FileText, Upload, Menu, X,
-  ShieldCheck, AlertTriangle, CheckCircle2, ArrowRight, MonitorSmartphone, Eye, EyeOff,
+  ShieldCheck, AlertTriangle, CheckCircle2, ArrowRight, MonitorSmartphone, Eye, EyeOff, Activity,
 } from 'lucide-react';
 
 const fmtMoney = (v: any, symbol = '৳') => `${symbol}${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -22,6 +22,13 @@ const fmtBytes = (n: any) => {
   if (x > 1e6) return `${(x / 1e6).toFixed(2)} MB`;
   if (x > 1e3) return `${(x / 1e3).toFixed(1)} KB`;
   return `${x} B`;
+};
+const fmtBps = (v: any) => {
+  const n = Number(v || 0);
+  if (n > 1e9) return `${(n / 1e9).toFixed(2)} Gbps`;
+  if (n > 1e6) return `${(n / 1e6).toFixed(2)} Mbps`;
+  if (n > 1e3) return `${(n / 1e3).toFixed(1)} Kbps`;
+  return `${n.toFixed(0)} bps`;
 };
 const fmtDate = (v: any, language: string) => {
   if (!v) return '—';
@@ -144,6 +151,12 @@ export default function CustomerPortalPage() {
   const [liveData, setLiveData] = useState<any>(null);
   const [prefs, setPrefs] = useState<any>({ auto_pay_enabled: false, preferred_gateway: '' });
   const [liveHistory, setLiveHistory] = useState<any[]>([]);
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [focusSamples, setFocusSamples] = useState<any[]>([]);
+  const [focusWindow, setFocusWindow] = useState(60);
+  const [focusPaused, setFocusPaused] = useState(false);
+  const [focusError, setFocusError] = useState<string | null>(null);
+  const focusInFlight = useRef(false);
   const [savedMethods, setSavedMethods] = useState<any[]>([]);
   const [newMethod, setNewMethod] = useState<any>({ gateway: '', label: '', masked_identifier: '', is_default: false });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -243,6 +256,37 @@ export default function CustomerPortalPage() {
     const iv = setInterval(poll, 15000);
     return () => clearInterval(iv);
   }, [token]);
+
+  // Customer live-traffic popup: 1s focused SNMP samples for their own account.
+  const focusPoll = useCallback(async () => {
+    if (!token || focusInFlight.current) return;
+    focusInFlight.current = true;
+    try {
+      const r = await pfetch('/api/portal/live/focus', { method: 'POST' }, token);
+      if (r.ok) { setFocusSamples((s) => [...s.slice(-299), r]); setFocusError(null); }
+    } catch (e: any) { setFocusError(e?.message || t('portal.live.unavailable')); }
+    finally { focusInFlight.current = false; }
+  }, [token, t]);
+
+  useEffect(() => {
+    if (!focusOpen || focusPaused || !token) return;
+    void focusPoll();
+    const iv = setInterval(() => { void focusPoll(); }, 1000);
+    return () => clearInterval(iv);
+  }, [focusOpen, focusPaused, focusPoll]);
+
+  const focusView = useMemo(() => {
+    const view = focusSamples.slice(-focusWindow);
+    const stat = (key: string) => {
+      const vals = view.map((s) => Number(s[key] || 0));
+      return {
+        peak: vals.length ? Math.max(...vals) : 0,
+        avg: vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0,
+        now: vals.length ? vals[vals.length - 1] : 0,
+      };
+    };
+    return { view, rx: stat('rx_bps'), tx: stat('tx_bps') };
+  }, [focusSamples, focusWindow]);
 
   // Gateway callbacks hard-redirect to /portal. Read the reference but never
   // trust the query string as proof of payment — poll the authenticated API.
@@ -1071,6 +1115,7 @@ export default function CustomerPortalPage() {
                         })}
                       </div>
                     </div>}
+                    {!liveRateUnavailable && <button type="button" onClick={() => { setFocusSamples([]); setFocusPaused(false); setFocusOpen(true); }} className="btn btn-outline btn-sm mt-2">{t('portal.live.open')}</button>}
                   </div>
                 </div>
 
@@ -1523,6 +1568,70 @@ export default function CustomerPortalPage() {
           <div className={styles.drawerFooter}>
             <button type="button" onClick={() => { void load(token); setMenuOpen(false); }} className={styles.railAction}><RefreshCw className="w-4 h-4" />{t('portal.refresh')}</button>
             <button type="button" onClick={logout} className={styles.railAction}><LogOut className="w-4 h-4" />{t('portal.logout')}</button>
+          </div>
+        </div>
+      </div>}
+
+      {focusOpen && <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={t('portal.live.open')}>
+        <div className="w-full max-w-3xl max-h-[92vh] overflow-auto rounded-2xl bg-card border border-border shadow-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-bold flex items-center gap-2"><Activity className="w-4 h-4 text-teal" />{t('portal.overview.liveTraffic')}</h2>
+              <div className="text-xs text-muted-foreground">{sub.client_code} • {sub.username || ''}</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`badge ${focusOpen && !focusPaused && !focusError ? 'badge-success' : 'badge-secondary'}`}>{focusError ? 'ERROR' : focusPaused ? t('portal.live.pause') : '● LIVE · 1s'}</span>
+              <button type="button" onClick={() => setFocusOpen(false)} aria-label={t('portal.menu.close')} className="p-2 rounded-lg hover:bg-muted"><X className="w-4 h-4" /></button>
+            </div>
+          </div>
+
+          {focusError && <div className="alert alert-warning">{focusError}</div>}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3 rounded-xl border border-success/30 bg-success/5">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-success">{t('portal.units.rx')}</div>
+              <div className="text-2xl font-black tabular-nums">{fmtBps(focusView.rx.now)}</div>
+              <div className="text-[11px] text-muted-foreground flex gap-3"><span>{t('portal.live.peak')}: {fmtBps(focusView.rx.peak)}</span><span>{t('portal.live.avg')}: {fmtBps(focusView.rx.avg)}</span></div>
+            </div>
+            <div className="p-3 rounded-xl border border-primary/30 bg-primary/5">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-primary">{t('portal.units.tx')}</div>
+              <div className="text-2xl font-black tabular-nums">{fmtBps(focusView.tx.now)}</div>
+              <div className="text-[11px] text-muted-foreground flex gap-3"><span>{t('portal.live.peak')}: {fmtBps(focusView.tx.peak)}</span><span>{t('portal.live.avg')}: {fmtBps(focusView.tx.avg)}</span></div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-muted-foreground">{t('portal.live.window')}:</span>
+            <select className="form-select !w-auto !h-8 !text-xs" value={focusWindow} onChange={(e) => setFocusWindow(Number(e.target.value))}>
+              <option value={30}>30 s</option><option value={60}>1 min</option><option value={120}>2 min</option><option value={300}>5 min</option>
+            </select>
+            <button type="button" onClick={() => setFocusPaused((p) => !p)} className="btn btn-outline btn-sm">{focusPaused ? t('portal.live.resume') : t('portal.live.pause')}</button>
+            <button type="button" onClick={() => setFocusSamples([])} className="btn btn-outline btn-sm">{t('portal.refresh')}</button>
+          </div>
+
+          <div className="w-full h-44 sm:h-56 rounded-xl border border-border/60 bg-muted/20 p-2">
+            {focusView.view.length > 1 ? (
+              <svg viewBox="0 0 700 160" className="w-full h-full" preserveAspectRatio="none" role="img" aria-label={t('portal.overview.liveRate')}>
+                <defs>
+                  <linearGradient id="portalLtRx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#34c38f" stopOpacity="0.35"/><stop offset="100%" stopColor="#34c38f" stopOpacity="0.02"/></linearGradient>
+                  <linearGradient id="portalLtTx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#556ee6" stopOpacity="0.28"/><stop offset="100%" stopColor="#556ee6" stopOpacity="0.02"/></linearGradient>
+                </defs>
+                {(() => {
+                  const vals = focusView.view;
+                  const max = Math.max(1, ...vals.map((s) => Math.max(Number(s.rx_bps || 0), Number(s.tx_bps || 0))));
+                  const px = (i: number) => vals.length === 1 ? 350 : (i / (vals.length - 1)) * 700;
+                  const py = (v: number) => 154 - (v / max) * 148;
+                  const rx = vals.map((s, i) => `${px(i)},${py(Number(s.rx_bps || 0))}`).join(' ');
+                  const tx = vals.map((s, i) => `${px(i)},${py(Number(s.tx_bps || 0))}`).join(' ');
+                  return <>
+                    <polygon points={`0,160 ${tx} 700,160`} fill="url(#portalLtTx)" />
+                    <polygon points={`0,160 ${rx} 700,160`} fill="url(#portalLtRx)" />
+                    <polyline fill="none" stroke="#556ee6" strokeWidth="2" points={tx} />
+                    <polyline fill="none" stroke="#34c38f" strokeWidth="2.5" points={rx} />
+                  </>;
+                })()}
+              </svg>
+            ) : <div className="h-full flex items-center justify-center text-xs text-muted-foreground">{focusError ? t('portal.live.unavailable') : 'Collecting samples…'}</div>}
           </div>
         </div>
       </div>}
