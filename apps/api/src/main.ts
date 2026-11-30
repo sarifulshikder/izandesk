@@ -1,4 +1,19 @@
 import 'dotenv/config';
+
+/**
+ * node-routeros throws inside its event handler when RouterOS answers `!empty`
+ * (e.g. a transient empty print/ping result). That is a harmless device reply,
+ * not a reason to take down the whole API. Fail fast for every other error.
+ */
+process.on('uncaughtException', (err: any) => {
+  if (err?.errno === 'UNKNOWNREPLY' && String(err?.message || '').includes('!empty')) {
+    console.warn('[RouterOS] ignored empty API reply');
+    return;
+  }
+  console.error('[Fatal] uncaught exception:', err);
+  process.exit(1);
+});
+
 import express = require('express');
 import cors = require('cors');
 import jwt = require('jsonwebtoken');
