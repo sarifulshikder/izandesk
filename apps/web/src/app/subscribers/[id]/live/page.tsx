@@ -227,9 +227,14 @@ export default function SubscriberLivePage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
           <div>
             <h2 className="font-bold flex items-center gap-2"><Activity className="w-4 h-4 text-primary"/>Live Bandwidth (1s updates)</h2>
-            <p className="text-xs text-muted-foreground">Real-time RX/TX throughput for this subscriber (last ~60 seconds)</p>
+            <p className="text-xs text-muted-foreground">Real-time RX/TX throughput for this subscriber · last {focusWindow}s via SNMP</p>
+            <p className="text-[11px] text-muted-foreground tabular-nums">↓ peak {fmtBps(focusView.rx.peak)} · avg {fmtBps(focusView.rx.avg)} &nbsp; ↑ peak {fmtBps(focusView.tx.peak)} · avg {fmtBps(focusView.tx.avg)}</p>
           </div>
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select className="form-select !w-auto !h-8 !text-xs" value={focusWindow} onChange={(e) => setFocusWindow(Number(e.target.value))} title="Chart window">
+              <option value={30}>30 s</option><option value={60}>1 min</option><option value={120}>2 min</option><option value={300}>5 min</option>
+            </select>
+            <button onClick={() => setFocusOn((v) => !v)} className={`btn btn-sm ${focusOn ? 'btn-danger' : 'btn-primary'}`}>{focusOn ? <><Square className="w-3.5 h-3.5"/>Pause</> : <><Play className="w-3.5 h-3.5"/>Resume</>}</button>
             <div className="badge badge-info font-mono">RX {fmtBps(Number(liveNow?.rx_bps ?? bw.rx_bps ?? 0))}</div>
             <div className="badge badge-primary font-mono">TX {fmtBps(Number(liveNow?.tx_bps ?? bw.tx_bps ?? 0))}</div>
           </div>
@@ -261,10 +266,6 @@ export default function SubscriberLivePage() {
           <div className="flex flex-wrap gap-2">
             <button onClick={() => void loadDiag()} className="btn btn-outline btn-sm"><RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`}/>Refresh</button>
             <button onClick={() => void runProbe()} disabled={probing} className="btn btn-outline btn-sm"><Play className="w-3.5 h-3.5"/>{probing ? 'Probing…' : 'Probe now'}</button>
-            <select className="form-select !w-auto !h-8 !text-xs" value={focusWindow} onChange={(e) => setFocusWindow(Number(e.target.value))} title="Chart window">
-              <option value={30}>30 s</option><option value={60}>1 min</option><option value={120}>2 min</option><option value={300}>5 min</option>
-            </select>
-            <button onClick={() => setFocusOn((v) => !v)} className={`btn btn-sm ${focusOn ? 'btn-danger' : 'btn-primary'}`}>{focusOn ? <><Square className="w-3.5 h-3.5"/>Pause</> : <><Play className="w-3.5 h-3.5"/>Start live</>}</button>
             <button onClick={() => void copyEvidence()} className="btn btn-outline btn-sm"><Copy className="w-3.5 h-3.5"/>Copy evidence</button>
             <button onClick={() => void logTicket()} className="btn btn-outline btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>Log ticket{ticketNo ? ` (${ticketNo})` : ''}</button>
           </div>
@@ -283,25 +284,6 @@ export default function SubscriberLivePage() {
           <DiagMetric label="Upstream loss" value={`${Number(diag?.probes?.find((p: any) => p.target === '1.1.1.1')?.loss_pct || 0).toFixed(1)}%`} hint="to 1.1.1.1 / 8.8.8.8" tone={Number(diag?.probes?.find((p: any) => p.target === '1.1.1.1')?.loss_pct || 0) > 1 ? 'danger' : 'success'} />
           <DiagMetric label="ONU optical Rx" value={diag?.onu?.rx_power_dbm != null ? `${Number(diag.onu.rx_power_dbm).toFixed(2)} dBm` : '-'} hint={diag?.onu?.olt_name || 'no linked ONU'} tone={rxClass(diag?.onu?.rx_power_dbm)} />
         </div>
-
-        {focusView.view.length > 1 && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold">Live traffic</span>
-                <span className={`badge ${focusOn ? 'badge-success' : 'badge-secondary'}`}>{focusOn ? '● LIVE · 1s' : 'PAUSED'}</span>
-                <span className="text-[10px] text-muted-foreground">last {focusWindow}s · SNMP from NAS</span>
-              </div>
-              <div className="flex gap-3 text-[11px] tabular-nums">
-                <span className="text-teal">↓ now {fmtBps(Number(focusView.view[focusView.view.length - 1]?.rx_bps || 0))} · peak {fmtBps(focusView.rx.peak)} · avg {fmtBps(focusView.rx.avg)}</span>
-                <span className="text-indigo">↑ now {fmtBps(Number(focusView.view[focusView.view.length - 1]?.tx_bps || 0))} · peak {fmtBps(focusView.tx.peak)} · avg {fmtBps(focusView.tx.avg)}</span>
-              </div>
-            </div>
-            <div className="w-full h-36 rounded-xl border border-border/60 bg-muted/20 p-2">
-              <FocusChart samples={focusView.view} />
-            </div>
-          </div>
-        )}
 
         {diag?.router?.router && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -537,24 +519,3 @@ function DiagMetric({ label, value, hint, tone = 'primary' }: { label: string; v
   );
 }
 
-function FocusChart({ samples }: { samples: any[] }) {
-  const vals = samples.slice(-30);
-  const W = 700, H = 100, pad = 6;
-  const max = Math.max(1, ...vals.map((s) => Math.max(Number(s.rx_bps || 0), Number(s.tx_bps || 0))));
-  const x = (i: number) => vals.length === 1 ? W / 2 : (i / (vals.length - 1)) * W;
-  const y = (v: number) => H - pad - (v / max) * (H - pad * 2);
-  const rxPts = vals.map((s, i) => `${x(i)},${y(Number(s.rx_bps || 0))}`).join(' ');
-  const txPts = vals.map((s, i) => `${x(i)},${y(Number(s.tx_bps || 0))}`).join(' ');
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full" preserveAspectRatio="none" aria-label="Focused traffic samples">
-      <defs>
-        <linearGradient id="ltRx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#06B6D4" stopOpacity="0.35"/><stop offset="100%" stopColor="#06B6D4" stopOpacity="0.02"/></linearGradient>
-        <linearGradient id="ltTx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6366F1" stopOpacity="0.28"/><stop offset="100%" stopColor="#6366F1" stopOpacity="0.02"/></linearGradient>
-      </defs>
-      <polygon points={`0,${H} ${txPts} ${W},${H}`} fill="url(#ltTx)" />
-      <polygon points={`0,${H} ${rxPts} ${W},${H}`} fill="url(#ltRx)" />
-      <polyline fill="none" stroke="#6366F1" strokeWidth="2" strokeLinecap="round" points={txPts} />
-      <polyline fill="none" stroke="#06B6D4" strokeWidth="2.5" strokeLinecap="round" points={rxPts} />
-    </svg>
-  );
-}
