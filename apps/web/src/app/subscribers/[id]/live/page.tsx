@@ -38,7 +38,7 @@ export default function SubscriberLivePage() {
   const [diag, setDiag] = useState<any>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [focusSamples, setFocusSamples] = useState<any[]>([]);
-  const [focusOn, setFocusOn] = useState(false);
+  const [focusOn, setFocusOn] = useState(true); // 1s SNMP sampling starts on page load
   const [focusWindow, setFocusWindow] = useState(60); // seconds: 30s / 1m / 2m / 5m
   const [probing, setProbing] = useState(false);
   const [diagMsg, setDiagMsg] = useState<string | null>(null);
@@ -94,8 +94,7 @@ export default function SubscriberLivePage() {
     if (!focusOn) return;
     void focusPoll();
     const iv = setInterval(() => { void focusPoll(); }, 1000);
-    const stop = setTimeout(() => setFocusOn(false), 5 * 60_000);
-    return () => { clearInterval(iv); clearTimeout(stop); };
+    return () => clearInterval(iv);
   }, [focusOn, focusPoll]);
 
   const runProbe = async () => {
@@ -167,7 +166,11 @@ export default function SubscriberLivePage() {
 
   const chart = useMemo(() => {
     const W = 700, H = 180, pad = 10;
-    const vals = bwHistory.length ? bwHistory : [{ t: Date.now(), rx: 0, tx: 0 }];
+    // Prefer the 1s SNMP stream so the chart is genuinely live; fall back to
+    // the 5s cached session poll until the first focused sample arrives.
+    const vals = focusView.view.length > 1
+      ? focusView.view.map((s) => ({ t: new Date(s.at).getTime(), rx: Number(s.rx_bps || 0), tx: Number(s.tx_bps || 0) }))
+      : (bwHistory.length ? bwHistory : [{ t: Date.now(), rx: 0, tx: 0 }]);
     const max = Math.max(1, ...vals.map(v => Math.max(v.rx, v.tx, v.rx + v.tx)));
     const toX = (i: number) => vals.length === 1 ? W / 2 : (i / (vals.length - 1)) * W;
     const toY = (v: number) => H - pad - ((v / max) * (H - pad * 2));
@@ -176,8 +179,9 @@ export default function SubscriberLivePage() {
     const rxArea = `0,${H} ${rxPts} ${W},${H}`;
     const txArea = `0,${H} ${txPts} ${W},${H}`;
     return { rxPts, txPts, rxArea, txArea, max };
-  }, [bwHistory]);
+  }, [bwHistory, focusView.view]);
 
+  const liveNow = focusView.view[focusView.view.length - 1] || null;
   const passwordValue = useMemo(() => String(sub.password || ''), [sub.password]);
   const isHashed = passwordValue.startsWith('$2') || passwordValue.length > 40;
 
@@ -207,11 +211,11 @@ export default function SubscriberLivePage() {
         </div>
         <div className="dash-stat dash-stat-info">
           <span className="dash-stat-icon"><Gauge className="w-4 h-4"/></span>
-          <span className="dash-stat-body"><span className="dash-stat-label">Live Download (RX)</span><span className="dash-stat-value">{fmtBps(Number(bw.rx_bps || 0))}</span><span className="dash-stat-hint">Total: {fmtBytes(Number(bw.rx_bytes || 0))}</span></span>
+          <span className="dash-stat-body"><span className="dash-stat-label">Live Download (RX)</span><span className="dash-stat-value">{fmtBps(Number(liveNow?.rx_bps ?? bw.rx_bps ?? 0))}</span><span className="dash-stat-hint">Total: {fmtBytes(Number(bw.rx_bytes || 0))}</span></span>
         </div>
         <div className="dash-stat dash-stat-indigo">
           <span className="dash-stat-icon"><Gauge className="w-4 h-4"/></span>
-          <span className="dash-stat-body"><span className="dash-stat-label">Live Upload (TX)</span><span className="dash-stat-value">{fmtBps(Number(bw.tx_bps || 0))}</span><span className="dash-stat-hint">Total: {fmtBytes(Number(bw.tx_bytes || 0))}</span></span>
+          <span className="dash-stat-body"><span className="dash-stat-label">Live Upload (TX)</span><span className="dash-stat-value">{fmtBps(Number(liveNow?.tx_bps ?? bw.tx_bps ?? 0))}</span><span className="dash-stat-hint">Total: {fmtBytes(Number(bw.tx_bytes || 0))}</span></span>
         </div>
         <div className={`dash-stat ${latency?.ok ? (Number(latency.latency_ms) < 50 ? 'dash-stat-success' : Number(latency.latency_ms) < 120 ? 'dash-stat-warning' : 'dash-stat-danger') : 'dash-stat-secondary'}`}>
           <span className="dash-stat-icon"><Signal className="w-4 h-4"/></span>
@@ -222,12 +226,12 @@ export default function SubscriberLivePage() {
       <div className="card p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
           <div>
-            <h2 className="font-bold flex items-center gap-2"><Activity className="w-4 h-4 text-primary"/>Live Bandwidth (5s updates)</h2>
+            <h2 className="font-bold flex items-center gap-2"><Activity className="w-4 h-4 text-primary"/>Live Bandwidth (1s updates)</h2>
             <p className="text-xs text-muted-foreground">Real-time RX/TX throughput for this subscriber (last ~60 seconds)</p>
           </div>
           <div className="flex items-center gap-2 text-xs">
-            <div className="badge badge-info font-mono">RX {fmtBps(Number(bw.rx_bps || 0))}</div>
-            <div className="badge badge-primary font-mono">TX {fmtBps(Number(bw.tx_bps || 0))}</div>
+            <div className="badge badge-info font-mono">RX {fmtBps(Number(liveNow?.rx_bps ?? bw.rx_bps ?? 0))}</div>
+            <div className="badge badge-primary font-mono">TX {fmtBps(Number(liveNow?.tx_bps ?? bw.tx_bps ?? 0))}</div>
           </div>
         </div>
         <div className="w-full h-48 relative overflow-hidden rounded-xl bg-gradient-to-b from-muted/30 to-muted/10 border border-border/40 p-2">
@@ -243,7 +247,7 @@ export default function SubscriberLivePage() {
           </svg>
           <div className="absolute bottom-2 left-3 text-[10px] font-mono text-muted-foreground flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-            <span>Updating every 5s • Peak scale {fmtBps(chart.max)} • RX cyan / TX indigo</span>
+            <span>Updating every 1s via SNMP • Peak scale {fmtBps(chart.max)} • RX cyan / TX indigo</span>
           </div>
         </div>
       </div>
@@ -496,7 +500,7 @@ export default function SubscriberLivePage() {
         <div className="text-xs text-muted-foreground flex items-start gap-2"><AlertTriangle className="w-4 h-4 mt-0.5 text-warning"/>Optical/ONU telemetry is polled from the OLT (via SNMP over the tunnel). Refresh or run OLT discovery/telemetry if values look stale.</div>
       </div>
 
-      <div className="text-xs text-muted-foreground">Live bandwidth updates every 5s from stored session state; use Start live for 1s SNMP sampling and Probe now for RTT/loss. Last fetched: {data?.fetched_at ? new Date(data.fetched_at).toLocaleString() : '-'}</div>
+      <div className="text-xs text-muted-foreground">Live bandwidth updates every 1s via focused SNMP sampling (account/session details refresh every 5s). Use Probe now for RTT/loss. Last fetched: {data?.fetched_at ? new Date(data.fetched_at).toLocaleString() : '-'}</div>
     </div>
   );
 }
