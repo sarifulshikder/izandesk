@@ -537,7 +537,9 @@ export async function mikrotikSyncPackage(r: RouterRow, p: any) {
     if (String(p.queue_type||'').toUpperCase() === 'SIMPLE') {
       try {
         const qs: any[] = await restFetch(o, `/queue/simple?name=${encodeURIComponent('pkg-'+profileName)}`).catch(()=>[]) as any;
-        const maxLimit = `${Number(p.upload_mbps||1)}M/${Number(p.download_mbps||1)}M`;
+        const mu = Number(p.upload_mbps ?? p.download_mbps ?? 0);
+        const md = Number(p.download_mbps ?? p.upload_mbps ?? 0);
+        const maxLimit = mu > 0 && md > 0 ? `${mu}M/${md}M` : '0M/0M';
         if (Array.isArray(qs) && qs.length) {
           const qid = qs[0]['.id'] || qs[0].id;
           await restSend(o,'PATCH',`/queue/simple/${qid}`,{ 'max-limit': maxLimit, comment: `IzanDesk:${p.name}` }).catch(()=>{});
@@ -552,30 +554,35 @@ export async function mikrotikSyncPackage(r: RouterRow, p: any) {
 
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
+  let timer: NodeJS.Timeout | undefined;
+  const tmo = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('MikroTik sync timeout')), 20_000); });
+  const aw = <T>(p: Promise<T>) => Promise.race([p, tmo]);
   try {
     let ref = profileName;
-    const allProfiles: any[] = await api.write('/ppp/profile/print').catch(()=>[]) as any;
+    const allProfiles: any[] = await aw(api.write('/ppp/profile/print').catch(()=>[]) as any);
     const existing = (allProfiles || []).find((x: any) => String(x.name) === profileName);
     if (existing) {
-      await api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=rate-limit=${rate}`, `=comment=IzanDesk:${p.name}`]);
+      await aw(api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=rate-limit=${rate}`, `=comment=IzanDesk:${p.name}`]));
       ref = `ppp-profile:${profileName}`;
     } else {
-      await api.write('/ppp/profile/add', [`=name=${profileName}`, `=rate-limit=${rate}`, `=comment=IzanDesk:${p.name}`]);
+      await aw(api.write('/ppp/profile/add', [`=name=${profileName}`, `=rate-limit=${rate}`, `=comment=IzanDesk:${p.name}`]));
       ref = `ppp-profile:${profileName}`;
     }
     if (String(p.queue_type||'').toUpperCase() === 'SIMPLE') {
       try {
         const qn = 'pkg-'+profileName;
-        const maxLimit = `${Number(p.upload_mbps||1)}M/${Number(p.download_mbps||1)}M`;
-        const allQs: any[] = await api.write('/queue/simple/print').catch(()=>[]) as any;
+        const mu = Number(p.upload_mbps ?? p.download_mbps ?? 0);
+        const md = Number(p.download_mbps ?? p.upload_mbps ?? 0);
+        const maxLimit = mu > 0 && md > 0 ? `${mu}M/${md}M` : '0M/0M';
+        const allQs: any[] = await aw(api.write('/queue/simple/print').catch(()=>[]) as any);
         const q = (allQs || []).find((x: any) => String(x.name) === qn);
-        if (q) await api.write('/queue/simple/set', [`=.id=${q['.id']}`, `=max-limit=${maxLimit}`, `=comment=IzanDesk:${p.name}`]);
-        else await api.write('/queue/simple/add', [`=name=${qn}`, '=target=0.0.0.0/0', `=max-limit=${maxLimit}`, `=comment=IzanDesk:${p.name}`, '=disabled=yes']);
+        if (q) await aw(api.write('/queue/simple/set', [`=.id=${q['.id']}`, `=max-limit=${maxLimit}`, `=comment=IzanDesk:${p.name}`]));
+        else await aw(api.write('/queue/simple/add', [`=name=${qn}`, '=target=0.0.0.0/0', `=max-limit=${maxLimit}`, `=comment=IzanDesk:${p.name}`, '=disabled=yes']));
         ref += ',simple-queue:'+qn;
       } catch {}
     }
     return { ok: true, remote_ref: ref, mode: 'API' };
-  } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+  } catch (__e: any) { __ok = false; throw __e; } finally { if (timer) clearTimeout(timer); await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
 
 export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {

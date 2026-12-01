@@ -7,6 +7,7 @@ type Managed = {
   key: string;
   api: RouterOSAPI;
   busy: boolean;
+  busySince?: number;
   queue: Array<{ resolve: (api: RouterOSAPI) => void; reject: (e: any) => void }>;
   lastUsed: number;
   configSig: string;
@@ -15,6 +16,7 @@ type Managed = {
 const pool = new Map<string, Managed>();
 const connecting = new Map<string, Promise<Managed>>();
 const IDLE_CLOSE_MS = Math.max(30_000, Number(process.env.MIKROTIK_API_IDLE_MS || 120_000));
+const BUSY_MAX_MS = Math.max(15_000, Number(process.env.MIKROTIK_API_BUSY_MS || 30_000));
 
 function sig(r: RouterRow, mode: 'API' | 'REST'): string {
   const host = String(r.host || '').trim();
@@ -109,15 +111,25 @@ export async function acquireMikrotikApi(r: RouterRow, mode: 'API' | 'REST' = 'A
       throw e;
     }
   }
-  if (!m.busy && (m.api as any).connected) {
+  if (m.busy && m.busySince && Date.now() - m.busySince > BUSY_MAX_MS) {
+    pool.delete(k);
+    while (m.queue.length) m.queue.shift()!.reject(new Error('MikroTik API busy timeout'));
+    try { await m.api.close(); } catch {}
+    m = undefined;
+  }
+  if (m && !m.busy && (m.api as any).connected) {
     m.busy = true;
+    m.busySince = Date.now();
     m.lastUsed = Date.now();
     return m.api;
   }
-  if (!m.busy && !(m.api as any).connected) {
+  if (m && !m.busy && !(m.api as any).connected) {
     // stale disconnected connection - reconnect (singleflight)
     pool.delete(k);
     try { await m.api.close(); } catch {}
+    m = undefined;
+  }
+  if (!m) {
     let p = connecting.get(k);
     if (!p) {
       p = connectFresh(r, mode).finally(() => connecting.delete(k));
@@ -125,6 +137,7 @@ export async function acquireMikrotikApi(r: RouterRow, mode: 'API' | 'REST' = 'A
     }
     const fresh = await p;
     fresh.busy = true;
+    fresh.busySince = Date.now();
     fresh.lastUsed = Date.now();
     if (!pool.has(k)) pool.set(k, fresh);
     return fresh.api;
@@ -161,9 +174,11 @@ export async function releaseMikrotikApi(r: RouterRow, api: RouterOSAPI, ok: boo
   const next = m.queue.shift();
   if (next) {
     m.busy = true;
+    m.busySince = Date.now();
     next.resolve(api);
   } else {
     m.busy = false;
+    m.busySince = undefined;
   }
 }
 
