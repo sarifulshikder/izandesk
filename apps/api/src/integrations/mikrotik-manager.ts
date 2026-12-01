@@ -51,12 +51,17 @@ async function connectFresh(r: RouterRow, mode: 'API' | 'REST'): Promise<Managed
   const existing = pool.get(k);
   if (existing && (existing.api as any).connected) return existing;
   const api = makeApi(r, mode);
+  let timer: NodeJS.Timeout | undefined;
   try {
-    await api.connect();
+    await Promise.race([
+      api.connect(),
+      new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('MikroTik connect timeout')), 12_000); }),
+    ]);
   } catch (e) {
-    // node-routeros loses the socket error code on raw connect failures. Keep
-    // the original as `cause` but expose a readable message to every caller.
+    try { await api.close(); } catch {}
     throw normalizeMikrotikError(e, r);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   // Another caller may have connected while we were awaiting
   const existing2 = pool.get(k);
