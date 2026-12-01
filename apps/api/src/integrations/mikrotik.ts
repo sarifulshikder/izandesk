@@ -506,10 +506,9 @@ export async function mikrotikListHotspotProfiles(r: RouterRow) {
 }
 
 function pkgRateLimit(p: any) {
-  const up = Number(p.upload_mbps || p.download_mbps || 1);
-  const down = Number(p.download_mbps || p.upload_mbps || 1);
-  // MikroTik rate-limit format: rx/tx (upload/download from client perspective often written as "upM/downM")
-  const base = `${up}M/${down}M`;
+  const up = Number(p.upload_mbps ?? p.download_mbps ?? 0);
+  const down = Number(p.download_mbps ?? p.upload_mbps ?? 0);
+  const base = up > 0 && down > 0 ? `${up}M/${down}M` : '0/0';
   const bu = p.burst_upload_mbps, bd = p.burst_download_mbps, btu = p.burst_threshold_upload_mbps, btd = p.burst_threshold_download_mbps, bt = p.burst_time_sec;
   if (bu && bd && btu && btd && bt) return `${bu}M/${bd}M ${btu}M/${btd}M ${bt}/${bt}`;
   return base;
