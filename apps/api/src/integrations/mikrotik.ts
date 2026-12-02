@@ -814,7 +814,7 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
     // 3) redirect HTTP to portal
     try {
       const nat2: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':redirect-http')}`).catch(()=>[]) as any;
-      const body:any = { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80', action: 'dst-nat', 'to-addresses': portalIp, 'to-ports': String(portalPort || 80), comment: commentTag + ':redirect-http' };
+      const body:any = { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80', action: 'dst-nat', 'to-addresses': portalIp, 'to-ports': '80', comment: commentTag + ':redirect-http' };
       if (Array.isArray(nat2) && nat2.length) {
         await restSend(o, 'PATCH', `/ip/firewall/nat/${nat2[0]['.id']||nat2[0].id}`, body).catch(()=>{});
         results.steps.redirect = { ok: true, action: 'updated' };
@@ -873,7 +873,7 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
       // redirect http
       try {
         const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':redirect-http');
-        const params = [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80`,`=action=dst-nat`,`=to-addresses=${portalIp}`,`=to-ports=${String(portalPort||80)}`,`=comment=${commentTag}:redirect-http`];
+        const params = [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80`,`=action=dst-nat`,`=to-addresses=${portalIp}`,`=to-ports=80`,`=comment=${commentTag}:redirect-http`];
         if (ex) await api.write('/ip/firewall/nat/set', [`=.id=${ex['.id']}`, ...params.slice(0)]).catch(()=>{});
         else await api.write('/ip/firewall/nat/add', params).catch(()=>{});
         results.steps.redirect = { ok:true, action: ex?'updated':'created' };

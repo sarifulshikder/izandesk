@@ -1,23 +1,47 @@
 {
-	# Set ACME email via env CADDY_ACME_EMAIL for production certificates
-	# email {$CADDY_ACME_EMAIL}
+	auto_https disable_redirects
 }
 
-# Configure site address via env CADDY_SITE_ADDRESS (e.g. example.com or :80)
-{$CADDY_SITE_ADDRESS:localhost} {
+# HTTP: captive portal + probes. Any unknown-host HTTP (dst-natted captive traffic) goes to walled-garden.
+http://{$CADDY_SITE_ADDRESS:localhost}, http://:80 {
 	encode zstd gzip
 
-	# Reverse proxy to IzanDesk web (Next.js). Web proxies /api to API internally.
+	@captiveProbe path /generate_204 /gen_204 /hotspot-detect.html /connecttest.txt /ncsi.txt /canonical.html /success.txt /library/test/success.html
+	@captivePaths path /expired* /walled-garden* /api/portal/* /_next/* /favicon* /manifest* /robots.txt
+	@mainHost host {$CADDY_SITE_ADDRESS:localhost}
+
+	handle @captiveProbe {
+		redir * http://{$CADDY_SITE_ADDRESS:localhost}/walled-garden 302
+	}
+
+	handle @captivePaths {
+		reverse_proxy {$CADDY_UPSTREAM:http://host.docker.internal:3000}
+	}
+
+	# Non-captive path on main host: redirect to HTTPS
+	handle @mainHost {
+		redir https://{$CADDY_SITE_ADDRESS:localhost}{uri} permanent
+	}
+
+	# Any other host (dst-natted captive traffic): send to walled-garden
+	handle {
+		redir * http://{$CADDY_SITE_ADDRESS:localhost}/walled-garden 302
+	}
+}
+
+# HTTPS: normal app.
+https://{$CADDY_SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
 	reverse_proxy {$CADDY_UPSTREAM:http://host.docker.internal:3000}
 
 	header {
 		X-Content-Type-Options nosniff
 		X-Frame-Options SAMEORIGIN
 		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Permissions-Policy "camera=(self), microphone=(), geolocation=(self), payment=(self), usb=(), fullscreen=(self)"
+		Content-Security-Policy "base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'"
+		-X-Powered-By
 	}
 }
-
-# Optional: expose API directly on separate host/port if needed (disabled by default)
-# {$CADDY_API_ADDRESS:api.localhost} {
-# 	reverse_proxy {$CADDY_API_UPSTREAM:http://host.docker.internal:4000}
-# }
