@@ -179,7 +179,7 @@ router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
   const stage = walled ? 'WALLED_GARDEN' : 'ISOLATED';
   const status = walled ? 'ACTIVE' : 'SUSPENDED';
   await pool.query(`UPDATE subscribers SET status=$2, suspension_stage=$3, walled_garden=$4, suspension_reason=$5, suspension_source='MANUAL', updated_at=now() WHERE id=$1`, [req.params.id, status, stage, walled, b.reason || 'Manual suspension']);
-  const applied = await applyProvisioningState(req.params.id, { status, stage, walled_garden: walled, reason: b.reason || 'Manual suspension', sendCoa: true, coaAction: walled ? 'COA' : 'DISCONNECT', profileOverride: walled ? 'izn-walled-garden' : undefined, coaRateLimit: walled ? '64k/64k' : undefined, addressList: walled ? 'izn-walled-garden' : undefined });
+  const applied = await applyProvisioningState(req.params.id, { status, stage, walled_garden: walled, reason: b.reason || 'Manual suspension', sendCoa: true, coaAction: walled ? 'COA' : 'DISCONNECT', profileOverride: walled ? 'izn-walled-garden' : undefined, coaRateLimit: walled ? '2M/2M' : undefined, addressList: walled ? 'izn-walled-garden' : undefined });
   await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_SUSPEND',$2,$3,$4::jsonb,$5)`, [req.params.id, stage, b.reason || 'Manual suspension', JSON.stringify({ walled_garden: walled }), (req as any).user?.email || 'user']);
   await emitSubscriberEvent('SUBSCRIBER_SUSPENDED', req.params.id, { reason: b.reason || 'Manual suspension', stage, source: 'manual_suspension' }).catch(() => null);
   res.json({ ok: true, applied });

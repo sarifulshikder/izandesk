@@ -71,7 +71,7 @@ export async function syncSubscriberToRadiusDb(sub: any, opts: { walledGarden?: 
   const fup = !suspended && !walled && (opts.fupExceeded || !!opts.fupRateLimit) && opts.fupRateLimit ? String(opts.fupRateLimit) : null;
   if (walled && !suspended) {
     const addrList = opts.addressList || 'izn-walled-garden';
-    const rl = opts.restrictedRateLimit || '64k/64k';
+    const rl = opts.restrictedRateLimit || '2M/2M';
     await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Address-List',':=',$2)", [username, addrList]);
     await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Rate-Limit',':=',$2)", [username, rl]);
     await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Reply-Message',':=',$2)", [username, 'Account restricted: please pay outstanding dues to restore service']);

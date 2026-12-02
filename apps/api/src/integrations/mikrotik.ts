@@ -698,7 +698,7 @@ export async function mikrotikPurgePppUser(r: RouterRow, username: string) {
 export async function mikrotikEnsureWalledGarden(r: RouterRow, opts: { profileName?: string; rateLimit?: string } = {}) {
   const mode = String(r.integration_mode || 'API').toUpperCase();
   const profileName = String(opts.profileName || 'izn-walled-garden').trim() || 'izn-walled-garden';
-  const rate = String(opts.rateLimit || '64k/64k');
+  const rate = String(opts.rateLimit || '2M/2M');
   const comment = 'IzanDesk:WalledGarden';
   if (mode === 'REST') {
     const o = rosOpts(r, 'REST') as any;

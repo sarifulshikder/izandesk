@@ -242,7 +242,7 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
   if (mode === 'ROUTER' && router && ['API','REST'].includes(String(router.integration_mode||'').toUpperCase())) {
     try {
       if (walled) {
-        results.walled_garden_profile = await mikrotikEnsureWalledGarden(router, { profileName: restrictedProfile || 'izn-walled-garden', rateLimit: desired.coaRateLimit || '64k/64k' }).catch((e: any) => ({ ok: false, error: e.message }));
+        results.walled_garden_profile = await mikrotikEnsureWalledGarden(router, { profileName: restrictedProfile || 'izn-walled-garden', rateLimit: desired.coaRateLimit || '2M/2M' }).catch((e: any) => ({ ok: false, error: e.message }));
       }
       // Resolve the subscriber's current session IP so the captive address
       // lists (izn-expired / izn-walled-garden) can carry it for the NAT
@@ -311,7 +311,7 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
   // RADIUS AAA sync (radcheck/radreply/radusergroup) for RADIUS and hybrid consistency
   if (cur.username) {
     try {
-      const syncRes = await syncSubscriberToRadiusDb(effective, { walledGarden: walled, restrictedRateLimit: desired.coaRateLimit || '64k/64k', addressList: captiveList || 'izn-walled-garden' });
+      const syncRes = await syncSubscriberToRadiusDb(effective, { walledGarden: walled, restrictedRateLimit: desired.coaRateLimit || '2M/2M', addressList: captiveList || 'izn-walled-garden' });
       const ruStatus = (effective.status==='SUSPENDED'||effective.status==='EXPIRED'||effective.status==='TERMINATED') && !walled ? 'DISABLED' : (walled ? 'WALLED_GARDEN' : 'SYNCED');
       await pool.query(`INSERT INTO radius_users(subscriber_id,username,password,profile,framed_ip_address,status,last_synced_at,last_error)
         VALUES($1,$2,$3,$4,$5,$6,now(),NULL)
@@ -330,7 +330,7 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
       const attrs: AnyObj = {};
       if (walled) {
         attrs['Mikrotik-Address-List'] = captiveList || 'izn-walled-garden';
-        attrs['Mikrotik-Rate-Limit'] = desired.coaRateLimit || '64k/64k';
+        attrs['Mikrotik-Rate-Limit'] = desired.coaRateLimit || '2M/2M';
         if (restrictedProfile) attrs['Mikrotik-Group'] = restrictedProfile;
         action = 'COA';
       } else if (desired.coaRateLimit) {
@@ -480,7 +480,7 @@ export async function evaluateDuePolicies() {
         // captive page (/expired, address-list izn-expired); money-overdue
         // subscribers stay on the walled-garden page.
         const captive: 'expired'|'walled'|undefined = walled ? (currentDue > 0 ? 'walled' : 'expired') : undefined;
-        const enforcementPayload = { status: targetStatus, stage: targetStage, walled_garden: walled, reason: reason || undefined, sendCoa: true, coaAction, profileOverride, coaRateLimit: walled ? '64k/64k' : undefined, addressList: walled ? (captive === 'expired' ? 'izn-expired' : 'izn-walled-garden') : undefined, captive };
+        const enforcementPayload = { status: targetStatus, stage: targetStage, walled_garden: walled, reason: reason || undefined, sendCoa: true, coaAction, profileOverride, coaRateLimit: walled ? '2M/2M' : undefined, addressList: walled ? (captive === 'expired' ? 'izn-expired' : 'izn-walled-garden') : undefined, captive };
         try {
           const applied = await applyProvisioningState(s.id, enforcementPayload);
           // applyProvisioningState returns ok:true even when an individual
