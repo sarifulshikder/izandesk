@@ -1,4 +1,11 @@
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
+
+// DATE columns are calendar dates, not instants. pg's default parser turns them
+// into a JS Date at the server's local midnight, which JSON-serialises to the
+// previous UTC day (e.g. 2027-01-03 -> "2027-01-02T18:00:00.000Z"). The UI then
+// slices the ISO string and displays the wrong day. Keep DATE values as plain
+// YYYY-MM-DD strings so every API and UI consumer sees the stored calendar date.
+types.setTypeParser(1082, (value: string) => value);
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'localhost',
@@ -6,6 +13,18 @@ const pool = new Pool({
   database: process.env.DB_NAME || 'izandesk',
   user: process.env.DB_USER || 'izandesk_user',
   password: process.env.DB_PASSWORD || 'izandesk_secret_password',
+});
+
+// Postgres defaults to UTC, so CURRENT_DATE, created_at::date, date_trunc()
+// and DATE column defaults all roll over at 00:00 UTC — six hours late for
+// Asia/Dhaka. Pin every pooled connection to the business timezone so "today"
+// means the same calendar day for SQL and for the API/UI. timestamptz values
+// are still stored as instants; only their display/casting changes.
+const DB_TIMEZONE = process.env.APP_TIMEZONE || process.env.BUSINESS_TIMEZONE || 'Asia/Dhaka';
+pool.on('connect', (client) => {
+  client.query("SELECT set_config('TimeZone', $1, false)", [DB_TIMEZONE]).catch((err) => {
+    console.error(`[db] could not set session timezone to ${DB_TIMEZONE}:`, err?.message || err);
+  });
 });
 
 // A dropped idle connection is routine during DB restarts/failover. Without a
@@ -21,6 +40,87 @@ export async function query<T = any>(text: string, params?: any[]): Promise<{ ro
 export async function initDb() {
   await pool.query('CREATE EXTENSION IF NOT EXISTS postgis');
   await pool.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS geo_districts (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name TEXT NOT NULL UNIQUE,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS geo_upazilas (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      district_id UUID NOT NULL REFERENCES geo_districts(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE(district_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS geo_thanas (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      upazila_id UUID NOT NULL REFERENCES geo_upazilas(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE(upazila_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS geo_wards (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      thana_id UUID NOT NULL REFERENCES geo_thanas(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE(thana_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS geo_villages (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      ward_id UUID NOT NULL REFERENCES geo_wards(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE(ward_id, name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_geo_upazilas_district ON geo_upazilas(district_id);
+    CREATE INDEX IF NOT EXISTS idx_geo_thanas_upazila ON geo_thanas(upazila_id);
+    CREATE INDEX IF NOT EXISTS idx_geo_wards_thana ON geo_wards(thana_id);
+    CREATE INDEX IF NOT EXISTS idx_geo_villages_ward ON geo_villages(ward_id);
+  `);
+
+  // Seed starter administrative locations (idempotent). Extend via /api/geo admin endpoints.
+  const geoSeed: Array<{ d: string; upazilas: Array<{ u: string; thanas: Array<{ t: string; wards: Array<{ w: string; villages?: string[] }> }> }> }> = [
+    { d: 'Khulna', upazilas: [
+      { u: 'Batiaghata', thanas: [
+        { t: 'Batiaghata', wards: [{ w: '01', villages: ['Batiaghata', 'Jalma'] }, { w: '02', villages: ['Gangarampur'] }, { w: '03', villages: ['Baliadanga'] }, { w: '04', villages: ['Mathavanga', 'Labonchora'] }, { w: '05', villages: ['Surkhali'] }, { w: '06', villages: ['Bhandarkote'] }, { w: '07', villages: ['Amirpur'] }] },
+        { t: 'Labonchora', wards: [{ w: '01' }, { w: '02' }, { w: '03' }, { w: '04', villages: ['Mathavanga'] }, { w: '05' }] },
+      ]},
+      { u: 'Khulna Sadar', thanas: [
+        { t: 'Khalishpur', wards: [{ w: '01' }, { w: '02' }, { w: '03' }] },
+        { t: 'Sonadanga', wards: [{ w: '01' }, { w: '02' }, { w: '03' }] },
+        { t: 'Labanchara', wards: [{ w: '01' }, { w: '02' }, { w: '03' }, { w: '04' }] },
+      ]},
+      { u: 'Dumuria', thanas: [{ t: 'Dumuria', wards: [{ w: '01' }, { w: '02' }, { w: '03' }, { w: '04' }] }] },
+      { u: 'Rupsha', thanas: [{ t: 'Rupsha', wards: [{ w: '01' }, { w: '02' }, { w: '03' }] }] },
+    ]},
+    { d: 'Bagerhat', upazilas: [{ u: 'Bagerhat Sadar', thanas: [{ t: 'Bagerhat Sadar', wards: [{ w: '01' }, { w: '02' }, { w: '03' }] }] }] },
+    { d: 'Jashore', upazilas: [{ u: 'Jashore Sadar', thanas: [{ t: 'Kotwali', wards: [{ w: '01' }, { w: '02' }, { w: '03' }] }] }] },
+    { d: 'Satkhira', upazilas: [{ u: 'Satkhira Sadar', thanas: [{ t: 'Satkhira Sadar', wards: [{ w: '01' }, { w: '02' }, { w: '03' }] }] }] },
+    { d: 'Dhaka', upazilas: [{ u: 'Savar', thanas: [{ t: 'Savar', wards: [{ w: '01' }, { w: '02' }, { w: '03' }] }] }] },
+  ];
+  for (const ds of geoSeed) {
+    const d = (await pool.query(`INSERT INTO geo_districts(name) VALUES($1) ON CONFLICT(name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, [ds.d])).rows[0];
+    for (const us of ds.upazilas) {
+      const u = (await pool.query(`INSERT INTO geo_upazilas(district_id,name) VALUES($1,$2) ON CONFLICT(district_id,name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, [d.id, us.u])).rows[0];
+      for (const ts of us.thanas) {
+        const t = (await pool.query(`INSERT INTO geo_thanas(upazila_id,name) VALUES($1,$2) ON CONFLICT(upazila_id,name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, [u.id, ts.t])).rows[0];
+        for (const ws of ts.wards) {
+          const w = (await pool.query(`INSERT INTO geo_wards(thana_id,name) VALUES($1,$2) ON CONFLICT(thana_id,name) DO UPDATE SET name=EXCLUDED.name RETURNING id`, [t.id, ws.w])).rows[0];
+          for (const v of (ws.villages || [])) {
+            await pool.query(`INSERT INTO geo_villages(ward_id,name) VALUES($1,$2) ON CONFLICT(ward_id,name) DO NOTHING`, [w.id, v]);
+          }
+        }
+      }
+    }
+  }
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS areas (
@@ -950,6 +1050,7 @@ export async function initDb() {
   await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS custom_package_note TEXT`).catch(()=>{});
   await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS extended_expiry BOOLEAN NOT NULL DEFAULT false`).catch(()=>{});
   await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS branch_name TEXT`).catch(()=>{});
+  await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS tax_percent NUMERIC(6,2) NOT NULL DEFAULT 0`).catch(()=>{});
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS fup_enforcement_logs (

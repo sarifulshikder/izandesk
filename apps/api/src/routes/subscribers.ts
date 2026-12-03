@@ -20,7 +20,7 @@ import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
 import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integrations/radius';
 import { applyProvisioningState, renewSubscriber, emitSubscriberEvent } from '../integrations/billing';
-import { getBusinessDateYmd } from '../integrations/settings';
+import { getBusinessDateYmd, getBusinessToday, parseCalendarDate, calendarYmd, addValidity } from '../integrations/settings';
 import { emitEventAlert } from '../integrations/event-alerts';
 import { resellerScope, assertSubscriberOwnership } from './subscriber-scope';
 import { auditLog, reqActor } from '../integrations/audit';
@@ -141,6 +141,13 @@ function moneyVal(v: any, field: string): number {
 function dateVal(v: any, field: string): string | null {
   const s = str(v);
   if (!s) return null;
+  // A bare YYYY-MM-DD is already a timezone-free calendar date; keep it
+  // verbatim instead of interpreting it as UTC midnight and re-slicing.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const d = parseCalendarDate(s);
+    if (!d) throw new ValidationError(`${field} must be a valid date`);
+    return s;
+  }
   const d = new Date(s);
   if (isNaN(d.getTime())) throw new ValidationError(`${field} must be a valid date`);
   return d.toISOString().slice(0, 10);
@@ -320,6 +327,14 @@ async function buildPayload(b: any, cur: any) {
   p.custom_package_note = nullableStr(get('custom_package_note'));
   p.extended_expiry = boolVal(get('extended_expiry'), cur?.extended_expiry ?? false);
   p.branch_name = nullableStr(get('branch_name'));
+  const rawTax = get('tax_percent');
+  if (rawTax === '' || rawTax === null || rawTax === undefined) {
+    p.tax_percent = cur?.tax_percent ?? 0;
+  } else {
+    const t = Number(rawTax);
+    if (!Number.isFinite(t) || t < 0 || t > 100) throw new ValidationError('tax_percent must be between 0 and 100');
+    p.tax_percent = +t.toFixed(2);
+  }
 
   // SRZone-parity fields
   for (const key of EXTRA_SUBSCRIBER_TEXT) p[key] = nullableStr(get(key));
@@ -500,6 +515,7 @@ router.get('/area-health', asyncHandler(async (req, res) => {
       (COUNT(s.id) FILTER (WHERE s.status='EXPIRED'))::int AS expired,
       (COUNT(s.id) FILTER (WHERE s.expiry_date < ${todayParam} AND s.status <> 'TERMINATED'))::int AS expired_validity,
       (COUNT(s.id) FILTER (WHERE os.subscriber_id IS NOT NULL))::int AS online,
+      (COUNT(s.id) - COUNT(s.id) FILTER (WHERE os.subscriber_id IS NOT NULL))::int AS offline,
       (COUNT(s.id) FILTER (WHERE COALESCE(s.current_due,0) > 0))::int AS due,
       (COUNT(s.id) FILTER (WHERE s.expiry_date BETWEEN ${todayParam} AND ${todayParam} + 7 AND s.status <> 'TERMINATED'))::int AS expiring
     FROM subscribers s
@@ -510,6 +526,47 @@ router.get('/area-health', asyncHandler(async (req, res) => {
     ORDER BY expired_validity DESC, due DESC, total DESC, area_name ASC`, params)).rows;
   res.json({ ok: true, data: rows.slice(0, 8), total: rows.length });
 }));
+
+// Per-zone (village/location) health aggregates.
+router.get('/zone-health', asyncHandler(async (req, res) => {
+  const scope = await resellerScope(req);
+  if (scope.restricted && !scope.uuid) return res.json({ ok: true, data: [], total: 0 });
+  const bizToday = await getBusinessDateYmd();
+  const params = [];
+  const cond = [];
+  if (scope.uuid) { params.push(scope.uuid); cond.push('s.reseller_id=$' + params.length); }
+  const areaId = str(req.query.area_id);
+  if (areaId) { params.push(areaId); cond.push('COALESCE(s.area_id, z.area_id)=$' + params.length); }
+  params.push(bizToday);
+  const todayParam = '$' + params.length + '::date';
+  const where = cond.length ? ('WHERE ' + cond.join(' AND ')) : '';
+  const rows = (await pool.query(`
+    WITH online_subscribers AS (
+      SELECT DISTINCT subscriber_id FROM subscriber_sessions
+      WHERE status='ONLINE' AND subscriber_id IS NOT NULL
+        AND updated_at >= now() - interval '10 minutes'
+    )
+    SELECT z.id AS zone_id, COALESCE(z.name, 'Unassigned') AS zone_name,
+           a.id AS area_id, COALESCE(a.name, 'Unassigned') AS area_name,
+      COUNT(s.id)::int AS total,
+      (COUNT(s.id) FILTER (WHERE s.status='ACTIVE'))::int AS active,
+      (COUNT(s.id) FILTER (WHERE s.status='SUSPENDED'))::int AS suspended,
+      (COUNT(s.id) FILTER (WHERE s.status='EXPIRED'))::int AS expired,
+      (COUNT(s.id) FILTER (WHERE s.expiry_date < ` + todayParam + ` AND s.status <> 'TERMINATED'))::int AS expired_validity,
+      (COUNT(s.id) FILTER (WHERE os.subscriber_id IS NOT NULL))::int AS online,
+      (COUNT(s.id) - COUNT(s.id) FILTER (WHERE os.subscriber_id IS NOT NULL))::int AS offline,
+      (COUNT(s.id) FILTER (WHERE COALESCE(s.current_due,0) > 0))::int AS due,
+      (COUNT(s.id) FILTER (WHERE s.expiry_date BETWEEN ` + todayParam + ` AND ` + todayParam + ` + 7 AND s.status <> 'TERMINATED'))::int AS expiring
+    FROM subscribers s
+    LEFT JOIN zones z ON z.id=s.zone_id
+    LEFT JOIN areas a ON a.id=COALESCE(s.area_id, z.area_id)
+    LEFT JOIN online_subscribers os ON os.subscriber_id=s.id
+    ` + where + `
+    GROUP BY z.id, z.name, a.id, a.name
+    ORDER BY area_name ASC, zone_name ASC`, params)).rows;
+  res.json({ ok: true, data: rows, total: rows.length });
+}));
+
 
 router.get('/renewals', asyncHandler(async (req, res) => {
   const scope = await resellerScope(req);
@@ -580,6 +637,131 @@ router.get('/', asyncHandler(async (req, res) => {
   res.json({ data: sanitizeSubscribers(rowsRes.rows), total: totalRes.rows[0].total, page, limit });
 }));
 
+router.get('/check-username', asyncHandler(async (req, res) => {
+  const username = String(req.query.username || '').trim();
+  const excludeId = String(req.query.exclude_id || '').trim();
+  if (!username) return res.json({ available: false, reason: 'Username is required' });
+  if (!/^[A-Za-z0-9@._\-]{3,64}$/.test(username)) return res.json({ available: false, reason: 'Invalid username format' });
+  const r = excludeId
+    ? await pool.query('SELECT id FROM subscribers WHERE LOWER(username)=LOWER($1) AND id <> $2 LIMIT 1', [username, excludeId])
+    : await pool.query('SELECT id FROM subscribers WHERE LOWER(username)=LOWER($1) LIMIT 1', [username]);
+  res.json({ available: r.rows.length === 0 });
+}));
+
+router.get('/check-phone', asyncHandler(async (req, res) => {
+  const phone = String(req.query.phone || '').trim();
+  const excludeId = String(req.query.exclude_id || '').trim();
+  if (!phone) return res.json({ available: false, reason: 'Phone is required' });
+  if (!/^\+?[0-9\s\-()]{7,20}$/.test(phone)) return res.json({ available: false, reason: 'Invalid phone format' });
+  const norm = phone.replace(/[\s\-()]/g, '');
+  const r = excludeId
+    ? await pool.query("SELECT id FROM subscribers WHERE regexp_replace(COALESCE(phone,''), '[\\s\\-()]+', '', 'g')=$1 AND id <> $2 LIMIT 1", [norm, excludeId])
+    : await pool.query("SELECT id FROM subscribers WHERE regexp_replace(COALESCE(phone,''), '[\\s\\-()]+', '', 'g')=$1 LIMIT 1", [norm]);
+  res.json({ available: r.rows.length === 0 });
+}));
+
+router.get('/billing-preview', asyncHandler(async (req, res) => {
+  const monthly = Number(req.query.monthly_bill ?? 0) || 0;
+  const taxPct = Math.max(0, Math.min(100, Number(req.query.tax_percent ?? 0) || 0));
+  const bizToday = await getBusinessDateYmd().catch(() => calendarYmd(new Date()));
+  const installRaw = String(req.query.installation_date || '').trim() || bizToday;
+  const install = parseCalendarDate(installRaw);
+  const cycle = parseCalendarDate(bizToday) as Date;
+  if (!install) throw new ValidationError('installation_date is invalid');
+
+  const periodStart = new Date(Date.UTC(cycle.getUTCFullYear(), cycle.getUTCMonth(), 1));
+  const periodEnd = new Date(Date.UTC(cycle.getUTCFullYear(), cycle.getUTCMonth() + 1, 0));
+  const billMonth = `${periodStart.getUTCFullYear()}-${String(periodStart.getUTCMonth() + 1).padStart(2, '0')}`;
+  const ymd = (d: Date) => calendarYmd(d);
+
+  let amount = +monthly.toFixed(2);
+  let prorated = false;
+  let ratio: number | null = null;
+  let from = periodStart;
+  let days = 0;
+  const dim = periodEnd.getUTCDate();
+  if (install > periodStart && install <= periodEnd) {
+    days = Math.max(1, periodEnd.getUTCDate() - install.getUTCDate() + 1);
+    ratio = +(days / dim).toFixed(6);
+    amount = +(monthly * ratio).toFixed(2);
+    prorated = true;
+    from = install;
+  }
+  const tax = +(amount * taxPct / 100).toFixed(2);
+  const total = +(amount + tax).toFixed(2);
+  const due = new Date(cycle); due.setUTCDate(due.getUTCDate() + 7);
+
+  let packageInfo: any = null;
+  let expiry: string | null = null;
+  const packageName = String(req.query.package_name || '').trim();
+  if (packageName) {
+    packageInfo = (await pool.query('SELECT id,name,price,download_mbps,upload_mbps,validity_value,validity_unit FROM bandwidth_packages WHERE name=$1 LIMIT 1', [packageName])).rows[0] || null;
+    if (packageInfo) {
+      const val = Math.max(1, Number(packageInfo.validity_value || 1));
+      const unit = String(packageInfo.validity_unit || 'CALENDAR_MONTH').toUpperCase();
+      expiry = ymd(addValidity(install, val, unit));
+    }
+  }
+  res.json({
+    ok: true,
+    bill_month: billMonth,
+    period_start: ymd(from),
+    period_end: ymd(periodEnd),
+    due_date: ymd(due),
+    monthly: +monthly.toFixed(2),
+    prorated,
+    prorate_ratio: ratio,
+    prorated_days: prorated ? days : null,
+    month_days: dim,
+    amount,
+    tax,
+    tax_percent: taxPct,
+    total,
+    expiry_date: expiry,
+    package: packageInfo,
+  });
+}));
+
+router.get('/check-duplicate', asyncHandler(async (req, res) => {
+  const scope = await resellerScope(req);
+  if (scope.restricted && !scope.uuid) return res.json({ ok: true, matches: [] });
+  const excludeId = String(req.query.exclude_id || '').trim();
+  const nidRaw = String(req.query.nid_number || '').trim();
+  const nid = nidRaw.replace(/\D/g, '');
+  const lat = req.query.latitude === '' || req.query.latitude == null ? null : Number(req.query.latitude);
+  const lng = req.query.longitude === '' || req.query.longitude == null ? null : Number(req.query.longitude);
+  const matches: Array<{ id: string; client_code: string; full_name: string; username: string; match: string }> = [];
+  const seen = new Set<string>();
+  const push = (row: any, kind: string) => {
+    if (!row || seen.has(row.id)) return;
+    seen.add(row.id);
+    matches.push({ id: row.id, client_code: row.client_code, full_name: row.full_name, username: row.username, match: kind });
+  };
+  if (nid.length >= 5) {
+    const params: any[] = [nid];
+    let where = `regexp_replace(COALESCE(nid_number,''), '\\D', '', 'g') = $1`;
+    if (scope.restricted) { params.push(scope.uuid); where += ` AND reseller_id=$${params.length}`; }
+    if (excludeId) { params.push(excludeId); where += ` AND id <> $${params.length}`; }
+    const r = await pool.query(
+      `SELECT id, client_code, full_name, username FROM subscribers WHERE ${where} LIMIT 5`,
+      params,
+    );
+    r.rows.forEach((row: any) => push(row, 'NID'));
+  }
+  if (lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng)) {
+    const params: any[] = [lng, lat];
+    let where = `location IS NOT NULL AND ST_DWithin(location, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, 40)`;
+    if (scope.restricted) { params.push(scope.uuid); where += ` AND reseller_id=$${params.length}`; }
+    if (excludeId) { params.push(excludeId); where += ` AND id <> $${params.length}`; }
+    const r = await pool.query(
+      `SELECT id, client_code, full_name, username FROM subscribers WHERE ${where} LIMIT 5`,
+      params,
+    );
+    r.rows.forEach((row: any) => push(row, 'LOCATION'));
+  }
+  res.json({ ok: true, matches });
+}));
+
 router.get('/:id', asyncHandler(async (req, res) => {
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const r = await pool.query(`${LIST_SELECT} WHERE s.id=$1`, [req.params.id]);
@@ -621,6 +803,13 @@ router.get('/:id', asyncHandler(async (req, res) => {
 
 router.post('/', asyncHandler(async (req, res) => {
   const b = req.body || {};
+  // Package selection is by id in the UI (rename-safe); resolve it to the
+  // name-based column used across the billing tables.
+  if (!b.package_name && b.package_id) {
+    const pk = await pool.query('SELECT name FROM bandwidth_packages WHERE id=$1', [b.package_id]);
+    if (!pk.rows[0]) throw new ValidationError('Selected package does not exist');
+    b.package_name = pk.rows[0].name;
+  }
   const p = await buildPayload(b, null);
   // A reseller may only create subscribers under their own account — never under a
   // reseller_id supplied by the client (the reseller portal used to send one explicitly).
@@ -648,19 +837,15 @@ router.post('/', asyncHandler(async (req, res) => {
   if (createdExpired) {
     p.status = 'EXPIRED';
     // created-expired: not pre-granting package validity; activation re-computes expiry after payment.
-    p.expiry_date = new Date().toISOString().slice(0, 10);
+    p.expiry_date = await getBusinessDateYmd();
   } else {
     // no-package creations keep legacy PENDING; callers cannot create an already-active subscriber.
     p.status = 'PENDING';
     if (!p.expiry_date && p.package_name) {
-      const base = p.installation_date ? new Date(String(p.installation_date)) : new Date();
+      const base = parseCalendarDate(p.installation_date) || await getBusinessToday();
       const unit = String(pkgForExpiry?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
       const val = Math.max(1, Number(pkgForExpiry?.validity_value || 1));
-      const exp = new Date(base);
-      if (unit === 'DAYS') exp.setDate(exp.getDate() + val);
-      else if (unit === 'MONTHS') exp.setMonth(exp.getMonth() + val);
-      else exp.setMonth(exp.getMonth() + 1); // CALENDAR_MONTH default
-      p.expiry_date = exp.toISOString().slice(0, 10);
+      p.expiry_date = calendarYmd(addValidity(base, val, unit));
     }
   }
 
@@ -680,15 +865,16 @@ router.post('/', asyncHandler(async (req, res) => {
       district, thana, upazila, post_office, village, area_name, ward_no, road_no, house_no, notes,
       billing_cycle_day, expiry_date, due_date, next_bill_date, auto_suspend_enabled, auto_pay_enabled,
       provisioning_mode, router_id, reseller_id, price_override, custom_package_note, extended_expiry, branch_name,
+      tax_percent,
       ${EXTRA_SUBSCRIBER_FIELDS.join(', ')}, portal_password
     ) VALUES (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
       CASE WHEN $18::float IS NOT NULL AND $19::float IS NOT NULL THEN ST_SetSRID(ST_MakePoint($19,$18),4326)::geography ELSE NULL END,
       $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,
       $33,$34,$35,$36,$37,$38,
-      $39,$40,$41,$42,$43,$44,$45,
-      ${EXTRA_SUBSCRIBER_FIELDS.map((_, i) => `$${46 + i}`).join(',')},
-      $${46 + EXTRA_FIELD_COUNT}
+      $39,$40,$41,$42,$43,$44,$45,$46,
+      ${EXTRA_SUBSCRIBER_FIELDS.map((_, i) => `$${47 + i}`).join(',')},
+      $${47 + EXTRA_FIELD_COUNT}
     ) RETURNING *`;
   const values = [
     clientCode, p.full_name, p.subscriber_type, p.connection_type, p.username, p.password, p.phone, p.email, p.nid_number,
@@ -697,6 +883,7 @@ router.post('/', asyncHandler(async (req, res) => {
     p.district, p.thana, p.upazila, p.post_office, p.village, p.area_name, p.ward_no, p.road_no, p.house_no, p.notes,
     p.billing_cycle_day, p.expiry_date, p.due_date, p.next_bill_date, p.auto_suspend_enabled, p.auto_pay_enabled,
     p.provisioning_mode, p.router_id, p.reseller_id, p.price_override, p.custom_package_note, p.extended_expiry, p.branch_name,
+    p.tax_percent,
     ...EXTRA_SUBSCRIBER_FIELDS.map((key) => p[key] ?? null),
     p.portal_password ?? null,
   ];
@@ -757,6 +944,11 @@ router.post('/', asyncHandler(async (req, res) => {
 
 router.put('/:id', asyncHandler(async (req, res) => {
   const b = req.body || {};
+  if (!b.package_name && b.package_id) {
+    const pk = await pool.query('SELECT name FROM bandwidth_packages WHERE id=$1', [b.package_id]);
+    if (!pk.rows[0]) throw new ValidationError('Selected package does not exist');
+    b.package_name = pk.rows[0].name;
+  }
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
@@ -789,14 +981,10 @@ router.put('/:id', asyncHandler(async (req, res) => {
     }
   }
   if (!p.expiry_date && p.package_name) {
-    const base = p.installation_date ? new Date(String(p.installation_date)) : new Date();
+    const base = parseCalendarDate(p.installation_date ?? existing.installation_date) || await getBusinessToday();
     const unit = String(pkgForExpiry?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
     const val = Math.max(1, Number(pkgForExpiry?.validity_value || 1));
-    const exp = new Date(base);
-    if (unit === 'DAYS') exp.setDate(exp.getDate() + val);
-    else if (unit === 'MONTHS') exp.setMonth(exp.getMonth() + val);
-    else exp.setMonth(exp.getMonth() + 1);
-    p.expiry_date = exp.toISOString().slice(0, 10);
+    p.expiry_date = calendarYmd(addValidity(base, val, unit));
   }
   const statusChanged = p.status !== existing.status;
   const usernameChanged = (p.username || '') !== (existing.username || '');
@@ -813,11 +1001,11 @@ router.put('/:id', asyncHandler(async (req, res) => {
       district=$22, thana=$23, upazila=$24, post_office=$25, village=$26, area_name=$27, ward_no=$28, road_no=$29, house_no=$30, notes=$31,
       billing_cycle_day=$32, expiry_date=$33, due_date=$34, next_bill_date=$35, auto_suspend_enabled=$36, auto_pay_enabled=$37,
       provisioning_mode=$38, router_id=$39, reseller_id=$40,
-      price_override=$41, custom_package_note=$42, extended_expiry=$43, branch_name=$44,
-      ${EXTRA_SUBSCRIBER_FIELDS.map((key, i) => `${key}=$${46 + i}`).join(',\n      ')},
-      portal_password=$${46 + EXTRA_FIELD_COUNT},
+      price_override=$41, custom_package_note=$42, extended_expiry=$43, branch_name=$44, tax_percent=$45,
+      ${EXTRA_SUBSCRIBER_FIELDS.map((key, i) => `${key}=$${47 + i}`).join(',\n      ')},
+      portal_password=$${47 + EXTRA_FIELD_COUNT},
       updated_at=now()
-    WHERE id=$45 RETURNING *`;
+    WHERE id=$46 RETURNING *`;
   const updated = (await pool.query(updateSql, [
     p.full_name, p.subscriber_type, p.connection_type, p.username, p.password, p.phone, p.email, p.nid_number,
     p.package_name, p.bandwidth_mbps, p.monthly_bill, p.status, p.area_id, p.zone_id, p.distribution_box_id, p.address,
@@ -825,7 +1013,7 @@ router.put('/:id', asyncHandler(async (req, res) => {
     p.district, p.thana, p.upazila, p.post_office, p.village, p.area_name, p.ward_no, p.road_no, p.house_no, p.notes,
     p.billing_cycle_day, p.expiry_date, p.due_date, p.next_bill_date, p.auto_suspend_enabled, p.auto_pay_enabled,
     p.provisioning_mode, p.router_id, p.reseller_id,
-    p.price_override, p.custom_package_note, p.extended_expiry, p.branch_name,
+    p.price_override, p.custom_package_note, p.extended_expiry, p.branch_name, p.tax_percent,
     req.params.id,
     ...EXTRA_SUBSCRIBER_FIELDS.map((key) => p[key] ?? null),
     p.portal_password ?? null,
@@ -1068,7 +1256,7 @@ router.get('/:id/kyc/:docId/file', asyncHandler(async (req, res) => {
 /* ------------------------------------------------------------------ */
 
 router.get('/packages/catalog', asyncHandler(async (_req, res) => {
-  const pkgs = await pool.query(`SELECT id, name, profile_name, download_mbps, upload_mbps, burst_download_mbps, burst_upload_mbps, price, description, data_cap_gb, fup_speed_mbps FROM bandwidth_packages WHERE is_active=true ORDER BY price ASC`);
+  const pkgs = await pool.query(`SELECT id, name, profile_name, download_mbps, upload_mbps, burst_download_mbps, burst_upload_mbps, price, description, data_cap_gb, fup_speed_mbps, validity_value, validity_unit FROM bandwidth_packages WHERE is_active=true ORDER BY price ASC`);
   res.json({ ok: true, data: pkgs.rows });
 }));
 
@@ -1399,7 +1587,7 @@ router.post('/import/execute', importUpload.single('file'), asyncHandler(async (
       if (importScope.restricted && !createdExpired) throw new ValidationError('package_name is required for reseller-created subscribers');
       if (createdExpired) {
         p.status = 'EXPIRED';
-        p.expiry_date = new Date().toISOString().slice(0, 10);
+        p.expiry_date = await getBusinessDateYmd();
       } else {
         p.status = 'PENDING';
       }

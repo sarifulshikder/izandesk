@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LoginResponse, UserRole, UserSession } from '@izandesk/shared-types';
 import { apiFetch } from './api';
+import './timezone';
 import type { Language } from './i18n';
 
 interface AuthContextType {

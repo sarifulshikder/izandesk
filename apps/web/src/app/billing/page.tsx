@@ -1,4 +1,5 @@
 'use client';
+import { todayYmd } from '@/lib/timezone';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -35,7 +36,7 @@ export default function BillingPage() {
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [cycleDate, setCycleDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [cycleDate, setCycleDate] = useState(() => todayYmd());
   const [payForm, setPayForm] = useState({ invoice_id: '', gateway: 'bkash', amount: '' });
   const [invoiceFilter, setInvoiceFilter] = useState<string>('ALL');
   const [paymentsTodayOnly, setPaymentsTodayOnly] = useState(false);
@@ -162,7 +163,7 @@ export default function BillingPage() {
   }, [invoices, invoiceFilter]);
   const filteredPayments = useMemo(() => {
     if (!paymentsTodayOnly) return payments;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayYmd();
     return payments.filter((p: any) => String(p.created_at || '').slice(0, 10) === today);
   }, [payments, paymentsTodayOnly]);
 

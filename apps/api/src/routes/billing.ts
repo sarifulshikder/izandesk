@@ -80,7 +80,7 @@ router.post('/invoices/generate', asyncHandler(async (req, res) => {
   if (b.subscriber_id) {
     const s = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [b.subscriber_id])).rows[0];
     if (!s) return res.status(404).json({ message: 'Subscriber not found' });
-    const result = await generateInvoiceForSubscriber(s, { cycleDate: b.cycle_date ? new Date(b.cycle_date) : new Date(), force: !!b.force });
+    const result = await generateInvoiceForSubscriber(s, { cycleDate: b.cycle_date ? new Date(b.cycle_date) : undefined, force: !!b.force });
     if (result?.ok && result.invoice?.id) {
       const pdfUrl = `${base}/api/billing/invoices/${result.invoice.id}/pdf?token=${encodeURIComponent(signInvoiceToken(result.invoice.id))}`;
       try { await trySendTemplateToSubscriber(s.id, 'invoice_delivery_whatsapp', { invoice_number: result.invoice.invoice_number, amount: result.invoice.total_amount, due: result.invoice.due_amount, pdf_url: pdfUrl }, { channel_type: 'WHATSAPP' }); } catch {}

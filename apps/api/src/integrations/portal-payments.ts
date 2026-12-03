@@ -5,7 +5,7 @@ import { ValidationError } from '../routes/helpers';
 import { decryptSecretValue } from '../security/secret-store';
 import { isValidityExpired } from './billing';
 import { isSandboxCheckoutUrl, sandboxCheckoutUrl } from './sandbox-checkout';
-import { getSetting } from './settings';
+import { getSetting, getBusinessToday, parseCalendarDate } from './settings';
 
 export type PortalBrand = {
   company_name: string;
@@ -125,15 +125,16 @@ export async function describePortalState(sub: any) {
   const status = sub?.status ? String(sub.status).toUpperCase() : null;
   const stage = sub?.suspension_stage ? String(sub.suspension_stage).toUpperCase() : null;
   const expiryDate = sub?.expiry_date || null;
-  const expiryMs = expiryDate ? new Date(expiryDate).getTime() : NaN;
+  const expiryDay = parseCalendarDate(expiryDate);
   const now = Date.now();
   // Use the same inclusive business-day rule as the due-policy engine. A
   // calendar expiry date is not a UTC midnight instant; treating it as one
   // left the portal showing ACTIVE for most of the final day while RADIUS was
   // already restricted.
   const validityExpired = await isValidityExpired(expiryDate);
-  const daysRemaining = Number.isFinite(expiryMs)
-    ? ((validityExpired || expiryMs <= now) ? 0 : Math.ceil((expiryMs - now) / 86400000))
+  const today = await getBusinessToday();
+  const daysRemaining = expiryDay
+    ? Math.max(0, Math.round((expiryDay.getTime() - today.getTime()) / 86400000))
     : null;
   const graceMs = sub?.grace_until ? new Date(sub.grace_until).getTime() : NaN;
   const inGrace = Number.isFinite(graceMs) && graceMs >= now;

@@ -2,7 +2,7 @@ import path = require('path');
 import fs = require('fs');
 import { pool } from '../db';
 import { auditLog } from './audit';
-import { getCached } from './settings';
+import { getCached, getBusinessToday, addCalendarDays, calendarYmd } from './settings';
 import { maskIdentityNumber } from '../security/file-validation';
 import {
   activeKycKey, decryptKycFile, EncryptedKycFile, KycEncryptionMeta,
@@ -102,9 +102,7 @@ function conflict(message: string): never {
 async function retentionDate(): Promise<string | null> {
   const days = Number(await getCached('kyc.document_retention_days', 0)) || 0;
   if (days <= 0) return null;
-  const until = new Date();
-  until.setUTCDate(until.getUTCDate() + Math.round(days));
-  return until.toISOString().slice(0, 10);
+  return calendarYmd(addCalendarDays(await getBusinessToday(), Math.round(days)));
 }
 
 export async function ensureKycProfile(subscriberId: string): Promise<void> {

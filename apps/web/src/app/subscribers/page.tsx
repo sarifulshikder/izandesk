@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { todayYmd } from '@/lib/timezone';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
 import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX } from 'lucide-react';
@@ -20,6 +21,10 @@ export default function SubscribersPage() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
+  const [areaFilter, setAreaFilter] = useState('');
+  const [zoneFilter, setZoneFilter] = useState('');
+  const [areas, setAreas] = useState<any[]>([]);
+  const [zones, setZones] = useState<any[]>([]);
   const [dueOnly, setDueOnly] = useState(false);
   const [expiringDays, setExpiringDays] = useState<number | null>(null);
   const [expiringTomorrow, setExpiringTomorrow] = useState(false);
@@ -66,6 +71,10 @@ export default function SubscribersPage() {
     }
     const v = String(searchParams?.get('view') || '').toLowerCase();
     if (v === 'all-info' || v === 'detailed' || v === 'all') setClientView('detailed');
+    const aId = searchParams?.get('area_id') || '';
+    const zId = searchParams?.get('zone_id') || '';
+    if (aId) setAreaFilter(aId);
+    if (zId) setZoneFilter(zId);
   }, [searchParams]);
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -111,8 +120,14 @@ export default function SubscribersPage() {
 
   const loadRefs = useCallback(async () => {
     if (!token) return;
-    const r = await apiFetch<{data:any[]}>('/api/network/routers', {}, token).catch(()=>({data:[]}));
+    const [r, a, z] = await Promise.all([
+      apiFetch<{data:any[]}>('/api/network/routers', {}, token).catch(()=>({data:[]})),
+      apiFetch<{data:any[]}>('/api/topology/areas', {}, token).catch(()=>({data:[]})),
+      apiFetch<{data:any[]}>('/api/topology/zones', {}, token).catch(()=>({data:[]})),
+    ]);
     setRouters(r.data || []);
+    setAreas(a.data || []);
+    setZones(z.data || []);
   }, [token]);
 
   const load = useCallback(async () => {
@@ -123,6 +138,8 @@ export default function SubscribersPage() {
       if (q) params.set('q', q);
       if (status) params.set('status', status);
       if (type) params.set('type', type);
+      if (areaFilter) params.set('area_id', areaFilter);
+      if (zoneFilter) params.set('zone_id', zoneFilter);
       if (dueOnly) params.set('due', '1');
       if (validityExpired) params.set('validity_expired', '1');
       if (expiringTomorrow) params.set('expiring_tomorrow', '1');
@@ -141,7 +158,7 @@ export default function SubscribersPage() {
       } catch { /* keep prior session info */ }
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
-  }, [token, q, status, type, dueOnly, validityExpired, expiringDays, expiringTomorrow]);
+  }, [token, q, status, type, areaFilter, zoneFilter, dueOnly, validityExpired, expiringDays, expiringTomorrow]);
 
   useEffect(() => { loadRefs(); }, [loadRefs]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
@@ -340,24 +357,25 @@ export default function SubscribersPage() {
     } catch { /* list row data is enough for the preview */ }
   };
 
-  // Preview of the new expiry, mirroring the server-side validity math.
+  // Preview of the new expiry, mirroring the server-side validity math (calendar-date, UTC-safe).
   const renewPreview = (() => {
     if (!renewTarget) return null;
     const pkg = renewDetail?.package_info || null;
     const unit = String(pkg?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
     const val = Math.max(1, Number(pkg?.validity_value || 1));
-    const today = new Date();
-    const curStr = String(renewTarget.expiry_date || '').slice(0, 10);
-    const cur = curStr ? new Date(curStr) : null;
-    const base = cur && !Number.isNaN(cur.getTime()) && cur.getTime() > today.getTime() ? cur : today;
+    const toUtcDay = (s: string) => { const m = String(s||'').slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(Date.UTC(+m[1], +m[2]-1, +m[3])) : null; };
+    const fmtUtc = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+    const today = toUtcDay(todayYmd())!;
+    const cur = toUtcDay(String(renewTarget.expiry_date || ''));
+    const base = cur && cur.getTime() > today.getTime() ? new Date(cur) : new Date(today);
     const exp = new Date(base);
     const days = Math.floor(Number(renewForm.extendDays || 0));
     let label: string;
-    if (days > 0) { exp.setDate(exp.getDate() + days); label = `+${days} day(s)`; }
-    else if (unit === 'DAYS') { exp.setDate(exp.getDate() + val); label = `+${val} day(s)`; }
-    else if (unit === 'MONTHS') { exp.setMonth(exp.getMonth() + val); label = `+${val} month(s)`; }
-    else { exp.setMonth(exp.getMonth() + 1); label = '+1 calendar month'; }
-    return { newExpiry: exp.toISOString().slice(0, 10), label };
+    if (days > 0) { exp.setUTCDate(exp.getUTCDate() + days); label = `+${days} day(s)`; }
+    else if (unit === 'DAYS') { exp.setUTCDate(exp.getUTCDate() + val); label = `+${val} day(s)`; }
+    else if (unit === 'MONTHS') { exp.setUTCMonth(exp.getUTCMonth() + val); label = `+${val} month(s)`; }
+    else { exp.setUTCMonth(exp.getUTCMonth() + 1); label = '+1 calendar month'; }
+    return { newExpiry: fmtUtc(exp), label };
   })();
 
   const submitRenew = async () => {
@@ -490,7 +508,7 @@ export default function SubscribersPage() {
     finally { setFupBusy(false); }
   };
 
-  const todayStr = new Date().toLocaleDateString('en-CA');
+  const todayStr = todayYmd();
   const counts = {
     active: rows.filter(r => String(r.status).toUpperCase() === 'ACTIVE').length,
     expiredValidity: rows.filter(r => { const d = String(r.expiry_date || '').slice(0, 10); return d && d < todayStr && String(r.status).toUpperCase() !== 'TERMINATED'; }).length,
@@ -568,6 +586,14 @@ export default function SubscribersPage() {
         <button onClick={() => { setStatus(''); setDueOnly(false); setExpiringTomorrow(false); setExpiringDays(null); setValidityExpired(true); }} className={`filter-chip ${validityExpired ? 'active' : ''}`}>Expired Validity</button>
         <span className="toolbar-divider" />
         <Link href="/gis" className="btn btn-ghost btn-sm"><MapPin className="w-3.5 h-3.5"/>Client Locations</Link>
+        <select value={areaFilter} onChange={e => { setAreaFilter(e.target.value); setZoneFilter(''); }} className="form-select !h-[30px] !w-auto !text-[11px]">
+          <option value="">All areas</option>
+          {areas.map((a:any) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+        <select value={zoneFilter} onChange={e => setZoneFilter(e.target.value)} className="form-select !h-[30px] !w-auto !text-[11px]">
+          <option value="">All zones</option>
+          {(areaFilter ? zones.filter((z:any) => z.area_id === areaFilter) : zones).map((z:any) => <option key={z.id} value={z.id}>{z.name}</option>)}
+        </select>
         <button onClick={() => setClientView(v => v === 'detailed' ? 'compact' : 'detailed')} className={`filter-chip ${clientView === 'detailed' ? 'active' : ''}`}>All Client Info</button>
         {(dueOnly || validityExpired || expiringDays || expiringTomorrow) && <span className="toolbar-divider" />}
         {dueOnly && (
@@ -973,6 +999,7 @@ export default function SubscribersPage() {
           initial={editing}
           token={token}
           onCancel={() => setShowForm(false)}
+          onRefresh={() => { load().catch(() => {}); }}
           onSaved={() => { setShowForm(false); load(); }}
         />
       )}

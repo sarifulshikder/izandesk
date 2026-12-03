@@ -463,7 +463,7 @@ export function ResellerPortal({ resellerId }: { resellerId: string }) {
   const reconnect = async (s: AnyObj) => { if (!token) return; setErr(null); setMsg(null); setActionBusy(`rc:${s.username || s.subscriber_id}`); try { const r = await apiFetch<any>(`/api/resellers/${resellerId}/reconnect`, { method: 'POST', body: JSON.stringify({ username: s.username, subscriber_id: s.subscriber_id }) }, token); setMsg(r.message || (r.ok ? 'Reconnect requested' : 'Reconnect failed')); } catch (e: any) { setErr(e.message); } finally { setActionBusy(null); } };
   const bulkDisconnect = async () => { const targets = sessions.filter((s,i)=>sessionSelected[sessionKey(s,i)]); if(!targets.length) return; if(!confirm(`Disconnect ${targets.length} selected session(s)?`)) return; setErr(null); setMsg(null); setActionBusy('bulkdc'); let ok=0,fail=0; for(const s of targets){ try{ const r=await apiFetch<any>(`/api/resellers/${resellerId}/disconnect`, { method:'POST', body: JSON.stringify({ username:s.username, subscriber_id:s.subscriber_id }) }, token); if(r.ok) ok++; else fail++; } catch { fail++; } } setMsg(`Bulk disconnect: ${ok} ok${fail?`, ${fail} failed`:''}.`); await loadSessions().catch(()=>{}); setActionBusy(null); };
   const batchStatus = async (action: 'activate'|'suspend', ids: string[]) => { if (!token || !ids.length) return; let reason = action === 'suspend' ? (prompt('Suspend reason (optional):', 'Manual suspend') || undefined) : undefined; if (reason === undefined && action==='suspend') reason = 'Manual suspend'; setErr(null); setMsg(null); setActionBusy(`batch:${action}`); try { const r = await apiFetch<any>('/api/subscribers/batch', { method: 'POST', body: JSON.stringify({ action, ids, params: reason ? { reason } : {} }) }, token); const ok = (r.results||[]).filter((x:any)=>x.ok).length; setMsg(`${action === 'activate' ? 'Activated' : 'Suspended'} ${ok}/${ids.length} subscriber(s).`); await Promise.all([loadUsers().catch(()=>{}), loadDashboard().catch(()=>{}), loadSessions().catch(()=>{})]); } catch (e:any) { setErr(e.message); } finally { setActionBusy(null); } };
-  const extendExpiry = async (sub: AnyObj, extraDays = 30) => { if (!token) return; setErr(null); setMsg(null); setActionBusy(`ext:${sub.id}`); try { const base = sub.expiry_date ? new Date(sub.expiry_date) : new Date(); if (isNaN(base.getTime())) base.setTime(Date.now()); base.setDate(base.getDate() + extraDays); const expiry_date = base.toISOString().slice(0,10); await apiFetch<any>(`/api/subscribers/${sub.id}`, { method: 'PUT', body: JSON.stringify({ expiry_date }) }, token); setMsg(`Extended ${sub.full_name || sub.username} by ${extraDays} days (new expiry: ${expiry_date}).`); await loadUsers().catch(()=>{}); } catch (e:any) { setErr(e.message); } finally { setActionBusy(null); } };
+  const extendExpiry = async (sub: AnyObj, extraDays = 30) => { if (!token) return; setErr(null); setMsg(null); setActionBusy(`ext:${sub.id}`); try { const raw = String(sub.expiry_date || '').slice(0, 10); const base = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T00:00:00Z`) : new Date(); if (isNaN(base.getTime())) base.setTime(Date.now()); base.setUTCDate(base.getUTCDate() + extraDays); const expiry_date = base.toISOString().slice(0,10); await apiFetch<any>(`/api/subscribers/${sub.id}`, { method: 'PUT', body: JSON.stringify({ expiry_date }) }, token); setMsg(`Extended ${sub.full_name || sub.username} by ${extraDays} days (new expiry: ${expiry_date}).`); await loadUsers().catch(()=>{}); } catch (e:any) { setErr(e.message); } finally { setActionBusy(null); } };
   const submitCustomerPayment = async () => {
     if (!token || !viewUser) return;
     const amount = Number(payForm.amount);
@@ -890,10 +890,15 @@ export function ResellerPortal({ resellerId }: { resellerId: string }) {
           lockedResellerName={reseller?.name || reseller?.company_name || 'My Reseller Account'}
           token={token}
           onCancel={() => setWizard(null)}
+          onRefresh={() => { Promise.all([loadUsers().catch(()=>{}), loadDashboard().catch(()=>{})]); }}
           onSaved={(r: any) => {
+            const first = r?.results?.find((x: any) => x.ok)?.result || r;
+            const bulk = !!r?.bulk || (Array.isArray(r?.results) && r.results.length > 1);
             setMsg(wizard.initial
               ? `Updated ${r?.full_name || wizard.initial?.full_name || wizard.initial?.username || 'subscriber'}.`
-              : `Subscriber created: ${r?.client_code || r?.username || 'successfully'}`);
+              : bulk
+                ? `${r?.created ?? 0} subscriber(s) created.`
+                : `Subscriber created: ${first?.client_code || first?.username || 'successfully'}`);
             setWizard(null);
             Promise.all([loadUsers().catch(()=>{}), loadDashboard().catch(()=>{})]);
           }}

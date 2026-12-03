@@ -1,4 +1,5 @@
 'use client';
+import { todayYmd } from '@/lib/timezone';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
@@ -21,8 +22,8 @@ export default function HrPage() {
   const canManage = ['SUPER_ADMIN','BILLING_OPERATOR','TECHNICIAN'].includes(String(user?.role));
 
   const [emp, setEmp] = useState<any>({ full_name:'', designation:'', department:'', phone:'', email:'', base_salary:'', commission_percent:'', status:'ACTIVE' });
-  const [att, setAtt] = useState<any>({ employee_id:'', att_date: new Date().toISOString().slice(0,10), status:'PRESENT', notes:'' });
-  const [leave, setLeave] = useState<any>({ employee_id:'', leave_type:'CASUAL', from_date: new Date().toISOString().slice(0,10), to_date: new Date().toISOString().slice(0,10), reason:'' });
+  const [att, setAtt] = useState<any>({ employee_id:'', att_date: todayYmd(), status:'PRESENT', notes:'' });
+  const [leave, setLeave] = useState<any>({ employee_id:'', leave_type:'CASUAL', from_date: todayYmd(), to_date: todayYmd(), reason:'' });
   const [period, setPeriod] = useState<string>(new Date().toISOString().slice(0,7));
 
   const load = useCallback(async () => {

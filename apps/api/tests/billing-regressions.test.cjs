@@ -60,8 +60,8 @@ async function invoiceCreditTest() {
     const consume = fake.calls.find((c) => has(c, 'UPDATE subscribers SET excess_amount=COALESCE(excess_amount,0)-'));
     check('invoice: generation succeeded with advance credit', result.ok === true);
     check('invoice: advance credit applied as discount', Number(insert?.params[11]) === 30);
-    check('invoice: due reduced by advance credit', Number(insert?.params[13]) === 70);
-    check('invoice: status remains UNPAID when credit is partial', insert?.params[14] === 'UNPAID');
+    check('invoice: due reduced by advance credit', Number(insert?.params[14]) === 70);
+    check('invoice: status remains UNPAID when credit is partial', insert?.params[15] === 'UNPAID');
     check('invoice: advance credit consumed from subscriber', Number(consume?.params[1]) === 30);
   } finally {
     fake.restore();
@@ -96,6 +96,32 @@ async function invoiceRetryTest() {
     check('invoice: collision retry eventually succeeds', result.ok === true);
     check('invoice: collision produced two insert attempts', attempts === 2);
     check('invoice: retry used a fresh number', numbers.length === 2 && numbers[0] !== numbers[1]);
+  } finally {
+    fake.restore();
+  }
+}
+
+async function invoiceTaxTest() {
+  settings.invalidateCache();
+  let count = 0;
+  const fake = makeDb([
+    ...settingsHandlers,
+    { when: (c) => has(c, 'SELECT id, invoice_number FROM invoices WHERE subscriber_id'), return: { rows: [] } },
+    { when: (c) => has(c, 'SELECT COUNT(*)::int as c FROM invoices WHERE invoice_number LIKE'), return: () => ({ rows: [{ c: count++ }] }) },
+    { when: (c) => has(c, 'INSERT INTO invoices ('), return: { rows: [{ id: 'inv-tax', invoice_number: 'INV-TAX' }] } },
+    { when: (c) => has(c, 'INSERT INTO invoice_items'), return: { rows: [] } },
+    { when: (c) => has(c, 'UPDATE subscribers SET last_billed_at'), return: { rows: [] } },
+  ]);
+  try {
+    const result = await billing.generateInvoiceForSubscriber({
+      id: 's-tax', client_code: 'CT', full_name: 'Tax Subscriber', monthly_bill: 1000, tax_percent: 5,
+    }, { cycleDate: new Date('2026-11-01T00:00:00Z') });
+    const insert = fake.calls.find((c) => has(c, 'INSERT INTO invoices ('));
+    check('invoice tax: generation succeeded', result.ok === true);
+    check('invoice tax: tax column receives 5% of amount', Number(insert?.params[12]) === 50);
+    check('invoice tax: total includes tax', Number(insert?.params[13]) === 1050);
+    check('invoice tax: due includes tax', Number(insert?.params[14]) === 1050);
+    check('invoice tax: metadata records rate and amount', JSON.parse(insert?.params[19] || '{}').tax_percent === 5 && JSON.parse(insert?.params[19] || '{}').tax === 50);
   } finally {
     fake.restore();
   }
@@ -269,6 +295,7 @@ function timezoneFormatTest() {
   timezoneFormatTest();
   await invoiceCreditTest();
   await invoiceRetryTest();
+  await invoiceTaxTest();
   await duplicatePaymentTest();
   await gatewayResponseMergeTest();
   await overpaymentTest();

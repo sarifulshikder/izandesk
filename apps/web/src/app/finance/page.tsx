@@ -1,4 +1,5 @@
 'use client';
+import { todayYmd } from '@/lib/timezone';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
@@ -20,8 +21,8 @@ export default function FinancePage() {
   const [msg, setMsg] = useState<string | null>(null);
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
 
-  const [txnForm, setTxnForm] = useState<any>({ txn_date: new Date().toISOString().slice(0,10), txn_type: 'INCOME', account_id: '', counter_account_id:'', method: 'CASH', amount: '', description: '', reference_type: 'MANUAL', reference_id: '' });
-  const [voucherForm, setVoucherForm] = useState<any>({ voucher_type: 'RECEIPT', date: new Date().toISOString().slice(0,10), amount: '', method: 'CASH', narration: '' });
+  const [txnForm, setTxnForm] = useState<any>({ txn_date: todayYmd(), txn_type: 'INCOME', account_id: '', counter_account_id:'', method: 'CASH', amount: '', description: '', reference_type: 'MANUAL', reference_id: '' });
+  const [voucherForm, setVoucherForm] = useState<any>({ voucher_type: 'RECEIPT', date: todayYmd(), amount: '', method: 'CASH', narration: '' });
 
   const load = useCallback(async () => {
     if (!token) return;

@@ -1,5 +1,6 @@
 import { pool } from '../db';
 import { sendEmail } from './mailer';
+import { getBusinessDateYmd } from './settings';
 import { decryptCredentialsObject } from '../security/secret-store';
 import { sendTelegramMessage, sendTelegramPhoto, sendTelegramDocument, sendTelegramLocation, type TelegramParseMode, type TelegramReplyMarkup } from './telegram';
 
@@ -236,7 +237,7 @@ export async function runMessagingSchedulerSweep() {
   try {
     const channels = (await pool.query(`SELECT * FROM messaging_channels WHERE enabled=true AND (provider='TELEGRAM_BOT' OR channel_type='TELEGRAM')`)).rows;
     if (channels.length) {
-      const today = new Date().toISOString().slice(0,10);
+      const today = await getBusinessDateYmd();
       const metrics = (await pool.query(`SELECT COALESCE(SUM(amount),0)::float as revenue_today, COUNT(*)::int as payments_today FROM payments WHERE status='COMPLETED' AND created_at::date = CURRENT_DATE`)).rows[0] || { revenue_today: 0, payments_today: 0 };
       const due = (await pool.query(`SELECT COALESCE(SUM(due_amount),0)::float as due, COUNT(*)::int as due_invoices FROM invoices WHERE status IN ('UNPAID','PARTIAL','OVERDUE')`)).rows[0] || { due: 0, due_invoices: 0 };
       // The seeded Telegram template expects collections/invoices/outstanding.
@@ -282,7 +283,7 @@ export async function runMessagingSchedulerSweep() {
     const policy = (await pool.query('SELECT * FROM billing_policies ORDER BY is_default DESC, created_at ASC LIMIT 1')).rows[0];
     const warnDays = Number(policy?.warning_days ?? 3);
     const tz = await (async () => { const r = await pool.query("SELECT value FROM settings WHERE key='general.timezone'"); return r.rows[0]?.value || 'Asia/Dhaka'; })();
-    const today = new Date().toISOString().slice(0,10);
+    const today = await getBusinessDateYmd();
     const expiryRows = (await pool.query(`
       SELECT s.id as subscriber_id, s.full_name, s.phone, s.expiry_date, s.client_code, s.username
       FROM subscribers s

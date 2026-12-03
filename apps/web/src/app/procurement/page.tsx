@@ -1,4 +1,5 @@
 'use client';
+import { todayYmd } from '@/lib/timezone';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
@@ -18,7 +19,7 @@ export default function ProcurementPage() {
   const canManage = ['SUPER_ADMIN','BILLING_OPERATOR'].includes(String(user?.role));
   const isAdmin = String(user?.role)==='SUPER_ADMIN';
   const [vendor, setVendor] = useState<any>({ name:'', company_name:'', phone:'', email:'', category:'' });
-  const [purchase, setPurchase] = useState<any>({ vendor_id:'', purchase_date: new Date().toISOString().slice(0,10), item_name:'', qty:1, unit_cost:'', notes:'' });
+  const [purchase, setPurchase] = useState<any>({ vendor_id:'', purchase_date: todayYmd(), item_name:'', qty:1, unit_cost:'', notes:'' });
   const [asset, setAsset] = useState<any>({ name:'', category:'', cost:'', location:'', status:'ACTIVE', depreciation_rate:'' });
   const [depPeriod, setDepPeriod] = useState(new Date().toISOString().slice(0,7));
 
@@ -36,7 +37,7 @@ export default function ProcurementPage() {
   useEffect(()=>{ load(); }, [load]);
 
   const addVendor = async () => { if(!token) return; setErr(null); try { await apiFetch('/api/procurement/vendors',{method:'POST',body:JSON.stringify(vendor)},token); setMsg('Vendor added'); setVendor({name:'',company_name:'',phone:'',email:'',category:''}); await load(); } catch(e:any){ setErr(e.message);} };
-  const addPurchase = async () => { if(!token) return; setErr(null); try { await apiFetch('/api/procurement/purchases',{method:'POST',body:JSON.stringify({ vendor_id: purchase.vendor_id||null, purchase_date: purchase.purchase_date, notes: purchase.notes, items:[{ item_name: purchase.item_name||'Item', qty:Number(purchase.qty||1), unit_cost:Number(purchase.unit_cost||0) }] })},token); setMsg('Purchase created'); setPurchase({ vendor_id:'', purchase_date: new Date().toISOString().slice(0,10), item_name:'', qty:1, unit_cost:'', notes:'' }); await load(); } catch(e:any){ setErr(e.message);} };
+  const addPurchase = async () => { if(!token) return; setErr(null); try { await apiFetch('/api/procurement/purchases',{method:'POST',body:JSON.stringify({ vendor_id: purchase.vendor_id||null, purchase_date: purchase.purchase_date, notes: purchase.notes, items:[{ item_name: purchase.item_name||'Item', qty:Number(purchase.qty||1), unit_cost:Number(purchase.unit_cost||0) }] })},token); setMsg('Purchase created'); setPurchase({ vendor_id:'', purchase_date: todayYmd(), item_name:'', qty:1, unit_cost:'', notes:'' }); await load(); } catch(e:any){ setErr(e.message);} };
   const receive = async (id:string) => { if(!token) return; setErr(null); try { await apiFetch(`/api/procurement/purchases/${id}/receive`,{method:'POST'},token); setMsg('Purchase received (stock-in attempted for linked inventory items, expense recorded)'); await load(); } catch(e:any){ setErr(e.message);} };
   const addAsset = async () => { if(!token) return; setErr(null); try { await apiFetch('/api/procurement/assets',{method:'POST',body:JSON.stringify({ ...asset, cost:Number(asset.cost||0), depreciation_rate: asset.depreciation_rate===''?0:Number(asset.depreciation_rate) })},token); setMsg('Asset added'); setAsset({ name:'', category:'', cost:'', location:'', status:'ACTIVE', depreciation_rate:'' }); await load(); } catch(e:any){ setErr(e.message);} };
   const runDep = async () => { if(!token) return; setErr(null); try { const r=await apiFetch<any>('/api/procurement/assets/depreciate/run',{method:'POST',body:JSON.stringify({ period_month: depPeriod })},token); setMsg(`Depreciation run ${r.period}: ${r.updated} assets, total ${money(r.total_depreciation)} (expense recorded)`); await load(); } catch(e:any){ setErr(e.message);} };

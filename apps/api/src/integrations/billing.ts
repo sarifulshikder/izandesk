@@ -7,7 +7,7 @@ import { mikrotikSyncPppSecret, mikrotikRemovePppSecret, mikrotikPurgePppUser, m
 import { syncSubscriberToRadiusDb, sendCoaPacket } from './radius';
 import { runMessagingSchedulerSweep, trySendTemplateToSubscriber } from './messaging';
 import { auditLog } from './audit';
-import { getCached, getBusinessTimezone, getBusinessDateYmd, ymdInTimezone } from './settings';
+import { getCached, getBusinessTimezone, getBusinessDateYmd, getBusinessToday, ymdInTimezone, parseCalendarDate, calendarYmd, addCalendarDays, addValidity } from './settings';
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
 import { getJwtSecret } from '../security/token-secret';
 import { getSubscriberMonthlyUsage, monthlyCapBytes } from './usage';
@@ -36,10 +36,10 @@ export const SUSPENSION_STAGES = {
 
 function toDate(d: any): Date | null {
   if (!d) return null;
-  const dt = new Date(d);
-  return isNaN(dt.getTime()) ? null : dt;
+  const dt = parseCalendarDate(d);
+  return dt && !isNaN(dt.getTime()) ? dt : null;
 }
-function ymd(d: Date) { return d.toISOString().slice(0, 10); }
+function ymd(d: Date) { return calendarYmd(d); }
 
 /** Best-effort named event alert for a subscriber. Never let notification
  *  failures interfere with money, entitlement, or enforcement operations. */
@@ -82,9 +82,8 @@ function computeProratedAmount(monthly: number, from: Date, to: Date) {
   return { amount, ratio: +ratio.toFixed(6), totalDays, dim };
 }
 
-async function nextInvoiceNumber() {
-  const now = new Date();
-  const ym = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+async function nextInvoiceNumber(cycleDate: Date) {
+  const ym = `${cycleDate.getUTCFullYear()}${String(cycleDate.getUTCMonth() + 1).padStart(2, '0')}`;
   // prefix + base sequence come from Settings & Security (general.*)
   const prefix = String(await getCached('general.invoice_prefix', 'INV')).replace(/[^A-Za-z0-9-]/g, '') || 'INV';
   const base = Math.max(1, Number(await getCached('general.invoice_next_number', 1)) || 1);
@@ -96,7 +95,7 @@ async function nextInvoiceNumber() {
 export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDate?: Date; force?: boolean } = {}) {
   const monthly = Number(sub.monthly_bill || 0);
   if (!(monthly > 0)) return { skipped: true, reason: 'no monthly bill', subscriber_id: sub.id };
-  const cycleDate = opts.cycleDate || new Date();
+  const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
   const periodStart = startOfMonth(cycleDate);
   const periodEnd = endOfMonth(cycleDate);
   const billMonth = `${periodStart.getUTCFullYear()}-${String(periodStart.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -115,8 +114,11 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
     note = `Prorated subscription ${ymd(install)}-${ymd(periodEnd)} (${pr.totalDays}/${pr.dim} days)`;
   }
   const policy = await getDefaultPolicy();
-  const due = addDays(new Date(), 7);
-  const total = +amount.toFixed(2);
+  // "Due in 7 days" is a calendar-date rule, not a fixed instant 168h away.
+  const due = addCalendarDays(cycleDate, 7);
+  const taxPct = Math.max(0, Math.min(100, Number(sub.tax_percent || 0) || 0));
+  const tax = +(amount * taxPct / 100).toFixed(2);
+  const total = +(amount + tax).toFixed(2);
   // Apply any advance credit (overpayments from previous payments) to this
   // invoice so the balance is not stranded on the subscriber record.
   const creditRow = await pool.query('SELECT COALESCE(excess_amount,0)::numeric AS excess FROM subscribers WHERE id=$1', [sub.id]).catch(() => ({ rows: [] as any[] }));
@@ -130,17 +132,18 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
   // batches can compute the same number. invoice_number is UNIQUE — retry with
   // a fresh sequence instead of surfacing a 500 (and losing one invoice).
   for (let attempt = 0; attempt < 5; attempt++) {
-    const invoice_number = await nextInvoiceNumber();
+    const invoice_number = await nextInvoiceNumber(cycleDate);
     try {
       ins = await pool.query(`INSERT INTO invoices (
           invoice_number, subscriber_id, client_code, subscriber_name, username, billing_cycle, bill_month,
           period_start, period_end, issue_date, due_date, amount, discount, tax, total_amount, paid_amount, due_amount,
           status, notes, prorated, prorate_ratio, metadata
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CURRENT_DATE,$10,$11,$12,0,$13,0,$14,$15,$16,$17,$18,$19::jsonb) RETURNING *`,
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$21::date,$10,$11,$12,$13,$14,0,$15,$16,$17,$18,$19,$20::jsonb) RETURNING *`,
         [invoice_number, sub.id, sub.client_code, sub.full_name, sub.username || null, billMonth, billMonth,
-         ymd(pStart), ymd(periodEnd), ymd(due), amount, credit, total, dueAmount,
+         ymd(pStart), ymd(periodEnd), ymd(due), amount, credit, tax, total, dueAmount,
          dueAmount <= 0 ? 'PAID' : 'UNPAID', note, prorated, prorate_ratio,
-         JSON.stringify({ package_name: sub.package_name, monthly_bill: monthly, policy: policy.name, advance_credit_applied: credit })]
+         JSON.stringify({ package_name: sub.package_name, monthly_bill: monthly, tax_percent: taxPct, tax, policy: policy.name, advance_credit_applied: credit }),
+         ymd(cycleDate)]
       );
       break;
     } catch (e: any) {
@@ -158,7 +161,7 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
 }
 
 export async function runBatchInvoicing(opts: { subscriber_ids?: string[]; cycleDate?: string } = {}) {
-  const cycleDate = opts.cycleDate ? new Date(opts.cycleDate) : new Date();
+  const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
   let q = `SELECT s.* FROM subscribers s WHERE COALESCE(s.monthly_bill,0) > 0 AND s.status <> 'TERMINATED' AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION')`;
   const params: any[] = [];
   if (opts.subscriber_ids && opts.subscriber_ids.length) { params.push(opts.subscriber_ids); q += ` AND s.id = ANY($1::uuid[])`; }
@@ -170,7 +173,7 @@ export async function runBatchInvoicing(opts: { subscriber_ids?: string[]; cycle
   }
   const generated = results.filter(r => r.ok);
   const metrics = await getBillingMetrics();
-  return { ok: true, cycle: cycleDate.toISOString().slice(0,7), total: subs.length, generated: generated.length, skipped: results.filter(r=>r.skipped).length, failed: results.filter(r=>r.ok===false).length, results, metrics };
+  return { ok: true, cycle: `${cycleDate.getUTCFullYear()}-${String(cycleDate.getUTCMonth() + 1).padStart(2, '0')}`, total: subs.length, generated: generated.length, skipped: results.filter(r=>r.skipped).length, failed: results.filter(r=>r.ok===false).length, results, metrics };
 }
 
 async function resolveNasForSubscriber(sub: AnyObj) {
@@ -877,19 +880,19 @@ export async function recordPaymentAndReactivate(input: { gateway: string; amoun
 export async function computeNewExpiry(sub: any, pkg: any, extendDaysIn?: number): Promise<{ newExpiry: string; oldExpiry: string | null; extendLabel: string }> {
   const unit = String(pkg?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
   const val = Math.max(1, Number(pkg?.validity_value || 1));
-  const tz = await getBusinessTimezone();
-  const todayYmd = ymdInTimezone(new Date(), tz);
-  const cur = toDate(sub?.expiry_date);
-  const curYmd = cur ? ymdInTimezone(cur, tz) : null;
-  const base = curYmd && curYmd > todayYmd ? new Date(`${curYmd}T00:00:00`) : new Date(`${todayYmd}T00:00:00`);
-  const exp = new Date(base);
-  let extendLabel: string;
+  const today = await getBusinessToday();
+  const cur = parseCalendarDate(sub?.expiry_date);
+  // Extend from the later of today and the current expiry, using pure
+  // calendar-date arithmetic so DST/host-timezone never shifts the day.
+  const base = cur && calendarYmd(cur) > calendarYmd(today) ? cur : today;
   const extendDays = Math.floor(Number(extendDaysIn || 0));
-  if (extendDays > 0) { exp.setDate(exp.getDate() + extendDays); extendLabel = `+${extendDays} day(s)`; }
-  else if (unit === 'DAYS') { exp.setDate(exp.getDate() + val); extendLabel = `+${val} day(s)`; }
-  else if (unit === 'MONTHS') { exp.setMonth(exp.getMonth() + val); extendLabel = `+${val} month(s)`; }
-  else { exp.setMonth(exp.getMonth() + 1); extendLabel = '+1 calendar month'; }
-  return { newExpiry: ymdInTimezone(exp, tz), oldExpiry: curYmd, extendLabel };
+  let exp: Date;
+  let extendLabel: string;
+  if (extendDays > 0) { exp = addCalendarDays(base, extendDays); extendLabel = `+${extendDays} day(s)`; }
+  else if (unit === 'DAYS') { exp = addCalendarDays(base, val); extendLabel = `+${val} day(s)`; }
+  else if (unit === 'MONTHS') { exp = addValidity(base, val, 'MONTHS'); extendLabel = `+${val} month(s)`; }
+  else { exp = addValidity(base, 1, 'CALENDAR_MONTH'); extendLabel = '+1 calendar month'; }
+  return { newExpiry: calendarYmd(exp), oldExpiry: cur ? calendarYmd(cur) : null, extendLabel };
 }
 
 /** Business-timezone expiry boundary. `expiry_date`/`due_date` are stored as

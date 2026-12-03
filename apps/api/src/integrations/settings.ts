@@ -279,6 +279,57 @@ export async function getBusinessDateYmd(date = new Date()): Promise<string> {
   return ymdInTimezone(date, await getBusinessTimezone());
 }
 
+/* ------------------------------------------------------------------ */
+/* Calendar-date helpers.                                               */
+/*                                                                      */
+/* A calendar date (expiry, due date, invoice period) has no timezone.  */
+/* We represent it as a UTC-midnight Date so date arithmetic is stable  */
+/* no matter what timezone the host/container happens to run in. Never  */
+/* use local getters/setters (`getDate`, `setMonth`, ...) on these.     */
+/* ------------------------------------------------------------------ */
+
+/** Parse YYYY-MM-DD (or an ISO timestamp) without a local-timezone shift. */
+export function parseCalendarDate(value: any): Date | null {
+  if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(raw);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/** Format a calendar-date Date as YYYY-MM-DD (UTC getters only). */
+export function calendarYmd(date: Date): string {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** Add whole calendar days to a UTC-midnight date. */
+export function addCalendarDays(date: Date, days: number): Date {
+  const x = new Date(date.getTime());
+  x.setUTCDate(x.getUTCDate() + days);
+  return x;
+}
+
+/** Extend a calendar date by a package validity (DAYS/MONTHS/CALENDAR_MONTH). */
+export function addValidity(date: Date, value: number, unit: string): Date {
+  const val = Math.max(1, Math.floor(Number(value) || 1));
+  const x = new Date(date.getTime());
+  const u = String(unit || 'CALENDAR_MONTH').toUpperCase();
+  if (u === 'DAYS') x.setUTCDate(x.getUTCDate() + val);
+  else if (u === 'MONTHS') x.setUTCMonth(x.getUTCMonth() + val);
+  else x.setUTCMonth(x.getUTCMonth() + 1);
+  return x;
+}
+
+/** Today as a UTC-midnight calendar date in the configured business timezone. */
+export async function getBusinessToday(): Promise<Date> {
+  return parseCalendarDate(await getBusinessDateYmd()) as Date;
+}
+
 export async function getSetting(key: string, fallback?: any): Promise<any> {
   const all = await getAllSettings();
   return key in all ? all[key] : (fallback !== undefined ? fallback : defFor(key)?.default);

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
+import { getBusinessDateYmd } from '../integrations/settings';
 
 const router: Router = Router();
 function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR']){ if(!roles.includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
@@ -63,7 +64,7 @@ router.put('/assets/:id', asyncHandler(async (req,res)=>{ if(!guard(req,res)) re
 
 router.post('/assets/depreciate/run', asyncHandler(async (req,res)=>{
   if(!guard(req,res,['SUPER_ADMIN'])) return;
-  const period = String((req.body||{}).period_month || new Date().toISOString().slice(0,7));
+  const period = String((req.body||{}).period_month || (await getBusinessDateYmd()).slice(0,7));
   const assets = await pool.query(`SELECT * FROM assets WHERE status='ACTIVE' AND COALESCE(depreciation_rate,0)>0 AND cost>0`);
   let updated=0; let totalDep=0;
   for(const a of assets.rows){

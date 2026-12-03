@@ -1,4 +1,5 @@
 'use client';
+import { todayYmd } from '@/lib/timezone';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -44,7 +45,7 @@ export default function WaiversPage() {
       await apiFetch('/api/finance/transactions', {
         method: 'POST',
         body: JSON.stringify({
-          txn_date: new Date().toISOString().slice(0,10),
+          txn_date: todayYmd(),
           txn_type: 'ADJUSTMENT',
           method: 'OTHER',
           amount: Number(form.amount),

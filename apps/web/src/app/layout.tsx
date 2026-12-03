@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import '@/lib/timezone';
 import { AuthProvider } from '@/lib/auth-context';
 import { AuthGate } from '@/components/auth/auth-gate';
 import { AppShell } from '@/components/layout/app-shell';
