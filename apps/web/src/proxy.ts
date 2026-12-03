@@ -67,7 +67,7 @@ export async function proxy(req: NextRequest) {
   const res = NextResponse.next();
   res.headers.set('x-izandesk-host', host);
   if (host && !['localhost', '127.0.0.1'].includes(host)) {
-    res.cookies.set('iz_host', host, { path: '/', sameSite: 'lax' });
+    res.cookies.set('iz_host', host, { path: '/', sameSite: 'lax', secure: true, httpOnly: true });
   }
   return res;
 }

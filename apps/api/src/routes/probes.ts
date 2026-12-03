@@ -27,7 +27,7 @@ export function registerProbeRoutes(app: Express, deps: ProbeDeps) {
     const liveDbReady = deps.getDbReady() && await deps.probeDbReady();
     const kernelReady = deps.getKernel().isReady();
     const ok = liveDbReady && kernelReady;
-    res.status(ok ? 200 : 503).json({ ok, service: 'izandesk-api', phase: 7, dbReady: liveDbReady, kernelReady, pluginCount: deps.getKernel().listPlugins().length, lite: deps.lite });
+    res.status(ok ? 200 : 503).json({ ok, service: 'izandesk-api', dbReady: liveDbReady, kernelReady, pluginCount: deps.getKernel().listPlugins().length });
   });
 
   app.get('/api/metrics', async (_req: Request, res: Response) => {

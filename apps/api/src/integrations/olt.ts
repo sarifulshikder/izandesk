@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import dns = require('dns');
 import snmp = require('net-snmp');
 import { decryptSecretValue } from '../security/secret-store';
 import { recordPollMetric } from '../infra/metrics';
@@ -111,14 +112,39 @@ async function dockerExecSnmp(args: string[], timeoutSec = 6): Promise<string> {
   return String(stdout || '');
 }
 
+/**
+ * Plug-and-play routing: if native SNMP can't reach the OLT, add a /32 route
+ * for it via the WireGuard hub (`WG_HUB_IP` or `WG_HUB_HOST`, default
+ * `izandesk-wg-hub`). Requires CAP_NET_ADMIN. Best-effort; never throws.
+ * WireGuard itself still needs `AllowedIPs` on hub + spoke to cover the OLT.
+ */
+async function ensureWgRoute(host: string): Promise<void> {
+  if (String(process.env.OLT_AUTO_WG_ROUTE || 'true').toLowerCase() === 'false') return;
+  const h = String(host || '').trim();
+  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(h) || h.split('.').some(n => Number(n) > 255)) return; // IPv4 only
+  try {
+    const hub = String(process.env.WG_HUB_IP || process.env.WG_HUB_HOST || process.env.WG_HUB_CONTAINER || 'izandesk-wg-hub').trim();
+    // iproute2 `via` needs an IPv4 address, not a container name — resolve it.
+    let hubIp = hub;
+    if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(hub)) {
+      hubIp = (await dns.promises.lookup(hub, { family: 4 })).address;
+    }
+    await execFileAsync('ip', ['route', 'replace', `${h}/32`, 'via', hubIp], { timeout: 4000 });
+  } catch { /* no CAP_NET_ADMIN / no `ip` / no hub: native route may already work */ }
+}
+
 async function snmpWalk(host: string, community: string, oid: string, timeoutSec = 5, port = 161): Promise<string[]> {
   try {
     return await nativeSnmpWalk(host, community, oid, timeoutSec, port);
   } catch (nativeErr: any) {
+    await ensureWgRoute(host);
+    try { return await nativeSnmpWalk(host, community, oid, timeoutSec, port); } catch { /* fall through */ }
     if (!dockerExecAllowed()) throw nativeErr;
     const args = ['-v2c', '-c', community || 'public', '-t', String(timeoutSec), '-r', '0', '-Oqn', `${host}:${port}`, oid];
-    const out = await dockerExecSnmp(['snmpbulkwalk', ...args], timeoutSec).catch(() => dockerExecSnmp(['snmpwalk', ...args], timeoutSec));
-    return out.split(/\r?\n/).map(s => s.trim()).filter(Boolean).filter(l => !isSnmpErrorLine(l));
+    try {
+      const out = await dockerExecSnmp(['snmpbulkwalk', ...args], timeoutSec).catch(() => dockerExecSnmp(['snmpwalk', ...args], timeoutSec));
+      return out.split(/\r?\n/).map(s => s.trim()).filter(Boolean).filter(l => !isSnmpErrorLine(l));
+    } catch { throw nativeErr; } /* no docker CLI / socket: report original SNMP error */
   }
 }
 
@@ -126,15 +152,19 @@ async function snmpGet(host: string, community: string, oids: string[], timeoutS
   try {
     return await nativeSnmpGet(host, community, oids, timeoutSec, port);
   } catch (nativeErr: any) {
+    await ensureWgRoute(host);
+    try { return await nativeSnmpGet(host, community, oids, timeoutSec, port); } catch { /* fall through */ }
     if (!dockerExecAllowed()) throw nativeErr;
     const args = ['-v2c', '-c', community || 'public', '-t', String(timeoutSec), '-r', '0', '-Oqn', `${host}:${port}`, ...oids];
-    const out = await dockerExecSnmp(['snmpget', ...args], timeoutSec);
-    const res: Record<string, string> = {};
-    for (const line of out.split(/\r?\n/)) {
-      const m = line.match(/^(\S+)\s+(.*)$/);
-      if (m) res[m[1]] = m[2].replace(/^"|"$/g, '').trim();
-    }
-    return res;
+    try {
+      const out = await dockerExecSnmp(['snmpget', ...args], timeoutSec);
+      const res: Record<string, string> = {};
+      for (const line of out.split(/\r?\n/)) {
+        const m = line.match(/^(\S+)\s+(.*)$/);
+        if (m) res[m[1]] = m[2].replace(/^"|"$/g, '').trim();
+      }
+      return res;
+    } catch { throw nativeErr; } /* no docker CLI / socket: report original SNMP error */
   }
 }
 

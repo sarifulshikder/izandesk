@@ -76,6 +76,11 @@ services:
       DB_USER: ${POSTGRES_USER:-izandesk_user}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-izandesk_secret_password}
       REDIS_HOST: redis
+      # OLT plug-and-play: fall back to SNMP inside the WireGuard hub + auto-route.
+      OLT_ALLOW_DOCKER_EXEC: ${OLT_ALLOW_DOCKER_EXEC:-true}
+      OLT_AUTO_WG_ROUTE: ${OLT_AUTO_WG_ROUTE:-true}
+      WG_HUB_CONTAINER: ${WG_HUB_CONTAINER:-izandesk-wg-hub}
+      WG_HUB_HOST: ${WG_HUB_HOST:-izandesk-wg-hub}
       GENIEACS_URL: ${GENIEACS_URL:-}
       GENIEACS_USER: ${GENIEACS_USER:-}
       GENIEACS_PASS: ${GENIEACS_PASS:-}
@@ -101,7 +106,12 @@ services:
       - ..:/app
       - api_node_modules:/app/node_modules
       - ../backups:/app/backups
-    command: ["sh", "-lc", "apk update >/dev/null 2>&1 || true; apk add --no-cache $(apk search -q 'postgresql[0-9]*-client' | sort -V | tail -1) >/dev/null 2>&1 || true; corepack enable >/dev/null 2>&1 || true; corepack prepare pnpm@12.18.0 --activate >/dev/null 2>&1 || true; pnpm install --frozen-lockfile=false; pnpm --filter @izandesk/shared-types build; pnpm --filter api build; node apps/api/dist/main.js"]
+      # Docker socket for OLT/WireGuard `docker exec` SNMP fallback (OLT_ALLOW_DOCKER_EXEC).
+      - /var/run/docker.sock:/var/run/docker.sock
+    # NET_ADMIN lets the app add WireGuard-hub routes for OLT subnets (plug-and-play).
+    cap_add:
+      - NET_ADMIN
+    command: ["sh", "-lc", "apk update >/dev/null 2>&1 || true; apk add --no-cache iproute2 docker-cli $(apk search -q 'postgresql[0-9]*-client' | sort -V | tail -1) >/dev/null 2>&1 || true; corepack enable >/dev/null 2>&1 || true; corepack prepare pnpm@12.18.0 --activate >/dev/null 2>&1 || true; pnpm install --frozen-lockfile=false; pnpm --filter @izandesk/shared-types build; pnpm --filter api build; node apps/api/dist/main.js"]
     ports:
       - "${API_PORT:-4000}:4000"
 

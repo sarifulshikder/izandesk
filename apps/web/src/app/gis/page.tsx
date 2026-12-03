@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
@@ -16,6 +17,7 @@ type MapStyle = 'streets' | 'satellite';
 
 export default function GisPage() {
   const { token, user } = useAuth();
+  const searchParams = useSearchParams();
   // Billing operators and technicians can browse the map and governance views,
   // but only admins/NOC may change topology (enforced by the API too).
   const canWrite = ['SUPER_ADMIN', 'NOC_ENGINEER'].includes(String(user?.role || ''));
@@ -99,6 +101,9 @@ export default function GisPage() {
   }, [token, user, mapLimit, bbox, showLive]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (searchParams?.get('manage') === '1' || searchParams?.get('mode') === 'manage') setMode('manage');
+  }, [searchParams]);
 
   const loadAudit = useCallback(async () => {
     if (!token) return;

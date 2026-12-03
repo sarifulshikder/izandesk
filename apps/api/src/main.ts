@@ -46,6 +46,7 @@ import staffRouter from './routes/staff';
 import { LoginRequest, LoginResponse, UserSession } from '@izandesk/shared-types';
 import subscribersRouter from './routes/subscribers';
 import topologyRouter from './routes/topology';
+import geoRouter from './routes/geo';
 import inventoryRouter from './routes/inventory';
 import gisRouter from './routes/gis';
 import networkRouter from './routes/network';
@@ -259,6 +260,8 @@ function authMiddleware(req: express.Request, res: express.Response, next: expre
 
 async function bootstrap() {
   const app = express();
+  // Don't advertise the framework in the X-Powered-By response header.
+  app.disable('x-powered-by');
   app.use(requestLogger());
   const allowedOrigins = WEB_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean);
   const lanOriginAllowed = (origin: string): boolean => {
@@ -543,6 +546,7 @@ async function bootstrap() {
   app.use('/api/kyc', authMiddleware, kycRouter);
   app.use('/api/compliance', authMiddleware, complianceRouter);
   app.use('/api/topology', authMiddleware, topologyRouter);
+  app.use('/api/geo', authMiddleware, geoRouter);
   app.use('/api/inventory', authMiddleware, inventoryRouter);
   app.use('/api/gis', authMiddleware, gisRouter);
 

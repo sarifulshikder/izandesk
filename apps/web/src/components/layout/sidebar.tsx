@@ -161,6 +161,7 @@ export function Sidebar() {
         { name: 'KYC Review Queue', href: '/kyc-review', icon: ClipboardCheck, badge: 'KYC' },
         { name: 'Add Subscriber', href: '/subscribers?new=1', icon: UserPlus },
         { name: 'Live Sessions', href: '/subscribers/live', icon: Activity, badge: 'Live' },
+        { name: 'Zone Health', href: '/subscribers/zones', icon: MapPin, badge: 'Zones' },
         { name: 'Leads Pipeline', href: '/leads', icon: UsersRound },
         { name: 'Installation Orders', href: '/installation-orders', icon: Truck },
         { name: 'Expired Validity', href: '/subscribers?validity_expired=1', icon: Clock3 },

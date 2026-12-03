@@ -9,6 +9,7 @@ import { NetworkHealthCard } from '@/components/dashboard/network-health-card';
 import { SystemStatusCard } from '@/components/dashboard/system-status-card';
 import { AttentionBar } from '@/components/dashboard/attention-bar';
 import { AreaHealthCard } from '@/components/dashboard/area-health-card';
+import { ZoneHealthCard } from '@/components/dashboard/zone-health-card';
 import { RenewalQueueCard } from '@/components/dashboard/renewal-queue-card';
 import { RecentCollectionsCard } from '@/components/dashboard/recent-collections-card';
 import {
@@ -30,12 +31,13 @@ export default function DashboardPage() {
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [sum, sessions, billing, billingTrend, areaHealth, renewals, collections, routers, olts, onus, health, apiHealth, diag, general] = await Promise.all([
+      const [sum, sessions, billing, billingTrend, areaHealth, zoneHealth, renewals, collections, routers, olts, onus, health, apiHealth, diag, general] = await Promise.all([
         apiFetch<any>('/api/subscribers/summary', {}, token).catch(() => null),
         canNetwork ? apiFetch<any>('/api/network/sessions?nopoll=1', {}, token).catch(() => null) : Promise.resolve(null),
         canBilling ? apiFetch<any>('/api/billing/metrics', {}, token).catch(() => null) : Promise.resolve(null),
         canBilling ? apiFetch<any>('/api/billing/trend', {}, token).catch(() => null) : Promise.resolve(null),
         apiFetch<any>('/api/subscribers/area-health', {}, token).catch(() => null),
+        apiFetch<any>('/api/subscribers/zone-health', {}, token).catch(() => null),
         apiFetch<any>('/api/subscribers/renewals?days=7&limit=6', {}, token).catch(() => null),
         canBilling ? apiFetch<any>('/api/billing/payments/recent?limit=6', {}, token).catch(() => null) : Promise.resolve(null),
         canNetwork ? apiFetch<any>('/api/network/routers?nopoll=1', {}, token).catch(() => null) : Promise.resolve(null),
@@ -53,6 +55,8 @@ export default function DashboardPage() {
         billingTrend: billingTrend?.trend || [],
         areaHealth: areaHealth?.data || [],
         areaTotal: Number(areaHealth?.total || 0),
+        zoneHealth: zoneHealth?.data || [],
+        zoneTotal: Number(zoneHealth?.total || 0),
         renewals: renewals?.data || [],
         renewalTotal: Number(renewals?.total || 0),
         renewalDays: Number(renewals?.days || 7),
@@ -260,8 +264,9 @@ export default function DashboardPage() {
 
       {/* ── Actionable workload ────────────────────────────────────────── */}
       {d && (
-        <div className={`grid grid-cols-1 ${canBilling ? 'xl:grid-cols-3' : 'xl:grid-cols-2'} gap-4`}>
+        <div className={`grid grid-cols-1 ${canBilling ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4`}>
           <AreaHealthCard areas={d.areaHealth || []} total={d.areaTotal} />
+          <ZoneHealthCard zones={d.zoneHealth || []} total={d.zoneTotal} />
           <RenewalQueueCard renewals={d.renewals || []} total={d.renewalTotal} days={d.renewalDays} timezone={d.timezone} />
           {canBilling && <RecentCollectionsCard payments={d.collections || []} timezone={d.timezone} />}
         </div>

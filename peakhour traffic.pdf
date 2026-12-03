@@ -1,0 +1,43 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj
+6 0 obj << /Length 1553 >> stream
+BT /F2 14 Tf 50 760 Td (GE0/3 UpLink-NttN \(VSOL OLT 10.90.0.2\) - Traffic Monitor Report) Tj ET
+BT /F1 10 Tf 50 738 Td (Generated: 2026-12-02 14:36:00 UTC \(5-minute sample, 30s interval\)) Tj ET
+BT /F1 10 Tf 50 722 Td () Tj ET
+BT /F1 10 Tf 50 706 Td (Peak \(this window\): In 360.52 Mbps | Out 39.55 Mbps) Tj ET
+BT /F1 10 Tf 50 690 Td (Average:            In 329.93 Mbps | Out 33.72 Mbps) Tj ET
+BT /F1 10 Tf 50 674 Td (Minimum:            In 306.41 Mbps | Out 28.72 Mbps) Tj ET
+BT /F1 10 Tf 50 658 Td () Tj ET
+BT /F1 10 Tf 50 642 Td (Time \(UTC\)              In \(Mbps\)   Out \(Mbps\)) Tj ET
+BT /F1 10 Tf 50 626 Td (------------------------------------------------------) Tj ET
+BT /F1 10 Tf 50 610 Td (2026-12-02T14:31:28Z     360.52       30.72) Tj ET
+BT /F1 10 Tf 50 594 Td (2026-12-02T14:31:59Z     346.06       32.64) Tj ET
+BT /F1 10 Tf 50 578 Td (2026-12-02T14:32:29Z     334.01       30.16) Tj ET
+BT /F1 10 Tf 50 562 Td (2026-12-02T14:32:59Z     312.19       29.86) Tj ET
+BT /F1 10 Tf 50 546 Td (2026-12-02T14:33:29Z     306.41       28.72) Tj ET
+BT /F1 10 Tf 50 530 Td (2026-12-02T14:33:59Z     317.17       36.62) Tj ET
+BT /F1 10 Tf 50 514 Td (2026-12-02T14:34:29Z     335.92       39.55) Tj ET
+BT /F1 10 Tf 50 498 Td (2026-12-02T14:35:00Z     339.49       35.45) Tj ET
+BT /F1 10 Tf 50 482 Td (2026-12-02T14:35:30Z     334.41       34.64) Tj ET
+BT /F1 10 Tf 50 466 Td (2026-12-02T14:36:00Z     313.09       39.39) Tj ET
+BT /F1 10 Tf 50 450 Td () Tj ET
+BT /F1 10 Tf 50 434 Td (Interface: GE0/3 UpLink-NttN, ifIndex 3, Status Up, 1 Gbps) Tj ET
+endstream endobj
+xref
+0 7
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000257 00000 n 
+0000000327 00000 n 
+0000000402 00000 n 
+trailer << /Size 7 /Root 1 0 R >>
+startxref
+2007
+%%EOF

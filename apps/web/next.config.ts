@@ -9,6 +9,8 @@ const allowedDevOrigins = (process.env.ALLOWED_DEV_ORIGINS || '')
 const nextConfig: NextConfig = {
   // Standalone output is used by the multi-arch container image.
   output: 'standalone',
+  // Don't advertise the framework/version in the X-Powered-By response header.
+  poweredByHeader: false,
   outputFileTracingRoot: join(process.cwd(), '../..'),
   // Allow remote/NAT public access during development via env: ALLOWED_DEV_ORIGINS=host1,host2
   ...(allowedDevOrigins.length ? { allowedDevOrigins } : {}),

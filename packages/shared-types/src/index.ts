@@ -406,3 +406,6 @@ export interface ExecutiveMetrics {
   activeTickets: number;
   criticalFiberAlarms: number;
 }
+
+export * from './subscriber-validation';
+
