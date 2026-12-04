@@ -12,7 +12,7 @@ import {
   ScrollText, Briefcase, Radio, Network, Shield, ShieldCheck, Wifi, Package,
   LifeBuoy, MessageSquare, Puzzle, Smartphone, ShoppingCart, Settings, Server,
   X, ChevronDown, ChevronRight, BellRing, Building2, AlertCircle, Ban, Sparkles,
-  ClipboardCheck,
+  ClipboardCheck, Globe2,
 } from 'lucide-react';
 
 interface NavGroup {
@@ -78,7 +78,7 @@ export function Sidebar() {
     const open = (g: string) => setOpenGroups(s => ({ ...s, [g]: true }));
     if (pathname === '/') open('Dashboard');
     if (pathname.startsWith('/subscribers') || pathname.startsWith('/kyc-review') || pathname.startsWith('/leads') || pathname.startsWith('/installation-orders')) open('Clients');
-    if (pathname.startsWith('/billing') || pathname.startsWith('/payments') || pathname.startsWith('/collections')) open('Billing');
+    if (pathname.startsWith('/billing') || pathname.startsWith('/payments') || pathname.startsWith('/collections') || pathname.startsWith('/bw')) open('Billing');
     if (pathname.startsWith('/resellers')) {
       if (isReseller) { open('Reseller Portal'); open('Partner Finance'); open('Partner Operations'); open('Support'); }
       else { open('Resellers'); setOpenSub(s => ({ ...s, 'All Resellers': true })); }
@@ -181,6 +181,8 @@ export function Sidebar() {
         { name: 'Monthly Generate', href: '/billing/monthly-generate', icon: Receipt },
         { name: 'Adjust Bill', href: '/billing/adjust-bill', icon: CreditCard },
         { name: 'Auto Suspend', href: '/billing/auto-suspend', icon: UserX },
+        { name: 'MFS Reconciliation', href: '/billing/mfs', icon: Smartphone, badge: 'MFS' },
+        { name: 'BW & Upstream', href: '/bw', icon: Globe2, badge: 'BW' },
       ],
     },
     {

@@ -68,6 +68,7 @@ import hrRouter from './routes/hr';
 import procurementRouter from './routes/procurement';
 import hotspotRouter from './routes/hotspot';
 import reportsRouter from './routes/reports';
+import bwRouter from './routes/bw';
 import auditRouter, { runAuditRetention } from './routes/audit';
 import kycRouter from './routes/kyc';
 import complianceRouter from './routes/compliance';
@@ -664,6 +665,7 @@ async function bootstrap() {
   app.use('/api/procurement', authMiddleware, procurementRouter);
   app.use('/api/hotspot', authMiddleware, hotspotRouter);
   app.use('/api/reports', authMiddleware, reportsRouter);
+  app.use('/api/bw', authMiddleware, bwRouter);
   app.use('/api/audit', authMiddleware, auditRouter);
 
   app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

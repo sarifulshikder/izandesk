@@ -196,6 +196,8 @@ export default function BillingPage() {
         <Link href="/billing/adjust-bill" className="page-tab">Adjust Bill</Link>
         <Link href="/billing/auto-suspend" className="page-tab">Auto Suspend</Link>
         <Link href="/billing/waivers" className="page-tab">Waivers</Link>
+        <Link href="/billing/mfs" className="page-tab">MFS Reconciliation</Link>
+        <Link href="/bw" className="page-tab">BW &amp; Upstream</Link>
         <Link href="/subscribers" className="page-tab">Clients</Link>
         <Link href="/plugins" className="page-tab">Gateways</Link>
       </div>

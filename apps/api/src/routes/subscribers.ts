@@ -22,7 +22,7 @@ import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integ
 import { applyProvisioningState, renewSubscriber, emitSubscriberEvent } from '../integrations/billing';
 import { getBusinessDateYmd, getBusinessToday, parseCalendarDate, calendarYmd, addValidity } from '../integrations/settings';
 import { emitEventAlert } from '../integrations/event-alerts';
-import { resellerScope, assertSubscriberOwnership } from './subscriber-scope';
+import { resellerScope, clientScope, scopeWhere, addScope, assertSubscriberOwnership, type ClientScope } from './subscriber-scope';
 import { auditLog, reqActor } from '../integrations/audit';
 import {
   applyKycDecision, canResellerUploadKyc, canReviewKyc, createKycDocument,
@@ -458,12 +458,11 @@ function buildFilters(req: any, bizToday: string) {
 
 // Status summary cards (must be registered before '/:id')
 router.get('/summary', asyncHandler(async (req, res) => {
-  const scope = await resellerScope(req);
-  if (scope.restricted && !scope.uuid) return res.json({ ok: true, summary: { total: 0, by_status: {}, active: 0, pending: 0, suspended: 0, expired: 0, expired_validity: 0, terminated: 0, expiring_soon: 0, expiring_tomorrow: 0, overdue: 0 } });
+  const scope = await clientScope(req);
+  if (scope.restricted && scope.empty) return res.json({ ok: true, summary: { total: 0, by_status: {}, active: 0, pending: 0, suspended: 0, expired: 0, expired_validity: 0, terminated: 0, expiring_soon: 0, expiring_tomorrow: 0, overdue: 0 } });
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [];
-  let where = '';
-  if (scope.uuid) { params.push(scope.uuid); where = 'WHERE reseller_id=$1'; }
+  const where = addScope('', scope, 'subscribers', params);
   const whereAnd = where ? `${where} AND` : 'WHERE';
   const total = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${where}`, params)).rows[0].c;
   const byStatus = (await pool.query(`SELECT status, COUNT(*)::int AS c FROM subscribers ${where} GROUP BY status`, params)).rows;
@@ -494,12 +493,11 @@ router.get('/summary', asyncHandler(async (req, res) => {
 // Compact, tenant-scoped area aggregates for the dashboard. Connectivity uses
 // the same last-known subscriber_sessions state as the live-session dashboard.
 router.get('/area-health', asyncHandler(async (req, res) => {
-  const scope = await resellerScope(req);
-  if (scope.restricted && !scope.uuid) return res.json({ ok: true, data: [], total: 0 });
+  const scope = await clientScope(req);
+  if (scope.restricted && scope.empty) return res.json({ ok: true, data: [], total: 0 });
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [];
-  let where = '';
-  if (scope.uuid) { params.push(scope.uuid); where = 'WHERE s.reseller_id=$1'; }
+  const where = addScope('', scope, 's', params);
   params.push(bizToday);
   const todayParam = `$${params.length}::date`;
   const rows = (await pool.query(`
@@ -529,12 +527,13 @@ router.get('/area-health', asyncHandler(async (req, res) => {
 
 // Per-zone (village/location) health aggregates.
 router.get('/zone-health', asyncHandler(async (req, res) => {
-  const scope = await resellerScope(req);
-  if (scope.restricted && !scope.uuid) return res.json({ ok: true, data: [], total: 0 });
+  const scope = await clientScope(req);
+  if (scope.restricted && scope.empty) return res.json({ ok: true, data: [], total: 0 });
   const bizToday = await getBusinessDateYmd();
   const params = [];
-  const cond = [];
-  if (scope.uuid) { params.push(scope.uuid); cond.push('s.reseller_id=$' + params.length); }
+  const cond: string[] = [];
+  const scoped = scopeWhere(scope, 's', params);
+  if (scoped) cond.push(scoped);
   const areaId = str(req.query.area_id);
   if (areaId) { params.push(areaId); cond.push('COALESCE(s.area_id, z.area_id)=$' + params.length); }
   params.push(bizToday);
@@ -569,14 +568,15 @@ router.get('/zone-health', asyncHandler(async (req, res) => {
 
 
 router.get('/renewals', asyncHandler(async (req, res) => {
-  const scope = await resellerScope(req);
+  const scope = await clientScope(req);
   const days = Math.max(1, Math.min(30, parseInt(String(req.query.days || '7'), 10) || 7));
   const limit = Math.max(1, Math.min(20, parseInt(String(req.query.limit || '6'), 10) || 6));
-  if (scope.restricted && !scope.uuid) return res.json({ ok: true, data: [], total: 0, days });
+  if (scope.restricted && scope.empty) return res.json({ ok: true, data: [], total: 0, days });
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [bizToday, days];
   const where = [`s.expiry_date >= $1::date`, `s.status <> 'TERMINATED'`, `s.expiry_date <= $1::date + $2 * INTERVAL '1 day'`];
-  if (scope.uuid) { params.push(scope.uuid); where.push(`s.reseller_id=$${params.length}`); }
+  const scoped = scopeWhere(scope, 's', params);
+  if (scoped) where.push(scoped);
   params.push(limit);
   const rows = (await pool.query(`
     SELECT s.id, s.full_name, s.client_code, s.username, s.package_name,
@@ -593,13 +593,12 @@ router.get('/renewals', asyncHandler(async (req, res) => {
 
 // CSV export (must be registered before '/:id')
 router.get('/export', asyncHandler(async (req, res) => {
-  const scope = await resellerScope(req);
+  const scope = await clientScope(req);
   const bizToday = await getBusinessDateYmd();
   const { whereSql, params } = buildFilters(req, bizToday);
   const scopedParams = [...params];
-  let scopedWhere = whereSql;
-  if (scope.uuid) { scopedParams.push(scope.uuid); scopedWhere = scopedWhere ? `${scopedWhere} AND s.reseller_id=$${scopedParams.length}` : `WHERE s.reseller_id=$${scopedParams.length}`; }
-  else if (scope.restricted) return res.json({ ok: false, message: 'No reseller account linked' });
+  const scopedWhere = addScope(whereSql, scope, 's', scopedParams);
+  if (scope.restricted && scope.empty) return res.json({ ok: false, message: 'No client scope linked to this login' });
   const rows = (await pool.query(`${LIST_SELECT} ${scopedWhere} ORDER BY s.created_at DESC LIMIT 5000`, scopedParams)).rows;
 
   const headers = ['Client Code', 'Full Name', 'Type', 'Status', 'Phone', 'Email', 'Username', 'Package', 'Bandwidth Mbps', 'Monthly Bill', 'Current Due', 'Connection', 'Provisioning', 'Router', 'Reseller', 'Area', 'Zone', 'Distribution Box', 'Address', 'District', 'Thana', 'Upazila', 'Post Office', 'Village', 'Ward', 'Road', 'House', 'Installation Date', 'Expiry Date', 'Due Date', 'Next Bill Date', 'Latitude', 'Longitude', 'Created At', 'Notes'];
@@ -626,11 +625,10 @@ router.get('/', asyncHandler(async (req, res) => {
   const { page, limit, offset } = getPagination(req);
   const bizToday = await getBusinessDateYmd();
   const { whereSql, params } = buildFilters(req, bizToday);
-  const scope = await resellerScope(req);
-  if (scope.restricted && !scope.uuid) return res.json({ data: [], total: 0, page, limit });
+  const scope = await clientScope(req);
+  if (scope.restricted && scope.empty) return res.json({ data: [], total: 0, page, limit });
   const scopedParams = [...params];
-  let scopedWhere = whereSql;
-  if (scope.uuid) { scopedParams.push(scope.uuid); scopedWhere = scopedWhere ? `${scopedWhere} AND s.reseller_id=$${scopedParams.length}` : `WHERE s.reseller_id=$${scopedParams.length}`; }
+  const scopedWhere = addScope(whereSql, scope, 's', scopedParams);
   const totalRes = await pool.query(`SELECT COUNT(*)::int AS total ${FROM_SQL} ${scopedWhere}`, scopedParams);
   scopedParams.push(limit, offset);
   const rowsRes = await pool.query(`${LIST_SELECT} ${scopedWhere} ORDER BY s.created_at DESC LIMIT $${scopedParams.length - 1} OFFSET $${scopedParams.length}`, scopedParams);
@@ -723,8 +721,8 @@ router.get('/billing-preview', asyncHandler(async (req, res) => {
 }));
 
 router.get('/check-duplicate', asyncHandler(async (req, res) => {
-  const scope = await resellerScope(req);
-  if (scope.restricted && !scope.uuid) return res.json({ ok: true, matches: [] });
+  const scope = await clientScope(req);
+  if (scope.restricted && scope.empty) return res.json({ ok: true, matches: [] });
   const excludeId = String(req.query.exclude_id || '').trim();
   const nidRaw = String(req.query.nid_number || '').trim();
   const nid = nidRaw.replace(/\D/g, '');
@@ -740,7 +738,8 @@ router.get('/check-duplicate', asyncHandler(async (req, res) => {
   if (nid.length >= 5) {
     const params: any[] = [nid];
     let where = `regexp_replace(COALESCE(nid_number,''), '\\D', '', 'g') = $1`;
-    if (scope.restricted) { params.push(scope.uuid); where += ` AND reseller_id=$${params.length}`; }
+    const scoped = scopeWhere(scope, 'subscribers', params);
+    if (scoped) where += ` AND ${scoped}`;
     if (excludeId) { params.push(excludeId); where += ` AND id <> $${params.length}`; }
     const r = await pool.query(
       `SELECT id, client_code, full_name, username FROM subscribers WHERE ${where} LIMIT 5`,
@@ -751,7 +750,8 @@ router.get('/check-duplicate', asyncHandler(async (req, res) => {
   if (lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng)) {
     const params: any[] = [lng, lat];
     let where = `location IS NOT NULL AND ST_DWithin(location, ST_SetSRID(ST_MakePoint($1,$2),4326)::geography, 40)`;
-    if (scope.restricted) { params.push(scope.uuid); where += ` AND reseller_id=$${params.length}`; }
+    const scoped = scopeWhere(scope, 'subscribers', params);
+    if (scoped) where += ` AND ${scoped}`;
     if (excludeId) { params.push(excludeId); where += ` AND id <> $${params.length}`; }
     const r = await pool.query(
       `SELECT id, client_code, full_name, username FROM subscribers WHERE ${where} LIMIT 5`,
@@ -817,6 +817,12 @@ router.post('/', asyncHandler(async (req, res) => {
   if (scope.restricted) {
     if (!scope.uuid) throw new ValidationError('No reseller account linked to this login');
     p.reseller_id = scope.uuid;
+  }
+  const staffScope = await clientScope(req);
+  if (staffScope.restricted && staffScope.scopeType !== 'RESELLER') {
+    if (staffScope.empty) throw new ValidationError('No client scope linked to this login');
+    if (staffScope.scopeType === 'AREA') p.area_id = staffScope.scopeId;
+    if (staffScope.scopeType === 'ZONE') p.zone_id = staffScope.scopeId;
   }
   // Auto-fill from package when assigned but fields were not explicitly set.
   let pkgForExpiry: any = null;
@@ -959,6 +965,14 @@ router.put('/:id', asyncHandler(async (req, res) => {
   // (or fail validation) at all.
   const body = scope.restricted ? { ...b, reseller_id: scope.uuid } : b;
   const p = await buildPayload(body, existing);
+  const staffScope = await clientScope(req);
+  if (staffScope.restricted && staffScope.scopeType !== 'RESELLER') {
+    if (staffScope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
+    if (staffScope.scopeType === 'AREA') p.area_id = staffScope.scopeId;
+    if (staffScope.scopeType === 'ZONE') p.zone_id = staffScope.scopeId;
+  } else if (staffScope.restricted && staffScope.scopeType === 'RESELLER') {
+    p.reseller_id = staffScope.scopeId;
+  }
   // Payment-gated activation: EXPIRED subscribers cannot be re-activated by a raw field update.
   if (String(p.status).toUpperCase() === 'ACTIVE' && String(existing.status).toUpperCase() === 'EXPIRED') {
     if (scope.restricted) {
@@ -1419,7 +1433,7 @@ async function loadImportRefs(): Promise<ImportRefs> {
 
 /** Single source of truth for import row validation and normalization, used by
  *  both /import/preview and /import/execute so the two can never diverge. */
-function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: { restricted: boolean; uuid: string | null }) {
+function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: ClientScope) {
   const errors: string[] = [];
   const err = (msg: string) => errors.push(`Row ${rowNum}: ${msg}`);
   const pick = (...keys: string[]) => {
@@ -1449,15 +1463,21 @@ function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: { res
     return id;
   };
   const areaName = str(pick('area_id', 'Area', 'Area Name'));
-  const areaId = resolveRef(areaName, refs.areaMap, 'area');
+  let areaId = resolveRef(areaName, refs.areaMap, 'area');
   const zoneName = str(pick('zone_id', 'Zone'));
-  const zoneId = resolveRef(zoneName, refs.zoneMap, 'zone');
+  let zoneId = resolveRef(zoneName, refs.zoneMap, 'zone');
   const boxName = str(pick('distribution_box_id', 'Distribution Box'));
   const boxId = resolveRef(boxName, refs.boxMap, 'distribution box');
   const routerName = str(pick('router_id', 'Router'));
   let routerId = resolveRef(routerName, refs.routerMap, 'router');
   const resellerName = str(pick('reseller_id', 'Reseller'));
-  let resellerId = scope.restricted ? scope.uuid : resolveRef(resellerName, refs.resellerMap, 'reseller');
+  let resellerId = resolveRef(resellerName, refs.resellerMap, 'reseller');
+  if (scope.restricted) {
+    if (scope.empty) err('no client scope linked to this login');
+    if (scope.scopeType === 'RESELLER') resellerId = scope.scopeId;
+    if (scope.scopeType === 'AREA') areaId = scope.scopeId;
+    if (scope.scopeType === 'ZONE') zoneId = scope.scopeId;
+  }
   if (provMode === 'RADIUS') routerId = null;
   else if (provMode === 'ROUTER' && !routerId) err('router_id required for ROUTER mode');
 
@@ -1518,8 +1538,8 @@ function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: { res
 }
 
 router.post('/import/preview', importUpload.single('file'), asyncHandler(async (req, res) => {
-  const importScope = await resellerScope(req);
-  if (importScope.restricted && !importScope.uuid) return res.status(403).json({ message: 'No reseller account linked to this login' });
+  const importScope = await clientScope(req);
+  if (importScope.restricted && importScope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
   if (!req.file) return res.status(400).json({ message: 'file is required' });
 
   let workbook: any;
@@ -1548,8 +1568,8 @@ router.post('/import/preview', importUpload.single('file'), asyncHandler(async (
 /* ------------------------------------------------------------------ */
 
 router.post('/import/execute', importUpload.single('file'), asyncHandler(async (req, res) => {
-  const importScope = await resellerScope(req);
-  if (importScope.restricted && !importScope.uuid) return res.status(403).json({ message: 'No reseller account linked to this login' });
+  const importScope = await clientScope(req);
+  if (importScope.restricted && importScope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
   if (!req.file) return res.status(400).json({ message: 'file is required' });
   const force = boolVal(req.body.force, false); // skip validation errors if true
 
@@ -1676,13 +1696,13 @@ router.post('/batch', asyncHandler(async (req, res) => {
   if (!action || !ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ message: 'action and ids[] are required' });
   }
-  const scope = await resellerScope(req);
-  if (scope.restricted && !scope.uuid) return res.status(403).json({ message: 'No reseller account linked' });
+  const scope = await clientScope(req);
+  if (scope.restricted && scope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
 
   // The raw provision action writes arbitrary status/stage values and can bypass
   // billing suspension, so it is admin/ops only. Validate its inputs for admins.
   if (action === 'provision') {
-    if (scope.restricted) throw new ValidationError('Resellers cannot use the provision action');
+    if (scope.restricted) throw new ValidationError('Scoped users cannot use the provision action');
     if (params?.status && !STATUSES.includes(String(params.status).toUpperCase())) throw new ValidationError(`status must be one of: ${STATUSES.join(', ')}`);
     if (params?.stage && !SUSPENSION_STAGES.includes(String(params.stage).toUpperCase())) throw new ValidationError(`stage must be one of: ${SUSPENSION_STAGES.join(', ')}`);
   }
@@ -1692,10 +1712,12 @@ router.post('/batch', asyncHandler(async (req, res) => {
     if (!pkg.rows[0]) throw new ValidationError('Selected package does not exist');
   }
 
-  // Verify all IDs belong to reseller (if restricted)
+  // Verify all IDs belong to the caller's area/zone/reseller scope.
   let targetIds = ids;
-  if (scope.uuid) {
-    const check = await pool.query('SELECT id FROM subscribers WHERE id = ANY($1) AND reseller_id=$2', [ids, scope.uuid]);
+  if (scope.restricted) {
+    const checkParams: any[] = [ids];
+    const predicate = scopeWhere(scope, 's', checkParams);
+    const check = await pool.query(`SELECT s.id FROM subscribers s WHERE s.id = ANY($1) AND ${predicate}`, checkParams);
     targetIds = check.rows.map(r => r.id);
     if (targetIds.length !== ids.length) {
       return res.status(403).json({ message: 'Some subscribers not accessible' });

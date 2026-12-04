@@ -1,0 +1,236 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useAuth } from '@/lib/auth-context';
+import { apiFetch } from '@/lib/api';
+import {
+  AlertTriangle, CheckCircle2, CreditCard, Link2, RefreshCw, Search, ShieldCheck, Smartphone, XCircle,
+} from 'lucide-react';
+
+type AnyObj = Record<string, any>;
+const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const dt = (v: any) => v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+
+function Status({ value }: { value: any }) {
+  const v = String(value || '').toUpperCase();
+  const cls = v === 'MATCHED' ? 'badge-success'
+    : v === 'MATCH_FOUND' || v === 'RECEIVED' ? 'badge-warning'
+      : v === 'IGNORED' ? 'badge-secondary' : 'badge-danger';
+  return <span className={`badge ${cls}`}>{value || '-'}</span>;
+}
+
+const FILTERS = [
+  { key: '', label: 'All' },
+  { key: 'UNMATCHED', label: 'Unmatched' },
+  { key: 'MATCH_FOUND', label: 'Found' },
+  { key: 'MATCHED', label: 'Matched' },
+  { key: 'IGNORED', label: 'Ignored' },
+] as const;
+
+export default function MfsReconciliationPage() {
+  const { token } = useAuth();
+  const [events, setEvents] = useState<AnyObj[]>([]);
+  const [summary, setSummary] = useState<AnyObj[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [status, setStatus] = useState('');
+  const [q, setQ] = useState('');
+  const [matching, setMatching] = useState<any | null>(null);
+  const [candidateQ, setCandidateQ] = useState('');
+  const [candidates, setCandidates] = useState<AnyObj[]>([]);
+  const [candidateBusy, setCandidateBusy] = useState(false);
+  const [selectedInvoice, setSelectedInvoice] = useState('');
+  const [note, setNote] = useState('');
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    setLoading(true); setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (status) params.set('status', status);
+      if (q) params.set('q', q);
+      const r = await apiFetch<any>(`/api/billing/payments/sms${params.toString() ? `?${params}` : ''}`, {}, token);
+      setEvents(r.data || []);
+      setSummary(r.summary || []);
+    } catch (e: any) { setError(e.message); }
+    finally { setLoading(false); }
+  }, [token, status, q]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const counts = useMemo(() => {
+    const out: Record<string, { count: number; amount: number }> = {};
+    for (const row of summary) out[String(row.status || '').toUpperCase()] = { count: Number(row.count || 0), amount: Number(row.amount || 0) };
+    return out;
+  }, [summary]);
+
+  const openMatch = async (ev: AnyObj) => {
+    setMatching(ev); setSelectedInvoice(''); setNote(''); setCandidates([]); setCandidateQ('');
+    await searchCandidates(String(ev.amount || ''), '');
+  };
+
+  const searchCandidates = async (amount?: string, query?: string) => {
+    if (!token || !matching) return;
+    setCandidateBusy(true); setError(null);
+    try {
+      const params = new URLSearchParams();
+      const a = amount !== undefined ? amount : String(matching.amount || '');
+      if (Number(a) > 0) params.set('amount', a);
+      const qq = query !== undefined ? query : candidateQ;
+      if (qq) params.set('q', qq);
+      const r = await apiFetch<any>(`/api/billing/payments/sms/candidates?${params}`, {}, token);
+      setCandidates(r.data || []);
+    } catch (e: any) { setError(e.message); }
+    finally { setCandidateBusy(false); }
+  };
+
+  const confirmMatch = async () => {
+    if (!token || !matching || !selectedInvoice) return;
+    setBusy('match'); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/billing/payments/sms/${matching.id}/match`, { method: 'POST', body: JSON.stringify({ invoice_id: selectedInvoice, note }) }, token);
+      setMsg(`SMS ${matching.trx_id || matching.id} matched. Applied ${money(r.applied)} to the invoice.`);
+      setMatching(null);
+      await load();
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(null); }
+  };
+
+  const ignore = async (ev: AnyObj) => {
+    const reason = window.prompt('Reason for ignoring this MFS SMS:', 'Not a customer payment');
+    if (reason === null) return;
+    setBusy('ignore-' + ev.id); setError(null); setMsg(null);
+    try {
+      await apiFetch<any>(`/api/billing/payments/sms/${ev.id}/ignore`, { method: 'POST', body: JSON.stringify({ note: reason }) }, token);
+      setMsg('SMS event ignored.');
+      await load();
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(null); }
+  };
+
+  const rematch = async (ev: AnyObj) => {
+    setBusy('rematch-' + ev.id); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/billing/payments/sms/${ev.id}/rematch`, { method: 'POST', body: JSON.stringify({}) }, token);
+      setMsg(r.match ? 'Automatic match found.' : `Still unmatched${r.reason ? `: ${r.reason}` : '.'}`);
+      await load();
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(null); }
+  };
+
+  const unmatched = counts.UNMATCHED?.count || 0;
+  const matched = counts.MATCHED?.count || 0;
+  const found = counts.MATCH_FOUND?.count || 0;
+
+  return (
+    <div className="space-y-5">
+      <div className="page-header items-start">
+        <div>
+          <span className="page-eyebrow">Collections · MFS reconciliation</span>
+          <h1 className="page-title">MFS Reconciliation Inbox</h1>
+          <p className="page-subtitle">Match bKash, Nagad and Rocket SMS receipts to open invoices, ignore non-customer transfers, and keep the ledger clean.</p>
+        </div>
+        <div className="page-actions">
+          <Link href="/billing" className="btn btn-outline">Billing overview</Link>
+          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><AlertTriangle /></span><span className="dash-stat-body"><span className="dash-stat-label">Unmatched</span><span className="dash-stat-value">{unmatched}</span><span className="dash-stat-hint">{money(counts.UNMATCHED?.amount)} awaiting reconciliation</span></span></div>
+        <div className="dash-stat dash-stat-info"><span className="dash-stat-icon"><Link2 /></span><span className="dash-stat-body"><span className="dash-stat-label">Match found</span><span className="dash-stat-value">{found}</span><span className="dash-stat-hint">pending settlement</span></span></div>
+        <div className="dash-stat dash-stat-success"><span className="dash-stat-icon"><ShieldCheck /></span><span className="dash-stat-body"><span className="dash-stat-label">Matched</span><span className="dash-stat-value">{matched}</span><span className="dash-stat-hint">{money(counts.MATCHED?.amount)} applied</span></span></div>
+        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-icon"><Smartphone /></span><span className="dash-stat-body"><span className="dash-stat-label">Ignored</span><span className="dash-stat-value">{counts.IGNORED?.count || 0}</span><span className="dash-stat-hint">non-customer / duplicate</span></span></div>
+      </div>
+
+      {error && <div className="alert alert-danger">{error}</div>}
+      {msg && <div className="alert alert-success">{msg}</div>}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {FILTERS.map(f => (
+          <button key={f.key} onClick={() => setStatus(f.key)} className={`filter-chip ${status === f.key ? 'active' : ''}`}>{f.label}</button>
+        ))}
+        <div className="relative ml-auto">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input className="form-control !pl-8 max-w-[260px]" placeholder="Search trx, payer, message…" value={q} onChange={e => setQ(e.target.value)} />
+        </div>
+      </div>
+
+      <div className="card overflow-hidden">
+        <div className="table-wrap overflow-auto">
+          <table className="table table-hover text-sm w-full min-w-[1000px]">
+            <thead><tr><th>Received</th><th>Gateway</th><th>Transaction</th><th>Payer</th><th>Amount</th><th>Status</th><th>Match</th><th>Actions</th></tr></thead>
+            <tbody>{events.map(ev => (
+              <tr key={ev.id}>
+                <td className="whitespace-nowrap text-muted-foreground">{dt(ev.created_at)}</td>
+                <td className="uppercase font-semibold text-xs">{ev.gateway}</td>
+                <td><div className="font-mono text-xs">{ev.trx_id || '-'}</div><div className="text-[10px] text-muted-foreground max-w-[260px] truncate" title={ev.message || ''}>{ev.message || ''}</div></td>
+                <td className="font-mono text-xs">{ev.payer_number || ev.sender || '-'}</td>
+                <td className="font-semibold">{money(ev.amount)}</td>
+                <td><Status value={ev.status} /></td>
+                <td className="text-xs text-muted-foreground">
+                  {ev.matched_invoice_id ? <div>Invoice <span className="font-mono">{String(ev.matched_invoice_id).slice(0, 8)}…</span></div> : null}
+                  {ev.match_note ? <div className="max-w-[220px] truncate" title={ev.match_note}>{ev.match_note}</div> : null}
+                  {ev.matched_by ? <div>by {ev.matched_by}</div> : null}
+                </td>
+                <td className="whitespace-nowrap">
+                  {['UNMATCHED', 'MATCH_FOUND', 'RECEIVED'].includes(String(ev.status)) && (
+                    <button onClick={() => openMatch(ev)} className="btn btn-primary btn-sm"><Link2 className="w-3.5 h-3.5" />Match</button>
+                  )}
+                  {['UNMATCHED', 'MATCH_FOUND', 'IGNORED', 'RECEIVED'].includes(String(ev.status)) && (
+                    <button onClick={() => rematch(ev)} disabled={busy === 'rematch-' + ev.id} className="btn btn-outline btn-sm ml-1">{busy === 'rematch-' + ev.id ? '…' : 'Auto'}</button>
+                  )}
+                  {String(ev.status) !== 'MATCHED' && String(ev.status) !== 'IGNORED' && (
+                    <button onClick={() => ignore(ev)} disabled={busy === 'ignore-' + ev.id} className="btn btn-ghost btn-sm ml-1 text-muted-foreground"><XCircle className="w-3.5 h-3.5" />Ignore</button>
+                  )}
+                  {String(ev.status) === 'MATCHED' && <span className="text-success inline-flex items-center gap-1 text-xs"><CheckCircle2 className="w-3.5 h-3.5" />Reconciled</span>}
+                </td>
+              </tr>
+            ))}{!events.length && <tr><td colSpan={8} className="text-center text-muted-foreground py-10">{loading ? 'Loading SMS events…' : 'No MFS SMS events match this filter. Configure an SMS forwarder on the payment gateway page.'}</td></tr>}</tbody>
+          </table>
+        </div>
+      </div>
+
+      {matching && (
+        <div className="card p-4 space-y-3 border-primary/40">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="card-title"><CreditCard className="w-4 h-4 text-primary" />Match SMS to an open invoice</div>
+              <div className="text-xs text-muted-foreground mt-1">{matching.gateway} · {money(matching.amount)} · <span className="font-mono">{matching.trx_id || 'no trx id'}</span> · {matching.payer_number || matching.sender || 'unknown payer'}</div>
+            </div>
+            <button onClick={() => setMatching(null)} className="btn btn-ghost btn-sm">Close</button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="form-control max-w-[320px]" placeholder="Search subscriber name, code, phone, invoice…" value={candidateQ} onChange={e => setCandidateQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') searchCandidates(undefined, candidateQ); }} />
+            <button onClick={() => searchCandidates(undefined, candidateQ)} disabled={candidateBusy} className="btn btn-outline"><Search className="w-4 h-4" />Search</button>
+            <span className="text-[11px] text-muted-foreground">Showing invoices with due ≤ SMS amount.</span>
+          </div>
+
+          <div className="table-wrap overflow-auto max-h-[340px]">
+            <table className="table text-sm w-full min-w-[720px]">
+              <thead><tr><th></th><th>Invoice</th><th>Subscriber</th><th>Due date</th><th>Total</th><th>Due</th><th>Status</th></tr></thead>
+              <tbody>{candidates.map(c => (
+                <tr key={c.id} className={selectedInvoice === c.id ? 'bg-primary/5' : ''} onClick={() => setSelectedInvoice(c.id)} style={{ cursor: 'pointer' }}>
+                  <td><input type="radio" checked={selectedInvoice === c.id} onChange={() => setSelectedInvoice(c.id)} /></td>
+                  <td className="font-mono text-xs">{c.invoice_no}</td>
+                  <td><div className="font-medium">{c.full_name}</div><div className="text-[11px] text-muted-foreground">{c.client_code || c.username} · {c.phone || ''}</div></td>
+                  <td>{dt(c.due_date)}</td><td>{money(c.total_amount)}</td><td className="font-semibold text-warning">{money(c.due_amount)}</td>
+                  <td><Status value={c.status} /></td>
+                </tr>
+              ))}{!candidates.length && <tr><td colSpan={7} className="text-center text-muted-foreground py-8">{candidateBusy ? 'Searching…' : 'No open invoice matches. Try a broader search or a different SMS amount.'}</td></tr>}</tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="block flex-1 min-w-[240px]"><span className="form-label">Reconciliation note</span><input className="form-control" value={note} onChange={e => setNote(e.target.value)} placeholder="Optional note for the audit trail" /></label>
+            <button onClick={confirmMatch} disabled={!selectedInvoice || busy === 'match'} className="btn btn-success"><CheckCircle2 className="w-4 h-4" />{busy === 'match' ? 'Matching…' : 'Confirm match'}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -61,6 +61,8 @@ function mapRow(r: any): StaffUserRecord | null {
     tenantId: String(r.tenant_id || 'tnt-primary-01'),
     resellerId: r.reseller_id ? String(r.reseller_id) : undefined,
     branchId: r.branch_id ? String(r.branch_id) : null,
+    scopeType: (String(r.scope_type || 'ALL').toUpperCase() as 'ALL' | 'AREA' | 'ZONE' | 'RESELLER'),
+    scopeId: r.scope_id ? String(r.scope_id) : null,
     permissions: Array.isArray(r.permissions) ? r.permissions : [],
     avatarUrl: r.avatar_url || undefined,
     password_hash: String(r.password_hash || ''),
@@ -80,6 +82,7 @@ export function toUserSession(u: StaffUserRecord): UserSession {
     role: u.role,
     tenantId: u.tenantId,
     ...(u.resellerId ? { resellerId: u.resellerId } : {}),
+    ...(u.scopeType && u.scopeType !== 'ALL' ? { scopeType: u.scopeType, scopeId: u.scopeId || null } : {}),
     permissions: u.permissions || [],
     ...(u.avatarUrl ? { avatarUrl: u.avatarUrl } : {}),
   };
@@ -248,6 +251,7 @@ export async function updateStaffPasswordHash(id: string, passwordHash: string):
 export async function listStaffUsers(): Promise<any[]> {
   const r = await pool.query(
     `SELECT u.id, u.name, u.email, u.role, u.tenant_id, u.reseller_id, u.branch_id,
+            u.scope_type, u.scope_id,
             u.permissions, u.avatar_url, u.is_active, u.must_change_password,
             u.last_login_at, u.created_at, u.updated_at,
             COALESCE(m.enabled, false) AS mfa_enabled,
@@ -269,6 +273,8 @@ export async function createStaffUser(input: {
   role: UserRole;
   reseller_id?: string | null;
   branch_id?: string | null;
+  scope_type?: 'ALL' | 'AREA' | 'ZONE' | 'RESELLER';
+  scope_id?: string | null;
   permissions?: string[];
   must_change_password?: boolean;
 }) {
@@ -281,9 +287,9 @@ export async function createStaffUser(input: {
       ? ['ALL']
       : [];
   const r = await pool.query(
-    `INSERT INTO staff_users(id, name, email, password_hash, role, tenant_id, reseller_id, branch_id, permissions, is_active, must_change_password)
-     VALUES($1,$2,$3,$4,$5,'tnt-primary-01',$6,$7,$8::jsonb,true,$9)
-     RETURNING id, name, email, role, tenant_id, reseller_id, branch_id, permissions, avatar_url, is_active, must_change_password, created_at, updated_at`,
+    `INSERT INTO staff_users(id, name, email, password_hash, role, tenant_id, reseller_id, branch_id, scope_type, scope_id, permissions, is_active, must_change_password)
+     VALUES($1,$2,$3,$4,$5,'tnt-primary-01',$6,$7,$8,$9,$10::jsonb,true,$11)
+     RETURNING id, name, email, role, tenant_id, reseller_id, branch_id, scope_type, scope_id, permissions, avatar_url, is_active, must_change_password, created_at, updated_at`,
     [
       id,
       input.name.trim(),
@@ -292,6 +298,8 @@ export async function createStaffUser(input: {
       input.role,
       input.reseller_id || null,
       input.branch_id || null,
+      input.scope_type || 'ALL',
+      input.scope_id || null,
       JSON.stringify(defaultPerms),
       !!input.must_change_password,
     ],
@@ -308,6 +316,8 @@ export async function updateStaffUser(
     role?: UserRole;
     reseller_id?: string | null;
     branch_id?: string | null;
+    scope_type?: 'ALL' | 'AREA' | 'ZONE' | 'RESELLER';
+    scope_id?: string | null;
     permissions?: string[];
     is_active?: boolean;
   },
@@ -317,9 +327,9 @@ export async function updateStaffUser(
   const email = patch.email !== undefined ? patch.email.trim().toLowerCase() : cur.email;
   const r = await pool.query(
     `UPDATE staff_users
-     SET name=$2, email=$3, role=$4, reseller_id=$5, branch_id=$6, permissions=$7::jsonb, is_active=$8, updated_at=now()
+     SET name=$2, email=$3, role=$4, reseller_id=$5, branch_id=$6, scope_type=$7, scope_id=$8, permissions=$9::jsonb, is_active=$10, updated_at=now()
      WHERE id=$1
-     RETURNING id, name, email, role, tenant_id, reseller_id, branch_id, permissions, avatar_url, is_active, must_change_password, last_login_at, created_at, updated_at`,
+     RETURNING id, name, email, role, tenant_id, reseller_id, branch_id, scope_type, scope_id, permissions, avatar_url, is_active, must_change_password, last_login_at, created_at, updated_at`,
     [
       id,
       patch.name !== undefined ? patch.name.trim() : cur.name,
@@ -327,6 +337,8 @@ export async function updateStaffUser(
       patch.role ?? cur.role,
       patch.reseller_id !== undefined ? (patch.reseller_id || null) : cur.reseller_id,
       patch.branch_id !== undefined ? (patch.branch_id || null) : cur.branch_id,
+      patch.scope_type !== undefined ? patch.scope_type : (cur.scope_type || 'ALL'),
+      patch.scope_id !== undefined ? (patch.scope_id || null) : cur.scope_id,
       JSON.stringify(patch.permissions !== undefined ? patch.permissions : (cur.permissions || [])),
       patch.is_active !== undefined ? !!patch.is_active : cur.is_active,
     ],

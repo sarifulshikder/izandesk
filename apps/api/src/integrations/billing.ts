@@ -1262,11 +1262,13 @@ export function verifyInvoiceToken(invoiceId: string, token?: string | null): bo
   try { return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)); } catch { return false; }
 }
 
-export async function listInvoices(query: any) {
+export async function listInvoices(query: any, scopePredicate?: (alias: string, params: any[]) => string) {
   const where: string[] = []; const params: any[] = [];
   if (query.subscriber_id) { params.push(query.subscriber_id); where.push(`i.subscriber_id=$${params.length}`); }
   if (query.status) { params.push(query.status); where.push(`i.status=$${params.length}`); }
   if (query.bill_month) { params.push(query.bill_month); where.push(`i.bill_month=$${params.length}`); }
+  const scoped = scopePredicate?.('i', params);
+  if (scoped) where.push(scoped);
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const r = await pool.query(`SELECT i.*, s.status as subscriber_status FROM invoices i LEFT JOIN subscribers s ON s.id=i.subscriber_id ${whereSql} ORDER BY i.created_at DESC LIMIT 200`, params);
   return r.rows;
@@ -1646,7 +1648,7 @@ export async function ingestMfsSmsEvent(input: { gateway?: string; sender?: stri
   }
 
   const status = recorded?.ok ? 'MATCHED' : (match ? 'MATCH_FOUND' : 'UNMATCHED');
-  const upd = await pool.query(`UPDATE payment_sms_events SET status=$2, matched_payment_ref=$3, matched_invoice_id=$4, processed_at=CASE WHEN $3 IS NOT NULL THEN now() ELSE processed_at END WHERE id=$1 RETURNING *`,
+  const upd = await pool.query(`UPDATE payment_sms_events SET status=$2, matched_payment_ref=$3, matched_invoice_id=$4, processed_at=CASE WHEN $3::text IS NOT NULL THEN now() ELSE processed_at END WHERE id=$1 RETURNING *`,
     [ev.id, status, recorded?.payment?.payment_ref || null, recorded?.invoice?.id || null]);
   return { ok: true, event: upd.rows[0], match, recorded, ...(reason ? { reason } : {}) };
 }

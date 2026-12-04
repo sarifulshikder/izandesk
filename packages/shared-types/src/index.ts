@@ -16,6 +16,10 @@ export interface UserSession {
   role: UserRole;
   tenantId: string;
   resellerId?: string;
+  /** Optional staff client scope. ALL means unrestricted; AREA/ZONE/RESELLER
+   *  limit subscriber lists, dashboard aggregates and detail access. */
+  scopeType?: 'ALL' | 'AREA' | 'ZONE' | 'RESELLER';
+  scopeId?: string | null;
   permissions: string[];
   avatarUrl?: string;
 }

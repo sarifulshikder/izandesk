@@ -104,6 +104,64 @@ router.put('/:id', asyncHandler(async (req, res) => {
   res.json({ data: r.rows[0] });
 }));
 
+/* ------------------------------------------------------------------ */
+/* Per-package reseller price book                                     */
+/* ------------------------------------------------------------------ */
+
+/** List every package with the price this reseller actually pays. Packages
+ *  without an override fall back to the reseller's global buying margin. */
+router.get('/:id/package-prices', asyncHandler(async (req, res) => {
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
+  const rr = await pool.query('SELECT id, buying_margin_percent FROM resellers WHERE id=$1', [req.params.id]);
+  if (!rr.rows[0]) return res.status(404).json({ message: 'Reseller not found' });
+  const margin = Math.min(100, Math.max(0, Number(rr.rows[0].buying_margin_percent || 0)));
+  const r = await pool.query(
+    `SELECT p.id AS package_id, p.name, p.price AS retail_price, p.validity_value, p.validity_unit,
+            rpp.id AS price_id, rpp.wholesale_price, rpp.is_active,
+            COALESCE(rpp.wholesale_price, ROUND(p.price * (1 - $2::numeric / 100), 2)) AS effective_wholesale,
+            (rpp.id IS NOT NULL) AS custom
+       FROM bandwidth_packages p
+       LEFT JOIN reseller_package_prices rpp ON rpp.package_id=p.id AND rpp.reseller_id=$1
+      ORDER BY p.price ASC, p.name ASC`,
+    [req.params.id, margin],
+  );
+  res.json({ ok: true, buying_margin_percent: margin, data: r.rows });
+}));
+
+/** Set or replace this reseller's wholesale price for one package. */
+router.put('/:id/package-prices/:packageId', asyncHandler(async (req, res) => {
+  const user = getUser(req);
+  if (!['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(user.role)) return res.status(403).json({ message: 'Insufficient permissions' });
+  const rr = await pool.query('SELECT id FROM resellers WHERE id=$1', [req.params.id]);
+  if (!rr.rows[0]) return res.status(404).json({ message: 'Reseller not found' });
+  const pkg = await pool.query('SELECT id, name, price FROM bandwidth_packages WHERE id=$1', [req.params.packageId]);
+  if (!pkg.rows[0]) return res.status(404).json({ message: 'Package not found' });
+  const price = Number(req.body?.wholesale_price);
+  if (!Number.isFinite(price) || price < 0) return res.status(400).json({ message: 'wholesale_price must be a non-negative number' });
+  if (price > Number(pkg.rows[0].price || 0)) return res.status(400).json({ message: 'wholesale_price cannot exceed the package retail price' });
+  const r = await pool.query(
+    `INSERT INTO reseller_package_prices(reseller_id, package_id, wholesale_price, is_active)
+     VALUES($1,$2,$3,true)
+     ON CONFLICT (reseller_id, package_id)
+     DO UPDATE SET wholesale_price=EXCLUDED.wholesale_price, is_active=true, updated_at=now()
+     RETURNING *`,
+    [req.params.id, req.params.packageId, price],
+  );
+  res.json({ ok: true, data: r.rows[0] });
+}));
+
+/** Remove the override so the package reverts to the global margin. */
+router.delete('/:id/package-prices/:packageId', asyncHandler(async (req, res) => {
+  const user = getUser(req);
+  if (!['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(user.role)) return res.status(403).json({ message: 'Insufficient permissions' });
+  const r = await pool.query(
+    'DELETE FROM reseller_package_prices WHERE reseller_id=$1 AND package_id=$2 RETURNING id',
+    [req.params.id, req.params.packageId],
+  );
+  if (!r.rows[0]) return res.status(404).json({ message: 'No price override for this package' });
+  res.json({ ok: true });
+}));
+
 router.get('/:id', asyncHandler(async (req, res) => {
   const user = getUser(req);
   if (user.role === 'RESELLER') {
@@ -283,10 +341,22 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
     packageName = sub.package_name || null;
 
     // retail basis = package price (fallback subscriber monthly_bill); ৳500 package in the target flow.
-    const pkgRow = packageName ? (await client.query('SELECT price, validity_value, validity_unit FROM bandwidth_packages WHERE name=$1 LIMIT 1', [packageName])).rows[0] : null;
+    const pkgRow = packageName ? (await client.query('SELECT id, price, validity_value, validity_unit FROM bandwidth_packages WHERE name=$1 LIMIT 1', [packageName])).rows[0] : null;
     retail = Number(pkgRow?.price || 0) > 0 ? Number(pkgRow.price) : Number(sub.monthly_bill || 0);
-    marginPct = Math.min(100, Math.max(0, Number(reseller.buying_margin_percent || 0)));
-    wholesale = +(retail * (1 - marginPct / 100)).toFixed(2);
+    // Per-package price book wins over the reseller-wide buying margin.
+    const customPrice = pkgRow?.id
+      ? (await client.query(
+          'SELECT wholesale_price FROM reseller_package_prices WHERE reseller_id=$1 AND package_id=$2 AND is_active=true LIMIT 1',
+          [reseller.id, pkgRow.id],
+        )).rows[0]
+      : null;
+    if (customPrice && Number(customPrice.wholesale_price) >= 0) {
+      wholesale = +Number(customPrice.wholesale_price).toFixed(2);
+      marginPct = retail > 0 ? +Math.min(100, Math.max(0, (1 - wholesale / retail) * 100)).toFixed(2) : 0;
+    } else {
+      marginPct = Math.min(100, Math.max(0, Number(reseller.buying_margin_percent || 0)));
+      wholesale = +(retail * (1 - marginPct / 100)).toFixed(2);
+    }
     charge = wholesale > 0 ? wholesale : retail;
     if (!(charge > 0)) { await client.query('ROLLBACK'); return res.status(400).json({ message: 'Subscriber has no billable package' }); }
     if (Number(reseller.wallet_balance || 0) < charge) {

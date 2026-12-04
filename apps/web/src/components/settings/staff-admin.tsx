@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { KeyRound, Plus, RefreshCw, Shield, Trash2, UserCheck, UserX, Users } from 'lucide-react';
+import { KeyRound, MapPin, Plus, RefreshCw, Shield, Trash2, UserCheck, UserX, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
 type StaffRow = {
@@ -10,6 +10,8 @@ type StaffRow = {
   email: string;
   role: 'SUPER_ADMIN' | 'NOC_ENGINEER' | 'BILLING_OPERATOR' | 'TECHNICIAN' | 'RESELLER';
   reseller_id?: string | null;
+  scope_type?: 'ALL' | 'AREA' | 'ZONE' | 'RESELLER';
+  scope_id?: string | null;
   is_active: boolean;
   mfa_enabled?: boolean;
   active_sessions?: number;
@@ -31,16 +33,35 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'NOC_ENGINEER', reseller_id: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'NOC_ENGINEER', reseller_id: '', scope_type: 'ALL', scope_id: '' });
+  const [areas, setAreas] = useState<Array<{ id: string; name: string }>>([]);
+  const [zones, setZones] = useState<Array<{ id: string; name: string; area_id?: string }>>([]);
+  const [resellers, setResellers] = useState<Array<{ id: string; name: string; code?: string }>>([]);
+  const [scopeDraft, setScopeDraft] = useState<Record<string, { scope_type: string; scope_id: string }>>({});
   const [resetTarget, setResetTarget] = useState<StaffRow | null>(null);
   const [resetPw, setResetPw] = useState('');
+
+  const scopeOptions = (type: string) => {
+    if (type === 'AREA') return areas.map(a => ({ value: a.id, label: a.name }));
+    if (type === 'ZONE') return zones.map(z => ({ value: z.id, label: z.name }));
+    if (type === 'RESELLER') return resellers.map(r => ({ value: r.id, label: r.name }));
+    return [];
+  };
 
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     try {
-      const r = await apiFetch<{ data: StaffRow[] }>('/api/staff', {}, token);
+      const [r, a, z, rs] = await Promise.all([
+        apiFetch<{ data: StaffRow[] }>('/api/staff', {}, token),
+        apiFetch<any>('/api/topology/areas', {}, token).catch(() => ({ data: [] })),
+        apiFetch<any>('/api/topology/zones', {}, token).catch(() => ({ data: [] })),
+        apiFetch<any>('/api/resellers', {}, token).catch(() => ({ data: [] })),
+      ]);
       setRows(r.data || []);
+      setAreas(a.data || []);
+      setZones(z.data || []);
+      setResellers(rs.data || []);
       setErr(null);
     } catch (e: any) {
       setErr(e?.message || 'Failed to load staff users');
@@ -64,9 +85,10 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
           password: form.password,
           role: form.role,
           ...(form.role === 'RESELLER' && form.reseller_id ? { reseller_id: form.reseller_id } : {}),
+          ...(form.scope_type !== 'ALL' ? { scope_type: form.scope_type, scope_id: form.scope_id } : { scope_type: 'ALL' }),
         }),
       }, token);
-      setForm({ name: '', email: '', password: '', role: 'NOC_ENGINEER', reseller_id: '' });
+      setForm({ name: '', email: '', password: '', role: 'NOC_ENGINEER', reseller_id: '', scope_type: 'ALL', scope_id: '' });
       setMsg('Staff operator created.');
       await load();
     } catch (e: any) {
@@ -104,6 +126,23 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
       await load();
     } catch (e: any) {
       setErr(e?.message || 'Password reset failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveScope = async (row: StaffRow) => {
+    if (!token) return;
+    const draft = scopeDraft[row.id] || { scope_type: row.scope_type || 'ALL', scope_id: row.scope_id || '' };
+    if (draft.scope_type !== 'ALL' && !draft.scope_id) { setErr('Select an area, zone or reseller for the scope'); return; }
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      await apiFetch(`/api/staff/${row.id}`, { method: 'PUT', body: JSON.stringify({ scope_type: draft.scope_type, scope_id: draft.scope_type === 'ALL' ? null : draft.scope_id }) }, token);
+      setMsg(`Client scope updated for ${row.email}.`);
+      setScopeDraft(prev => { const next = { ...prev }; delete next[row.id]; return next; });
+      await load();
+    } catch (e: any) {
+      setErr(e?.message || 'Scope update failed');
     } finally {
       setBusy(false);
     }
@@ -153,6 +192,29 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
         {form.role === 'RESELLER' && (
           <div><button type="submit" disabled={busy} className="btn btn-primary"><Plus className="w-4 h-4" />Create Reseller Operator</button></div>
         )}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 pt-1 border-t border-border/60">
+          <label className="block">
+            <span className="form-label flex items-center gap-1"><MapPin className="w-3 h-3" />Client scope</span>
+            <select className="form-select" value={form.scope_type} onChange={(e) => setForm({ ...form, scope_type: e.target.value, scope_id: '' })}>
+              <option value="ALL">All clients (unrestricted)</option>
+              <option value="AREA">Area only</option>
+              <option value="ZONE">Zone only</option>
+              <option value="RESELLER">Reseller only</option>
+            </select>
+          </label>
+          {form.scope_type !== 'ALL' && (
+            <label className="block">
+              <span className="form-label">{form.scope_type === 'AREA' ? 'Area' : form.scope_type === 'ZONE' ? 'Zone' : 'Reseller'}</span>
+              <select className="form-select" value={form.scope_id} onChange={(e) => setForm({ ...form, scope_id: e.target.value })} required>
+                <option value="">Select…</option>
+                {scopeOptions(form.scope_type).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="text-[11px] text-muted-foreground self-end pb-2 lg:col-span-2">
+            Scoped staff only see subscribers, dashboards and alerts in the selected area, zone or reseller account. Leave unrestricted for full access.
+          </div>
+        </div>
       </form>
 
       {resetTarget && (
@@ -180,6 +242,7 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
                 <th className="px-3 py-2.5">Role</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">MFA / Sessions</th>
+                <th className="px-3 py-2.5">Client Scope</th>
                 <th className="px-3 py-2.5">Last Login</th>
                 <th className="px-3 py-2.5 text-right">Actions</th>
               </tr>
@@ -213,6 +276,35 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
                       </span>
                       <span className="text-muted-foreground tabular-nums">{r.active_sessions ?? 0} sess</span>
                     </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex flex-col gap-1 min-w-[180px]">
+                        <select
+                          className="form-select text-xs py-1"
+                          value={scopeDraft[r.id]?.scope_type ?? r.scope_type ?? 'ALL'}
+                          disabled={busy || r.role === 'RESELLER'}
+                          onChange={(e) => setScopeDraft(prev => ({ ...prev, [r.id]: { scope_type: e.target.value, scope_id: '' } }))}
+                        >
+                          <option value="ALL">All clients</option>
+                          <option value="AREA">Area</option>
+                          <option value="ZONE">Zone</option>
+                          <option value="RESELLER">Reseller</option>
+                        </select>
+                        {(scopeDraft[r.id]?.scope_type ?? r.scope_type ?? 'ALL') !== 'ALL' && (
+                          <select
+                            className="form-select text-xs py-1"
+                            value={scopeDraft[r.id]?.scope_id ?? r.scope_id ?? ''}
+                            disabled={busy || r.role === 'RESELLER'}
+                            onChange={(e) => setScopeDraft(prev => ({ ...prev, [r.id]: { scope_type: prev[r.id]?.scope_type ?? r.scope_type ?? 'ALL', scope_id: e.target.value } }))}
+                          >
+                            <option value="">Select…</option>
+                            {scopeOptions(scopeDraft[r.id]?.scope_type ?? r.scope_type ?? 'ALL').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select>
+                        )}
+                        {scopeDraft[r.id] && (
+                          <button type="button" onClick={() => void saveScope(r)} disabled={busy} className="btn btn-primary btn-sm">Save scope</button>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-3 py-2.5 text-muted-foreground">
                       {r.last_login_at ? new Date(r.last_login_at).toLocaleString() : '—'}
                     </td>
@@ -241,7 +333,7 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
                 );
               })}
               {!rows.length && (
-                <tr><td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">{loading ? 'Loading...' : 'No staff records found.'}</td></tr>
+                <tr><td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">{loading ? 'Loading...' : 'No staff records found.'}</td></tr>
               )}
             </tbody>
           </table>

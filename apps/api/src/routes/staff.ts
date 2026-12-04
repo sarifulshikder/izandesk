@@ -26,6 +26,15 @@ function requireSuperAdmin(req: any, res: any): boolean {
   return true;
 }
 
+/** A non-ALL staff scope must name the area/zone/reseller it applies to. */
+function validateScope(input: { scope_type?: string; scope_id?: string | null }) {
+  const type = String(input.scope_type || 'ALL').toUpperCase();
+  if (type !== 'ALL' && !String(input.scope_id || '').trim()) {
+    throw new ValidationError(`scope_id is required when scope_type is ${type}`);
+  }
+  if (type === 'ALL') input.scope_id = null;
+}
+
 const CreateStaffSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().email().max(180),
@@ -33,6 +42,8 @@ const CreateStaffSchema = z.object({
   role: StaffRoleSchema,
   reseller_id: z.string().trim().max(120).optional().nullable(),
   branch_id: z.string().uuid().optional().nullable(),
+  scope_type: z.enum(['ALL', 'AREA', 'ZONE', 'RESELLER']).optional(),
+  scope_id: z.string().trim().max(120).optional().nullable(),
   permissions: z.array(z.string().trim().min(1).max(80)).optional(),
   must_change_password: z.boolean().optional(),
 });
@@ -43,6 +54,8 @@ const UpdateStaffSchema = z.object({
   role: StaffRoleSchema.optional(),
   reseller_id: z.string().trim().max(120).optional().nullable(),
   branch_id: z.string().uuid().optional().nullable(),
+  scope_type: z.enum(['ALL', 'AREA', 'ZONE', 'RESELLER']).optional(),
+  scope_id: z.string().trim().max(120).optional().nullable(),
   permissions: z.array(z.string().trim().min(1).max(80)).optional(),
   is_active: z.boolean().optional(),
 });
@@ -63,6 +76,7 @@ router.post('/', validateBody(CreateStaffSchema), asyncHandler(async (req, res) 
   const b = req.body as z.infer<typeof CreateStaffSchema>;
   const pwErr = await validatePasswordPolicy(b.password);
   if (pwErr) throw new ValidationError(pwErr);
+  validateScope(b);
   if (b.role === 'RESELLER' && !b.reseller_id) {
     throw new ValidationError('reseller_id is required for RESELLER accounts');
   }
@@ -91,6 +105,7 @@ router.put('/:id', validateBody(UpdateStaffSchema), asyncHandler(async (req, res
 
   const cur = (await pool.query('SELECT id, role, is_active FROM staff_users WHERE id=$1', [targetId])).rows[0];
   if (!cur) return res.status(404).json({ message: 'Staff user not found' });
+  validateScope(b);
 
   if (targetId === actorId) {
     if (b.is_active === false) throw new ValidationError('You cannot disable your own active account');

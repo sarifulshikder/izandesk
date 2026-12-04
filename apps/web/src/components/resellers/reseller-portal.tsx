@@ -5,13 +5,13 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { parityTabs, ResellerParityPanel, type ParityTab } from '@/components/resellers/reseller-parity';
+import { parityTabs, ResellerParityPanel, ResellerPriceBook, type ParityTab } from '@/components/resellers/reseller-parity';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
 import {
   LayoutDashboard, Users, Wifi, Wallet, ArrowLeftRight, Receipt, RadioTower, RefreshCw,
   Search, ArrowUpRight, ArrowDownLeft, Building2, Plus, UserCheck,
   UserX, Clock3, Ban, Activity, Phone, Mail, CreditCard, ChevronRight, PlugZap, Eye,
-  ScrollText, Download, MessageSquare, Send, X, Edit3, CalendarPlus, CheckSquare, Square, FileText, UserPlus, BarChart3, Trash2, AlertCircle, FileSpreadsheet, RefreshCcw, BellRing
+  ScrollText, Download, MessageSquare, Send, X, Edit3, CalendarPlus, CheckSquare, Square, FileText, UserPlus, BarChart3, Trash2, AlertCircle, FileSpreadsheet, RefreshCcw, BellRing, Package
 } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
@@ -44,6 +44,7 @@ const tabs = [
   { key: 'branches', label: 'Branches', icon: Building2 },
   { key: 'complaints', label: 'Complaints', icon: AlertCircle },
   { key: 'parental', label: 'Parental Control', icon: Ban },
+  { key: 'prices', label: 'Package Prices', icon: Package },
   ...parityTabs,
 ] as const;
 type TabKey = typeof tabs[number]['key'];
@@ -855,6 +856,8 @@ export function ResellerPortal({ resellerId }: { resellerId: string }) {
           {!parental.length && <tr><td colSpan={6} className="py-8 text-center text-muted-foreground">No subscribers match this filter.</td></tr>}
         </tbody></table></div>
       </div>)}
+
+      {tab === 'prices' && <ResellerPriceBook resellerId={resellerId} canEdit={canManageResellerUsers} />}
 
       {complaintOpen && (<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={()=>setComplaintOpen(false)}><div className="w-full max-w-xl card p-4 space-y-3" onClick={e=>e.stopPropagation()}>
         <div className="flex items-center justify-between"><h3 className="font-bold flex items-center gap-2"><AlertCircle className="w-4 h-4 text-primary" />File a Complaint</h3><button onClick={()=>setComplaintOpen(false)} className="p-1 rounded"><X className="w-4 h-4" /></button></div>

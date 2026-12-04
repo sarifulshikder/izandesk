@@ -12,6 +12,7 @@ import { getBusinessDateYmd } from '../integrations/settings';
 import { decryptCredentialsObject, decryptSecretValue, encryptCredentialsObject, encryptSecretValue } from '../security/secret-store';
 import { sendEmail } from '../integrations/mailer';
 import { sandboxCheckoutUrl } from '../integrations/sandbox-checkout';
+import { clientScope, subscriberIdScope, assertSubscriberOwnership } from './subscriber-scope';
 
 const router: Router = Router();
 
@@ -63,13 +64,15 @@ router.get('/trend', asyncHandler(async (_req, res) => {
 }));
 
 router.get('/invoices', asyncHandler(async (req, res) => {
-  const data = await listInvoices(req.query || {});
+  const scope = await clientScope(req);
+  const data = await listInvoices(req.query || {}, (alias, params) => subscriberIdScope(scope, `${alias}.subscriber_id`, params));
   res.json({ ok: true, data });
 }));
 
 router.get('/invoices/:id', asyncHandler(async (req, res) => {
   const inv = await getInvoiceWithItems(req.params.id);
   if (!inv) return res.status(404).json({ message: 'Invoice not found' });
+  if (!(await assertSubscriberOwnership(req, res, String(inv.subscriber_id || '')))) return;
   res.json({ ok: true, invoice: inv });
 }));
 
@@ -232,8 +235,144 @@ router.post('/payments/sms/ingest', asyncHandler(async (req, res) => {
 
 router.get('/payments/sms', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
-  const r = await pool.query('SELECT * FROM payment_sms_events ORDER BY created_at DESC LIMIT 200');
+  const where: string[] = [];
+  const params: any[] = [];
+  const status = String(req.query.status || '').trim().toUpperCase();
+  if (status && status !== 'ALL') { params.push(status); where.push(`status=$${params.length}`); }
+  const gateway = String(req.query.gateway || '').trim().toLowerCase();
+  if (gateway) { params.push(gateway); where.push(`gateway=$${params.length}`); }
+  const q = String(req.query.q || '').trim();
+  if (q) {
+    params.push(`%${q}%`);
+    where.push(`(trx_id ILIKE $${params.length} OR payer_number ILIKE $${params.length} OR sender ILIKE $${params.length} OR message ILIKE $${params.length})`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const limit = Math.max(1, Math.min(500, parseInt(String(req.query.limit || '200'), 10) || 200));
+  const [events, counts] = await Promise.all([
+    pool.query(`SELECT * FROM payment_sms_events ${whereSql} ORDER BY created_at DESC LIMIT ${limit}`, params),
+    pool.query(`SELECT status, COUNT(*)::int AS count, COALESCE(SUM(amount),0)::numeric(14,2) AS amount FROM payment_sms_events GROUP BY status`),
+  ]);
+  res.json({ ok: true, data: events.rows, summary: counts.rows });
+}));
+
+/** Candidate invoices for manual MFS reconciliation. */
+router.get('/payments/sms/candidates', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const q = String(req.query.q || '').trim();
+  const amount = Number(req.query.amount || 0);
+  const params: any[] = [];
+  const where: string[] = [`i.status IN ('UNPAID','PARTIAL','OVERDUE')`, `GREATEST(i.due_amount,0) > 0`];
+  if (q) {
+    params.push(`%${q}%`);
+    where.push(`(s.full_name ILIKE $${params.length} OR s.client_code ILIKE $${params.length} OR s.username ILIKE $${params.length} OR s.phone ILIKE $${params.length} OR i.invoice_number ILIKE $${params.length})`);
+  }
+  if (amount > 0) {
+    params.push(amount);
+    // Prefer exact-amount invoices but still allow partial payments against
+    // larger dues; amount is only used for ordering, never for exclusion.
+    where.push(`i.due_amount > 0`);
+  }
+  const r = await pool.query(
+    `SELECT i.id, i.invoice_number AS invoice_no, i.subscriber_id, i.total_amount, i.paid_amount, i.due_amount,
+            i.due_date, i.status, s.full_name, s.client_code, s.username, s.phone
+       FROM invoices i JOIN subscribers s ON s.id=i.subscriber_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY ${amount > 0 ? `CASE WHEN ABS(i.due_amount - $${params.length}::numeric) < 0.01 THEN 0 ELSE 1 END, ` : ''}COALESCE(i.due_date, i.issue_date, i.created_at) ASC, i.created_at ASC
+      LIMIT 30`,
+    params,
+  );
   res.json({ ok: true, data: r.rows });
+}));
+
+/** Manually reconcile one SMS event against an open invoice. */
+router.post('/payments/sms/:id/match', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const b = req.body || {};
+  const evRes = await pool.query('SELECT * FROM payment_sms_events WHERE id=$1', [req.params.id]);
+  const ev = evRes.rows[0];
+  if (!ev) return res.status(404).json({ message: 'SMS event not found' });
+  if (String(ev.status) === 'MATCHED') return res.status(409).json({ message: 'SMS event is already matched' });
+  if (String(ev.status) === 'IGNORED') return res.status(409).json({ message: 'Ignored SMS event must be reopened before matching' });
+  const smsAmount = Number(ev.amount || 0);
+  if (!(smsAmount > 0)) return res.status(400).json({ message: 'SMS event has no usable amount; edit the event first' });
+
+  let invoice: any = null;
+  if (b.invoice_id) {
+    invoice = (await pool.query(`SELECT * FROM invoices WHERE id=$1`, [b.invoice_id])).rows[0];
+    if (!invoice) return res.status(404).json({ message: 'Invoice not found' });
+  } else if (b.subscriber_id) {
+    invoice = (await pool.query(
+      `SELECT * FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE') AND GREATEST(due_amount,0) > 0
+       ORDER BY COALESCE(due_date, issue_date, created_at) ASC, created_at ASC LIMIT 1`,
+      [b.subscriber_id],
+    )).rows[0];
+    if (!invoice) return res.status(400).json({ message: 'Subscriber has no open invoice' });
+  } else {
+    return res.status(400).json({ message: 'invoice_id or subscriber_id is required' });
+  }
+  if (!['UNPAID', 'PARTIAL', 'OVERDUE'].includes(String(invoice.status))) {
+    return res.status(400).json({ message: 'Invoice is not open for payment' });
+  }
+  const due = Math.max(0, Number(invoice.due_amount || 0));
+  if (!(due > 0)) return res.status(400).json({ message: 'Invoice has no outstanding amount' });
+  const applied = +Math.min(smsAmount, due).toFixed(2);
+  const result = await recordPaymentAndReactivate({
+    gateway: String(ev.gateway || 'bkash'),
+    amount: applied,
+    invoice_id: invoice.id,
+    subscriber_id: invoice.subscriber_id,
+    trx_id: ev.trx_id || undefined,
+    payment_ref: ev.trx_id ? undefined : `MFS-SMS-${ev.id}`,
+    method: 'mfs_manual',
+    payer_number: ev.payer_number || ev.sender || undefined,
+    raw: { sms_event_id: ev.id, manual_match: true, sms_amount: smsAmount },
+    status: 'COMPLETED',
+  });
+  const payment = result?.payment || null;
+  const note = String(b.note || '').trim() || `Matched manually${smsAmount > applied ? ` (SMS ${smsAmount}, applied ${applied})` : ''}`;
+  const upd = await pool.query(
+    `UPDATE payment_sms_events
+        SET status='MATCHED', matched_payment_id=$2, matched_invoice_id=$3, matched_payment_ref=$4,
+            matched_by=$5, matched_at=now(), match_note=$6, processed_at=COALESCE(processed_at, now())
+      WHERE id=$1 RETURNING *`,
+    [ev.id, payment?.id || null, invoice.id, payment?.payment_ref || ev.trx_id || null, (req as any).user?.email || 'system', note],
+  );
+  await auditLog({ ...reqActor(req), action: 'MFS_SMS_MATCH', entity_type: 'payment_sms_event', entity_id: ev.id, details: { invoice_id: invoice.id, sms_amount: smsAmount, applied, payment_ref: payment?.payment_ref || null } });
+  res.json({ ok: true, data: upd.rows[0], payment, applied });
+}));
+
+/** Ignore an SMS event (spam, personal transfer, duplicate, …). */
+router.post('/payments/sms/:id/ignore', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const note = String(req.body?.note || '').trim() || 'Ignored during reconciliation';
+  const r = await pool.query(
+    `UPDATE payment_sms_events SET status='IGNORED', matched_by=$2, matched_at=now(), match_note=$3, processed_at=COALESCE(processed_at, now()) WHERE id=$1 RETURNING *`,
+    [req.params.id, (req as any).user?.email || 'system', note],
+  );
+  if (!r.rows[0]) return res.status(404).json({ message: 'SMS event not found' });
+  await auditLog({ ...reqActor(req), action: 'MFS_SMS_IGNORE', entity_type: 'payment_sms_event', entity_id: req.params.id, details: { note } });
+  res.json({ ok: true, data: r.rows[0] });
+}));
+
+/** Reopen an ignored/unmatched event, then retry automatic matching. */
+router.post('/payments/sms/:id/rematch', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const ev = (await pool.query('SELECT * FROM payment_sms_events WHERE id=$1', [req.params.id])).rows[0];
+  if (!ev) return res.status(404).json({ message: 'SMS event not found' });
+  if (String(ev.status) === 'MATCHED') return res.status(409).json({ message: 'SMS event is already matched' });
+  const result = await ingestMfsSmsEvent({
+    gateway: ev.gateway,
+    sender: ev.sender,
+    message: ev.message,
+    amount: ev.amount != null ? Number(ev.amount) : undefined,
+    trx_id: ev.trx_id,
+    payer_number: ev.payer_number,
+    payload: ev.payload || {},
+  });
+  const upd = await pool.query(`UPDATE payment_sms_events SET matched_by=$2, match_note=COALESCE(match_note,'Re-opened for automatic matching'), matched_at=CASE WHEN status='MATCHED' THEN now() ELSE matched_at END WHERE id=$1 RETURNING *`, [ev.id, (req as any).user?.email || 'system']);
+  await auditLog({ ...reqActor(req), action: 'MFS_SMS_REMATCH', entity_type: 'payment_sms_event', entity_id: ev.id, details: { result: result?.event?.status || null } });
+  const rematchReason = (result as any)?.reason || null;
+  res.json({ ok: true, data: upd.rows[0] || result.event, match: result.match || null, reason: rematchReason });
 }));
 
 /** Record a received payment (used by the AI Copilot). Identifiers are resolved
@@ -495,9 +634,12 @@ router.get('/payments/recent', asyncHandler(async (req, res) => {
 }));
 
 router.get('/payments', asyncHandler(async (req, res) => {
+  const scope = await clientScope(req);
   const where: string[] = []; const params: any[] = [];
   if (req.query.subscriber_id) { params.push(req.query.subscriber_id); where.push(`p.subscriber_id=$${params.length}`); }
   if (req.query.status) { params.push(req.query.status); where.push(`p.status=$${params.length}`); }
+  const scoped = subscriberIdScope(scope, 'p.subscriber_id', params);
+  if (scoped) where.push(scoped);
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const r = await pool.query(`SELECT p.*, s.full_name, s.client_code, i.invoice_number FROM payments p LEFT JOIN subscribers s ON s.id=p.subscriber_id LEFT JOIN invoices i ON i.id=p.invoice_id ${w} ORDER BY p.created_at DESC LIMIT 200`, params);
   res.json({ ok: true, data: r.rows });
@@ -738,8 +880,12 @@ router.post('/webhooks/:gateway', asyncHandler(async (req, res) => {
   res.json({ ok: true, verified: !!verification.verified, processed: false, verification });
 }));
 
-router.get('/suspension/logs', asyncHandler(async (_req, res) => {
-  const r = await pool.query(`SELECT l.*, s.full_name, s.client_code, s.username FROM billing_suspension_logs l LEFT JOIN subscribers s ON s.id=l.subscriber_id ORDER BY l.created_at DESC LIMIT 200`);
+router.get('/suspension/logs', asyncHandler(async (req, res) => {
+  const scope = await clientScope(req);
+  const params: any[] = [];
+  const scoped = subscriberIdScope(scope, 'l.subscriber_id', params);
+  const whereSql = scoped ? `WHERE ${scoped}` : '';
+  const r = await pool.query(`SELECT l.*, s.full_name, s.client_code, s.username FROM billing_suspension_logs l LEFT JOIN subscribers s ON s.id=l.subscriber_id ${whereSql} ORDER BY l.created_at DESC LIMIT 200`, params);
   res.json({ ok: true, data: r.rows });
 }));
 

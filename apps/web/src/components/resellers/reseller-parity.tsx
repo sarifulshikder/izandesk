@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import { Receipt, CreditCard, Globe2, Radio, ScrollText, RefreshCw, Download, Printer, Filter, X } from 'lucide-react';
+import { Receipt, CreditCard, Globe2, Radio, ScrollText, RefreshCw, Download, Printer, Filter, X, Package, Save, RotateCcw } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -245,3 +245,101 @@ export function ResellerParityPanel({ tab, resellerId }: { tab: ParityTab; resel
     </div>
   );
 }
+
+/**
+ * Per-package reseller price book. Wholesale defaults to the global buying
+ * margin; an explicit row overrides it for one package only.
+ */
+export function ResellerPriceBook({ resellerId, canEdit }: { resellerId: string; canEdit: boolean }) {
+  const { token } = useAuth();
+  const [rows, setRows] = useState<AnyObj[]>([]);
+  const [margin, setMargin] = useState<number>(0);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    setLoading(true); setErr(null);
+    try {
+      const r = await apiFetch<any>(`/api/resellers/${resellerId}/package-prices`, {}, token);
+      setRows(r.data || []);
+      setMargin(Number(r.buying_margin_percent || 0));
+      setDraft({});
+    } catch (e: any) { setErr(e.message); }
+    finally { setLoading(false); }
+  }, [token, resellerId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const save = async (row: AnyObj) => {
+    if (!token) return;
+    const value = draft[row.package_id] !== undefined ? draft[row.package_id] : String(row.effective_wholesale ?? '');
+    const price = Number(value);
+    if (!Number.isFinite(price) || price < 0) { setErr('Wholesale price must be a non-negative number'); return; }
+    setBusy('save-' + row.package_id); setErr(null); setMsg(null);
+    try {
+      await apiFetch<any>(`/api/resellers/${resellerId}/package-prices/${row.package_id}`, { method: 'PUT', body: JSON.stringify({ wholesale_price: price }) }, token);
+      setMsg(`Saved ${row.name} at ৳${price.toFixed(2)}.`);
+      await load();
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusy(null); }
+  };
+
+  const reset = async (row: AnyObj) => {
+    if (!token || !row.custom) return;
+    setBusy('reset-' + row.package_id); setErr(null); setMsg(null);
+    try {
+      await apiFetch<any>(`/api/resellers/${resellerId}/package-prices/${row.package_id}`, { method: 'DELETE' }, token);
+      setMsg(`${row.name} reverted to the global buying margin.`);
+      await load();
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusy(null); }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-bold flex items-center gap-2"><Package className="w-4 h-4 text-primary" />Package Price Book</h2>
+          <p className="text-xs text-muted-foreground mt-1">Set the exact wholesale price this reseller pays per package. Packages without an override use the global buying margin of <span className="font-semibold text-foreground">{margin}%</span>.</p>
+        </div>
+        <button onClick={load} className="btn btn-outline btn-sm"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+      </div>
+      {err && <div className="alert alert-danger">{err}</div>}
+      {msg && <div className="alert alert-success">{msg}</div>}
+      <div className="card overflow-hidden">
+        <div className="table-wrap overflow-auto">
+          <table className="table table-hover text-sm w-full min-w-[760px]">
+            <thead><tr><th>Package</th><th>Retail</th><th>Wholesale</th><th>Margin</th><th>Source</th><th></th></tr></thead>
+            <tbody>{rows.map(row => {
+              const retail = Number(row.retail_price || 0);
+              const wholesale = Number(draft[row.package_id] !== undefined ? draft[row.package_id] : row.effective_wholesale || 0);
+              const rowMargin = retail > 0 ? ((1 - wholesale / retail) * 100) : 0;
+              return (
+                <tr key={row.package_id}>
+                  <td><div className="font-medium">{row.name}</div><div className="text-[11px] text-muted-foreground">{row.validity_value} {row.validity_unit}</div></td>
+                  <td>{money(retail)}</td>
+                  <td>
+                    {canEdit ? (
+                      <input type="number" className="form-control !h-8 !w-[130px]" value={draft[row.package_id] ?? String(row.effective_wholesale ?? '')} onChange={e => setDraft(prev => ({ ...prev, [row.package_id]: e.target.value }))} />
+                    ) : money(row.effective_wholesale)}
+                  </td>
+                  <td className={rowMargin < 0 ? 'text-danger font-semibold' : 'text-success font-semibold'}>{rowMargin.toFixed(2)}%</td>
+                  <td>{row.custom ? <span className="badge badge-info">Custom</span> : <span className="badge badge-secondary">Global margin</span>}</td>
+                  <td className="whitespace-nowrap">
+                    {canEdit && <button onClick={() => save(row)} disabled={busy === 'save-' + row.package_id} className="btn btn-primary btn-sm"><Save className="w-3.5 h-3.5" />{busy === 'save-' + row.package_id ? '…' : 'Save'}</button>}
+                    {canEdit && row.custom && <button onClick={() => reset(row)} disabled={busy === 'reset-' + row.package_id} className="btn btn-ghost btn-sm ml-1"><RotateCcw className="w-3.5 h-3.5" />Reset</button>}
+                  </td>
+                </tr>
+              );
+            })}{!rows.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-10">{loading ? 'Loading packages…' : 'No packages configured yet. Create bandwidth packages first.'}</td></tr>}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
