@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
+import { useT } from '@/lib/use-translation';
 import { apiFetch } from '@/lib/api';
 import {
   AlertTriangle, CheckCircle2, CreditCard, Link2, RefreshCw, Search, ShieldCheck, Smartphone, XCircle,
@@ -30,6 +31,7 @@ const FILTERS = [
 
 export default function MfsReconciliationPage() {
   const { token } = useAuth();
+  const t = useT();
   const [events, setEvents] = useState<AnyObj[]>([]);
   const [summary, setSummary] = useState<AnyObj[]>([]);
   const [loading, setLoading] = useState(false);
@@ -129,21 +131,21 @@ export default function MfsReconciliationPage() {
     <div className="space-y-5">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Collections · MFS reconciliation</span>
-          <h1 className="page-title">MFS Reconciliation Inbox</h1>
+          <span className="page-eyebrow">{t('Collections · MFS reconciliation')}</span>
+          <h1 className="page-title">{t('MFS Reconciliation Inbox')}</h1>
           <p className="page-subtitle">Match bKash, Nagad and Rocket SMS receipts to open invoices, ignore non-customer transfers, and keep the ledger clean.</p>
         </div>
         <div className="page-actions">
-          <Link href="/billing" className="btn btn-outline">Billing overview</Link>
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+          <Link href="/billing" className="btn btn-outline">{t('Billing overview')}</Link>
+          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />{t('Refresh')}</button>
         </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><AlertTriangle /></span><span className="dash-stat-body"><span className="dash-stat-label">Unmatched</span><span className="dash-stat-value">{unmatched}</span><span className="dash-stat-hint">{money(counts.UNMATCHED?.amount)} awaiting reconciliation</span></span></div>
-        <div className="dash-stat dash-stat-info"><span className="dash-stat-icon"><Link2 /></span><span className="dash-stat-body"><span className="dash-stat-label">Match found</span><span className="dash-stat-value">{found}</span><span className="dash-stat-hint">pending settlement</span></span></div>
-        <div className="dash-stat dash-stat-success"><span className="dash-stat-icon"><ShieldCheck /></span><span className="dash-stat-body"><span className="dash-stat-label">Matched</span><span className="dash-stat-value">{matched}</span><span className="dash-stat-hint">{money(counts.MATCHED?.amount)} applied</span></span></div>
-        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-icon"><Smartphone /></span><span className="dash-stat-body"><span className="dash-stat-label">Ignored</span><span className="dash-stat-value">{counts.IGNORED?.count || 0}</span><span className="dash-stat-hint">non-customer / duplicate</span></span></div>
+        <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><AlertTriangle /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('Unmatched')}</span><span className="dash-stat-value">{unmatched}</span><span className="dash-stat-hint">{money(counts.UNMATCHED?.amount)} awaiting reconciliation</span></span></div>
+        <div className="dash-stat dash-stat-info"><span className="dash-stat-icon"><Link2 /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('Match found')}</span><span className="dash-stat-value">{found}</span><span className="dash-stat-hint">pending settlement</span></span></div>
+        <div className="dash-stat dash-stat-success"><span className="dash-stat-icon"><ShieldCheck /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('Matched')}</span><span className="dash-stat-value">{matched}</span><span className="dash-stat-hint">{money(counts.MATCHED?.amount)} applied</span></span></div>
+        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-icon"><Smartphone /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('Ignored')}</span><span className="dash-stat-value">{counts.IGNORED?.count || 0}</span><span className="dash-stat-hint">non-customer / duplicate</span></span></div>
       </div>
 
       {error && <div className="alert alert-danger">{error}</div>}
@@ -151,7 +153,7 @@ export default function MfsReconciliationPage() {
 
       <div className="flex flex-wrap items-center gap-2">
         {FILTERS.map(f => (
-          <button key={f.key} onClick={() => setStatus(f.key)} className={`filter-chip ${status === f.key ? 'active' : ''}`}>{f.label}</button>
+          <button key={f.key} onClick={() => setStatus(f.key)} className={`filter-chip ${status === f.key ? 'active' : ''}`}>{t(f.label)}</button>
         ))}
         <div className="relative ml-auto">
           <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -162,7 +164,7 @@ export default function MfsReconciliationPage() {
       <div className="card overflow-hidden">
         <div className="table-wrap overflow-auto">
           <table className="table table-hover text-sm w-full min-w-[1000px]">
-            <thead><tr><th>Received</th><th>Gateway</th><th>Transaction</th><th>Payer</th><th>Amount</th><th>Status</th><th>Match</th><th>Actions</th></tr></thead>
+            <thead><tr><th>{t('Received')}</th><th>{t('Gateway')}</th><th>{t('Transaction')}</th><th>{t('Payer')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th>{t('Match')}</th><th>{t('Actions')}</th></tr></thead>
             <tbody>{events.map(ev => (
               <tr key={ev.id}>
                 <td className="whitespace-nowrap text-muted-foreground">{dt(ev.created_at)}</td>
@@ -178,7 +180,7 @@ export default function MfsReconciliationPage() {
                 </td>
                 <td className="whitespace-nowrap">
                   {['UNMATCHED', 'MATCH_FOUND', 'RECEIVED'].includes(String(ev.status)) && (
-                    <button onClick={() => openMatch(ev)} className="btn btn-primary btn-sm"><Link2 className="w-3.5 h-3.5" />Match</button>
+                    <button onClick={() => openMatch(ev)} className="btn btn-primary btn-sm"><Link2 className="w-3.5 h-3.5" />{t('Match')}</button>
                   )}
                   {['UNMATCHED', 'MATCH_FOUND', 'IGNORED', 'RECEIVED'].includes(String(ev.status)) && (
                     <button onClick={() => rematch(ev)} disabled={busy === 'rematch-' + ev.id} className="btn btn-outline btn-sm ml-1">{busy === 'rematch-' + ev.id ? '…' : 'Auto'}</button>
@@ -186,7 +188,7 @@ export default function MfsReconciliationPage() {
                   {String(ev.status) !== 'MATCHED' && String(ev.status) !== 'IGNORED' && (
                     <button onClick={() => ignore(ev)} disabled={busy === 'ignore-' + ev.id} className="btn btn-ghost btn-sm ml-1 text-muted-foreground"><XCircle className="w-3.5 h-3.5" />Ignore</button>
                   )}
-                  {String(ev.status) === 'MATCHED' && <span className="text-success inline-flex items-center gap-1 text-xs"><CheckCircle2 className="w-3.5 h-3.5" />Reconciled</span>}
+                  {String(ev.status) === 'MATCHED' && <span className="text-success inline-flex items-center gap-1 text-xs"><CheckCircle2 className="w-3.5 h-3.5" />{t('Reconciled')}</span>}
                 </td>
               </tr>
             ))}{!events.length && <tr><td colSpan={8} className="text-center text-muted-foreground py-10">{loading ? 'Loading SMS events…' : 'No MFS SMS events match this filter. Configure an SMS forwarder on the payment gateway page.'}</td></tr>}</tbody>

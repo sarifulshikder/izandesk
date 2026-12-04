@@ -6,6 +6,7 @@ import { autoLinkOnusBulk } from '../integrations/onu-autolink';
 import { syncOnuToInventory, syncAllLinkedOnusToInventory } from '../integrations/onu-inventory-sync';
 import { encryptSecretValue } from '../security/secret-store';
 import { getOnuOpticalHistory, recordOnuOpticalSamples } from '../integrations/telemetry-history';
+import { provisionOnu, type ProvisionTransport } from '../integrations/olt-provisioning';
 
 const router: Router = Router();
 router.use(networkGuard);
@@ -229,7 +230,34 @@ router.post('/onus/:id/authorize', asyncHandler(async (req, res) => {
   // trick: auto-import authorized+linked ONU into inventory & serial tracking
   let invSync: any = null;
   if (subId) { try { invSync = await syncOnuToInventory(req.params.id); } catch {} }
-  res.json({ ok: true, message: 'ONU authorized successfully (simulated OLT provisioning).', inventory_sync: invSync, onu: { ...r.rows[0], optical_status: opticalStatus(r.rows[0].rx_power_dbm != null ? Number(r.rows[0].rx_power_dbm) : null) } });
+
+  // Real OLT vendor provisioning adapter (default DRY_RUN; never blocks DB auth).
+  // transport: 'DRY_RUN' | 'SIMULATED' | 'SSH'. OLT row supplies vendor/host/creds.
+  let provisioning: any = { simulated: true, applied: false };
+  try {
+    const onu = r.rows[0];
+    const olt = onu.olt_id
+      ? (await pool.query('SELECT * FROM olts WHERE id=$1', [onu.olt_id])).rows[0]
+      : null;
+    const transport: ProvisionTransport = (String(b.transport || (process.env.OLT_PROVISION_TRANSPORT || 'DRY_RUN')) as ProvisionTransport);
+    provisioning = await provisionOnu(
+      { ...(olt || {}), vendor: olt?.vendor || b.vendor || (process.env.OLT_VENDOR || 'SIMULATED') },
+      {
+        board: onu.slot_no ?? onu.board ?? b.board ?? null,
+        port: onu.pon_port ?? onu.port ?? b.port ?? null,
+        onuId: onu.onu_id ?? onu.onu_index ?? b.onu_id ?? null,
+        serial: onu.serial_number ?? null,
+        name,
+        lineProfile: b.line_profile ?? null,
+        serviceProfile: b.service_profile ?? null,
+        profile: b.profile ?? null,
+        vlan: b.vlan ?? null,
+      },
+      transport,
+    );
+  } catch (e: any) { provisioning = { simulated: true, applied: false, error: String(e?.message || e) }; }
+
+  res.json({ ok: true, message: provisioning.applied ? 'ONU authorized and provisioned on OLT.' : 'ONU authorized successfully (OLT provisioning not applied; see provisioning).', inventory_sync: invSync, provisioning, onu: { ...r.rows[0], optical_status: opticalStatus(r.rows[0].rx_power_dbm != null ? Number(r.rows[0].rx_power_dbm) : null) } });
 }));
 
 // Refresh telemetry (SNMP-capable adapter with fallback)
