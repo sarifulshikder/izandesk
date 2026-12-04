@@ -67,7 +67,7 @@ export async function clientScope(req: any): Promise<ClientScope> {
  * the caller is unrestricted.
  */
 export function scopeWhere(scope: ClientScope, alias = 's', params: any[] = []): string {
-  if (!scope.restricted) return '';
+  if (!scope || !scope.restricted) return '';
   if (scope.empty || !scope.scopeId) return 'FALSE';
   if (scope.scopeType === 'AREA') {
     params.push(scope.scopeId);
@@ -95,7 +95,7 @@ export function addScope(whereSql: string, scope: ClientScope, alias = 's', para
  * fully-qualified subscriber-id column, e.g. `p.subscriber_id`.
  */
 export function subscriberIdScope(scope: ClientScope, idExpr: string, params: any[] = []): string {
-  if (!scope.restricted) return '';
+  if (!scope || !scope.restricted) return '';
   if (scope.empty || !scope.scopeId) return 'FALSE';
   const predicate = scopeWhere(scope, 'ss', params);
   return `${idExpr} IN (SELECT ss.id FROM subscribers ss WHERE ${predicate})`;

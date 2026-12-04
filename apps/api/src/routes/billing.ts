@@ -38,16 +38,22 @@ function requireBillingRole(req: any, res: any) {
   return true;
 }
 
-router.get('/metrics', asyncHandler(async (_req, res) => {
-  const metrics = await getBillingMetrics();
+router.get('/metrics', asyncHandler(async (req, res) => {
+  const scope = await clientScope(req);
+  const metrics = await getBillingMetrics(scope);
   res.json({ ok: true, metrics });
 }));
 
-router.get('/trend', asyncHandler(async (_req, res) => {
+router.get('/trend', asyncHandler(async (req, res) => {
+  const scope = await clientScope(req);
   const bizToday = await getBusinessDateYmd();
   const months = (await pool.query(`SELECT to_char(m, 'YYYY-MM') AS month, m FROM generate_series(date_trunc('month', $1::date) - INTERVAL '5 months', date_trunc('month', $1::date), INTERVAL '1 month') AS m ORDER BY m`, [bizToday])).rows;
-  const generated = (await pool.query(`SELECT to_char(COALESCE(issue_date, $1::date), 'YYYY-MM') AS month, COALESCE(SUM(total_amount),0)::numeric(14,2) AS generated FROM invoices WHERE COALESCE(issue_date, $1::date) >= date_trunc('month', $1::date) - INTERVAL '5 months' GROUP BY 1`, [bizToday])).rows;
-  const collected = (await pool.query(`SELECT to_char(COALESCE(verified_at, created_at), 'YYYY-MM') AS month, COALESCE(SUM(amount),0)::numeric(14,2) AS collected FROM payments WHERE status='COMPLETED' AND COALESCE(verified_at, created_at) >= date_trunc('month', $1::date) - INTERVAL '5 months' GROUP BY 1`, [bizToday])).rows;
+  const genParams: any[] = [bizToday];
+  const genScoped = subscriberIdScope(scope, 'subscriber_id', genParams);
+  const generated = (await pool.query(`SELECT to_char(COALESCE(issue_date, $1::date), 'YYYY-MM') AS month, COALESCE(SUM(total_amount),0)::numeric(14,2) AS generated FROM invoices WHERE COALESCE(issue_date, $1::date) >= date_trunc('month', $1::date) - INTERVAL '5 months'${genScoped ? ` AND ${genScoped}` : ''} GROUP BY 1`, genParams)).rows;
+  const payParams: any[] = [bizToday];
+  const payScoped = subscriberIdScope(scope, 'subscriber_id', payParams);
+  const collected = (await pool.query(`SELECT to_char(COALESCE(verified_at, created_at), 'YYYY-MM') AS month, COALESCE(SUM(amount),0)::numeric(14,2) AS collected FROM payments WHERE status='COMPLETED' AND COALESCE(verified_at, created_at) >= date_trunc('month', $1::date) - INTERVAL '5 months'${payScoped ? ` AND ${payScoped}` : ''} GROUP BY 1`, payParams)).rows;
   const genMap: Record<string, number> = {};
   for (const r of generated) genMap[r.month] = Number(r.generated || 0);
   const colMap: Record<string, number> = {};

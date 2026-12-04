@@ -166,7 +166,8 @@ export async function getSubscriberMonthlyUsage(subscriberId: string, username: 
       period_start: h.period_start || null,
       period_end: h.period_end || null,
       // A successful history fallback is authoritative; a failed RADIUS read
-      // must not hide a perfectly usable quota from the customer.
+      // must not hide a perfectly usable quota — but it IS surfaced for the UI.
+      ...(radError ? { error: radError } : {}),
     };
   } catch (e: any) {
     const histError = String(e?.message || e || 'usage unavailable');

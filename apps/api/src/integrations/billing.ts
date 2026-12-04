@@ -11,6 +11,7 @@ import { getCached, getBusinessTimezone, getBusinessDateYmd, getBusinessToday, y
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
 import { getJwtSecret } from '../security/token-secret';
 import { getSubscriberMonthlyUsage, monthlyCapBytes } from './usage';
+import { scopeWhere as scopeWhereOrFalse, subscriberIdScope as subscriberIdScopeOrFalse, type ClientScope } from '../routes/subscriber-scope';
 
 type AnyObj = Record<string, any>;
 
@@ -1207,30 +1208,30 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
   return { ok: true, payment, reactivation, due, extend: extendLabel, old_expiry_date: oldExpiry, expiry_date: newExpiry, amount, method, subscriber: fresh };
 }
 
-export async function getBillingMetrics() {
+export async function getBillingMetrics(scope?: ClientScope) {
   const tz = await getBusinessTimezone();
   const today = ymdInTimezone(new Date(), tz);
   const [counts, invAgg, payAgg, invCounts, captive] = await Promise.all([
-    pool.query(`SELECT
+    (() => { const params: any[] = []; const scoped = scopeWhereOrFalse(scope, 'subscribers', params); return pool.query(`SELECT
       COUNT(*) FILTER (WHERE status='ACTIVE')::int as active,
       COUNT(*) FILTER (WHERE status='SUSPENDED' OR suspension_stage IN ('ISOLATED','SUSPENDED'))::int as suspended,
       COUNT(*) FILTER (WHERE status='EXPIRED')::int as expired
-      FROM subscribers`),
-    pool.query(`SELECT COALESCE(SUM(total_amount),0)::numeric(12,2) as monthly_generated, COALESCE(SUM(due_amount),0)::numeric(12,2) as total_due FROM invoices WHERE to_char(COALESCE(issue_date, ($1::timestamptz AT TIME ZONE $2)::date),'YYYY-MM') = to_char($1::timestamptz AT TIME ZONE $2,'YYYY-MM')`, [new Date().toISOString(), tz]),
-    pool.query(`SELECT COALESCE(SUM(amount) FILTER (WHERE (COALESCE(verified_at, created_at) AT TIME ZONE $2)::date = $1::date),0)::numeric(12,2) as today, COALESCE(SUM(amount) FILTER (WHERE to_char(COALESCE(verified_at, created_at) AT TIME ZONE $2,'YYYY-MM') = to_char($1::timestamptz AT TIME ZONE $2,'YYYY-MM')),0)::numeric(12,2) as month FROM payments WHERE status='COMPLETED'`, [today, tz]),
-    pool.query(`SELECT COUNT(*) FILTER (WHERE status='OVERDUE')::int as overdue, COUNT(*) FILTER (WHERE status IN ('UNPAID','PARTIAL','OVERDUE'))::int as unpaid FROM invoices`),
-    pool.query(`SELECT
+      FROM subscribers${scoped ? ` WHERE ${scoped}` : ''}`, params); })(),
+    (() => { const params: any[] = [new Date().toISOString(), tz]; const scoped = subscriberIdScopeOrFalse(scope, 'subscriber_id', params); return pool.query(`SELECT COALESCE(SUM(total_amount),0)::numeric(12,2) as monthly_generated, COALESCE(SUM(due_amount),0)::numeric(12,2) as total_due FROM invoices WHERE to_char(COALESCE(issue_date, ($1::timestamptz AT TIME ZONE $2)::date),'YYYY-MM') = to_char($1::timestamptz AT TIME ZONE $2,'YYYY-MM')${scoped ? ` AND ${scoped}` : ''}`, params); })(),
+    (() => { const params: any[] = [today, tz]; const scoped = subscriberIdScopeOrFalse(scope, 'subscriber_id', params); return pool.query(`SELECT COALESCE(SUM(amount) FILTER (WHERE (COALESCE(verified_at, created_at) AT TIME ZONE $2)::date = $1::date),0)::numeric(12,2) as today, COALESCE(SUM(amount) FILTER (WHERE to_char(COALESCE(verified_at, created_at) AT TIME ZONE $2,'YYYY-MM') = to_char($1::timestamptz AT TIME ZONE $2,'YYYY-MM')),0)::numeric(12,2) as month FROM payments WHERE status='COMPLETED'${scoped ? ` AND ${scoped}` : ''}`, params); })(),
+    (() => { const params: any[] = []; const scoped = subscriberIdScopeOrFalse(scope, 'subscriber_id', params); return pool.query(`SELECT COUNT(*) FILTER (WHERE status='OVERDUE')::int as overdue, COUNT(*) FILTER (WHERE status IN ('UNPAID','PARTIAL','OVERDUE'))::int as unpaid FROM invoices${scoped ? ` WHERE ${scoped}` : ''}`, params); })(),
+    (() => { const params: any[] = []; const scoped = scopeWhereOrFalse(scope, 'subscribers', params); return pool.query(`SELECT
       COUNT(*) FILTER (WHERE suspension_stage='WALLED_GARDEN' AND walled_garden=true)::int as walled_garden,
       COUNT(*) FILTER (WHERE suspension_stage='WALLED_GARDEN' AND walled_garden=true AND current_due > 0)::int as walled_due,
       COUNT(*) FILTER (WHERE suspension_stage='WALLED_GARDEN' AND walled_garden=true AND current_due <= 0)::int as walled_validity
-      FROM subscribers`),
+      FROM subscribers${scoped ? ` WHERE ${scoped}` : ''}`, params); })(),
   ]);
   return {
     activeSubscribers: Number(counts.rows[0]?.active || 0),
     suspendedDue: Number(counts.rows[0]?.suspended || 0),
     expiredThisMonth: Number(counts.rows[0]?.expired || 0),
     monthlyBillGenerated: Number(invAgg.rows[0]?.monthly_generated || 0),
-    totalDueOutstanding: Number((await pool.query("SELECT COALESCE(SUM(due_amount),0)::numeric(12,2) as d FROM invoices WHERE status IN ('UNPAID','PARTIAL','OVERDUE')")).rows[0]?.d || 0),
+    totalDueOutstanding: Number((await (() => { const params: any[] = []; const scoped = subscriberIdScopeOrFalse(scope, 'subscriber_id', params); return pool.query(`SELECT COALESCE(SUM(due_amount),0)::numeric(12,2) as d FROM invoices WHERE status IN ('UNPAID','PARTIAL','OVERDUE')${scoped ? ` AND ${scoped}` : ''}`, params); })()).rows[0]?.d || 0),
     todayCollections: Number(payAgg.rows[0]?.today || 0),
     thisMonthCollections: Number(payAgg.rows[0]?.month || 0),
     overdueInvoices: Number(invCounts.rows[0]?.overdue || 0),
@@ -1579,6 +1580,41 @@ export function startBillingScheduler() {
   setInterval(runFup, 30 * 60 * 1000); // FUP enforcement sweep
 }
 
+/** Normalize a phone number to its last 10 digits for payer matching. */
+function normPhoneDigits(v: any): string {
+  const d = String(v || '').replace(/\D/g, '');
+  return d.length >= 10 ? d.slice(-10) : d;
+}
+
+/**
+ * Safe secondary match signal: returns an open invoice to STAGE (not pay) when
+ * the payer maps to a unique subscriber and there's exactly one open invoice
+ * for the exact SMS amount. Never auto-pays; a human confirms via /match.
+ */
+async function stagePayerInvoiceMatch(gateway: string, ev: any): Promise<any | null> {
+  const amount = ev.amount != null ? Number(ev.amount) : null;
+  if (!(amount != null && Number.isFinite(amount) && amount > 0)) return null;
+  const payer = normPhoneDigits(ev.payer_number || ev.sender);
+  if (payer.length < 10) return null;
+  // Unique subscriber whose phone matches the payer (last 10 digits).
+  const subs = await pool.query(
+    `SELECT id FROM subscribers
+      WHERE regexp_replace(COALESCE(phone,''), '\\D', '', 'g') LIKE '%' || $1
+      LIMIT 2`, [payer],
+  );
+  if (subs.rows.length !== 1) return null;
+  const subscriberId = subs.rows[0].id;
+  const inv = await pool.query(
+    `SELECT i.* FROM invoices i
+      WHERE i.subscriber_id=$1 AND i.status IN ('UNPAID','PARTIAL','OVERDUE') AND GREATEST(i.due_amount,0) > 0
+        AND ABS(i.due_amount - $2::numeric) < 0.01
+      ORDER BY COALESCE(i.due_date, i.issue_date, i.created_at) ASC, i.created_at ASC
+      LIMIT 2`, [subscriberId, amount],
+  );
+  if (inv.rows.length !== 1) return null;
+  return inv.rows[0];
+}
+
 export async function ingestMfsSmsEvent(input: { gateway?: string; sender?: string; message?: string; amount?: number; trx_id?: string; payer_number?: string; payload?: any }) {
   const gateway = String(input.gateway || 'bkash').toLowerCase();
   const message = String(input.message || input.payload?.text || input.payload?.body || '').trim();
@@ -1610,41 +1646,57 @@ export async function ingestMfsSmsEvent(input: { gateway?: string; sender?: stri
   let recorded: any = null;
   let reason: string | undefined;
 
-  // Amount-only matching can pay any open invoice with the same amount, so it
-  // is no longer used. An SMS must carry a transaction ID that binds it to a
-  // checkout/payment already created by this system.
-  if (!trxId) {
-    reason = 'SMS event has no transaction id; it was stored for manual reconciliation only';
-  } else {
-    const byTrx = await pool.query(`SELECT * FROM payments WHERE gateway=$1 AND trx_id=$2 ORDER BY created_at DESC LIMIT 1`, [gateway, trxId]);
-    const pending = byTrx.rows[0];
-    if (pending && !['COMPLETED', 'CANCELLED', 'FAILED', 'REJECTED'].includes(String(pending.status).toUpperCase())) {
-      match = { type: 'payment', payment: pending };
-      const pendingAmount = Number(pending.amount || 0);
-      const smsAmount = Number(ev.amount || pendingAmount);
-      if (!(smsAmount > 0) || smsAmount > pendingAmount + 0.01) {
-        match = null;
-        reason = 'SMS amount does not match the pending payment';
-      } else {
-        recorded = await recordPaymentAndReactivate({
-          gateway,
-          amount: +Math.min(smsAmount, pendingAmount).toFixed(2),
-          payment_ref: pending.payment_ref,
-          invoice_id: pending.invoice_id,
-          subscriber_id: pending.subscriber_id,
-          trx_id: trxId,
-          method: 'mfs_sms',
-          payer_number: ev.payer_number || undefined,
-          raw: { sms_event_id: ev.id, message },
-          status: 'COMPLETED',
-          // Trust the stored checkout row, not the SMS text.
-          purpose: pending.purpose || pending.gateway_response?.purpose || undefined,
-          package_id: pending.package_id || pending.gateway_response?.package_id || undefined,
-        });
-      }
+  // Dead-letter safety: a matching failure must never lose the SMS event or
+  // surface a 500 to the forwarder. The event is kept for manual reconciliation.
+  try {
+    // Amount-only matching can pay any open invoice with the same amount, so it
+    // is no longer used for automatic PAYMENT. An SMS must carry a transaction
+    // ID that binds it to a checkout/payment already created by this system.
+    if (!trxId) {
+      reason = 'SMS event has no transaction id; it was stored for manual reconciliation only';
+      // Safe secondary signal: stage (not pay) a suggested invoice when the
+      // payer maps to a UNIQUE subscriber with exactly one open invoice for the
+      // exact SMS amount. A human still confirms via /match.
+      const staged = await stagePayerInvoiceMatch(gateway, ev);
+      if (staged) { match = { type: 'invoice', invoice: staged }; reason = undefined; }
     } else {
-      reason = pending ? 'The transaction has already been settled' : 'No pending payment matched this transaction id';
+      const byTrx = await pool.query(`SELECT * FROM payments WHERE gateway=$1 AND trx_id=$2 ORDER BY created_at DESC LIMIT 1`, [gateway, trxId]);
+      const pending = byTrx.rows[0];
+      if (pending && !['COMPLETED', 'CANCELLED', 'FAILED', 'REJECTED'].includes(String(pending.status).toUpperCase())) {
+        match = { type: 'payment', payment: pending };
+        const pendingAmount = Number(pending.amount || 0);
+        const smsAmount = Number(ev.amount || pendingAmount);
+        if (!(smsAmount > 0) || smsAmount > pendingAmount + 0.01) {
+          match = null;
+          reason = 'SMS amount does not match the pending payment';
+        } else {
+          recorded = await recordPaymentAndReactivate({
+            gateway,
+            amount: +Math.min(smsAmount, pendingAmount).toFixed(2),
+            payment_ref: pending.payment_ref,
+            invoice_id: pending.invoice_id,
+            subscriber_id: pending.subscriber_id,
+            trx_id: trxId,
+            method: 'mfs_sms',
+            payer_number: ev.payer_number || undefined,
+            raw: { sms_event_id: ev.id, message },
+            status: 'COMPLETED',
+            // Trust the stored checkout row, not the SMS text.
+            purpose: pending.purpose || pending.gateway_response?.purpose || undefined,
+            package_id: pending.package_id || pending.gateway_response?.package_id || undefined,
+          });
+        }
+      } else {
+        reason = pending ? 'The transaction has already been settled' : 'No pending payment matched this transaction id';
+        if (!pending) {
+          const staged = await stagePayerInvoiceMatch(gateway, ev);
+          if (staged) { match = { type: 'invoice', invoice: staged }; reason = undefined; }
+        }
+      }
     }
+  } catch (matchErr: any) {
+    match = null; recorded = null;
+    reason = `Automatic matching failed (${String(matchErr?.message || matchErr)}); event kept for manual reconciliation`;
   }
 
   const status = recorded?.ok ? 'MATCHED' : (match ? 'MATCH_FOUND' : 'UNMATCHED');
