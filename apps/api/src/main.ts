@@ -45,6 +45,7 @@ import {
 import staffRouter from './routes/staff';
 import { LoginRequest, LoginResponse, UserSession } from '@izandesk/shared-types';
 import subscribersRouter from './routes/subscribers';
+import migrationRouter from './routes/migration';
 import topologyRouter from './routes/topology';
 import geoRouter from './routes/geo';
 import inventoryRouter from './routes/inventory';
@@ -546,6 +547,7 @@ async function bootstrap() {
   // KYC files are served through the ownership-checked route in subscribers.ts
   // (GET /api/subscribers/:id/kyc/:docId/file), never as public static files.
   app.use('/api/subscribers', authMiddleware, subscribersRouter);
+  app.use('/api/migration', authMiddleware, migrationRouter);
   // KYC review queue, decisions, legal holds and BTRC/PDPA export pack.
   app.use('/api/kyc', authMiddleware, kycRouter);
   app.use('/api/compliance', authMiddleware, complianceRouter);

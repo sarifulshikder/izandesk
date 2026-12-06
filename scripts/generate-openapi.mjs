@@ -23,6 +23,7 @@ const MAIN = path.join(ROOT, 'apps/api/src/main.ts');
 const MOUNTS = {
   branding: '/api/branding', portal: '/api/portal', captive: '/api/captive', system: '/api/system',
   settings: '/api/settings', acs: '/api/acs', staff: '/api/staff', subscribers: '/api/subscribers',
+  migration: '/api/migration',
   kyc: '/api/kyc', compliance: '/api/compliance', topology: '/api/topology', geo: '/api/geo',
   inventory: '/api/inventory', gis: '/api/gis', ai: '/api/ai', mcp: '/api/mcp', network: '/api/network',
   ipam: '/api/ipam', olt: '/api/olt', radius: '/api/radius', wireguard: '/api/wireguard',
@@ -35,8 +36,7 @@ const MOUNTS = {
 };
 
 const FILE_TAGS = {
-  subscribers: 'Subscribers', billing: 'Billing', network: 'Network & Routers', ipam: 'IPAM',
-  olt: 'FTTH & OLT', radius: 'RADIUS / AAA', portal: 'Customer Portal', captive: 'Captive Portal',
+  subscribers: 'Subscribers', migration: 'Data Migration', billing: 'Billing', network: 'Network & Routers', ipam: 'IPAM', olt: 'FTTH & OLT', radius: 'RADIUS / AAA', portal: 'Customer Portal', captive: 'Captive Portal',
   tickets: 'Tickets', messaging: 'Messaging', resellers: 'Resellers', finance: 'Finance', hr: 'HR',
   procurement: 'Procurement', hotspot: 'Hotspot', reports: 'Reports', bw: 'BW & Upstream',
   audit: 'Audit', gis: 'GIS', topology: 'Topology', inventory: 'Inventory', ai: 'AI Copilot',

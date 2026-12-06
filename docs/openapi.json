@@ -3,7 +3,7 @@
   "info": {
     "title": "IzanDesk API",
     "version": "1.0.0",
-    "description": "ISP BSS/OSS API endpoint inventory (571 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
+    "description": "ISP BSS/OSS API endpoint inventory (578 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
   },
   "servers": [
     {
@@ -44,6 +44,9 @@
     },
     {
       "name": "Customer Portal"
+    },
+    {
+      "name": "Data Migration"
     },
     {
       "name": "FTTH & OLT"
@@ -8972,6 +8975,111 @@
           }
         },
         "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      }
+    },
+    "/api/migration/batches": {
+      "get": {
+        "tags": [
+          "Data Migration"
+        ],
+        "summary": "GET /api/migration/batches",
+        "operationId": "get_api_migration_batches",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/migration.ts"
+      }
+    },
+    "/api/migration/batches/{id}": {
+      "get": {
+        "tags": [
+          "Data Migration"
+        ],
+        "summary": "GET /api/migration/batches/{id}",
+        "operationId": "get_api_migration_batches_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/migration.ts"
+      }
+    },
+    "/api/migration/sources": {
+      "get": {
+        "tags": [
+          "Data Migration"
+        ],
+        "summary": "GET /api/migration/sources",
+        "operationId": "get_api_migration_sources",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/migration.ts"
       }
     },
     "/api/network/packages": {
@@ -19285,6 +19393,202 @@
           }
         },
         "x-izandesk-source": "apps/api/src/main.ts"
+      }
+    },
+    "/api/migration/batches/{id}/commit": {
+      "post": {
+        "tags": [
+          "Data Migration"
+        ],
+        "summary": "POST /api/migration/batches/{id}/commit",
+        "operationId": "post_api_migration_batches_id_commit",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/migration.ts"
+      }
+    },
+    "/api/migration/batches/{id}/rollback": {
+      "post": {
+        "tags": [
+          "Data Migration"
+        ],
+        "summary": "POST /api/migration/batches/{id}/rollback",
+        "operationId": "post_api_migration_batches_id_rollback",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/migration.ts"
+      }
+    },
+    "/api/migration/detect": {
+      "post": {
+        "tags": [
+          "Data Migration"
+        ],
+        "summary": "POST /api/migration/detect",
+        "operationId": "post_api_migration_detect",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/migration.ts"
+      }
+    },
+    "/api/migration/preview": {
+      "post": {
+        "tags": [
+          "Data Migration"
+        ],
+        "summary": "POST /api/migration/preview",
+        "operationId": "post_api_migration_preview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/migration.ts"
       }
     },
     "/api/network/packages/sync": {

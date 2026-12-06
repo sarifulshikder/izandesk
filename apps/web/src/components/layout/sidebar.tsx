@@ -12,7 +12,7 @@ import {
   ScrollText, Briefcase, Radio, Network, Shield, ShieldCheck, Wifi, Package,
   LifeBuoy, MessageSquare, Puzzle, Smartphone, ShoppingCart, Settings, Server,
   X, ChevronDown, ChevronRight, BellRing, Building2, AlertCircle, Ban, Sparkles,
-  ClipboardCheck, Globe2, Percent,
+  ClipboardCheck, Globe2, Percent, Database,
 } from 'lucide-react';
 
 interface NavGroup {
@@ -278,6 +278,7 @@ export function Sidebar() {
       label: 'System',
       items: [
         { name: 'System Health & Backup', href: '/system/health', icon: Server },
+        { name: 'Data Migration', href: '/migration', icon: Database },
         { name: 'Settings & Security', href: '/settings', icon: Settings },
       ],
     },
