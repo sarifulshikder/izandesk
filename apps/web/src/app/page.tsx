@@ -13,6 +13,8 @@ import { AreaHealthCard } from '@/components/dashboard/area-health-card';
 import { ZoneHealthCard } from '@/components/dashboard/zone-health-card';
 import { RenewalQueueCard } from '@/components/dashboard/renewal-queue-card';
 import { RecentCollectionsCard } from '@/components/dashboard/recent-collections-card';
+import { CommercialPulseCard } from '@/components/dashboard/commercial-pulse-card';
+import { SupportPipelineCard } from '@/components/dashboard/support-pipeline-card';
 import {
   UserPlus, Activity, CreditCard, AlertTriangle, BellRing, Radio,
   Network as NetworkIcon, ArrowUpRight, Receipt, HardDrive,
@@ -33,7 +35,7 @@ export default function DashboardPage() {
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [sum, sessions, billing, billingTrend, areaHealth, zoneHealth, renewals, collections, routers, olts, onus, health, apiHealth, diag, general] = await Promise.all([
+      const [sum, sessions, billing, billingTrend, areaHealth, zoneHealth, renewals, collections, routers, olts, onus, health, apiHealth, diag, general, kpis] = await Promise.all([
         apiFetch<any>('/api/subscribers/summary', {}, token).catch(() => null),
         canNetwork ? apiFetch<any>('/api/network/sessions?nopoll=1', {}, token).catch(() => null) : Promise.resolve(null),
         canBilling ? apiFetch<any>('/api/billing/metrics', {}, token).catch(() => null) : Promise.resolve(null),
@@ -49,6 +51,7 @@ export default function DashboardPage() {
         fetch(`${getApiBaseUrl()}/api/health`).then((r) => r.json()).catch(() => null),
         canDiagnostics ? apiFetch<any>('/api/system/diagnostics', {}, token).catch(() => null) : Promise.resolve(null),
         apiFetch<any>('/api/settings/general', {}, token).catch(() => null),
+        canBilling ? apiFetch<any>('/api/reports/dashboard-kpis', {}, token).catch(() => null) : Promise.resolve(null),
       ]);
       setD({
         summary: sum?.summary || {},
@@ -67,6 +70,7 @@ export default function DashboardPage() {
         olts: olts?.data || [],
         onus: onus?.data || [],
         health, apiHealth, diag,
+        kpis: kpis?.data || null,
         company: general?.data?.company_name || 'IzanDesk',
         timezone: general?.data?.timezone || 'Asia/Dhaka',
       });
@@ -169,6 +173,14 @@ export default function DashboardPage() {
 
       {/* ── KPI board ─────────────────────────────────────────────────── */}
       {d && <MetricsGrid summary={sum} billing={b} sessions={s} routers={routers} olts={olts} />}
+
+      {/* ── Commercial & support pulse ────────────────────────────────── */}
+      {d && canBilling && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <CommercialPulseCard kpis={d.kpis} />
+          <SupportPipelineCard kpis={d.kpis} />
+        </div>
+      )}
 
       {/* ── Operations grid ───────────────────────────────────────────── */}
       {d && (

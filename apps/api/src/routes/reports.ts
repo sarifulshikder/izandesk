@@ -24,6 +24,51 @@ router.get('/overview', asyncHandler(async (req,res)=>{
   res.json({ ok:true, data:{ subscribers:subs.rows[0], invoices:inv.rows[0], collections:pay.rows[0], tickets:tickets.rows[0], resellers:resellers.rows[0] } });
 }));
 
+router.get('/dashboard-kpis', asyncHandler(async (req,res)=>{
+  if(!guard(req,res)) return;
+  const [subs, money, tickets, leads, mix] = await Promise.all([
+    pool.query(`SELECT
+        COUNT(*) FILTER (WHERE status='ACTIVE')::int AS active,
+        COALESCE(SUM(monthly_bill) FILTER (WHERE status='ACTIVE'),0)::numeric(14,2) AS mrr,
+        COALESCE(AVG(monthly_bill) FILTER (WHERE status='ACTIVE' AND monthly_bill > 0),0)::numeric(12,2) AS arpu,
+        COUNT(*) FILTER (WHERE created_at >= now() - INTERVAL '30 days')::int AS new_30d,
+        COUNT(*) FILTER (WHERE status='TERMINATED' AND updated_at >= now() - INTERVAL '30 days')::int AS churned_30d
+      FROM subscribers`),
+    pool.query(`SELECT
+        (SELECT COALESCE(SUM(total_amount),0) FROM invoices WHERE COALESCE(issue_date, created_at::date) >= date_trunc('month', CURRENT_DATE)::date)::numeric(14,2) AS billed_mtd,
+        (SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='COMPLETED' AND COALESCE(verified_at, created_at) >= date_trunc('month', now()))::numeric(14,2) AS collected_mtd`),
+    pool.query(`SELECT
+        COUNT(*) FILTER (WHERE status NOT IN ('RESOLVED','CLOSED'))::int AS open,
+        COUNT(*) FILTER (WHERE status='OPEN')::int AS new_open,
+        COUNT(*) FILTER (WHERE status='IN_PROGRESS')::int AS in_progress,
+        COUNT(*) FILTER (WHERE sla_breached=true AND status NOT IN ('RESOLVED','CLOSED'))::int AS sla_breached,
+        COUNT(*) FILTER (WHERE status IN ('RESOLVED','CLOSED'))::int AS resolved,
+        COALESCE(AVG(EXTRACT(EPOCH FROM (closed_at - opened_at)) / 3600) FILTER (WHERE closed_at IS NOT NULL AND COALESCE(opened_at, created_at) >= now() - INTERVAL '30 days'),0)::numeric(10,1) AS mttr_hours
+      FROM tickets`).catch(()=>({rows:[{}]})),
+    pool.query(`SELECT status, COUNT(*)::int AS count FROM leads GROUP BY status ORDER BY count DESC`).catch(()=>({rows:[]})),
+    pool.query(`SELECT COALESCE(gateway, method, 'OTHER') AS method, COALESCE(SUM(amount),0)::numeric(14,2) AS total, COUNT(*)::int AS count
+      FROM payments WHERE status='COMPLETED' AND COALESCE(verified_at, created_at) >= date_trunc('month', now())
+      GROUP BY 1 ORDER BY total DESC LIMIT 8`).catch(()=>({rows:[]})),
+  ]);
+  const s = subs.rows[0] || {};
+  const m = money.rows[0] || {};
+  const base = Number(s.active || 0) + Number(s.churned_30d || 0);
+  const openLeads = leads.rows.filter((l:any)=>!['CLOSED','CONVERTED','CANCELLED','LOST'].includes(String(l.status||'').toUpperCase())).reduce((a:number,l:any)=>a+Number(l.count||0),0);
+  res.json({ ok:true, data:{
+    commercial:{
+      active:Number(s.active||0), mrr:Number(s.mrr||0), arpu:Number(s.arpu||0),
+      new_30d:Number(s.new_30d||0), churned_30d:Number(s.churned_30d||0),
+      net_adds_30d:Number(s.new_30d||0)-Number(s.churned_30d||0),
+      churn_rate_pct: base > 0 ? +(Number(s.churned_30d||0) / base * 100).toFixed(2) : 0,
+      billed_mtd:Number(m.billed_mtd||0), collected_mtd:Number(m.collected_mtd||0),
+      collection_rate_pct: Number(m.billed_mtd||0) > 0 ? +(Number(m.collected_mtd||0) / Number(m.billed_mtd||0) * 100).toFixed(1) : 0,
+    },
+    support:{ ...(tickets.rows[0]||{}), open:Number(tickets.rows[0]?.open||0) },
+    leads:{ by_status: leads.rows, open: openLeads },
+    payment_mix: mix.rows,
+  }});
+}));
+
 router.get('/collections', asyncHandler(async (req,res)=>{
   if(!guard(req,res)) return;
   const { from,to,group='day' } = req.query as any;
