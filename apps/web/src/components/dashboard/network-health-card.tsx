@@ -3,10 +3,12 @@
 import React from 'react';
 import Link from 'next/link';
 import { Network as NetworkIcon, Radio, Cpu, HardDrive, ArrowUpRight, AlertOctagon } from 'lucide-react';
+import { useT } from '@/lib/use-translation';
 
 const online = (x: any) => String(x?.status || '').toUpperCase() === 'ONLINE';
 
 export function NetworkHealthCard({ routers, olts, onus }: { routers: any[]; olts: any[]; onus: any[] }) {
+  const t = useT();
   const rOn = routers.filter(online).length;
   const oOn = olts.filter(online).length;
   const worstCpu = [...routers].sort((a, b) => Number(b.cpu_load || 0) - Number(a.cpu_load || 0))[0];
@@ -16,7 +18,7 @@ export function NetworkHealthCard({ routers, olts, onus }: { routers: any[]; olt
 
   const statusPill = (on: number, total: number) => (
     <span className={`badge ${total && on === total ? 'badge-success' : 'badge-warning'}`}>
-      {total ? `${on}/${total} online` : 'none set'}
+      {total ? t('{on}/{total} online', { on, total }) : t('none set')}
     </span>
   );
 
@@ -26,20 +28,20 @@ export function NetworkHealthCard({ routers, olts, onus }: { routers: any[]; olt
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="icon-tile shrink-0"><NetworkIcon /></span>
           <div className="min-w-0">
-            <div className="card-title">Network Health</div>
-            <div className="card-subtitle">Edge, NAS & optical plants</div>
+            <div className="card-title">{t('Network Health')}</div>
+            <div className="card-subtitle">{t('Edge, NAS & optical plants')}</div>
           </div>
         </div>
         <div className="flex gap-1 shrink-0">
-          <Link href="/routers" className="topbar-icon-btn !w-8 !h-8" title="Routers"><ArrowUpRight className="w-3.5 h-3.5" /></Link>
-          <Link href="/olts" className="topbar-icon-btn !w-8 !h-8" title="OLTs"><ArrowUpRight className="w-3.5 h-3.5" /></Link>
+          <Link href="/routers" className="topbar-icon-btn !w-8 !h-8" title={t('Routers')}><ArrowUpRight className="w-3.5 h-3.5" /></Link>
+          <Link href="/olts" className="topbar-icon-btn !w-8 !h-8" title={t('OLTs')}><ArrowUpRight className="w-3.5 h-3.5" /></Link>
         </div>
       </div>
 
       <div className="card-body py-4 space-y-4">
         <div>
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="section-label">Edge / NAS</span>
+            <span className="section-label">{t('Edge / NAS')}</span>
             {statusPill(rOn, routers.length)}
           </div>
           <div className="space-y-1.5">
@@ -61,18 +63,18 @@ export function NetworkHealthCard({ routers, olts, onus }: { routers: any[]; olt
                 </div>
               );
             })}
-            {!routers.length && <div className="text-[10.5px] text-muted-foreground px-2.5 py-2 border border-dashed border-border rounded-lg">No routers configured.</div>}
+            {!routers.length && <div className="text-[10.5px] text-muted-foreground px-2.5 py-2 border border-dashed border-border rounded-lg">{t('No routers configured.')}</div>}
           </div>
           {worstCpu && worstCpu.cpu_load != null && (
             <div className="text-[9.5px] text-muted-foreground mt-1.5 flex items-center gap-1">
-              <Cpu className="w-2.5 h-2.5" /> Peak CPU {worstCpu.cpu_load}% on {worstCpu.name}
+              <Cpu className="w-2.5 h-2.5" /> {t('Peak CPU {pct}% on {name}', { pct: worstCpu.cpu_load, name: worstCpu.name })}
             </div>
           )}
         </div>
 
         <div className="pt-3 border-t border-border/70">
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="section-label">Optical / FTTH</span>
+            <span className="section-label">{t('Optical / FTTH')}</span>
             <span className="flex items-center gap-1.5">
               {statusPill(oOn, olts.length)}
               {onuCritical > 0 && <Link href="/olts?onu_status=CRITICAL_LOS" className="badge badge-danger hover:opacity-90"><AlertOctagon className="w-2.5 h-2.5" />{onuCritical}</Link>}
@@ -80,7 +82,7 @@ export function NetworkHealthCard({ routers, olts, onus }: { routers: any[]; olt
           </div>
           <div className="flex items-center gap-1.5 mb-2 text-[9.5px] text-muted-foreground">
             <Radio className="w-2.5 h-2.5 text-[var(--teal)]" />
-            {onuTotal} ONUs discovered · {onuOnline} online
+            {t('{total} ONUs discovered · {online} online', { total: onuTotal, online: onuOnline })}
           </div>
           <div className="space-y-1.5">
             {olts.slice(0, 2).map((o) => {
@@ -96,12 +98,12 @@ export function NetworkHealthCard({ routers, olts, onus }: { routers: any[]; olt
                     </div>
                   </div>
                   <span className={`text-[9.5px] shrink-0 font-semibold tabular-nums ${c > 0 ? 'text-danger' : 'text-muted-foreground'}`}>
-                    {n} ONUs{c > 0 ? ` · ${c} crit` : ''}
+                    {t('{n} ONUs', { n })}<span>{c > 0 ? ` · ${t('{n} crit', { n: c })}` : ''}</span>
                   </span>
                 </div>
               );
             })}
-            {!olts.length && <div className="text-[10.5px] text-muted-foreground px-2.5 py-2 border border-dashed border-border rounded-lg">No OLTs configured.</div>}
+            {!olts.length && <div className="text-[10.5px] text-muted-foreground px-2.5 py-2 border border-dashed border-border rounded-lg">{t('No OLTs configured.')}</div>}
           </div>
         </div>
       </div>

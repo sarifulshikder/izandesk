@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { Server, Database, Zap, HardDrive, MemoryStick, Clock3, Puzzle, Table2, ArrowUpRight } from 'lucide-react';
+import { useT } from '@/lib/use-translation';
 
 function Dot({ ok }: { ok: boolean | null | undefined }) {
   if (ok === true) return <span className="w-1.5 h-1.5 rounded-full bg-success shadow-[0_0_0_3px_color-mix(in_srgb,var(--success)_14%,transparent)] shrink-0" />;
@@ -19,6 +20,7 @@ function humanUptime(sec: number) {
 }
 
 export function SystemStatusCard({ health, apiHealth, diag }: { health: any; apiHealth: any; diag: any }) {
+  const t = useT();
   const c = health?.checks || {};
   const mem = c.memory || {};
   const disk = c.disk || {};
@@ -26,14 +28,14 @@ export function SystemStatusCard({ health, apiHealth, diag }: { health: any; api
   const heapPct = mem.heapTotal ? Math.round((Number(mem.heapUsed || 0) / Number(mem.heapTotal || 1)) * 100) : null;
 
   const rows: { icon: any; label: string; ok: boolean | null | undefined; value: string }[] = [
-    { icon: Server, label: 'API server', ok: apiHealth?.ok ?? c.api?.ok, value: `node ${apiHealth ? '' : ''}${diag?.env?.node || ''}`.trim() || (diag?.env ? `node ${diag.env.node}` : 'running') },
-    { icon: Database, label: 'PostgreSQL', ok: c.db?.ok, value: apiHealth?.dbReady ? 'connected' : '—' },
-    { icon: Zap, label: 'Redis cache', ok: c.redis ? c.redis.ok : null, value: c.redis?.version ? `v${c.redis.version}` : (c.redis ? (c.redis.ok ? 'connected' : 'down') : 'disabled') },
-    { icon: HardDrive, label: 'Disk', ok: diskPct < 95 ? (c.disk?.ok ?? null) : false, value: `${diskPct}%` },
-    { icon: MemoryStick, label: 'Heap', ok: heapPct == null ? null : heapPct < 90, value: heapPct != null ? `${heapPct}%` : '-' },
-    { icon: Clock3, label: 'Uptime', ok: true, value: humanUptime(Number(diag?.uptime_sec || 0)) },
-    { icon: Puzzle, label: 'Plugins', ok: true, value: `${Number(apiHealth?.pluginCount || 0)}` },
-    { icon: Table2, label: 'DB tables', ok: true, value: `${(diag?.tables || []).length}` },
+    { icon: Server, label: t('API server'), ok: apiHealth?.ok ?? c.api?.ok, value: `${diag?.env?.node ? `node ${diag.env.node}` : ''}`.trim() || (diag?.env ? `node ${diag.env.node}` : t('running')) },
+    { icon: Database, label: t('PostgreSQL'), ok: c.db?.ok, value: apiHealth?.dbReady ? t('connected') : '—' },
+    { icon: Zap, label: t('Redis cache'), ok: c.redis ? c.redis.ok : null, value: c.redis?.version ? `v${c.redis.version}` : (c.redis ? (c.redis.ok ? t('connected') : t('down')) : t('disabled')) },
+    { icon: HardDrive, label: t('Disk'), ok: diskPct < 95 ? (c.disk?.ok ?? null) : false, value: `${diskPct}%` },
+    { icon: MemoryStick, label: t('Heap'), ok: heapPct == null ? null : heapPct < 90, value: heapPct != null ? `${heapPct}%` : '-' },
+    { icon: Clock3, label: t('Uptime'), ok: true, value: humanUptime(Number(diag?.uptime_sec || 0)) },
+    { icon: Puzzle, label: t('Plugins'), ok: true, value: `${Number(apiHealth?.pluginCount || 0)}` },
+    { icon: Table2, label: t('DB tables'), ok: true, value: `${(diag?.tables || []).length}` },
   ];
 
   const healthy = rows.filter((r) => r.ok !== false).length;
@@ -44,13 +46,13 @@ export function SystemStatusCard({ health, apiHealth, diag }: { health: any; api
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="icon-tile shrink-0"><Server /></span>
           <div className="min-w-0">
-            <div className="card-title">System Status</div>
-            <div className="card-subtitle">Platform health · 10s refresh</div>
+            <div className="card-title">{t('System Status')}</div>
+            <div className="card-subtitle">{t('Platform health · 10s refresh')}</div>
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className={`badge ${healthy === rows.length ? 'badge-success' : 'badge-warning'}`}>{healthy}/{rows.length} healthy</span>
-          <Link href="/system/health" className="topbar-icon-btn !w-8 !h-8" title="System Health & Diagnostics"><ArrowUpRight className="w-3.5 h-3.5" /></Link>
+          <span className={`badge ${healthy === rows.length ? 'badge-success' : 'badge-warning'}`}>{t('{n}/{total} healthy', { n: healthy, total: rows.length })}</span>
+          <Link href="/system/health" className="topbar-icon-btn !w-8 !h-8" title={t('System Health & Diagnostics')}><ArrowUpRight className="w-3.5 h-3.5" /></Link>
         </div>
       </div>
 
@@ -69,7 +71,7 @@ export function SystemStatusCard({ health, apiHealth, diag }: { health: any; api
         {diskPct > 0 && (
           <div className="mt-4">
             <div className="flex justify-between text-[9.5px] text-muted-foreground mb-1.5">
-              <span className="inline-flex items-center gap-1"><HardDrive className="w-3 h-3" /> Disk usage</span>
+              <span className="inline-flex items-center gap-1"><HardDrive className="w-3 h-3" /> {t('Disk usage')}</span>
               <span className="font-mono tabular-nums">{diskPct}%</span>
             </div>
             <div className="h-1.5 rounded-full bg-muted overflow-hidden">

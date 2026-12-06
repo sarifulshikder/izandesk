@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, CalendarDays, CheckCircle2, ChevronRight } from 'lucide-react';
+import { useT } from '@/lib/use-translation';
 
 function expiryLabel(value: any, timezone: string) {
   if (!value) return '—';
@@ -14,19 +15,20 @@ function money(value: any) {
 }
 
 export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/Dhaka' }: { renewals: any[]; total?: number; days?: number; timezone?: string }) {
+  const t = useT();
   return (
     <div className="card h-full">
       <div className="card-header">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="icon-tile shrink-0"><CalendarDays /></span>
           <div className="min-w-0">
-            <div className="card-title">Renewal Queue</div>
-            <div className="card-subtitle">Next {days} days · earliest first</div>
+            <div className="card-title">{t('Renewal Queue')}</div>
+            <div className="card-subtitle">{t('Next {days} days · earliest first', { days })}</div>
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {Number(total || 0) > 0 && <span className="badge badge-warning">{total}</span>}
-          <Link href={`/subscribers?expiring=${days}`} className="topbar-icon-btn !w-8 !h-8" title="View upcoming renewals"><ArrowUpRight className="w-3.5 h-3.5" /></Link>
+          <Link href={`/subscribers?expiring=${days}`} className="topbar-icon-btn !w-8 !h-8" title={t('View upcoming renewals')}><ArrowUpRight className="w-3.5 h-3.5" /></Link>
         </div>
       </div>
       <div className="card-body py-3">
@@ -34,7 +36,7 @@ export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/D
           <div className="space-y-1">
             {renewals.slice(0, 6).map((subscriber) => {
               const daysLeft = Number(subscriber.days_left || 0);
-              const timing = daysLeft === 0 ? 'Today' : daysLeft === 1 ? 'Tomorrow' : `${daysLeft} days`;
+              const timing = daysLeft === 0 ? t('Today') : daysLeft === 1 ? t('Tomorrow') : t('{n} days', { n: daysLeft });
               return (
                 <Link key={subscriber.id} href={`/subscribers/${subscriber.id}`} className="group flex items-center gap-2.5 px-2.5 py-2 rounded-lg border border-transparent hover:border-border hover:bg-muted/35 transition-colors">
                   <div className="min-w-0 flex-1">
@@ -56,7 +58,7 @@ export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/D
         ) : (
           <div className="empty-state !py-10 flex flex-col items-center gap-2">
             <CheckCircle2 className="w-6 h-6 text-success" />
-            <span>No renewals due in the next {days} days.</span>
+            <span>{t('No renewals due in the next {days} days.', { days })}</span>
           </div>
         )}
       </div>

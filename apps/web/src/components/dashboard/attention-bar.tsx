@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowRight, CheckCircle2, BellRing } from 'lucide-react';
+import { useT } from '@/lib/use-translation';
 
 export type Alert = {
   icon: any;
@@ -13,6 +14,7 @@ export type Alert = {
 };
 
 export function AttentionBar({ alerts }: { alerts: Alert[] }) {
+  const t = useT();
   const hasAlerts = alerts.length > 0;
   return (
     <div
@@ -24,11 +26,11 @@ export function AttentionBar({ alerts }: { alerts: Alert[] }) {
           <span className={`w-6 h-6 rounded-lg flex items-center justify-center ${hasAlerts ? 'bg-warning/10 text-warning' : 'bg-success/10 text-success'}`}>
             {hasAlerts ? <BellRing className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
           </span>
-          {hasAlerts ? 'Needs attention' : 'All clear'}
+          {hasAlerts ? t('Needs attention') : t('All clear')}
         </span>
         {!hasAlerts ? (
           <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-            No active alerts across network, fiber and billing.
+            {t('No active alerts across network, fiber and billing.')}
           </span>
         ) : (
           <div className="flex items-center gap-1.5 flex-wrap">

@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, CheckCircle2, CreditCard } from 'lucide-react';
+import { useT } from '@/lib/use-translation';
 
 function money(value: any, currency?: string) {
   const amount = Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -16,17 +17,18 @@ function dateLabel(payment: any, timezone: string) {
 }
 
 export function RecentCollectionsCard({ payments, timezone = 'Asia/Dhaka' }: { payments: any[]; timezone?: string }) {
+  const t = useT();
   return (
     <div className="card h-full">
       <div className="card-header">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="icon-tile shrink-0"><CreditCard /></span>
           <div className="min-w-0">
-            <div className="card-title">Recent Collections</div>
-            <div className="card-subtitle">Latest completed payments</div>
+            <div className="card-title">{t('Recent Collections')}</div>
+            <div className="card-subtitle">{t('Latest completed payments')}</div>
           </div>
         </div>
-        <Link href="/billing/payments" className="topbar-icon-btn !w-8 !h-8" title="View all payments"><ArrowUpRight className="w-3.5 h-3.5" /></Link>
+        <Link href="/billing/payments" className="topbar-icon-btn !w-8 !h-8" title={t('View all payments')}><ArrowUpRight className="w-3.5 h-3.5" /></Link>
       </div>
       <div className="card-body py-3">
         {payments.length > 0 ? (
@@ -36,7 +38,7 @@ export function RecentCollectionsCard({ payments, timezone = 'Asia/Dhaka' }: { p
                 <>
                   <span className="w-6 h-6 rounded-lg bg-success/10 text-success inline-flex items-center justify-center shrink-0"><CheckCircle2 className="w-3.5 h-3.5" /></span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11.5px] font-semibold truncate">{payment.full_name || payment.client_code || 'Account payment'}</div>
+                    <div className="text-[11.5px] font-semibold truncate">{payment.full_name || payment.client_code || t('Account payment')}</div>
                     <div className="text-[9px] text-muted-foreground truncate mt-0.5">
                       {payment.invoice_number || payment.payment_ref} · {String(payment.method || payment.gateway || 'payment').toUpperCase()}
                     </div>
@@ -55,7 +57,7 @@ export function RecentCollectionsCard({ payments, timezone = 'Asia/Dhaka' }: { p
             })}
           </div>
         ) : (
-          <div className="empty-state !py-10">No completed payments recorded yet.</div>
+          <div className="empty-state !py-10">{t('No completed payments recorded yet.')}</div>
         )}
       </div>
     </div>

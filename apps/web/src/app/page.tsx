@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
+import { useT } from '@/lib/use-translation';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { MetricsGrid } from '@/components/dashboard/metrics-grid';
 import { NetworkHealthCard } from '@/components/dashboard/network-health-card';
@@ -23,6 +24,7 @@ function money(v: any) {
 
 export default function DashboardPage() {
   const { user, activeRole, token } = useAuth();
+  const tr = useT();
   const [d, setD] = useState<any>(null);
   const canBilling = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(activeRole || user?.role));
   const canDiagnostics = canBilling;
@@ -77,22 +79,22 @@ export default function DashboardPage() {
     if (!d) return [];
     const a: any[] = [];
     const sum = d.summary || {};
-    if (Number(sum.suspended || 0) > 0) a.push({ icon: AlertTriangle, label: 'Suspended subscribers', count: sum.suspended, href: '/subscribers?status=SUSPENDED' });
-    if (Number(sum.expired_validity || 0) > 0) a.push({ icon: AlertTriangle, label: 'Expired validity', count: sum.expired_validity, href: '/subscribers?validity_expired=1' });
-    if (Number(d.billing?.overdueInvoices || 0) > 0) a.push({ icon: Receipt, label: 'Overdue invoices', count: d.billing.overdueInvoices, href: '/billing' });
-    if (Number(sum.overdue || 0) > 0) a.push({ icon: AlertTriangle, label: 'Subscribers with due', count: sum.overdue, href: '/subscribers?due=1' });
+    if (Number(sum.suspended || 0) > 0) a.push({ icon: AlertTriangle, label: tr('Suspended subscribers'), count: sum.suspended, href: '/subscribers?status=SUSPENDED' });
+    if (Number(sum.expired_validity || 0) > 0) a.push({ icon: AlertTriangle, label: tr('Expired Validity'), count: sum.expired_validity, href: '/subscribers?validity_expired=1' });
+    if (Number(d.billing?.overdueInvoices || 0) > 0) a.push({ icon: Receipt, label: tr('Overdue invoices'), count: d.billing.overdueInvoices, href: '/billing' });
+    if (Number(sum.overdue || 0) > 0) a.push({ icon: AlertTriangle, label: tr('Subscribers with due'), count: sum.overdue, href: '/subscribers?due=1' });
     const onuCritical = (d.onus || []).filter((u: any) => String(u.optical_status).toUpperCase() === 'CRITICAL' || String(u.status).toUpperCase() === 'LOS');
-    if (onuCritical.length > 0) a.push({ icon: Radio, label: 'Critical / LOS ONUs', count: onuCritical.length, href: '/olts?onu_status=CRITICAL_LOS' });
+    if (onuCritical.length > 0) a.push({ icon: Radio, label: tr('Critical / LOS ONUs'), count: onuCritical.length, href: '/olts?onu_status=CRITICAL_LOS' });
     const rOff = (d.routers || []).filter((r: any) => String(r.status).toUpperCase() !== 'ONLINE');
-    if (rOff.length > 0) a.push({ icon: NetworkIcon, label: 'Routers offline', count: rOff.length, href: '/routers' });
+    if (rOff.length > 0) a.push({ icon: NetworkIcon, label: tr('Routers offline'), count: rOff.length, href: '/routers' });
     const oOff = (d.olts || []).filter((o: any) => String(o.status).toUpperCase() !== 'ONLINE');
-    if (oOff.length > 0) a.push({ icon: Radio, label: 'OLTs offline', count: oOff.length, href: '/olts?olt_status=OFFLINE' });
-    if (Number(sum.expiring_tomorrow || 0) > 0) a.push({ icon: BellRing, label: 'Expiring tomorrow', count: sum.expiring_tomorrow, href: '/subscribers?expiring=tomorrow' });
-    if (Number(sum.expiring_soon || 0) > 0) a.push({ icon: BellRing, label: 'Expiring in 7 days', count: sum.expiring_soon, href: '/subscribers?expiring=7' });
+    if (oOff.length > 0) a.push({ icon: Radio, label: tr('OLTs offline'), count: oOff.length, href: '/olts?olt_status=OFFLINE' });
+    if (Number(sum.expiring_tomorrow || 0) > 0) a.push({ icon: BellRing, label: tr('Expiring tomorrow'), count: sum.expiring_tomorrow, href: '/subscribers?expiring=tomorrow' });
+    if (Number(sum.expiring_soon || 0) > 0) a.push({ icon: BellRing, label: tr('Expiring in 7 days'), count: sum.expiring_soon, href: '/subscribers?expiring=7' });
     const disk = d.health?.checks?.disk;
-    if (disk && Number(disk.usedPercent || 0) > 90) a.push({ icon: HardDrive, label: `Disk ${disk.usedPercent}% full`, href: '/system/health' });
+    if (disk && Number(disk.usedPercent || 0) > 90) a.push({ icon: HardDrive, label: tr('Disk {pct}% full', { pct: disk.usedPercent }), href: '/system/health' });
     return a;
-  }, [d]);
+  }, [d, tr]);
 
   if (!user || !activeRole) return null;
   const b = d?.billing || {};
@@ -108,7 +110,7 @@ export default function DashboardPage() {
   const onuCriticalCount = (d?.onus || []).filter((u: any) => String(u.optical_status).toUpperCase() === 'CRITICAL' || String(u.status).toUpperCase() === 'LOS').length;
   const firstName = String(user.name || '').split(' ')[0] || 'there';
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const greeting = hour < 12 ? tr('Good morning') : hour < 18 ? tr('Good afternoon') : tr('Good evening');
   const dateLabel = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const onlinePct = Number(sum.total || 0) > 0 ? Math.round((Number(s.online || 0) / Number(sum.total || 0)) * 100) : 0;
   const billingTrend = Array.isArray(d?.billingTrend) ? d.billingTrend : [];
@@ -128,35 +130,35 @@ export default function DashboardPage() {
                 <span className="text-[var(--hero-muted)]">{d?.company || 'IzanDesk'}</span>
               </span>
               <h1 className="hero-title !text-[1.7rem] sm:!text-[2rem] !mb-1">{greeting}, <em>{firstName}</em>.</h1>
-              <p className="hero-copy !max-w-none">One place for subscribers, revenue, network, and system health.</p>
+              <p className="hero-copy !max-w-none">{tr('One place for subscribers, revenue, network, and system health.')}</p>
               <div className="hero-actions mt-4">
-                <Link href="/subscribers?new=1" className="hero-mini-btn solid"><UserPlus className="w-3.5 h-3.5" /> Add Client</Link>
-                <Link href="/subscribers/live" className="hero-mini-btn"><Activity className="w-3.5 h-3.5" /> Live Sessions</Link>
-                <Link href="/billing" className="hero-mini-btn"><CreditCard className="w-3.5 h-3.5" /> Billing</Link>
-                <Link href="/olts" className="hero-mini-btn"><Radio className="w-3.5 h-3.5" /> OLT / ONU</Link>
+                <Link href="/subscribers?new=1" className="hero-mini-btn solid"><UserPlus className="w-3.5 h-3.5" /> {tr('Add Client')}</Link>
+                <Link href="/subscribers/live" className="hero-mini-btn"><Activity className="w-3.5 h-3.5" /> {tr('Live Sessions')}</Link>
+                <Link href="/billing" className="hero-mini-btn"><CreditCard className="w-3.5 h-3.5" /> {tr('Billing')}</Link>
+                <Link href="/olts" className="hero-mini-btn"><Radio className="w-3.5 h-3.5" /> {tr('OLT / ONU')}</Link>
               </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 xl:w-[520px] shrink-0">
               <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><Activity className="w-3 h-3" /> Online</div>
+                <div className="hero-stat-label"><Activity className="w-3 h-3" /> {tr('Online')}</div>
                 <div className="hero-stat-value !text-lg">{Number(s.online || 0)}</div>
-                <div className="hero-stat-hint">{onlinePct}% of {Number(sum.total || 0)} clients</div>
+                <div className="hero-stat-hint">{tr('{pct}% of {total} clients', { pct: onlinePct, total: Number(sum.total || 0) })}</div>
               </div>
               <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><AlertTriangle className="w-3 h-3" /> With Due</div>
+                <div className="hero-stat-label"><AlertTriangle className="w-3 h-3" /> {tr('With Due')}</div>
                 <div className="hero-stat-value !text-lg">{Number(sum.overdue || 0)}</div>
-                <div className="hero-stat-hint">Subscribers owing balance</div>
+                <div className="hero-stat-hint">{tr('Subscribers owing balance')}</div>
               </div>
               <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><BellRing className="w-3 h-3" /> Expiring 7d</div>
+                <div className="hero-stat-label"><BellRing className="w-3 h-3" /> {tr('Expiring 7d')}</div>
                 <div className="hero-stat-value !text-lg">{Number(sum.expiring_soon || 0)}</div>
-                <div className="hero-stat-hint">Renewal window</div>
+                <div className="hero-stat-hint">{tr('Renewal window')}</div>
               </div>
               <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><Radio className="w-3 h-3" /> Critical ONUs</div>
+                <div className="hero-stat-label"><Radio className="w-3 h-3" /> {tr('Critical ONUs')}</div>
                 <div className="hero-stat-value !text-lg">{onuCriticalCount}</div>
-                <div className="hero-stat-hint">{routersOnline + oltsOnline}/{routers.length + olts.length} devices online</div>
+                <div className="hero-stat-hint">{tr('{on}/{total} devices online', { on: routersOnline + oltsOnline, total: routers.length + olts.length })}</div>
               </div>
             </div>
           </div>
@@ -174,30 +176,30 @@ export default function DashboardPage() {
           <div className="card xl:col-span-1">
             <div className="card-header">
               <div>
-                <span className="card-title">Revenue Snapshot</span>
-                <div className="card-subtitle">Billing, collection, and receivables</div>
+                <span className="card-title">{tr('Revenue Snapshot')}</span>
+                <div className="card-subtitle">{tr('Billing, collection, and receivables')}</div>
               </div>
-              <Link href="/billing" className="text-[10.5px] text-primary font-semibold inline-flex items-center gap-1 hover:underline underline-offset-2">Open <ArrowUpRight className="w-3 h-3" /></Link>
+              <Link href="/billing" className="text-[10.5px] text-primary font-semibold inline-flex items-center gap-1 hover:underline underline-offset-2">{tr('Open')} <ArrowUpRight className="w-3 h-3" /></Link>
             </div>
             <div className="card-body space-y-4">
               <div className="flex items-center gap-4">
                 <div className="ring-stat" style={{ ['--pct' as any]: Math.max(pct, 1) }}>
                   <div className="ring-stat-center">
                     <div className="ring-stat-value">{pct}%</div>
-                    <div className="ring-stat-label">Collected</div>
+                    <div className="ring-stat-label">{tr('Collected')}</div>
                   </div>
                 </div>
                 <div className="min-w-0 flex-1 kpi-list">
                   <div className="kpi-row">
-                    <span className="kpi-row-label"><span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" /> Billed</span>
+                    <span className="kpi-row-label"><span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" /> {tr('Billed')}</span>
                     <span className="kpi-row-value">{money(bill)}</span>
                   </div>
                   <div className="kpi-row">
-                    <span className="kpi-row-label"><span className="w-1.5 h-1.5 rounded-full bg-[var(--success)]" /> Collected</span>
+                    <span className="kpi-row-label"><span className="w-1.5 h-1.5 rounded-full bg-[var(--success)]" /> {tr('Collected')}</span>
                     <span className="kpi-row-value text-success">{money(collected)}</span>
                   </div>
                   <div className="kpi-row">
-                    <span className="kpi-row-label"><span className="w-1.5 h-1.5 rounded-full bg-[var(--warning)]" /> Outstanding</span>
+                    <span className="kpi-row-label"><span className="w-1.5 h-1.5 rounded-full bg-[var(--warning)]" /> {tr('Outstanding')}</span>
                     <span className="kpi-row-value text-warning">{money(b.totalDueOutstanding)}</span>
                   </div>
                 </div>
@@ -205,7 +207,7 @@ export default function DashboardPage() {
 
               <div>
                 <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1.5">
-                  <span>Settlement rate</span><span className="font-mono">{pct}%</span>
+                  <span>{tr('Settlement rate')}</span><span className="font-mono">{pct}%</span>
                 </div>
                 <div className="progress"><div className="progress-bar" style={{ width: `${Math.max(pct, 1)}%` }} /></div>
               </div>
@@ -213,13 +215,13 @@ export default function DashboardPage() {
               {billingTrend.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1.5">
-                    <span>Revenue trend · 6 months</span>
+                    <span>{tr('Revenue trend · 6 months')}</span>
                     <span className="inline-flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" /> Billed</span>
-                      <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[var(--success)]" /> Collected</span>
+                      <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)]" /> {tr('Billed')}</span>
+                      <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-[var(--success)]" /> {tr('Collected')}</span>
                     </span>
                   </div>
-                  <div className="flex items-end gap-1.5 h-[64px] border-b border-border/70" role="img" aria-label="Six-month billed and collected revenue chart">
+                  <div className="flex items-end gap-1.5 h-[64px] border-b border-border/70" role="img" aria-label={tr('Six-month billed and collected revenue chart')}>
                     {billingTrend.map((t: any) => {
                       const generated = Number(t.generated || 0);
                       const collected = Number(t.collected || 0);
@@ -241,18 +243,18 @@ export default function DashboardPage() {
 
               <div className="grid grid-cols-2 gap-2 text-[11px]">
                 <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
-                  <div className="text-muted-foreground">Unpaid invoices</div>
+                  <div className="text-muted-foreground">{tr('Unpaid invoices')}</div>
                   <div className="font-semibold text-foreground mt-0.5">{Number(b.unpaidInvoices || 0)}</div>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
-                  <div className="text-muted-foreground">Overdue invoices</div>
+                  <div className="text-muted-foreground">{tr('Overdue invoices')}</div>
                   <div className="font-semibold text-danger mt-0.5">{Number(b.overdueInvoices || 0)}</div>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <Link href="/collections" className="btn btn-outline btn-sm justify-center">Collections</Link>
-                <Link href="/billing/invoices" className="btn btn-outline btn-sm justify-center">Invoices</Link>
+                <Link href="/collections" className="btn btn-outline btn-sm justify-center">{tr('Collections')}</Link>
+                <Link href="/billing/invoices" className="btn btn-outline btn-sm justify-center">{tr('Invoices')}</Link>
               </div>
             </div>
           </div>

@@ -6,6 +6,7 @@ import {
   Users, Wifi, UserCheck, WifiOff, UserX, Clock3, BellRing,
   Router, RadioTower,
 } from 'lucide-react';
+import { useT } from '@/lib/use-translation';
 
 type Tile = {
   label: string; value: string; hint: string; icon: any; accent: string; href: string;
@@ -14,6 +15,7 @@ type Tile = {
 export function MetricsGrid({ summary, billing, sessions, routers, olts }: {
   summary: any; billing: any; sessions: any; routers: any[]; olts: any[];
 }) {
+  const tr = useT();
   const s = summary || {};
   const b = billing || {};
   const online = Number(sessions?.online || 0);
@@ -25,29 +27,29 @@ export function MetricsGrid({ summary, billing, sessions, routers, olts }: {
   const inactive = Math.max(total - active, 0);
 
   const tiles: Tile[] = [
-    { label: 'Total Clients', value: String(total), hint: 'Across every package', icon: Users, accent: 'primary', href: '/subscribers' },
-    { label: 'Online Now', value: String(online), hint: `${onlinePct}% of subscriber base`, icon: Wifi, accent: 'success', href: '/subscribers/live' },
-    { label: 'Active Lines', value: String(active), hint: `${inactive} inactive accounts`, icon: UserCheck, accent: 'teal', href: '/subscribers?status=ACTIVE' },
-    { label: 'Offline', value: String(Number(s.offline || Math.max(total - online, 0))), hint: 'No active PPPoE session', icon: WifiOff, accent: 'secondary', href: '/subscribers?status=OFFLINE' },
-    { label: 'Suspended', value: String(Number(s.suspended || 0)), hint: 'Access currently restricted', icon: UserX, accent: 'danger', href: '/subscribers?status=SUSPENDED' },
-    { label: 'Expired Validity', value: String(Number(s.expired_validity ?? s.expired ?? 0)), hint: 'Past package expiry date', icon: Clock3, accent: 'warning', href: '/subscribers?validity_expired=1' },
-    { label: 'Expiring Tomorrow', value: String(Number(s.expiring_tomorrow || 0)), hint: 'Act before expiry', icon: BellRing, accent: 'orange', href: '/subscribers?expiring=tomorrow' },
-    { label: 'Expiring · 7 days', value: String(Number(s.expiring_soon || 0)), hint: 'Renewal window approaching', icon: BellRing, accent: 'warning', href: '/subscribers?expiring=7' },
-    { label: 'Routers Online', value: `${routersOnline}/${(routers || []).length}`, hint: 'Edge & NAS fleet', icon: Router, accent: 'info', href: '/routers' },
-    { label: 'OLTs Online', value: `${oltsOnline}/${(olts || []).length}`, hint: 'Optical line terminals', icon: RadioTower, accent: 'indigo', href: '/olts' },
+    { label: tr('Total Clients'), value: String(total), hint: tr('Across every package'), icon: Users, accent: 'primary', href: '/subscribers' },
+    { label: tr('Online Now'), value: String(online), hint: tr('{pct}% of subscriber base', { pct: onlinePct }), icon: Wifi, accent: 'success', href: '/subscribers/live' },
+    { label: tr('Active Lines'), value: String(active), hint: tr('{n} inactive accounts', { n: inactive }), icon: UserCheck, accent: 'teal', href: '/subscribers?status=ACTIVE' },
+    { label: tr('Offline'), value: String(Number(s.offline || Math.max(total - online, 0))), hint: tr('No active PPPoE session'), icon: WifiOff, accent: 'secondary', href: '/subscribers?status=OFFLINE' },
+    { label: tr('Suspended'), value: String(Number(s.suspended || 0)), hint: tr('Access currently restricted'), icon: UserX, accent: 'danger', href: '/subscribers?status=SUSPENDED' },
+    { label: tr('Expired Validity'), value: String(Number(s.expired_validity ?? s.expired ?? 0)), hint: tr('Past package expiry date'), icon: Clock3, accent: 'warning', href: '/subscribers?validity_expired=1' },
+    { label: tr('Expiring Tomorrow'), value: String(Number(s.expiring_tomorrow || 0)), hint: tr('Act before expiry'), icon: BellRing, accent: 'orange', href: '/subscribers?expiring=tomorrow' },
+    { label: tr('Expiring · 7 days'), value: String(Number(s.expiring_soon || 0)), hint: tr('Renewal window approaching'), icon: BellRing, accent: 'warning', href: '/subscribers?expiring=7' },
+    { label: tr('Routers Online'), value: `${routersOnline}/${(routers || []).length}`, hint: tr('Edge & NAS fleet'), icon: Router, accent: 'info', href: '/routers' },
+    { label: tr('OLTs Online'), value: `${oltsOnline}/${(olts || []).length}`, hint: tr('Optical line terminals'), icon: RadioTower, accent: 'indigo', href: '/olts' },
   ];
 
   return (
     <div className="stat-grid dashboard-metrics-grid">
-      {tiles.map((t) => {
-        const Icon = t.icon;
+      {tiles.map((tile) => {
+        const Icon = tile.icon;
         return (
-          <Link key={t.label} href={t.href} className={`dash-stat dash-stat-${t.accent} compact`} title={t.label}>
+          <Link key={tile.label} href={tile.href} className={`dash-stat dash-stat-${tile.accent} compact`} title={tile.label}>
             <span className="dash-stat-icon"><Icon /></span>
             <span className="dash-stat-body">
-              <span className="dash-stat-label">{t.label}</span>
-              <span className="dash-stat-value">{t.value}</span>
-              <span className="dash-stat-hint">{t.hint}</span>
+              <span className="dash-stat-label">{tile.label}</span>
+              <span className="dash-stat-value">{tile.value}</span>
+              <span className="dash-stat-hint">{tile.hint}</span>
             </span>
           </Link>
         );
