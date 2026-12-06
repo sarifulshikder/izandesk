@@ -96,6 +96,13 @@ async function nextInvoiceNumber(cycleDate: Date) {
 export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDate?: Date; force?: boolean } = {}) {
   const monthly = Number(sub.monthly_bill || 0);
   if (!(monthly > 0)) return { skipped: true, reason: 'no monthly bill', subscriber_id: sub.id };
+  const settings = (await pool.query(
+    `SELECT sbs.*, tp.rate AS tax_profile_rate, tp.name AS tax_profile_name
+     FROM subscriber_billing_settings sbs LEFT JOIN tax_profiles tp ON tp.id=sbs.tax_profile_id
+     WHERE sbs.subscriber_id=$1`, [sub.id])).rows[0] || null;
+  if (String(settings?.billing_mode || '').toUpperCase() === 'FREE') {
+    return { skipped: true, reason: 'free billing mode', subscriber_id: sub.id };
+  }
   const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
   const periodStart = startOfMonth(cycleDate);
   const periodEnd = endOfMonth(cycleDate);
@@ -115,9 +122,28 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
     note = `Prorated subscription ${ymd(install)}-${ymd(periodEnd)} (${pr.totalDays}/${pr.dim} days)`;
   }
   const policy = await getDefaultPolicy();
-  // "Due in 7 days" is a calendar-date rule, not a fixed instant 168h away.
-  const due = addCalendarDays(cycleDate, 7);
-  const taxPct = Math.max(0, Math.min(100, Number(sub.tax_percent || 0) || 0));
+  // Per-client due day wins over the default "due in 7 days"; a due day that
+  // already passed this month rolls to the next month so it stays in the future.
+  const dueDay = Number(settings?.invoice_due_day || 0);
+  let due: Date;
+  if (dueDay >= 1 && dueDay <= 31) {
+    const y = cycleDate.getUTCFullYear(), m = cycleDate.getUTCMonth();
+    const dim = daysInMonth(cycleDate);
+    due = new Date(Date.UTC(y, m, Math.min(dueDay, dim)));
+    if (due <= cycleDate) {
+      const nm = new Date(Date.UTC(y, m + 1, 1));
+      due = new Date(Date.UTC(nm.getUTCFullYear(), nm.getUTCMonth(), Math.min(dueDay, daysInMonth(nm))));
+    }
+  } else {
+    // "Due in 7 days" is a calendar-date rule, not a fixed instant 168h away.
+    due = addCalendarDays(cycleDate, 7);
+  }
+  const permanentDiscount = Math.min(amount, Math.max(0, Number(settings?.permanent_discount || 0)));
+  if (permanentDiscount > 0) {
+    amount = +(amount - permanentDiscount).toFixed(2);
+    note += ` · permanent discount ${permanentDiscount}`;
+  }
+  const taxPct = Math.max(0, Math.min(100, Number(settings?.tax_profile_rate ?? sub.tax_percent ?? 0) || 0));
   const tax = +(amount * taxPct / 100).toFixed(2);
   const total = +(amount + tax).toFixed(2);
   // Apply any advance credit (overpayments from previous payments) to this
@@ -143,7 +169,7 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
         [invoice_number, sub.id, sub.client_code, sub.full_name, sub.username || null, billMonth, billMonth,
          ymd(pStart), ymd(periodEnd), ymd(due), amount, credit, tax, total, dueAmount,
          dueAmount <= 0 ? 'PAID' : 'UNPAID', note, prorated, prorate_ratio,
-         JSON.stringify({ package_name: sub.package_name, monthly_bill: monthly, tax_percent: taxPct, tax, policy: policy.name, advance_credit_applied: credit }),
+         JSON.stringify({ package_name: sub.package_name, monthly_bill: monthly, permanent_discount: permanentDiscount, tax_percent: taxPct, tax, tax_profile_id: settings?.tax_profile_id || null, tax_profile_name: settings?.tax_profile_name || null, billing_mode: settings?.billing_mode || 'POSTPAID', policy: policy.name, advance_credit_applied: credit }),
          ymd(cycleDate)]
       );
       break;
@@ -163,7 +189,9 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
 
 export async function runBatchInvoicing(opts: { subscriber_ids?: string[]; cycleDate?: string } = {}) {
   const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
-  let q = `SELECT s.* FROM subscribers s WHERE COALESCE(s.monthly_bill,0) > 0 AND s.status <> 'TERMINATED' AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION')`;
+  let q = `SELECT s.* FROM subscribers s WHERE COALESCE(s.monthly_bill,0) > 0
+    AND COALESCE((SELECT sbs.billing_mode FROM subscriber_billing_settings sbs WHERE sbs.subscriber_id=s.id),'POSTPAID')='POSTPAID'
+    AND s.status <> 'TERMINATED' AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION')`;
   const params: any[] = [];
   if (opts.subscriber_ids && opts.subscriber_ids.length) { params.push(opts.subscriber_ids); q += ` AND s.id = ANY($1::uuid[])`; }
   q += ` ORDER BY s.created_at ASC`;
@@ -376,10 +404,12 @@ export async function evaluateDuePolicies() {
   const today = ymdInTimezone(now, tz);
   const warnBefore = Number(policy.warning_days ?? 3);
   const graceDays = Number(policy.grace_days ?? 7);
-  const subs = (await pool.query(`SELECT s.*
-    FROM subscribers s WHERE s.auto_suspend_enabled=true AND s.status <> 'TERMINATED'`)).rows;
+  const subs = (await pool.query(`SELECT s.*, sbs.grace_days AS client_grace_days
+    FROM subscribers s LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id
+    WHERE s.auto_suspend_enabled=true AND s.status <> 'TERMINATED'`)).rows;
   const actions: any[] = [];
   for (const s of subs) {
+    const effectiveGraceDays = Math.max(0, Number(s.client_grace_days ?? graceDays));
     await recalcSubscriberDue(s.id);
     // Read the due date AFTER recalc from a fresh row (the old `earliest_due`
     // snapshot selected alongside `s` could be a day behind for just-paid /
@@ -417,8 +447,8 @@ export async function evaluateDuePolicies() {
     }
     if (daysOverdue >= 0) {
       // overdue/validity expired (ON expiry day too): grace -> walled garden/isolation -> expired
-      if (!graceUntil) graceUntil = addDays(due as Date, graceDays);
-      if (daysOverdue <= graceDays) {
+      if (!graceUntil) graceUntil = addDays(due as Date, effectiveGraceDays);
+      if (daysOverdue <= effectiveGraceDays) {
         if (!['ISOLATED','SUSPENDED','WALLED_GARDEN'].includes(targetStage)) {
           targetStage = policy.enable_walled_garden ? SUSPENSION_STAGES.WALLED_GARDEN : SUSPENSION_STAGES.GRACE;
           walled = !!policy.enable_walled_garden;

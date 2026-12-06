@@ -140,6 +140,14 @@ export default function Subscriber360Page() {
           <KV k="Router" v={d.router_name || d.router_id || '-'} /><KV k="Distribution Box" v={d.distribution_box_name || d.distribution_box_code || '-'} />
           <KV k="Coordinates" v={d.latitude && d.longitude ? `${d.latitude}, ${d.longitude}` : '-'} />
         </div>
+        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Billing Settings</h2>
+          <KV k="Mode" v={d.billing_settings?.billing_mode || d.billing_mode || 'POSTPAID'} />
+          <KV k="Permanent discount" v={Number(d.billing_settings?.permanent_discount || 0) ? money(d.billing_settings.permanent_discount) : '-'} />
+          <KV k="Invoice due day" v={d.billing_settings?.invoice_due_day || 'Default (due in 7 days)'} />
+          <KV k="Grace override" v={d.billing_settings?.grace_days ?? 'Policy default'} />
+          <KV k="Tax profile" v={d.billing_settings?.tax_profile_name ? `${d.billing_settings.tax_profile_name} (${d.billing_settings.tax_profile_rate}%)` : 'Per-subscriber tax %'} />
+          <KV k="Auto renew" v={d.billing_settings?.auto_renew ? 'Yes' : 'No'} />
+        </div>
         <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><Package className="w-4 h-4 text-primary"/>Equipment ({equipment.length})</h2>
           <div className="space-y-2 max-h-[260px] overflow-auto">{equipment.map((e:any)=><div key={e.id} className="p-2 rounded-lg border border-border bg-muted/20 text-xs"><div className="font-medium">{e.equipment_type || 'Equipment'} {e.serial_number ? `• ${e.serial_number}` : ''}</div><div className="text-muted-foreground">{e.mac_address || ''} {e.status ? `• ${e.status}` : ''}</div></div>)}{!equipment.length && <div className="text-xs text-muted-foreground">No equipment.</div>}</div>
         </div>

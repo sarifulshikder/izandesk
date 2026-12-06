@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db';
 import { freshRadiusSessionSql, radiusSessionSeenAtSql } from '../integrations/usage';
 import { asyncHandler, sanitizeRouter, sanitizeRouters, networkGuard, hasNetworkWrite } from './helpers';
-import { mikrotikTest, mikrotikTelemetry, mikrotikActiveSessions, mikrotikSyncPackage, mikrotikListPppSecrets, mikrotikListPppProfiles, mikrotikListHotspotUsers, mikrotikListHotspotProfiles, mikrotikSyncPppSecret, mikrotikProvisionWalledGardenRedirect, mikrotikProfileSpeeds } from '../integrations/mikrotik';
+import { mikrotikTest, mikrotikTelemetry, mikrotikActiveSessions, mikrotikSyncPackage, mikrotikListPppSecrets, mikrotikListPppProfiles, mikrotikListHotspotUsers, mikrotikListHotspotProfiles, mikrotikSyncPppSecret, mikrotikProvisionWalledGardenRedirect, mikrotikProfileSpeeds, mikrotikSetPppSecretDisabled } from '../integrations/mikrotik';
 import { invalidateMikrotikApi } from '../integrations/mikrotik-manager';
 import { mikrotikErrorMessage } from '../integrations/mikrotik-errors';
 import { syncNasForRouter, removeNasForRouter, syncAllRadiusNas, probeRadiusNas } from '../integrations/radius';
@@ -14,6 +14,7 @@ import { adjustStreamClients } from '../infra/metrics';
 import { getLiveSessionsSnapshot, subscribeLiveSessions } from '../integrations/live-sessions';
 import { getRouterTelemetryHistory } from '../integrations/telemetry-history';
 import { emitSubscriberEvent } from '../integrations/billing';
+import { auditLog, reqActor } from '../integrations/audit';
 import { clearSnmpBaselines, snmpProbeRouter } from '../integrations/snmp-traffic';
 
 const router: Router = Router();
@@ -423,6 +424,116 @@ router.get('/routers/:id/mikrotik/import-preview', asyncHandler(async (req, res)
   } catch (e: any) {
     return res.status(502).json({ ok: false, message: `Failed to fetch from MikroTik: ${e.message || e}` });
   }
+}));
+
+/* ------------------------------------------------------------------ */
+/* PPPoE audit: compare router /ppp/secret against IzanDesk subscribers */
+/* ------------------------------------------------------------------ */
+
+router.get('/routers/:id/ppp-audit', asyncHandler(async (req, res) => {
+  const r = await pool.query('SELECT * FROM network_routers WHERE id=$1', [req.params.id]);
+  if (!r.rows[0]) return res.status(404).json({ message: 'Router not found' });
+  const row = r.rows[0];
+  const mode = String(row.integration_mode || 'API').toUpperCase();
+  if (!['API', 'REST'].includes(mode)) return res.status(400).json({ message: 'PPPoE audit is supported only for direct API/REST MikroTik routers' });
+
+  let secrets: any[];
+  try {
+    secrets = await mikrotikListPppSecrets(row);
+  } catch (e: any) {
+    return res.status(502).json({ ok: false, message: `Failed to fetch PPP secrets from MikroTik: ${e.message || e}` });
+  }
+  const names = secrets.map((s: any) => String(s.name)).filter(Boolean);
+  const subs = (await pool.query(
+    `SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.package_name, s.password, s.mac_address,
+            s.provisioning_mode, s.router_id, s.suspension_stage, s.walled_garden, bp.profile_name AS package_profile
+     FROM subscribers s LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name
+     WHERE s.username = ANY($1::text[]) OR (s.router_id=$2 AND COALESCE(s.provisioning_mode,'')='ROUTER')`,
+    [names.length ? names : [''], req.params.id])).rows;
+  const byUsername = new Map<string, any>();
+  for (const s of subs) if (s.username) byUsername.set(String(s.username), s);
+  const seen = new Set<string>();
+  const norm = (v: any) => String(v || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+  const rows: any[] = [];
+  const summary: Record<string, number> = {};
+  const addIssue = (type: string) => { summary[type] = (summary[type] || 0) + 1; };
+
+  for (const secret of secrets) {
+    const name = String(secret.name);
+    seen.add(name);
+    const sub = byUsername.get(name);
+    const issues: any[] = [];
+    if (!sub) {
+      issues.push({ type: 'MISSING_IN_APP', detail: 'PPP secret exists on the router but no subscriber has this username' });
+    } else {
+      const expectedProfile = String(sub.package_profile || sub.package_name || 'default');
+      if (secret.profile && expectedProfile !== 'default' && String(secret.profile) !== expectedProfile) {
+        issues.push({ type: 'PROFILE_MISMATCH', detail: `Router profile "${secret.profile}" != package profile "${expectedProfile}"` });
+      }
+      const hardBlocked = ['SUSPENDED', 'TERMINATED', 'EXPIRED'].includes(String(sub.status));
+      const expectedDisabled = hardBlocked && !sub.walled_garden;
+      if (!!secret.disabled !== expectedDisabled) {
+        issues.push({ type: 'STATUS_MISMATCH', detail: `Router disabled=${!!secret.disabled} but subscriber ${sub.status}${sub.walled_garden ? ' (walled garden)' : ''} expects disabled=${expectedDisabled}` });
+      }
+      if (sub.mac_address && secret.caller_id && norm(sub.mac_address) !== norm(secret.caller_id)) {
+        issues.push({ type: 'MAC_MISMATCH', detail: `Router caller-id ${secret.caller_id} != subscriber MAC ${sub.mac_address}` });
+      }
+      if (sub.password && secret.password && String(sub.password) !== String(secret.password)) {
+        issues.push({ type: 'PASSWORD_MISMATCH', detail: 'Router PPP password differs from the stored subscriber secret' });
+      }
+    }
+    for (const i of issues) addIssue(i.type);
+    if (issues.length) {
+      rows.push({
+        username: name,
+        subscriber_id: sub?.id || null,
+        client_code: sub?.client_code || null,
+        full_name: sub?.full_name || null,
+        status: sub?.status || null,
+        issues,
+        router: { profile: secret.profile, disabled: !!secret.disabled, caller_id: secret.caller_id || null, remote_address: secret.remote_address || null },
+        app: sub ? { package_name: sub.package_name, profile: sub.package_profile || null, status: sub.status, mac_address: sub.mac_address || null } : null,
+      });
+    }
+  }
+  for (const s of subs) {
+    if (!s.username || seen.has(String(s.username))) continue;
+    if (String(s.provisioning_mode || '').toUpperCase() !== 'ROUTER' || String(s.router_id) !== String(req.params.id)) continue;
+    const issue = { type: 'MISSING_ON_ROUTER', detail: 'Subscriber is assigned to this router but has no PPP secret' };
+    addIssue(issue.type);
+    rows.push({
+      username: s.username, subscriber_id: s.id, client_code: s.client_code, full_name: s.full_name, status: s.status,
+      issues: [issue], router: null,
+      app: { package_name: s.package_name, profile: s.package_profile || null, status: s.status, mac_address: s.mac_address || null },
+    });
+  }
+  res.json({ ok: true, router: { id: row.id, name: row.name }, router_secrets: secrets.length, matched_subscribers: subs.length, issues: rows.length, summary, rows });
+}));
+
+router.post('/routers/:id/ppp-audit/fix', asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const action = String(b.action || '').toUpperCase();
+  const username = String(b.username || '').trim();
+  if (!username) return res.status(400).json({ message: 'username is required' });
+  const r = await pool.query('SELECT * FROM network_routers WHERE id=$1', [req.params.id]);
+  if (!r.rows[0]) return res.status(404).json({ message: 'Router not found' });
+  const row = r.rows[0];
+  if (!['API', 'REST'].includes(String(row.integration_mode || 'API').toUpperCase())) {
+    return res.status(400).json({ message: 'PPPoE audit fixes are supported only for direct API/REST MikroTik routers' });
+  }
+  let result: any;
+  if (action === 'PUSH_TO_ROUTER') {
+    const sub = (await pool.query(
+      `SELECT s.*, bp.profile_name FROM subscribers s LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name WHERE s.username=$1`, [username])).rows[0];
+    if (!sub) return res.status(404).json({ message: 'No subscriber with this username' });
+    result = await mikrotikSyncPppSecret(row, sub);
+  } else if (action === 'ENABLE_ON_ROUTER' || action === 'DISABLE_ON_ROUTER') {
+    result = await mikrotikSetPppSecretDisabled(row, username, action === 'DISABLE_ON_ROUTER');
+  } else {
+    return res.status(400).json({ message: 'action must be PUSH_TO_ROUTER, ENABLE_ON_ROUTER or DISABLE_ON_ROUTER' });
+  }
+  await auditLog({ ...reqActor(req), action: 'PPPOE_AUDIT_FIX', entity_type: 'router', entity_id: req.params.id, details: { username, fix: action, result } });
+  res.json({ ok: true, result });
 }));
 
 router.post('/routers/:id/mikrotik/import', asyncHandler(async (req, res) => {

@@ -399,3 +399,38 @@ Code-level checks performed on this repository (December 2026):
 ---
 
 *Prepared for internal product/strategy use. Public pricing and competitor capabilities should be re-verified before commercial commitments.*
+
+---
+
+## 10. Addendum (6 December 2026) — status update after the parity build
+
+This addendum supersedes the matching rows above. It was verified against the code in this repository, not against marketing pages.
+
+**Closed since the original report:**
+
+| Former gap | Where it now lives |
+|---|---|
+| Dedicated BW clients + per-source costing + BW invoices/payments | `apps/api/migrations/010_bd_parity.sql`, `apps/api/src/routes/bw.ts`, `/bw` |
+| Upstream / IIG-NTTN transit billing and margin | Same migration and router (`upstream_providers`, `upstream_bills`, `upstream_payments`) |
+| Reseller per-package price book | `reseller_package_prices` + `resellers.ts` + reseller parity UI |
+| MFS reconciliation inbox | `/billing/mfs` + match/ignore/reopen endpoints in `billing.ts` |
+| Staff client scope (area / zone / reseller) | `staff_users.scope_type/scope_id`, `subscriber-scope.ts`, Settings → Staff |
+| Direct subscriber renew / recharge | Renew modal in `/subscribers` (amount, method, extend days, no-charge) |
+| Per-client billing overrides | `subscriber_billing_settings` (migration `011`): PREPAID/POSTPAID/FREE, permanent discount, invoice due day, grace override, tax profile, auto-renew |
+| Reusable VAT/tax profiles | `tax_profiles` + `/api/billing/tax-profiles` + `/billing/tax-profiles` |
+| IPAM | `ip_pools` / `ip_addresses`, `/api/ipam`, `/ipam` (allocation syncs `subscribers.ip_address`, conflict report) |
+| PPPoE router-vs-app audit | `GET/POST /api/network/routers/:id/ppp-audit[/fix]` + router 360 page |
+| OpenAPI / public API reference | `docs/openapi.json` (461 paths / 571 route declarations), served at `/api/docs` and `/api/docs/openapi.json`; regenerate with `pnpm docs:openapi` |
+| OLT provisioning beyond DB-only authorize | `integrations/olt-provisioning.ts` wired into authorize — **dry-run by default**, must be enabled per deployment |
+
+**Still open (not closable by a code change alone, or deliberately deferred):**
+
+- **Production proof:** load tests at 1k–10k subscribers, HA/failover, backup-restore and upgrade drills.
+- **Migration tooling:** no competitor-specific importers (CIS/Splynx/UISP/Sonar) with dry-run and rollback.
+- **OLT vendor breadth:** real Huawei/ZTE/CDATA/HSGQ/Fiberhome drivers and non-dry-run provisioning need hardware to verify.
+- **Native mobile apps** for field techs and customers (the portal remains a PWA).
+- **Accounting integrations** (Xero/QuickBooks/Sage/Tally) and e-invoicing.
+- **Multi-tenancy / SaaS control plane** (one operator per deployment by design).
+- **Support/SLA and compliance evidence** (SOC 2, external pen test), plus a **LICENSE file** (a legal/business decision).
+- **Full Bangla staff UI:** the customer portal is fully EN/BN; staff pages are still mostly English (the shell/navigation is translated).
+- **Long-tail integrations:** Zabbix, DDoS mitigation, Ubiquiti/Cambium, VoIP/CDR, IPTV.

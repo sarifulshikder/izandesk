@@ -12,7 +12,7 @@ import {
   ScrollText, Briefcase, Radio, Network, Shield, ShieldCheck, Wifi, Package,
   LifeBuoy, MessageSquare, Puzzle, Smartphone, ShoppingCart, Settings, Server,
   X, ChevronDown, ChevronRight, BellRing, Building2, AlertCircle, Ban, Sparkles,
-  ClipboardCheck, Globe2,
+  ClipboardCheck, Globe2, Percent,
 } from 'lucide-react';
 
 interface NavGroup {
@@ -182,6 +182,7 @@ export function Sidebar() {
         { name: 'Adjust Bill', href: '/billing/adjust-bill', icon: CreditCard },
         { name: 'Auto Suspend', href: '/billing/auto-suspend', icon: UserX },
         { name: 'MFS Reconciliation', href: '/billing/mfs', icon: Smartphone, badge: 'MFS' },
+        { name: 'Tax & VAT Profiles', href: '/billing/tax-profiles', icon: Percent },
         { name: 'BW & Upstream', href: '/bw', icon: Globe2, badge: 'BW' },
       ],
     },
@@ -204,6 +205,7 @@ export function Sidebar() {
       label: 'Network',
       items: [
         { name: 'Bandwidth & QoS', href: '/bandwidth', icon: Radio },
+        { name: 'IP Address Management', href: '/ipam', icon: Globe2, badge: 'IPAM' },
         { name: 'RADIUS & AAA', href: '/radius', icon: ShieldCheck },
         { name: 'WireGuard Overlay', href: '/wireguard', icon: Shield, badge: 'WG' },
         { name: 'ACS / TR-069', href: '/acs', icon: Wifi, badge: 'CWMP' },

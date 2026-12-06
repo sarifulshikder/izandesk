@@ -23,13 +23,13 @@ export function AreaHealthCard({ areas, total }: { areas: any[]; total?: number 
       <div className="card-body py-3">
         {areas.length > 0 ? (
           <div className="space-y-1">
-            {areas.slice(0, 6).map((area) => {
+            {areas.slice(0, 6).map((area, idx) => {
               const count = Number(area.total || 0);
               const active = Number(area.active || 0);
               const activePct = count > 0 ? Math.round((active / count) * 100) : 0;
               const href = area.area_id ? `/subscribers?area_id=${encodeURIComponent(area.area_id)}` : '/subscribers';
               return (
-                <Link key={area.area_id || 'unassigned'} href={href} className="group block px-2.5 py-2 rounded-lg border border-transparent hover:border-border hover:bg-muted/35 transition-colors">
+                <Link key={area.area_id || `unassigned-${idx}`} href={href} className="group block px-2.5 py-2 rounded-lg border border-transparent hover:border-border hover:bg-muted/35 transition-colors">
                   <div className="flex items-center justify-between gap-3 mb-1.5">
                     <span className="text-[11.5px] font-semibold truncate group-hover:text-primary transition-colors">{area.area_name}</span>
                     <span className="text-[9.5px] text-muted-foreground shrink-0 tabular-nums">{count} clients</span>

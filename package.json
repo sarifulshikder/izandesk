@@ -15,6 +15,7 @@
     "test:snmp": "node scripts/smoke-snmp.mjs",
     "test:diagnostics": "node scripts/smoke-diagnostics.mjs",
     "test:billing-webhook": "bash scripts/smoke-billing-webhook.sh",
+    "docs:openapi": "node scripts/generate-openapi.mjs",
     "seed:e2e": "node scripts/seed-e2e-fixtures.mjs"
   },
   "devDependencies": {

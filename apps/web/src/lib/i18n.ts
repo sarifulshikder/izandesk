@@ -125,6 +125,8 @@ const DICTIONARY: Record<string, Entry> = {
   'Auto Suspend': { en: 'Auto Suspend', bn: 'অটো সাসপেন্ড' },
   'BW & Upstream': { en: 'BW & Upstream', bn: 'BW ও আপস্ট্রিম' },
   'MFS Reconciliation': { en: 'MFS Reconciliation', bn: 'MFS রিকনসিলিয়েশন' },
+  'Tax & VAT Profiles': { en: 'Tax & VAT Profiles', bn: 'ট্যাক্স ও ভ্যাট প্রোফাইল' },
+  'IP Address Management': { en: 'IP Address Management', bn: 'আইপি ঠিকানা ব্যবস্থাপনা' },
   'Dedicated BW & Upstream': { en: 'Dedicated BW & Upstream', bn: 'ডেডিকেটেড BW ও আপস্ট্রিম' },
   // MFS reconciliation inbox
   'MFS Reconciliation Inbox': { en: 'MFS Reconciliation Inbox', bn: 'MFS রিকনসিলিয়েশন ইনবক্স' },

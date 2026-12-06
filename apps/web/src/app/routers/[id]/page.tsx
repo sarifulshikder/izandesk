@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { ArrowLeft, RefreshCw, Play, Server, Activity, Wifi, ShieldCheck, Link2, Globe, Cpu, HardDrive, ArrowDown, ArrowUp, Network, Users, Signal } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Play, Server, Activity, Wifi, ShieldCheck, Link2, Globe, Cpu, HardDrive, ArrowDown, ArrowUp, Network, Users, Signal, Search, Wrench, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 
 function modeBadge(m: string) {
@@ -61,6 +61,9 @@ export default function RouterDetailPage() {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [audit, setAudit] = useState<any | null>(null);
+  const [auditBusy, setAuditBusy] = useState<string | null>(null);
+  const [auditFilter, setAuditFilter] = useState('');
 
   const load = useCallback(async () => {
     if (!token || !id) return;
@@ -106,6 +109,40 @@ export default function RouterDetailPage() {
     return { ...r, message: r.ok ? `Walled-garden redirect rules provisioned.` : (r.message || 'Provisioning completed with notes') };
   });
   const syncRadiusNas = () => run('RADIUS NAS sync complete', () => apiFetch<any>('/api/network/routers/sync-radius-nas', { method: 'POST' }, token!));
+
+  const runPppAudit = async () => {
+    if (!token) return;
+    setAuditBusy('audit'); setError(null);
+    try {
+      const r = await apiFetch<any>(`/api/network/routers/${id}/ppp-audit`, {}, token);
+      setAudit(r);
+    } catch (e: any) { setError(e.message || 'PPPoE audit failed'); }
+    finally { setAuditBusy(null); }
+  };
+
+  const fixPpp = async (row: any, action: string) => {
+    if (!token) return;
+    setAuditBusy(`${action}-${row.username}`); setError(null);
+    try {
+      const r = await apiFetch<any>(`/api/network/routers/${id}/ppp-audit/fix`, { method: 'POST', body: JSON.stringify({ action, username: row.username }) }, token);
+      setMsg(`${action.replace(/_/g, ' ').toLowerCase()}: ${row.username} → ${JSON.stringify(r.result || {})}`);
+      const fresh = await apiFetch<any>(`/api/network/routers/${id}/ppp-audit`, {}, token);
+      setAudit(fresh);
+    } catch (e: any) { setError(e.message || 'Fix failed'); }
+    finally { setAuditBusy(null); }
+  };
+
+  const importPpp = async (row: any) => {
+    if (!token) return;
+    setAuditBusy(`import-${row.username}`); setError(null);
+    try {
+      const r = await apiFetch<any>(`/api/network/routers/${id}/mikrotik/import`, { method: 'POST', body: JSON.stringify({ type: 'ppp-secrets', selected: [row.username], options: { skip_existing: true } }) }, token);
+      setMsg(`Import ${row.username}: ${r.imported || 0} imported, ${r.skipped || 0} skipped, ${r.failed || 0} failed.`);
+      const fresh = await apiFetch<any>(`/api/network/routers/${id}/ppp-audit`, {}, token);
+      setAudit(fresh);
+    } catch (e: any) { setError(e.message || 'Import failed'); }
+    finally { setAuditBusy(null); }
+  };
 
   const derived = useMemo(() => {
     const online = sessions.filter(s => s.status === 'ONLINE').length;
@@ -284,6 +321,57 @@ export default function RouterDetailPage() {
           </div>
         </div>
       </div>
+
+      {isDirect && (
+        <div className="card overflow-hidden">
+          <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary" />PPPoE Audit <span className="text-xs font-normal text-muted-foreground">router /ppp/secret vs IzanDesk</span></div>
+              <div className="text-[11px] text-muted-foreground">Detects secrets missing in the app, subscribers missing on the router, and profile / status / MAC / password mismatches. Fix either side in place.</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input className="form-control max-w-[220px]" placeholder="Filter username or issue…" value={auditFilter} onChange={e => setAuditFilter(e.target.value)} />
+              <button onClick={runPppAudit} disabled={auditBusy === 'audit'} className="btn btn-primary btn-sm"><Search className={`w-3.5 h-3.5 ${auditBusy === 'audit' ? 'animate-spin' : ''}`} />Run audit</button>
+            </div>
+          </div>
+          {!audit ? (
+            <div className="p-6 text-sm text-muted-foreground">Run the audit to compare this router&apos;s PPP secrets with subscriber records.</div>
+          ) : (
+            <>
+              <div className="px-4 py-2 flex flex-wrap gap-2 border-b border-border/60 text-xs">
+                <span className="badge badge-info">{audit.router_secrets} secrets on router</span>
+                <span className="badge badge-secondary">{audit.matched_subscribers} matched subscribers</span>
+                <span className={`badge ${audit.issues ? 'badge-warning' : 'badge-success'}`}>{audit.issues} issue row(s)</span>
+                {Object.entries(audit.summary || {}).map(([k, v]) => <span key={k} className="badge badge-outline">{k.replace(/_/g, ' ')}: {String(v)}</span>)}
+              </div>
+              <div className="table-wrap overflow-auto max-h-[520px]">
+                <table className="table table-hover text-[11px]">
+                  <thead className="sticky top-0 z-10"><tr><th className="px-3 py-2.5">Username</th><th className="px-3 py-2.5">Subscriber</th><th className="px-3 py-2.5">Issues</th><th className="px-3 py-2.5">Router state</th><th className="px-3 py-2.5">Fixes</th></tr></thead>
+                  <tbody>
+                    {(audit.rows || []).filter((r: any) => !auditFilter || `${r.username} ${r.full_name || ''} ${(r.issues || []).map((i: any) => i.type).join(' ')}`.toLowerCase().includes(auditFilter.toLowerCase())).map((r: any) => (
+                      <tr key={r.username} className="border-t border-border/70">
+                        <td className="px-3 py-2.5 font-mono">{r.username}</td>
+                        <td className="px-3 py-2.5">{r.subscriber_id ? <><div className="font-medium">{r.full_name}</div><div className="text-muted-foreground">{r.client_code} · {r.status}</div></> : <span className="text-warning">Not in IzanDesk</span>}</td>
+                        <td className="px-3 py-2.5">{(r.issues || []).map((i: any) => <div key={i.type} className="flex items-start gap-1"><AlertTriangle className="w-3 h-3 mt-0.5 text-warning shrink-0" /><span><b>{String(i.type).replace(/_/g, ' ')}</b> — {i.detail}</span></div>)}</td>
+                        <td className="px-3 py-2.5">{r.router ? <><div>profile: <span className="font-mono">{r.router.profile}</span></div><div>disabled: <b>{String(!!r.router.disabled)}</b></div><div className="text-muted-foreground font-mono">{r.router.caller_id || '-'}</div></> : '-'}</td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {r.subscriber_id && <button onClick={() => fixPpp(r, 'PUSH_TO_ROUTER')} disabled={!!auditBusy} className="btn btn-outline btn-sm"><Wrench className="w-3 h-3" />Push</button>}
+                            {!r.subscriber_id && <button onClick={() => importPpp(r)} disabled={!!auditBusy} className="btn btn-outline btn-sm">Import</button>}
+                            {r.router?.disabled && <button onClick={() => fixPpp(r, 'ENABLE_ON_ROUTER')} disabled={!!auditBusy} className="btn btn-outline btn-sm"><CheckCircle2 className="w-3 h-3" />Enable</button>}
+                            {r.router && !r.router.disabled && <button onClick={() => fixPpp(r, 'DISABLE_ON_ROUTER')} disabled={!!auditBusy} className="btn btn-outline btn-sm">Disable</button>}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {!(audit.rows || []).length && <tr><td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">Router and IzanDesk agree on every PPP secret.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

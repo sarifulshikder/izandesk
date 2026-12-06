@@ -627,6 +627,34 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
 
+/**
+ * Enable/disable a PPP secret without touching its profile or password.
+ * Used by the PPPoE audit to reconcile router state with subscriber status.
+ */
+export async function mikrotikSetPppSecretDisabled(r: RouterRow, username: string, disabled: boolean) {
+  const mode = String(r.integration_mode || 'API').toUpperCase();
+  const uname = String(username || '').trim();
+  if (!uname) return { ok: false, skipped: true, reason: 'no username' };
+  const flag = disabled ? 'yes' : 'no';
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const existing: any[] = await restFetch(o, `/ppp/secret?name=${encodeURIComponent(uname)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ppp/secret?name=${encodeURIComponent(uname)}`); throw e; }) as any;
+    if (!Array.isArray(existing) || !existing.length) return { ok: true, action: 'not_found', mode: 'REST' };
+    const id = existing[0]['.id'] || existing[0].id;
+    await restSend(o, 'PATCH', `/ppp/secret/${id}`, { disabled: flag }).catch(async (e) => { if (o.scheme === 'https') return restSendHttps(o, 'PATCH', `/ppp/secret/${id}`, { disabled: flag }); throw e; });
+    return { ok: true, action: disabled ? 'disabled' : 'enabled', mode: 'REST' };
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let __ok = true;
+  try {
+    const all: any[] = await api.write('/ppp/secret/print').catch(() => []) as any;
+    const existing = (all || []).find((x: any) => String(x.name) === uname);
+    if (!existing) return { ok: true, action: 'not_found', mode: 'API' };
+    await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, `=disabled=${flag}`]);
+    return { ok: true, action: disabled ? 'disabled' : 'enabled', mode: 'API' };
+  } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+}
+
 export async function mikrotikRemovePppSecret(r: RouterRow, username: string) {
   const mode = String(r.integration_mode || 'API').toUpperCase();
   const uname = String(username || '').trim();

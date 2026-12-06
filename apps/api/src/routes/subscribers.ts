@@ -52,6 +52,42 @@ const EXTRA_SUBSCRIBER_OTHER = ['old_expiry_date', 'excess_amount'];
 const EXTRA_SUBSCRIBER_FIELDS = [...EXTRA_SUBSCRIBER_TEXT, ...EXTRA_SUBSCRIBER_BOOL, ...EXTRA_SUBSCRIBER_OTHER];
 const EXTRA_FIELD_COUNT = EXTRA_SUBSCRIBER_FIELDS.length;
 
+// Per-subscriber billing overrides live in subscriber_billing_settings so the
+// wide subscribers row and its positional INSERT/UPDATE stay untouched.
+const BILLING_MODES = ['PREPAID', 'POSTPAID', 'FREE'];
+const BILLING_SETTING_KEYS = ['billing_mode', 'permanent_discount', 'invoice_due_day', 'grace_days', 'tax_profile_id', 'auto_renew'];
+
+function parseBillingSettings(b: any, cur: any): Record<string, any> | null {
+  const out: Record<string, any> = {};
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(b || {}, k);
+  if (has('billing_mode')) out.billing_mode = enumVal(b.billing_mode, BILLING_MODES, 'billing_mode', 'POSTPAID');
+  if (has('permanent_discount')) out.permanent_discount = moneyVal(b.permanent_discount, 'permanent_discount');
+  if (has('invoice_due_day')) out.invoice_due_day = (b.invoice_due_day === '' || b.invoice_due_day == null) ? null : intVal(b.invoice_due_day, 'invoice_due_day', { min: 1, max: 31 });
+  if (has('grace_days')) out.grace_days = (b.grace_days === '' || b.grace_days == null) ? null : intVal(b.grace_days, 'grace_days', { min: 0, max: 60 });
+  if (has('tax_profile_id')) out.tax_profile_id = nullableStr(b.tax_profile_id);
+  if (has('auto_renew')) out.auto_renew = boolVal(b.auto_renew, cur?.auto_renew ?? false);
+  return Object.keys(out).length ? out : null;
+}
+
+async function saveBillingSettings(subscriberId: string, settings: Record<string, any> | null) {
+  if (!settings) return;
+  if (settings.tax_profile_id) {
+    const t = await pool.query('SELECT id FROM tax_profiles WHERE id=$1', [settings.tax_profile_id]);
+    if (!t.rows[0]) throw new ValidationError('tax_profile_id does not reference an existing tax profile');
+  }
+  const keys = Object.keys(settings).filter((k) => BILLING_SETTING_KEYS.includes(k));
+  if (!keys.length) return;
+  const vals = [subscriberId, ...keys.map((k) => settings[k])];
+  const cols = ['subscriber_id', ...keys];
+  const placeholders = vals.map((_, i) => `$${i + 1}`);
+  const updates = keys.map((k, i) => `${k}=$${i + 2}`).join(', ');
+  await pool.query(
+    `INSERT INTO subscriber_billing_settings(${cols.join(',')}) VALUES(${placeholders.join(',')})
+     ON CONFLICT (subscriber_id) DO UPDATE SET ${updates}, updated_at=now()`,
+    vals,
+  );
+}
+
 const uploadDir = path.resolve(__dirname, '../../../uploads/kyc');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
@@ -336,6 +372,13 @@ async function buildPayload(b: any, cur: any) {
     p.tax_percent = +t.toFixed(2);
   }
 
+  // Per-client billing overrides (mode, discount, due day, grace, tax profile).
+  p.billing_settings = parseBillingSettings(b, cur);
+  if (p.billing_settings?.tax_profile_id) {
+    const tp = await pool.query('SELECT id FROM tax_profiles WHERE id=$1', [p.billing_settings.tax_profile_id]);
+    if (!tp.rows[0]) throw new ValidationError('tax_profile_id does not reference an existing tax profile');
+  }
+
   // SRZone-parity fields
   for (const key of EXTRA_SUBSCRIBER_TEXT) p[key] = nullableStr(get(key));
   for (const key of EXTRA_SUBSCRIBER_BOOL) p[key] = boolVal(get(key), cur?.[key] ?? false);
@@ -387,12 +430,15 @@ const FROM_SQL = `
   LEFT JOIN zones z ON z.id=s.zone_id
   LEFT JOIN distribution_boxes d ON d.id=s.distribution_box_id
   LEFT JOIN network_routers nr ON nr.id=s.router_id
-  LEFT JOIN resellers rs ON rs.id=s.reseller_id`;
+  LEFT JOIN resellers rs ON rs.id=s.reseller_id
+  LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id`;
 
 const LIST_SELECT = `
   SELECT s.*, a.name as area_name, z.name as zone_name, d.name as distribution_box_name, d.code as distribution_box_code,
          nr.name as router_name, nr.integration_mode as router_integration_mode,
-         rs.name as reseller_name, rs.code as reseller_code
+         rs.name as reseller_name, rs.code as reseller_code,
+         COALESCE(sbs.billing_mode,'POSTPAID') as billing_mode, sbs.permanent_discount, sbs.invoice_due_day,
+         sbs.grace_days as billing_grace_days, sbs.tax_profile_id, sbs.auto_renew
   ${FROM_SQL}`;
 
 function buildFilters(req: any, bizToday: string) {
@@ -788,9 +834,14 @@ router.get('/:id', asyncHandler(async (req, res) => {
     ? (await pool.query('SELECT username, profile, framed_ip_address, status, last_synced_at, last_error FROM radius_users WHERE username=$1', [sub.username])).rows[0] || null
     : null;
   const suspensionLogs = (await pool.query(`SELECT id, action, stage, reason, details, triggered_by, created_at FROM billing_suspension_logs WHERE subscriber_id=$1 ORDER BY created_at DESC LIMIT 10`, [req.params.id])).rows;
+  const billingSettings = (await pool.query(
+    `SELECT sbs.*, tp.name AS tax_profile_name, tp.rate AS tax_profile_rate
+     FROM subscriber_billing_settings sbs LEFT JOIN tax_profiles tp ON tp.id=sbs.tax_profile_id
+     WHERE sbs.subscriber_id=$1`, [req.params.id])).rows[0] || null;
 
   res.json(sanitizeSubscriber({
     ...sub,
+    billing_settings: billingSettings,
     kyc_documents: kyc.rows,
     quota,
     package_info: pkg,
@@ -909,6 +960,8 @@ router.post('/', asyncHandler(async (req, res) => {
     }
   }
   if (!created) throw new Error('Could not allocate a unique client code');
+
+  await saveBillingSettings(created.id, p.billing_settings);
 
   // created-expired marker: blocks monthly invoicing + proves payment-gated activation is still pending.
   if (createdExpired) {
@@ -1032,6 +1085,8 @@ router.put('/:id', asyncHandler(async (req, res) => {
     ...EXTRA_SUBSCRIBER_FIELDS.map((key) => p[key] ?? null),
     p.portal_password ?? null,
   ])).rows[0];
+
+  await saveBillingSettings(req.params.id, p.billing_settings);
 
   // Clean up stale network artifacts when the username or router binding changes.
   if (usernameChanged && existing.username) {

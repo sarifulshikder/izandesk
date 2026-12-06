@@ -50,6 +50,7 @@ import geoRouter from './routes/geo';
 import inventoryRouter from './routes/inventory';
 import gisRouter from './routes/gis';
 import networkRouter from './routes/network';
+import ipamRouter from './routes/ipam';
 import oltRouter from './routes/olt';
 import radiusRouter from './routes/radius';
 import wireguardRouter from './routes/wireguard';
@@ -58,6 +59,7 @@ import resellersRouter from './routes/resellers';
 import ticketsRouter from './routes/tickets';
 import messagingRouter from './routes/messaging';
 import brandingRouter from './routes/branding';
+import docsRouter from './routes/docs';
 import portalRouter from './routes/portal';
 import captiveRouter from './routes/captive';
 import systemRouter from './routes/system';
@@ -334,6 +336,7 @@ async function bootstrap() {
     lite: LITE_MODE,
   });
   app.use('/api/branding', brandingRouter);
+  app.use('/api/docs', docsRouter);
   app.use('/api/portal', portalRouter);
   // Public captive expiry portal (router-redirected notice page): no auth,
   // rate-limited per IP inside the router.
@@ -573,6 +576,7 @@ async function bootstrap() {
 
   // Phase 3: Network OSS, OLT, AAA/RADIUS, WireGuard overlay
   app.use('/api/network', authMiddleware, networkRouter);
+  app.use('/api/ipam', authMiddleware, ipamRouter);
   app.use('/api/olt', authMiddleware, oltRouter);
   app.use('/api/radius', authMiddleware, radiusRouter);
   app.use('/api/wireguard', authMiddleware, wireguardRouter);

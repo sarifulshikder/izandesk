@@ -1,0 +1,281 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { useAuth } from '@/lib/auth-context';
+import { apiFetch } from '@/lib/api';
+import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Search, Server, Trash2, UserPlus, XCircle } from 'lucide-react';
+
+type AnyObj = Record<string, any>;
+
+const emptyPool = { name: '', cidr: '', gateway: '', dns1: '', dns2: '', vlan: '', router_id: '', description: '' };
+
+/**
+ * IPAM workbench: pools → addresses → subscribers.
+ * Allocation also writes subscribers.ip_address so AAA/provisioning keeps
+ * working from the same field as before.
+ */
+export default function IpamPage() {
+  const { token } = useAuth();
+  const [pools, setPools] = useState<AnyObj[]>([]);
+  const [addresses, setAddresses] = useState<AnyObj[]>([]);
+  const [subscribers, setSubscribers] = useState<AnyObj[]>([]);
+  const [routers, setRouters] = useState<AnyObj[]>([]);
+  const [conflicts, setConflicts] = useState<AnyObj | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const [poolDraft, setPoolDraft] = useState<any>(emptyPool);
+  const [editingPool, setEditingPool] = useState<string | null>(null);
+  const [filter, setFilter] = useState({ pool_id: '', status: '', q: '' });
+  const [alloc, setAlloc] = useState({ pool_id: '', subscriber_id: '', ip: '' });
+
+  const qs = (o: AnyObj) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(o)) if (v !== '' && v != null) p.set(k, String(v));
+    return p.toString();
+  };
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    setLoading(true); setError(null);
+    try {
+      const [p, a, s, r, c] = await Promise.all([
+        apiFetch<any>('/api/ipam/pools', {}, token),
+        apiFetch<any>(`/api/ipam/addresses?${qs({ ...filter, limit: 300 })}`, {}, token),
+        apiFetch<any>('/api/subscribers?limit=200', {}, token),
+        apiFetch<any>('/api/network/routers', {}, token).catch(() => ({ data: [] })),
+        apiFetch<any>('/api/ipam/conflicts', {}, token).catch(() => null),
+      ]);
+      setPools(p.data || []);
+      setAddresses(a.data || []);
+      setSubscribers(s.data || []);
+      setRouters(r.data || []);
+      setConflicts(c);
+    } catch (e: any) { setError(e.message); } finally { setLoading(false); }
+  }, [token, filter]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const savePool = async () => {
+    if (!token) return;
+    setBusy('pool'); setError(null); setMsg(null);
+    try {
+      const body = { ...poolDraft, vlan: poolDraft.vlan === '' ? null : Number(poolDraft.vlan) };
+      if (editingPool) await apiFetch<any>(`/api/ipam/pools/${editingPool}`, { method: 'PUT', body: JSON.stringify(body) }, token);
+      else await apiFetch<any>('/api/ipam/pools', { method: 'POST', body: JSON.stringify(body) }, token);
+      setMsg(editingPool ? 'Pool updated.' : 'Pool created.');
+      setPoolDraft(emptyPool); setEditingPool(null);
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const editPool = (p: AnyObj) => {
+    setEditingPool(p.id);
+    setPoolDraft({ name: p.name, cidr: p.cidr, gateway: p.gateway || '', dns1: p.dns1 || '', dns2: p.dns2 || '', vlan: p.vlan ?? '', router_id: p.router_id || '', description: p.description || '' });
+    setMsg(null); setError(null);
+  };
+
+  const deletePool = async (p: AnyObj) => {
+    if (!token || !window.confirm(`Delete pool "${p.name}" and its address rows?`)) return;
+    setBusy('del-' + p.id); setError(null); setMsg(null);
+    try {
+      await apiFetch<any>(`/api/ipam/pools/${p.id}`, { method: 'DELETE' }, token);
+      setMsg('Pool deleted.');
+      if (editingPool === p.id) { setEditingPool(null); setPoolDraft(emptyPool); }
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const generate = async (p: AnyObj) => {
+    if (!token) return;
+    setBusy('gen-' + p.id); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/ipam/pools/${p.id}/generate`, { method: 'POST', body: JSON.stringify({}) }, token);
+      setMsg(`Generated ${r.created ?? 0} address row(s) for ${p.cidr}.`);
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const allocate = async () => {
+    if (!token) return;
+    if (!alloc.subscriber_id || (!alloc.pool_id && !alloc.ip)) { setError('Pick a subscriber and a pool (or a specific IP).'); return; }
+    setBusy('alloc'); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>('/api/ipam/addresses/allocate', { method: 'POST', body: JSON.stringify({ ...alloc, ip: alloc.ip || undefined }) }, token);
+      setMsg(`Allocated ${r.address?.ip} to ${r.subscriber?.full_name || r.subscriber?.client_code}.`);
+      setAlloc(a => ({ ...a, ip: '' }));
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const release = async (a: AnyObj) => {
+    if (!token || !window.confirm(`Release ${a.ip}? The subscriber's IP field is cleared.`)) return;
+    setBusy('rel-' + a.id); setError(null); setMsg(null);
+    try {
+      await apiFetch<any>(`/api/ipam/addresses/${a.id}/release`, { method: 'POST', body: JSON.stringify({}) }, token);
+      setMsg(`Released ${a.ip}.`);
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const totals = pools.reduce((acc, p) => ({
+    total: acc.total + Number(p.address_total || 0),
+    allocated: acc.allocated + Number(p.address_allocated || 0),
+    free: acc.free + Number(p.address_free || 0),
+  }), { total: 0, allocated: 0, free: 0 });
+  const conflictCount = Number(conflicts?.summary?.duplicate_subscriber_ips || 0) + Number(conflicts?.summary?.duplicate_allocations || 0) + Number(conflicts?.summary?.unmanaged_subscriber_ips || 0);
+
+  return (
+    <div className="space-y-5">
+      <div className="page-header items-start">
+        <div>
+          <span className="page-eyebrow">Network · IP address management</span>
+          <h1 className="page-title">IPAM</h1>
+          <p className="page-subtitle">Define pools, allocate addresses to subscribers and detect duplicates. Allocation syncs the subscriber&apos;s IP so RADIUS/PPP provisioning uses the same value.</p>
+        </div>
+        <div className="page-actions">
+          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+        </div>
+      </div>
+
+      {error && <div className="alert alert-danger">{error}</div>}
+      {msg && <div className="alert alert-success">{msg}</div>}
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="dash-stat dash-stat-primary"><span className="dash-stat-body"><span className="dash-stat-label">Pools</span><span className="dash-stat-value">{pools.length}</span><span className="dash-stat-hint">IPv4 ranges</span></span></div>
+        <div className="dash-stat dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Addresses</span><span className="dash-stat-value">{totals.total}</span><span className="dash-stat-hint">generated rows</span></span></div>
+        <div className="dash-stat dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Allocated</span><span className="dash-stat-value">{totals.allocated}</span><span className="dash-stat-hint">assigned to subscribers</span></span></div>
+        <div className={`dash-stat ${conflictCount ? 'dash-stat-warning' : 'dash-stat-secondary'}`}><span className="dash-stat-body"><span className="dash-stat-label">Conflicts</span><span className="dash-stat-value">{conflictCount}</span><span className="dash-stat-hint">duplicate / unmanaged IPs</span></span></div>
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <h2 className="font-bold flex items-center gap-2"><Globe2 className="w-4 h-4 text-primary" />{editingPool ? 'Edit pool' : 'New pool'}</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div><label className="form-label">Name</label><input className="form-control" value={poolDraft.name} onChange={e => setPoolDraft((d: any) => ({ ...d, name: e.target.value }))} placeholder="e.g. PPPoE Residential" /></div>
+          <div><label className="form-label">CIDR</label><input className="form-control" value={poolDraft.cidr} onChange={e => setPoolDraft((d: any) => ({ ...d, cidr: e.target.value }))} placeholder="10.10.0.0/24" /></div>
+          <div><label className="form-label">Gateway</label><input className="form-control" value={poolDraft.gateway} onChange={e => setPoolDraft((d: any) => ({ ...d, gateway: e.target.value }))} placeholder="10.10.0.1" /></div>
+          <div><label className="form-label">VLAN</label><input className="form-control" type="number" value={poolDraft.vlan} onChange={e => setPoolDraft((d: any) => ({ ...d, vlan: e.target.value }))} placeholder="100" /></div>
+          <div><label className="form-label">DNS 1</label><input className="form-control" value={poolDraft.dns1} onChange={e => setPoolDraft((d: any) => ({ ...d, dns1: e.target.value }))} /></div>
+          <div><label className="form-label">DNS 2</label><input className="form-control" value={poolDraft.dns2} onChange={e => setPoolDraft((d: any) => ({ ...d, dns2: e.target.value }))} /></div>
+          <div>
+            <label className="form-label">Router</label>
+            <select className="form-control" value={poolDraft.router_id} onChange={e => setPoolDraft((d: any) => ({ ...d, router_id: e.target.value }))}>
+              <option value="">Not linked</option>
+              {routers.map((r: AnyObj) => <option key={r.id} value={r.id}>{r.name || r.host}</option>)}
+            </select>
+          </div>
+          <div><label className="form-label">Description</label><input className="form-control" value={poolDraft.description} onChange={e => setPoolDraft((d: any) => ({ ...d, description: e.target.value }))} /></div>
+        </div>
+        <div className="flex justify-end gap-2">
+          {editingPool && <button onClick={() => { setEditingPool(null); setPoolDraft(emptyPool); }} className="btn btn-outline">Cancel</button>}
+          <button onClick={savePool} disabled={busy === 'pool' || !poolDraft.name || !poolDraft.cidr} className="btn btn-primary"><Plus className="w-4 h-4" />{editingPool ? 'Save pool' : 'Create pool'}</button>
+        </div>
+      </div>
+
+      <div className="card overflow-hidden">
+        <div className="p-4 flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />Pools</h2></div>
+        <div className="table-wrap overflow-auto">
+          <table className="table table-hover text-sm w-full min-w-[860px]">
+            <thead><tr><th>Pool</th><th>CIDR</th><th>Gateway</th><th>VLAN</th><th>Router</th><th>Used / Total</th><th>Actions</th></tr></thead>
+            <tbody>
+              {pools.map(p => (
+                <tr key={p.id}>
+                  <td className="font-medium">{p.name}<div className="text-[11px] text-muted-foreground">{p.description || ''}</div></td>
+                  <td className="font-mono text-xs">{p.cidr}</td>
+                  <td className="font-mono text-xs">{p.gateway || '-'}</td>
+                  <td>{p.vlan ?? '-'}</td>
+                  <td>{p.router_name || '-'}</td>
+                  <td className="tabular-nums">{p.address_allocated || 0} / {p.address_total || 0} <span className="text-muted-foreground">({p.address_free || 0} free)</span></td>
+                  <td>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button onClick={() => generate(p)} disabled={busy === 'gen-' + p.id} className="btn btn-outline btn-sm">Generate</button>
+                      <button onClick={() => editPool(p)} className="btn btn-outline btn-sm">Edit</button>
+                      <button onClick={() => deletePool(p)} disabled={busy === 'del-' + p.id} className="btn btn-outline btn-sm text-danger"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!pools.length && <tr><td colSpan={7} className="text-center text-muted-foreground py-10">{loading ? 'Loading pools…' : 'No pools yet. Create one above, then Generate its addresses.'}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <h2 className="font-bold flex items-center gap-2"><UserPlus className="w-4 h-4 text-primary" />Allocate address</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label className="form-label">Subscriber</label>
+            <select className="form-control" value={alloc.subscriber_id} onChange={e => setAlloc(a => ({ ...a, subscriber_id: e.target.value }))}>
+              <option value="">Select subscriber…</option>
+              {subscribers.map((s: AnyObj) => <option key={s.id} value={s.id}>{s.client_code} · {s.full_name}{s.ip_address ? ` (${s.ip_address})` : ''}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="form-label">Pool</label>
+            <select className="form-control" value={alloc.pool_id} onChange={e => setAlloc(a => ({ ...a, pool_id: e.target.value }))}>
+              <option value="">Next free address…</option>
+              {pools.map((p: AnyObj) => <option key={p.id} value={p.id}>{p.name} ({p.cidr})</option>)}
+            </select>
+          </div>
+          <div><label className="form-label">Specific IP (optional)</label><input className="form-control font-mono" value={alloc.ip} onChange={e => setAlloc(a => ({ ...a, ip: e.target.value }))} placeholder="10.10.0.25" /></div>
+          <div className="flex items-end"><button onClick={allocate} disabled={busy === 'alloc'} className="btn btn-primary w-full"><Network className="w-4 h-4" />Allocate</button></div>
+        </div>
+      </div>
+
+      <div className="card overflow-hidden">
+        <div className="p-4 flex flex-wrap items-center gap-2">
+          <h2 className="font-bold flex items-center gap-2 mr-2"><Network className="w-4 h-4 text-primary" />Addresses</h2>
+          <select className="form-control max-w-[220px]" value={filter.pool_id} onChange={e => setFilter(f => ({ ...f, pool_id: e.target.value }))}>
+            <option value="">All pools</option>
+            {pools.map((p: AnyObj) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <select className="form-control max-w-[180px]" value={filter.status} onChange={e => setFilter(f => ({ ...f, status: e.target.value }))}>
+            <option value="">All statuses</option><option value="FREE">Free</option><option value="ALLOCATED">Allocated</option><option value="RESERVED">Reserved</option>
+          </select>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input className="form-control !pl-8 max-w-[240px]" placeholder="IP, name, code…" value={filter.q} onChange={e => setFilter(f => ({ ...f, q: e.target.value }))} />
+          </div>
+        </div>
+        <div className="table-wrap overflow-auto">
+          <table className="table table-hover text-sm w-full min-w-[820px]">
+            <thead><tr><th>IP</th><th>Pool</th><th>Status</th><th>Subscriber</th><th>Assigned</th><th>Actions</th></tr></thead>
+            <tbody>
+              {addresses.map(a => (
+                <tr key={a.id}>
+                  <td className="font-mono text-xs">{a.ip}</td>
+                  <td>{a.pool_name}</td>
+                  <td>
+                    {a.status === 'ALLOCATED' ? <span className="badge badge-success"><CheckCircle2 className="w-3 h-3 inline" /> Allocated</span>
+                      : a.status === 'RESERVED' ? <span className="badge badge-warning">Reserved</span>
+                      : <span className="badge badge-secondary">Free</span>}
+                  </td>
+                  <td>{a.subscriber_name ? `${a.client_code || ''} · ${a.subscriber_name}` : '-'}</td>
+                  <td className="text-xs text-muted-foreground">{a.assigned_at ? new Date(a.assigned_at).toLocaleString() : '-'}</td>
+                  <td>{a.status !== 'FREE' && <button onClick={() => release(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-sm"><XCircle className="w-3.5 h-3.5" />Release</button>}</td>
+                </tr>
+              ))}
+              {!addresses.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-10">{loading ? 'Loading addresses…' : 'No addresses. Generate a pool to populate its range.'}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <h2 className="font-bold flex items-center gap-2"><AlertTriangle className={`w-4 h-4 ${conflictCount ? 'text-warning' : 'text-success'}`} />Conflicts &amp; reconciliation</h2>
+        {!conflicts ? <div className="text-xs text-muted-foreground">No conflict data.</div> : conflictCount === 0 ? (
+          <div className="text-sm text-muted-foreground flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-success" />No duplicate or unmanaged subscriber IPs found.</div>
+        ) : (
+          <div className="space-y-3 text-sm">
+            {!!conflicts.duplicate_subscriber_ips?.length && <div><div className="font-semibold text-warning">Duplicate IP on subscribers</div>{conflicts.duplicate_subscriber_ips.map((r: any) => <div key={r.ip_address} className="text-xs text-muted-foreground"><span className="font-mono">{r.ip_address}</span> used by {r.count}: {(r.subscribers || []).join(', ')}</div>)}</div>}
+            {!!conflicts.duplicate_allocations?.length && <div><div className="font-semibold text-warning">Duplicate allocations</div>{conflicts.duplicate_allocations.map((r: any) => <div key={r.ip} className="text-xs text-muted-foreground"><span className="font-mono">{r.ip}</span> allocated {r.count}×: {(r.subscribers || []).join(', ')}</div>)}</div>}
+            {!!conflicts.unmanaged_subscriber_ips?.length && <div><div className="font-semibold">Subscriber IPs not managed by IPAM</div><div className="text-xs text-muted-foreground">{(conflicts.unmanaged_subscriber_ips || []).slice(0, 25).map((r: any) => `${r.client_code || r.id}=${r.ip_address}`).join(', ')}{conflicts.unmanaged_subscriber_ips.length > 25 ? '…' : ''}</div></div>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

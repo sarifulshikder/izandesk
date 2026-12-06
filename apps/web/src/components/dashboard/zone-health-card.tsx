@@ -23,7 +23,7 @@ export function ZoneHealthCard({ zones, total }: { zones: any[]; total?: number 
       <div className="card-body py-3">
         {zones.length > 0 ? (
           <div className="space-y-1">
-            {zones.slice(0, 8).map((z) => {
+            {zones.slice(0, 8).map((z, idx) => {
               const count = Number(z.total || 0);
               const active = Number(z.active || 0);
               const online = Number(z.online || 0);
@@ -31,7 +31,7 @@ export function ZoneHealthCard({ zones, total }: { zones: any[]; total?: number 
               const activePct = count > 0 ? Math.round((active / count) * 100) : 0;
               const href = z.zone_id ? `/subscribers?zone_id=${encodeURIComponent(z.zone_id)}` : '/subscribers';
               return (
-                <Link key={z.zone_id || 'unassigned'} href={href} className="group block px-2.5 py-2 rounded-lg border border-transparent hover:border-border hover:bg-muted/35 transition-colors">
+                <Link key={z.zone_id || `unassigned-${idx}`} href={href} className="group block px-2.5 py-2 rounded-lg border border-transparent hover:border-border hover:bg-muted/35 transition-colors">
                   <div className="flex items-center justify-between gap-3 mb-1.5">
                     <span className="text-[11.5px] font-semibold truncate group-hover:text-primary transition-colors">{z.area_name} / {z.zone_name}</span>
                     <span className="text-[9.5px] text-muted-foreground shrink-0 tabular-nums">{count} clients</span>

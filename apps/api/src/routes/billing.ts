@@ -126,6 +126,60 @@ router.post('/policies', asyncHandler(async (req, res) => {
   res.status(201).json({ ok: true, policy: r.rows[0] });
 }));
 
+/* ------------------------------------------------------------------ */
+/* Tax profiles (reusable VAT/SD rates, assigned per subscriber)       */
+/* ------------------------------------------------------------------ */
+
+router.get('/tax-profiles', asyncHandler(async (_req, res) => {
+  const r = await pool.query(`SELECT tp.*,
+      (SELECT COUNT(*)::int FROM subscriber_billing_settings sbs WHERE sbs.tax_profile_id=tp.id) AS subscriber_count
+    FROM tax_profiles tp ORDER BY tp.is_default DESC, tp.name ASC`);
+  res.json({ ok: true, data: r.rows });
+}));
+
+router.post('/tax-profiles', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const rate = Number(b.rate);
+  if (!name) return res.status(400).json({ message: 'name is required' });
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) return res.status(400).json({ message: 'rate must be between 0 and 100' });
+  if (b.is_default) await pool.query('UPDATE tax_profiles SET is_default=false');
+  const r = await pool.query(`INSERT INTO tax_profiles(name, rate, description, is_default, is_active)
+    VALUES($1,$2,$3,$4,$5) ON CONFLICT (name) DO UPDATE SET rate=EXCLUDED.rate, description=EXCLUDED.description,
+      is_default=EXCLUDED.is_default, is_active=EXCLUDED.is_active, updated_at=now() RETURNING *`,
+    [name, +rate.toFixed(2), b.description || null, !!b.is_default, b.is_active !== false]);
+  res.status(201).json({ ok: true, profile: r.rows[0] });
+}));
+
+router.put('/tax-profiles/:id', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const b = req.body || {};
+  if (b.rate !== undefined) {
+    const rate = Number(b.rate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100) return res.status(400).json({ message: 'rate must be between 0 and 100' });
+  }
+  if (b.is_default) await pool.query('UPDATE tax_profiles SET is_default=false WHERE id <> $1', [req.params.id]);
+  const r = await pool.query(`UPDATE tax_profiles SET
+      name=COALESCE($2,name), rate=COALESCE($3,rate), description=$4,
+      is_default=COALESCE($5,is_default), is_active=COALESCE($6,is_active), updated_at=now()
+    WHERE id=$1 RETURNING *`,
+    [req.params.id, b.name ? String(b.name).trim() : null,
+     b.rate === undefined ? null : +Number(b.rate).toFixed(2),
+     b.description === undefined ? null : (b.description || null),
+     b.is_default === undefined ? null : !!b.is_default,
+     b.is_active === undefined ? null : !!b.is_active]);
+  if (!r.rows[0]) return res.status(404).json({ message: 'Tax profile not found' });
+  res.json({ ok: true, profile: r.rows[0] });
+}));
+
+router.delete('/tax-profiles/:id', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const r = await pool.query('DELETE FROM tax_profiles WHERE id=$1 RETURNING id', [req.params.id]);
+  if (!r.rows[0]) return res.status(404).json({ message: 'Tax profile not found' });
+  res.json({ ok: true });
+}));
+
 router.post('/suspension/evaluate', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   await ensureOverdueInvoiceStatuses();
