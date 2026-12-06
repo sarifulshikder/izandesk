@@ -30,12 +30,20 @@ All complete architectural blueprints, database schemas, and feature catalogs ar
 
    *Pre-production verification for the auth, billing, network, and packaging hardening changes.*
 
+8. **[OpenAPI Endpoint Inventory](./docs/openapi.json)**
+
+   *Generated from the Express route declarations and served at `/api/docs` (searchable UI) and `/api/docs/openapi.json`. Regenerate with `pnpm docs:openapi`.*
+
+9. **[ISP Software Market Comparison](./docs/izandesk-market-comparison-2026-12.md)**
+
+   *IzanDesk vs. CIS, ISPbills, Splynx, Sonar and the open-source RADIUS stack, with a current status addendum.*
+
 ---
 
 ## ⚡ Core Architecture Highlights
 
 - **Frontend:** Next.js 16 (App Router, React 19, Turbopack; `proxy.ts` network boundary) + Tailwind CSS 4 (CSS-first `@theme` config) + Shadcn UI + Lucide Icons ("Neo-Telecom" Dark/Light responsive design).
-- **Backend API:** Express 5 (TypeScript) + in-process periodic schedulers with database-backed locks + Hot-Reload Plugin Kernel. A BullMQ worker tier is a planned design item, not shipped.
+- **Backend API:** Express 5 (TypeScript) + BullMQ job queues when Redis is available (transparent in-process fallback otherwise) + in-process periodic schedulers with database-backed locks + Hot-Reload Plugin Kernel.
 - **Database & Storage:** PostgreSQL 16 (with PostGIS 3.4 for fiber mapping) + Redis 7 (status/cache); scheduled jobs currently run inside the API process.
 - **Network Engine:** FreeRADIUS 3.2 (with Dynamic CoA / PoD) + MikroTik RouterOS REST/API + SNMP OLT Poller + TR-069 GenieACS.
 - **Extensibility:** Hot-reloadable plugins in `/plugins/` (payment gateways, SMS providers, OLT vendor CLI profiles) loaded dynamically at runtime without server restarts.
@@ -103,9 +111,21 @@ All complete architectural blueprints, database schemas, and feature catalogs ar
   - **Forgot-password page:** `/forgot-password` fetches brand and displays dynamic support contacts.
   - **Post-payment confirmation:** portal and captive pages poll payment status after checkout and on tab-focus; "Internet restored" is shown only when backend reports `ACTIVE`. Sandbox checkouts are labelled and never claim money arrived.
   - **i18n:** `portal-catalog.ts` covers all portal UI strings in English and Bengali (361 keys, 0 missing). `INVOICE_PAYMENT` and `ADVANCE_PAYMENT` purpose keys added.
-  - **Regression tests:** `apps/api/tests/portal-gaps-regressions.test.cjs` — 19 tests covering enabled-gateway list, TERMINATED checkout block, expiry-day boundary, announcements from DB, payment-method validation, active-only sessions, revoke-others, and profile empty-string clearing. All 14 API test files pass (445 tests, 0 failed). Web build: 0 errors, 77 pages, TypeScript clean.
+  - **Regression tests:** `apps/api/tests/portal-gaps-regressions.test.cjs` — 19 tests covering enabled-gateway list, TERMINATED checkout block, expiry-day boundary, announcements from DB, payment-method validation, active-only sessions, revoke-others, and profile empty-string clearing. The API regression suite (16 test files, `pnpm --filter api test`) passes and the web production build (TypeScript, ESLint) is clean.
 - **Phase 7:** Finance, HRM, Reporting & Commercial Operations *(Implemented — see the roadmap for details)*
   - Finance journal/transactions, HRM and payroll, procurement, hotspot vouchers, aggregate reports, audit & field ops, leads and installation orders (`/api/finance`, `/api/hr`, `/api/procurement`, `/api/hotspot`, `/api/reports`, `/api/audit`, `/api/leads`, `/api/installation-orders`).
+- **Phase 8:** Bangladesh Parity, Migration & Finance Exports *(Implemented)*
+  - **BW & upstream billing:** dedicated bandwidth clients with per-source line items (Internet/FNA/GGC/Baishan/CDN/BDIX), prorated BW invoices and payments, plus upstream IIG/NTTN provider bills and payments with margin visibility (`/api/bw`, `/bw`).
+  - **MFS reconciliation inbox:** bKash/Nagad/Rocket SMS events with unmatched/matched/failed states, subscriber search, and match/ignore/rematch actions (`/api/billing/payments/sms`, `/billing/mfs`).
+  - **Reseller price book:** per-reseller, per-package wholesale prices with the global buying margin as fallback, applied on wallet renewals (`/api/resellers/:id/package-prices`).
+  - **Staff client scope:** restrict staff accounts to an area, zone or reseller; enforced on subscriber, dashboard and alert reads (`staff_users.scope_type/scope_id`, Settings → Staff).
+  - **Per-client billing settings:** PREPAID/POSTPAID/FREE modes, permanent discount, per-client invoice due day, grace override, tax-profile assignment and auto-renew. The monthly batch skips non-postpaid clients and the due-policy engine honours per-client grace (`subscriber_billing_settings`, subscriber form, `/api/billing/*`).
+  - **Tax & VAT profiles:** reusable rates assigned per subscriber, overriding the per-subscriber tax percentage on future invoices (`/api/billing/tax-profiles`, `/billing/tax-profiles`).
+  - **IP address management (IPAM):** IPv4 pools, range generation, allocate/release/reserve to subscribers and a conflict report; allocation syncs `subscribers.ip_address` (`/api/ipam`, `/ipam`).
+  - **PPPoE audit:** compares router `/ppp/secret` with subscriber records (missing, profile/status/MAC/password mismatch), walled-garden aware, with push/enable/disable/import fixes from the router 360° page (`/api/network/routers/:id/ppp-audit`).
+  - **Data migration workbench:** upload a Splynx/UISP/SRZone/Sonar/Generic CSV-XLSX export, auto-map columns, dry-run into a persisted batch, then commit or roll back (`/api/migration`, `/migration`). Commit preserves source status/expiry and does not provision the network.
+  - **Accounting export:** balanced double-entry vouchers from invoices, completed payments, journals and vouchers, rendered as CSV, Tally XML or QuickBooks IIF with a debit/credit preview (`/api/finance/accounting/export`, Finance page).
+  - **OpenAPI reference:** generated endpoint inventory served at `/api/docs` (searchable UI) and `/api/docs/openapi.json`; regenerate with `pnpm docs:openapi`.
 - **Cross-cutting: Settings & Security** *(Implemented)*
   - Schema-driven settings store (`settings` table, key=`<category>.<field>` JSONB) with categories **General** (company profile, timezone/currency/date format/language, invoice prefix + sequence), **Security**, **Notifications**, **Branding**, **Billing**, **Network**, **ACS**, **AI Copilot**, **MCP Server**, **KYC & Compliance**; seeded defaults, per-category reset, secrets masked on read (`••••••••`, blank = keep on write)
   - APIs: `GET /api/settings` (+`/schema`, `/:category`), `PUT /api/settings/:category` (SUPER_ADMIN, validated + coerced + audited), `POST /api/settings/reset/:category`, `POST /api/settings/test-smtp` (live SMTP EHLO test), `GET /api/settings/audit/recent` (`/api/settings`, `/settings`). Aggregate settings, `/schema` and all categories other than `general` are SUPER_ADMIN-only; `general` is readable by any authenticated user.
