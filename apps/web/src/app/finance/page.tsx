@@ -23,6 +23,9 @@ export default function FinancePage() {
 
   const [txnForm, setTxnForm] = useState<any>({ txn_date: todayYmd(), txn_type: 'INCOME', account_id: '', counter_account_id:'', method: 'CASH', amount: '', description: '', reference_type: 'MANUAL', reference_id: '' });
   const [voucherForm, setVoucherForm] = useState<any>({ voucher_type: 'RECEIPT', date: todayYmd(), amount: '', method: 'CASH', narration: '' });
+  const [acctExport, setAcctExport] = useState<any>({ from: `${todayYmd().slice(0, 7)}-01`, to: todayYmd(), format: 'csv', company: '', sources: { invoices: true, payments: true, journals: true, vouchers: false } });
+  const [acctPreview, setAcctPreview] = useState<any>(null);
+  const [acctBusy, setAcctBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -46,6 +49,24 @@ export default function FinancePage() {
   const exportCsv = async (path:string, name:string) => {
     try { await downloadAuthenticatedFile(path, name, token); }
     catch (e:any) { setErr(e.message); }
+  };
+
+  const acctQuery = (format: string) => {
+    const sources = Object.entries(acctExport.sources || {}).filter(([, v]) => v).map(([k]) => k).join(',');
+    const qs = new URLSearchParams({ from: acctExport.from, to: acctExport.to, format, sources, company: acctExport.company || '' });
+    return qs.toString();
+  };
+  const previewAccounting = async () => {
+    setAcctBusy('preview'); setErr(null); setAcctPreview(null);
+    try { const r = await apiFetch<any>(`/api/finance/accounting/export?${acctQuery('json')}`, {}, token); setAcctPreview(r); }
+    catch (e:any) { setErr(e.message); } finally { setAcctBusy(null); }
+  };
+  const downloadAccounting = async () => {
+    const fmt = String(acctExport.format || 'csv');
+    const ext = fmt === 'tally' ? 'xml' : fmt === 'iif' ? 'iif' : 'csv';
+    setAcctBusy('download'); setErr(null);
+    try { await downloadAuthenticatedFile(`/api/finance/accounting/export?${acctQuery(fmt)}`, `accounting-${acctExport.from}_${acctExport.to}.${ext}`, token); }
+    catch (e:any) { setErr(e.message); } finally { setAcctBusy(null); }
   };
 
   return (
@@ -90,6 +111,41 @@ export default function FinancePage() {
             <h2 className="card-title">Reconciliation</h2>
             <div className="text-sm space-y-1"><div className="flex justify-between"><span className="text-muted-foreground">Completed payments</span><span className="font-semibold">{money(recon?.completed_payments?.completed)} ({recon?.completed_payments?.count||0})</span></div><div className="flex justify-between"><span className="text-muted-foreground">Finance collections</span><span className="font-semibold">{money(recon?.finance_collections?.collected)} ({recon?.finance_collections?.count||0})</span></div><div className="flex justify-between"><span className="text-muted-foreground">Unmatched completed</span><span className={`font-semibold ${(recon?.unmatched_completed_payments?.length||0)>0?'text-warning tabular-nums':''}`}>{recon?.unmatched_completed_payments?.length||0}</span></div></div>
             {!!(recon?.unmatched_completed_payments?.length) && <div className="text-xs text-muted-foreground max-h-28 overflow-auto">Unmatched refs: {(recon.unmatched_completed_payments||[]).slice(0,10).map((p:any)=>p.payment_ref).join(', ')}</div>}
+          </div>
+
+          <div className="card p-4 space-y-3">
+            <h2 className="card-title flex items-center gap-2"><Download className="w-4 h-4 text-primary"/>Accounting Export</h2>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <input type="date" className="form-control" value={acctExport.from} onChange={e=>setAcctExport({...acctExport, from:e.target.value})} />
+              <input type="date" className="form-control" value={acctExport.to} onChange={e=>setAcctExport({...acctExport, to:e.target.value})} />
+              <select className="form-select" value={acctExport.format} onChange={e=>setAcctExport({...acctExport, format:e.target.value})}>
+                <option value="csv">CSV (universal)</option>
+                <option value="tally">Tally XML</option>
+                <option value="iif">QuickBooks IIF</option>
+              </select>
+              <input className="form-control" placeholder="Tally company (optional)" value={acctExport.company} onChange={e=>setAcctExport({...acctExport, company:e.target.value})} />
+            </div>
+            <div className="flex flex-wrap gap-3 text-xs">
+              {['invoices','payments','journals','vouchers'].map(k => (
+                <label key={k} className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={!!acctExport.sources[k]} onChange={e=>setAcctExport({...acctExport, sources:{...acctExport.sources,[k]:e.target.checked}})} />
+                  {k}
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button onClick={previewAccounting} disabled={acctBusy==='preview'} className="btn btn-outline btn-sm flex-1">{acctBusy==='preview'?'Checking…':'Preview'}</button>
+              <button onClick={downloadAccounting} disabled={acctBusy==='download'} className="btn btn-primary btn-sm flex-1"><Download className="w-3.5 h-3.5"/>{acctBusy==='download'?'Exporting…':'Download'}</button>
+            </div>
+            {acctPreview?.summary && (
+              <div className="text-xs space-y-1 rounded-lg border border-border bg-muted/20 p-2">
+                <div className="flex justify-between"><span>Vouchers / lines</span><span className="font-semibold">{acctPreview.summary.vouchers} / {acctPreview.summary.lines}</span></div>
+                <div className="flex justify-between"><span>Debit / Credit</span><span className="font-semibold tabular-nums">{money(acctPreview.summary.debit_total)} / {money(acctPreview.summary.credit_total)}</span></div>
+                <div className="flex justify-between"><span>Balanced</span><span className={`font-semibold ${acctPreview.summary.balanced?'text-success':'text-danger'}`}>{acctPreview.summary.balanced?'Yes':'No'}</span></div>
+                {Object.entries(acctPreview.summary.by_type||{}).map(([k,v]:any)=>(<div key={k} className="flex justify-between text-muted-foreground"><span>{k}</span><span>{v.count} · {money(v.amount)}</span></div>))}
+              </div>
+            )}
+            <div className="text-[11px] text-muted-foreground">Invoices become sales vouchers, completed payments become receipts, and journal entries become journals. Journals auto-created from payments/vouchers are de-duplicated.</div>
           </div>
 
           <div className="card p-4 space-y-3">

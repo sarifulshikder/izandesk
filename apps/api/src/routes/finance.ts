@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
+import { buildAccountingVouchers, renderCsv, renderQuickBooksIif, renderTallyXml, summarizeVouchers } from '../integrations/accounting-export';
 
 const router: Router = Router();
 function okRole(req:any, roles:string[]) { return roles.includes(String((req as any).user?.role||'')); }
@@ -180,6 +181,41 @@ router.get('/ledger/export.csv', asyncHandler(async (req,res)=>{
   res.send(toCsv(r.rows,['entry_no','entry_date','account_code','account_name','debit','credit','memo','source_type','source_id','description']));
 }));
 
+
+router.get('/accounting/export', asyncHandler(async (req, res) => {
+  if (!guard(req, res, ['SUPER_ADMIN', 'BILLING_OPERATOR'])) return;
+  const q = req.query as any;
+  const now = new Date();
+  const from = q.from ? String(q.from) : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+  const to = q.to ? String(q.to) : now.toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return res.status(400).json({ message: 'from/to must be YYYY-MM-DD' });
+  if (from > to) return res.status(400).json({ message: 'from must be before to' });
+  const sources = q.sources ? String(q.sources).split(',').map((s: string) => s.trim()).filter(Boolean) : undefined;
+  const mappingOverrides: Record<string, string> = {};
+  for (const k of ['receivable', 'revenue', 'taxPayable', 'advance', 'cash', 'bank', 'mfs', 'suspense']) {
+    if (q[k]) mappingOverrides[k] = String(q[k]);
+  }
+  const vouchers = await buildAccountingVouchers({ from, to, sources, dedupe: q.dedupe !== 'false', currency: q.currency ? String(q.currency) : 'BDT', mappingOverrides });
+  const summary = summarizeVouchers(vouchers);
+  const format = String(q.format || 'csv').toLowerCase();
+  if (format === 'json') return res.json({ ok: true, from, to, sources: sources || ['invoices', 'payments', 'journals'], summary, vouchers: vouchers.slice(0, 200) });
+  if (format === 'tally' || format === 'xml') {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="tally-vouchers-${from}_${to}.xml"`);
+    return res.send(renderTallyXml(vouchers, { company: q.company ? String(q.company) : undefined }));
+  }
+  if (format === 'iif' || format === 'quickbooks') {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="quickbooks-${from}_${to}.iif"`);
+    return res.send(renderQuickBooksIif(vouchers));
+  }
+  if (format === 'csv') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="accounting-vouchers-${from}_${to}.csv"`);
+    return res.send('\ufeff' + renderCsv(vouchers));
+  }
+  return res.status(400).json({ message: 'format must be csv, tally or iif (json for a preview)' });
+}));
 
 router.post('/sync-payments', asyncHandler(async (req,res)=>{
   if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR'])) return;

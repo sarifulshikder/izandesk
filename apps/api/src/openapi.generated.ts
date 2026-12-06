@@ -4,7 +4,7 @@ export const openapiSpec: any = {
   "info": {
     "title": "IzanDesk API",
     "version": "1.0.0",
-    "description": "ISP BSS/OSS API endpoint inventory (578 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
+    "description": "ISP BSS/OSS API endpoint inventory (579 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
   },
   "servers": [
     {
@@ -5812,6 +5812,41 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/docs.ts"
+      }
+    },
+    "/api/finance/accounting/export": {
+      "get": {
+        "tags": [
+          "Finance"
+        ],
+        "summary": "GET /api/finance/accounting/export",
+        "operationId": "get_api_finance_accounting_export",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/finance.ts"
       }
     },
     "/api/finance/accounts": {
