@@ -467,8 +467,20 @@ router.get('/routers/:id/ppp-audit', asyncHandler(async (req, res) => {
       issues.push({ type: 'MISSING_IN_APP', detail: 'PPP secret exists on the router but no subscriber has this username' });
     } else {
       const expectedProfile = String(sub.package_profile || sub.package_name || 'default');
-      if (secret.profile && expectedProfile !== 'default' && String(secret.profile) !== expectedProfile) {
+      const routerProfile = String(secret.profile || '');
+      const isWalledProfile = /walled/i.test(routerProfile);
+      const subWalled = !!sub.walled_garden || String(sub.suspension_stage || '').toUpperCase() === 'WALLED_GARDEN';
+      const subInactive = ['EXPIRED', 'SUSPENDED', 'TERMINATED'].includes(String(sub.status || '').toUpperCase());
+      // The restricted profile is the intended state for unpaid/expired/walled
+      // subscribers, so it is not a mismatch for them.
+      const restrictedExpected = isWalledProfile && (subWalled || subInactive);
+      if (routerProfile && expectedProfile !== 'default' && routerProfile !== expectedProfile && !restrictedExpected) {
         issues.push({ type: 'PROFILE_MISMATCH', detail: `Router profile "${secret.profile}" != package profile "${expectedProfile}"` });
+      }
+      // The inverse is a real problem: a walled/restricted subscriber still has
+      // full-speed access on the router.
+      if (subWalled && !isWalledProfile && routerProfile === expectedProfile) {
+        issues.push({ type: 'RESTRICTION_NOT_APPLIED', detail: `Subscriber is walled-garden but router profile "${routerProfile}" is full speed` });
       }
       const hardBlocked = ['SUSPENDED', 'TERMINATED', 'EXPIRED'].includes(String(sub.status));
       const expectedDisabled = hardBlocked && !sub.walled_garden;
