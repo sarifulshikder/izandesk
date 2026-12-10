@@ -30,3 +30,6 @@ test-results/
 playwright-report/
 blob-report/
 .playwright/
+
+# database dumps (incl. encrypted) must never be committed
+backups/
