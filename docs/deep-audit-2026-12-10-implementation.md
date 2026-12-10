@@ -79,6 +79,46 @@ code, what was deliberately **not** claimed as done, and how to verify.
   `backup-crypto`, `nat-logs`, `audit-hardening` (49 new assertions);
   `ops-regressions` reminder assertion updated to the new SENT-only dedupe.
 
+## OLT bench verification (2026-12-10)
+
+Live CLI exploration against the dev OLTs (VSOL V1600D `10.90.0.2`, BDCOM
+P3310C `10.90.0.3`), read-only first, then a reversible write round-trip.
+
+**Transport findings**
+
+- The previous spawn-`ssh` transport could never work: neither the dev nor
+  production images ship an SSH client. Replaced with pure-JS `ssh2`
+  (password auth, legacy kex/host-key/cipher sets, keyboard-interactive)
+  plus a Telnet fallback (BDCOM P3310C has no SSH listener).
+- VSOL SSH drops during handshake even with legacy algorithms
+  ("Connection lost before handshake"); Telnet login works and is used.
+- VSOL privileged mode requires a **separate enable password** (login
+  password rejected). Added `olts.enable_password` (migration 015,
+  encrypted, presence-flag only in API responses); transports send
+  `enable` + password prompt-aware when configured. Supplying the VSOL
+  enable password completes VSOL write verification.
+- CLI error detection widened (`Incomplete command`, `Too many
+  parameters`, …) after a false-success on `write` (incomplete).
+
+**BDCOM P3310C — verified end-to-end (Telnet)**
+
+Dialect: `enable` (passwordless) → `terminal length 0` → `config` →
+`interface epon0/<pon>` → `epon bind-onu mac <xxxx.xxxx.xxxx> <llid>` →
+`exit` / `exit` / `write all`. Deauthorize: `no epon bind-onu mac <mac>`.
+Round-trip proven on an offline, unlinked ONU (LLID 22): authorize →
+bind present in running-config → deauthorize → bind gone → device left
+exactly as found, saved. The firmware exposes **no ONU reboot command**;
+`rebootOnu` returns explicit `unsupported` for BDCOM instead of fake
+commands.
+
+**VSOL V1600D — partial**
+
+Telnet login verified; user-level CLI mapped (`show` is limited to
+channel-group/history/ip/monitor at user level). Privileged/config
+dialect could not be explored without the enable password (see above);
+the existing GPON-style driver commands remain unverified for VSOL.
+Huawei/ZTE/CDATA/Nokia drivers likewise remain generation-only.
+
 ## Not implemented (needs hardware, credentials, or a business/legal decision)
 
 These were in the audit's P1/P2 and remain open — listed honestly rather

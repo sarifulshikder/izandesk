@@ -6,7 +6,7 @@ import { autoLinkOnusBulk } from '../integrations/onu-autolink';
 import { syncOnuToInventory, syncAllLinkedOnusToInventory } from '../integrations/onu-inventory-sync';
 import { encryptSecretValue } from '../security/secret-store';
 import { getOnuOpticalHistory, recordOnuOpticalSamples } from '../integrations/telemetry-history';
-import { provisionOnu, rebootOnu, deauthorizeOnu, type ProvisionTransport } from '../integrations/olt-provisioning';
+import { provisionOnu, rebootOnu, deauthorizeOnu, parsePonPort, type ProvisionTransport } from '../integrations/olt-provisioning';
 
 const router: Router = Router();
 router.use(networkGuard);
@@ -49,10 +49,11 @@ router.post('/olts', asyncHandler(async (req, res) => {
   if (!b.name || !b.host) return res.status(400).json({ message: 'name and host are required' });
   const wg_peer_id = b.wg_peer_id || null;
   const encPass = encryptSecretValue(b.password);
+  const encEnablePass = encryptSecretValue(b.enable_password);
   const encComm = encryptSecretValue(b.snmp_community || 'public') || 'public';
-  const r = await pool.query(`INSERT INTO olts(name,vendor,model,host,ssh_port,snmp_port,username,password,snmp_community,site,wg_peer_id,is_enabled,status)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'UNKNOWN') RETURNING *`,
-    [b.name,b.vendor||'HUAWEI',b.model||null,b.host,b.ssh_port||23,b.snmp_port||161,b.username||'admin',encPass,encComm,b.site||null,wg_peer_id,b.is_enabled!==false]);
+  const r = await pool.query(`INSERT INTO olts(name,vendor,model,host,ssh_port,snmp_port,username,password,snmp_community,site,wg_peer_id,is_enabled,status,enable_password)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'UNKNOWN',$13) RETURNING *`,
+    [b.name,b.vendor||'HUAWEI',b.model||null,b.host,b.ssh_port||23,b.snmp_port||161,b.username||'admin',encPass,encComm,b.site||null,wg_peer_id,b.is_enabled!==false,encEnablePass]);
   const row = r.rows[0];
   // auto-sync OLT host route into bound WG peer for tunnel-aware polling
   if (row && row.wg_peer_id && row.host) {
@@ -79,8 +80,9 @@ router.put('/olts/:id', asyncHandler(async (req, res) => {
   const wg_peer_id = (b.wg_peer_id !== undefined) ? (b.wg_peer_id || null) : c.wg_peer_id;
   const snmpCommunity = (b.snmp_community === undefined || b.snmp_community === '') ? c.snmp_community : (encryptSecretValue(b.snmp_community) || c.snmp_community);
   const encPass = (b.password === undefined || b.password === '') ? '' : (encryptSecretValue(b.password) || '');
-  const r = await pool.query(`UPDATE olts SET name=$1,vendor=$2,model=$3,host=$4,ssh_port=$5,snmp_port=$6,username=$7,password=COALESCE(NULLIF($8,''),password),snmp_community=$9,site=$10,wg_peer_id=$11,is_enabled=$12,updated_at=now() WHERE id=$13 RETURNING *`,
-    [b.name??c.name,b.vendor??c.vendor,b.model??c.model,b.host??c.host,b.ssh_port??c.ssh_port,b.snmp_port??c.snmp_port,b.username??c.username,encPass,snmpCommunity,b.site??c.site,wg_peer_id,b.is_enabled??c.is_enabled,req.params.id]);
+  const encEnablePass = (b.enable_password === undefined || b.enable_password === '') ? '' : (encryptSecretValue(b.enable_password) || '');
+  const r = await pool.query(`UPDATE olts SET name=$1,vendor=$2,model=$3,host=$4,ssh_port=$5,snmp_port=$6,username=$7,password=COALESCE(NULLIF($8,''),password),snmp_community=$9,site=$10,wg_peer_id=$11,is_enabled=$12,enable_password=COALESCE(NULLIF($13,''),enable_password),updated_at=now() WHERE id=$14 RETURNING *`,
+    [b.name??c.name,b.vendor??c.vendor,b.model??c.model,b.host??c.host,b.ssh_port??c.ssh_port,b.snmp_port??c.snmp_port,b.username??c.username,encPass,snmpCommunity,b.site??c.site,wg_peer_id,b.is_enabled??c.is_enabled,encEnablePass,req.params.id]);
   const row = r.rows[0];
   if (row && row.wg_peer_id && row.host) {
     try {
@@ -242,17 +244,7 @@ router.post('/onus/:id/authorize', asyncHandler(async (req, res) => {
     const transport: ProvisionTransport = (String(b.transport || (process.env.OLT_PROVISION_TRANSPORT || 'DRY_RUN')) as ProvisionTransport);
     provisioning = await provisionOnu(
       { ...(olt || {}), vendor: olt?.vendor || b.vendor || (process.env.OLT_VENDOR || 'SIMULATED') },
-      {
-        board: onu.slot_no ?? onu.board ?? b.board ?? null,
-        port: onu.pon_port ?? onu.port ?? b.port ?? null,
-        onuId: onu.onu_id ?? onu.onu_index ?? b.onu_id ?? null,
-        serial: onu.serial_number ?? null,
-        name,
-        lineProfile: b.line_profile ?? null,
-        serviceProfile: b.service_profile ?? null,
-        profile: b.profile ?? null,
-        vlan: b.vlan ?? null,
-      },
+      onuProvisionRequest(onu, b, name),
       transport,
     );
   } catch (e: any) { provisioning = { simulated: true, applied: false, error: String(e?.message || e) }; }
@@ -260,19 +252,30 @@ router.post('/onus/:id/authorize', asyncHandler(async (req, res) => {
   res.json({ ok: true, message: provisioning.applied ? 'ONU authorized and provisioned on OLT.' : 'ONU authorized successfully (OLT provisioning not applied; see provisioning).', inventory_sync: invSync, provisioning, onu: { ...r.rows[0], optical_status: opticalStatus(r.rows[0].rx_power_dbm != null ? Number(r.rows[0].rx_power_dbm) : null) } });
 }));
 
+/** Build a vendor provisioning request from an ONU row (+ overrides). */
+function onuProvisionRequest(onu: any, b: any, nameOverride?: string | null) {
+  const pon = parsePonPort(onu.pon_port ?? onu.port, onu.slot_no ?? onu.board ?? b.board, b.port);
+  return {
+    board: pon.board,
+    port: pon.port,
+    onuId: onu.onu_id ?? onu.onu_index ?? b.onu_id ?? null,
+    serial: onu.serial_number ?? null,
+    mac: onu.mac_address ?? b.mac ?? null,
+    name: nameOverride ?? onu.name ?? onu.serial_number ?? null,
+    lineProfile: b.line_profile ?? null,
+    serviceProfile: b.service_profile ?? null,
+    profile: b.profile ?? null,
+    vlan: b.vlan ?? null,
+  };
+}
+
 /** Shared OLT provisioning call for reboot/deauthorize (DRY_RUN default). */
 async function oltActionForOnu(onu: any, b: any, action: 'reboot' | 'deauthorize') {
   const olt = onu.olt_id
     ? (await pool.query('SELECT * FROM olts WHERE id=$1', [onu.olt_id])).rows[0]
     : null;
   const transport: ProvisionTransport = (String(b.transport || (process.env.OLT_PROVISION_TRANSPORT || 'DRY_RUN')) as ProvisionTransport);
-  const req = {
-    board: onu.slot_no ?? onu.board ?? b.board ?? null,
-    port: onu.pon_port ?? onu.port ?? b.port ?? null,
-    onuId: onu.onu_id ?? onu.onu_index ?? b.onu_id ?? null,
-    serial: onu.serial_number ?? null,
-    name: onu.name || onu.serial_number || null,
-  };
+  const req = onuProvisionRequest(onu, b);
   const fn = action === 'reboot' ? rebootOnu : deauthorizeOnu;
   return fn({ ...(olt || {}), vendor: olt?.vendor || b.vendor || (process.env.OLT_VENDOR || 'SIMULATED') }, req, transport);
 }

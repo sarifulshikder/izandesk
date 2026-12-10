@@ -9,6 +9,7 @@ const scope = require('../dist/routes/subscriber-scope.js');
 const billing = require('../dist/integrations/billing.js');
 const oltProv = require('../dist/integrations/olt-provisioning.js');
 const excel = require('../dist/integrations/excel.js');
+const helpers = require('../dist/routes/helpers.js');
 const usage = require('../dist/integrations/usage.js');
 
 let pass = 0, fail = 0;
@@ -16,7 +17,7 @@ function check(name, cond) {
   if (cond) { pass++; } else { fail++; console.log('FAIL:', name); }
 }
 
-function main() {
+async function main() {
   // Hotspot voucher ownership (reseller scoping)
   check('unassigned voucher is claimable by a reseller', hotspot.voucherOwnedBy({ reseller_id: null }, 'r1') === true);
   check('own voucher passes', hotspot.voucherOwnedBy({ reseller_id: 'r1' }, 'r1') === true);
@@ -66,15 +67,32 @@ function main() {
   const db = oltProv.buildDeauthorizeOnuCommands('ZTE', req);
   check('ZTE deauthorize commands', db.commands.some((c) => c.includes('no onu 3')));
   check('SIMULATED reboot is explicit no-op', oltProv.buildRebootOnuCommands('SIMULATED', req).commands.length === 0);
-  const gen = oltProv.buildRebootOnuCommands('BDCOM', req);
-  check('unmapped vendor falls back to reviewed generic (incl. BDCOM)', gen.vendor === 'GENERIC' && gen.commands[0].includes('Generic OLT reboot'));
+  const gen = oltProv.buildRebootOnuCommands('FIBERHOME', req);
+  check('unmapped vendor falls back to reviewed generic', gen.vendor === 'GENERIC' && gen.commands[0].includes('Generic OLT reboot'));
 
   // Excel helpers
   const aoa = excel.parseCsvText('name,note\r\n"a,b","say ""hi"""\r\nx,y\n');
   check('CSV quoting parses', aoa.length === 3 && aoa[1][0] === 'a,b' && aoa[1][1] === 'say "hi"');
   check('Excel serial 44927 = 2023-01-01', excel.excelSerialToYmd(44927) === '2023-01-01');
 
+  // BDCOM dialect (bench-verified on P3310C, 2026-12-10)
+  check('MAC dotted format', oltProv.formatMacDotted('4c:ae:1c:a8:c8:10') === '4cae.1ca8.c810' && oltProv.formatMacDotted('junk') === '');
+  const bdAuth = oltProv.buildAuthorizeOnuCommands('BDCOM', { port: 1, onuId: 22, mac: '4c:ae:1c:a8:c8:10' });
+  check('BDCOM authorize bind-onu', bdAuth.commands.includes('epon bind-onu mac 4cae.1ca8.c810 22') && bdAuth.commands.includes('interface epon0/1'));
+  const bdDeauth = oltProv.buildDeauthorizeOnuCommands('BDCOM', { port: 1, onuId: 22, mac: '4c:ae:1c:a8:c8:10' });
+  check('BDCOM deauthorize no bind-onu (mac only, no LLID)', bdDeauth.commands.some((c) => c.includes('no epon bind-onu mac 4cae.1ca8.c810')) && bdAuth.commands.includes('write all'));
+  const bdReboot = await oltProv.rebootOnu({ vendor: 'BDCOM', host: '127.0.0.1' }, { port: 1, onuId: 22 }, 'DRY_RUN');
+  check('BDCOM reboot explicitly unsupported', bdReboot.ok === false && bdReboot.error === 'unsupported');
+  const pon = oltProv.parsePonPort('EPON0/1', null, null);
+  check('parsePonPort EPON', pon.board === 0 && pon.port === 1);
+  const pon2 = oltProv.parsePonPort('0/1/3', null, null);
+  check('parsePonPort slash form', pon2.board === 0 && pon2.port === 1);
+
+  // OLT sanitize: enable_password never leaves the API
+  const sanitized = helpers.sanitizeOlt({ name: 'x', password: 'p', enable_password: 'e', snmp_community: 'c' });
+  check('sanitizeOlt strips secrets', !('enable_password' in sanitized) && !('password' in sanitized) && sanitized.has_enable_password === true && sanitized.has_password === true);
+
   console.log(`audit-hardening: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }
-main();
+main().catch((e) => { console.error(e); process.exit(1); });

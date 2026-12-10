@@ -1,0 +1,18 @@
+diff --git a/dist/Channel.js b/dist/Channel.js
+index 769f0276d92c6f717518279016ebe9acbbd22952..a27c81cf9e56f3c4f38c37f09bbb285f2c5b1bfa 100644
+--- a/dist/Channel.js
++++ b/dist/Channel.js
+@@ -129,6 +129,13 @@ class Channel extends events_1.EventEmitter {
+                     this.emit('done', this.data);
+                 this.close();
+                 break;
++            case '!empty':
++                // RouterOS >= 7.18 replies with a standalone !empty sentence for
++                // commands that produce no rows, followed by the usual !done.
++                // Ignore it and let !done settle the channel; treating it as an
++                // unknown reply used to throw inside the socket handler and left
++                // the pending command promise unresolved.
++                break;
+             default:
+                 this.emit('unknown', reply);
+                 this.close();

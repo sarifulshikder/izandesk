@@ -90,10 +90,11 @@ export function sanitizeRouters<T = any>(rows: T[]): T[] {
 /** Remove sensitive device credentials before returning an OLT to clients. */
 export function sanitizeOlt<T = any>(row: T): T {
   if (!row || typeof row !== 'object') return row;
-  const { password, snmp_community, ...safe } = row as any;
+  const { password, enable_password, snmp_community, ...safe } = row as any;
   return {
     ...safe,
     has_password: !!(row as any).password,
+    has_enable_password: !!(row as any).enable_password,
     has_snmp_community: !!(row as any).snmp_community,
   } as T;
 }

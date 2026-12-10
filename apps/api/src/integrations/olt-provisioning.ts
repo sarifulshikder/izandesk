@@ -7,21 +7,25 @@
  * a transport abstraction.
  *
  * Honest status: command generation is implemented and unit-checkable, but
- * real execution against physical OLT hardware is NOT verified here. The
- * default transport is DRY_RUN (record what would be sent, change nothing on
- * the OLT). SSH transport requires key-based auth + a working `ssh` binary;
- * password SSH is not supported (no sshpass). Vendors default to SIMULATED.
+ * the default transport is DRY_RUN (record what would be sent, change nothing on
+ * the OLT). The live transport uses the pure-JS ssh2 library (password auth
+ * from the encrypted store, legacy algorithms for OLT SSH servers) with a
+ * Telnet fallback for Telnet-only devices (e.g. BDCOM).
  */
-import { spawn } from 'child_process';
+import { Client } from 'ssh2';
+import net = require('net');
+import { decryptSecretValue } from '../security/secret-store';
 
-export type OltVendor = 'SIMULATED' | 'HUAWEI' | 'ZTE' | 'VSOL' | 'CDATA' | 'NOKIA' | 'GENERIC';
-export type ProvisionTransport = 'DRY_RUN' | 'SSH' | 'SIMULATED';
+export type OltVendor = 'SIMULATED' | 'HUAWEI' | 'ZTE' | 'VSOL' | 'BDCOM' | 'CDATA' | 'NOKIA' | 'GENERIC';
+export type ProvisionTransport = 'DRY_RUN' | 'SSH' | 'TELNET' | 'AUTO' | 'SIMULATED';
 
 export interface OnuAuthRequest {
   board?: string | number | null;
   port?: string | number | null;
   onuId?: string | number | null;
   serial?: string | null;
+  /** ONU MAC (BDCOM bind-onu authorizes by MAC, not serial). */
+  mac?: string | null;
   name?: string | null;
   lineProfile?: string | number | null;
   serviceProfile?: string | number | null;
@@ -52,6 +56,21 @@ const portOf = (r: OnuAuthRequest) => num(r.port, 0);
 const onuOf = (r: OnuAuthRequest) => num(r.onuId, 1);
 const serialOf = (r: OnuAuthRequest) => String(r.serial || '').trim();
 const nameOf = (r: OnuAuthRequest) => (String(r.name || '').replace(/[^\w.-]/g, '_').slice(0, 32) || serialOf(r) || `onu${onuOf(r)}`);
+
+/** Format a MAC for BDCOM CLI: 4c:ae:1c:a8:c8:10 -> 4cae.1ca8.c810 */
+export function formatMacDotted(mac: any): string {
+  const hex = String(mac || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+  if (hex.length !== 12) return '';
+  return `${hex.slice(0, 4)}.${hex.slice(4, 8)}.${hex.slice(8, 12)}`;
+}
+
+/** Parse discovery PON labels like 'EPON0/1', 'EPON0/1:22', '0/1/3', 'GPON0/2:5'. */
+export function parsePonPort(pon: any, fallbackBoard?: any, fallbackPort?: any): { board: number; port: number } {
+  const str = String(pon || '');
+  const m = str.match(/(\d+)\s*\/\s*(\d+)/);
+  if (m) return { board: Number(m[1]), port: Number(m[2]) };
+  return { board: num(fallbackBoard, 0), port: num(fallbackPort, 0) };
+}
 
 /** Huawei MA5800/MA56xx (SmartAX) GPON. */
 const huaweiDriver: OltVendorDriver = {
@@ -133,6 +152,28 @@ const cdataDriver: OltVendorDriver = {
   },
 };
 
+/** BDCOM P3310C EPON — verified live 2026-12-10 (Telnet CLI).
+ *  In config/interface context: `epon bind-onu mac xxxx.xxxx.xxxx <llid>`.
+ *  No ONU reboot command exists in this firmware's epon subtree. */
+const bdcomDriver: OltVendorDriver = {
+  vendor: 'BDCOM',
+  buildAuthorizeOnu(r) {
+    const p = portOf(r); const o = onuOf(r);
+    const mac = formatMacDotted(r.mac);
+    if (!mac) return [`# BDCOM authorize requires a valid ONU MAC (got '${String(r.mac || '')}')`];
+    return [
+      'enable',
+      'terminal length 0',
+      'config',
+      `interface epon0/${p}`,
+      `epon bind-onu mac ${mac} ${o}`,
+      'exit',
+      'exit',
+      'write all',
+    ];
+  },
+};
+
 /** Nokia (Alcatel-Lucent) GPON. */
 const nokiaDriver: OltVendorDriver = {
   vendor: 'NOKIA',
@@ -166,6 +207,7 @@ const DRIVERS: Record<OltVendor, OltVendorDriver> = {
   HUAWEI: huaweiDriver,
   ZTE: zteDriver,
   VSOL: vsolDriver,
+  BDCOM: bdcomDriver,
   CDATA: cdataDriver,
   NOKIA: nokiaDriver,
   GENERIC: genericDriver,
@@ -177,6 +219,7 @@ export function normalizeVendor(v: any): OltVendor {
   if (s.includes('VSOL')) return 'VSOL';
   if (s.includes('C-DATA') || s.includes('CDATA')) return 'CDATA';
   if (s.includes('NOKIA') || s.includes('ALCATEL')) return 'NOKIA';
+  if (s.includes('BDCOM')) return 'BDCOM';
   if (s.includes('HUAWEI')) return 'HUAWEI';
   if (s === 'SIMULATED') return 'SIMULATED';
   return 'GENERIC';
@@ -206,6 +249,7 @@ export function buildRebootOnuCommands(vendor: any, req: OnuAuthRequest): { vend
     case 'ZTE': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon-onu_${b}/${p}:${o}`, 'reboot', 'end', 'write'] };
     case 'VSOL': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon 0/${p}`, `onu ${o} reboot`, 'end', 'write'] };
     case 'CDATA': return { vendor: v, commands: ['enable', 'config', `interface gpon 0/${p}`, `onu ${o} reboot`, 'exit', 'write'] };
+    case 'BDCOM': return { vendor: v, commands: [] }; // no reboot command in firmware; rebootOnu reports unsupported
     case 'SIMULATED': return { vendor: v, commands: [] };
     default: return { vendor: v, commands: [`# Generic OLT reboot ONU board=${b} port=${p} onu=${o}`, '# Vendor-specific CLI not mapped; review before applying.'] };
   }
@@ -220,28 +264,212 @@ export function buildDeauthorizeOnuCommands(vendor: any, req: OnuAuthRequest): {
     case 'ZTE': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon-olt_${b}/${p}`, `no onu ${o}`, 'end', 'write'] };
     case 'VSOL': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon 0/${p}`, `no onu ${o}`, 'end', 'write'] };
     case 'CDATA': return { vendor: v, commands: ['enable', 'config', `interface gpon 0/${p}`, `no onu ${o}`, 'exit', 'write'] };
+    case 'BDCOM': {
+      const mac = formatMacDotted(req.mac);
+      return { vendor: v, commands: mac
+        ? ['enable', 'terminal length 0', 'config', `interface epon0/${p}`, `no epon bind-onu mac ${mac}`, 'exit', 'exit', 'write all']
+        : [`# BDCOM deauthorize requires a valid ONU MAC (got '${String(req.mac || '')}')`] };
+    }
     case 'SIMULATED': return { vendor: v, commands: [] };
     default: return { vendor: v, commands: [`# Generic OLT deauthorize ONU board=${b} port=${p} onu=${o}`, '# Vendor-specific CLI not mapped; review before applying.'] };
   }
 }
 
-/** Run a single shell command, resolving (never rejecting). */
-function runSsh(host: string, user: string, port: number, command: string, timeoutMs = 15000): Promise<{ ok: boolean; output: string }> {
+const ANSI_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+function stripAnsi(t: string): string { return t.replace(ANSI_RE, ''); }
+/** Remove telnet IAC negotiation sequences (3-byte, plus escaped 255). */
+function stripTelnetIac(buf: Buffer): string {
+  const out: number[] = [];
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] === 255) {
+      if (buf[i + 1] === 255) { out.push(255); i++; continue; }
+      // IAC + command (+ option byte for WILL/WONT/DO/DONT 251-254)
+      if (buf[i + 1] >= 251 && buf[i + 1] <= 254) i += 2; else i += 1;
+      continue;
+    }
+    out.push(buf[i]);
+  }
+  return Buffer.from(out).toString('utf8');
+}
+
+export interface OltCliResult { ok: boolean; output: string; transportUsed: 'SSH' | 'TELNET' | null; error?: string }
+
+function oltPassword(olt: any): string {
+  return String(decryptSecretValue(olt?.password) || '');
+}
+
+function oltEnablePassword(olt: any): string {
+  return String(decryptSecretValue(olt?.enable_password) || '');
+}
+
+function executeViaSsh(olt: any, commands: string[], timeoutMs = 45000): Promise<OltCliResult> {
   return new Promise((resolve) => {
-    const args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no', '-o', 'ConnectTimeout=8', '-p', String(port), `${user}@${host}`, command];
+    const host = String(olt?.host || '').trim();
+    const port = num(olt?.ssh_port, 22) || 22;
+    const username = String(olt?.username || 'admin').trim();
+    const password = oltPassword(olt);
+    const enablePw = oltEnablePassword(olt);
+    type Step = { cmd: string; onlyIfPrompt?: RegExp };
+    const steps: Step[] = [];
+    if (enablePw) { steps.push({ cmd: 'enable' }); steps.push({ cmd: enablePw, onlyIfPrompt: /password/i }); }
+    for (const c of commands) steps.push({ cmd: c });
+    const conn = new Client();
     let out = '';
+    let settled = false;
+    const done = (res: OltCliResult) => { if (settled) return; settled = true; try { conn.end(); } catch {} resolve(res); };
+    const timer = setTimeout(() => done({ ok: false, output: stripAnsi(out), transportUsed: 'SSH', error: 'timeout' }), timeoutMs);
+    const finish = (res: OltCliResult) => { clearTimeout(timer); done(res); };
+    conn.on('error', (e: any) => finish({ ok: false, output: stripAnsi(out), transportUsed: 'SSH', error: String(e?.message || e) }));
+    conn.on('ready', () => {
+      conn.shell({ term: 'vt100' }, (err: any, stream: any) => {
+        if (err) return finish({ ok: false, output: stripAnsi(out), transportUsed: 'SSH', error: String(err?.message || err) });
+        stream.on('data', (d: any) => { out += d.toString(); });
+        stream.on('error', (e: any) => finish({ ok: false, output: stripAnsi(out), transportUsed: 'SSH', error: String(e?.message || e) }));
+        stream.on('close', () => finish({ ok: true, output: stripAnsi(out), transportUsed: 'SSH' }));
+        let idx = 0;
+        let mark = 0;
+        const sendStep = () => {
+          if (idx >= steps.length) {
+            setTimeout(() => { try { stream.end(); } catch {} }, 900);
+            setTimeout(() => finish({ ok: true, output: stripAnsi(out), transportUsed: 'SSH' }), 2500);
+            return;
+          }
+          const step = steps[idx++];
+          if (step.onlyIfPrompt && !step.onlyIfPrompt.test(stripAnsi(out.slice(mark)))) {
+            // Enable needed no password (device went straight to privileged
+            // prompt): skip the password line instead of sending it as a command.
+            sendStep();
+            return;
+          }
+          mark = out.length;
+          try { stream.write(step.cmd + '\n'); } catch { return; }
+          setTimeout(sendStep, 300);
+        };
+        setTimeout(sendStep, 600);
+      });
+    });
     try {
-      const child = spawn('ssh', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve({ ok: false, output: out + '\n[timeout]' }); }, timeoutMs);
-      child.stdout.on('data', d => { out += d.toString(); });
-      child.stderr.on('data', d => { out += d.toString(); });
-      child.on('error', (e) => { clearTimeout(t); resolve({ ok: false, output: out + String(e?.message || e) }); });
-      child.on('close', (code) => { clearTimeout(t); resolve({ ok: code === 0, output: out }); });
+      conn.connect({
+        host, port, username, password: password || undefined,
+        tryKeyboard: true,
+        readyTimeout: 12000,
+        // Legacy OLT SSH servers often require group1/group14-sha1 + ssh-rsa.
+        algorithms: {
+          kex: ['curve25519-sha256', 'ecdh-sha2-nistp256', 'diffie-hellman-group14-sha256', 'diffie-hellman-group14-sha1', 'diffie-hellman-group1-sha1', 'diffie-hellman-group-exchange-sha256', 'diffie-hellman-group-exchange-sha1'],
+          serverHostKey: ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'rsa-sha2-256', 'rsa-sha2-512', 'ssh-rsa', 'ssh-dss'],
+          cipher: ['aes128-ctr', 'aes192-ctr', 'aes256-ctr', 'aes128-cbc', 'aes192-cbc', 'aes256-cbc', '3des-cbc'],
+          hmac: ['hmac-sha2-256', 'hmac-sha2-512', 'hmac-sha1', 'hmac-md5'],
+        },
+      } as any);
     } catch (e: any) {
-      resolve({ ok: false, output: String(e?.message || e) });
+      finish({ ok: false, output: '', transportUsed: 'SSH', error: String(e?.message || e) });
     }
   });
 }
+
+function executeViaTelnet(olt: any, commands: string[], timeoutMs = 45000): Promise<OltCliResult> {
+  return new Promise((resolve) => {
+    const host = String(olt?.host || '').trim();
+    const port = num(olt?.telnet_port, 23) || 23;
+    const username = String(olt?.username || 'admin').trim();
+    const password = oltPassword(olt);
+    const enablePw = oltEnablePassword(olt);
+    const sock = new net.Socket();
+    let raw = Buffer.alloc(0);
+    let settled = false;
+    let phase: 'login' | 'password' | 'enable' | 'commands' | 'done' = 'login';
+    let mark = 0;
+    let sentCommands = false;
+    let idleTimer: NodeJS.Timeout | null = null;
+    const text = () => stripAnsi(stripTelnetIac(raw));
+    const done = (res: OltCliResult) => {
+      if (settled) return; settled = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      try { sock.destroy(); } catch {}
+      resolve(res);
+    };
+    const overall = setTimeout(() => done({ ok: false, output: text(), transportUsed: 'TELNET', error: 'timeout' }), timeoutMs);
+    const armIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { clearTimeout(overall); done({ ok: true, output: text(), transportUsed: 'TELNET' }); }, 1800);
+    };
+    const sendCommandsOnce = () => {
+      if (sentCommands) return;
+      sentCommands = true;
+      phase = 'done';
+      for (const c of commands) sock.write(c + '\n');
+      armIdle();
+    };
+    sock.setTimeout(12000);
+    sock.on('timeout', () => done({ ok: false, output: text(), transportUsed: 'TELNET', error: 'connect timeout' }));
+    sock.on('error', (e: any) => done({ ok: false, output: text(), transportUsed: 'TELNET', error: String(e?.message || e) }));
+    sock.on('data', (d: Buffer) => {
+      raw = Buffer.concat([raw, d]);
+      const t = text();
+      const sinceMark = t.slice(mark);
+      if (phase === 'login' && /login|username|user name/i.test(sinceMark)) {
+        mark = t.length;
+        sock.write(username + '\n');
+        phase = 'password';
+        return;
+      }
+      if (phase === 'password' && /password/i.test(sinceMark)) {
+        mark = t.length;
+        sock.write(password + '\n');
+        if (enablePw) {
+          sock.write('enable\n');
+          mark = t.length;
+          phase = 'enable';
+        } else {
+          phase = 'commands';
+          setTimeout(sendCommandsOnce, 700);
+        }
+        return;
+      }
+      if (phase === 'enable') {
+        if (/password/i.test(sinceMark)) {
+          mark = t.length;
+          sock.write(enablePw + '\n');
+          phase = 'commands';
+          setTimeout(sendCommandsOnce, 700);
+          return;
+        }
+        if (sinceMark.includes('#')) { // passwordless enable (e.g. BDCOM)
+          phase = 'commands';
+          sendCommandsOnce();
+          return;
+        }
+        return;
+      }
+      if (phase === 'commands') { sendCommandsOnce(); return; }
+      if (phase === 'done') armIdle();
+    });
+    sock.on('close', () => { clearTimeout(overall); done({ ok: text().length > 0, output: text(), transportUsed: 'TELNET' }); });
+    try { sock.connect(port, host); } catch (e: any) { done({ ok: false, output: '', transportUsed: 'TELNET', error: String(e?.message || e) }); }
+  });
+}
+
+/**
+ * Execute CLI commands on an OLT (SSH preferred, Telnet fallback), resolving
+ * never rejecting. Used by provisioning operations and read-only diagnostics.
+ */
+export async function executeOltCli(olt: any, commands: string[], opts: { transport?: ProvisionTransport } = {}): Promise<OltCliResult> {
+  const host = String(olt?.host || '').trim();
+  if (!host) return { ok: false, output: '', transportUsed: null, error: 'missing host' };
+  if (!commands.length) return { ok: true, output: '', transportUsed: null };
+  const prefer = opts.transport === 'TELNET' ? 'TELNET' : 'SSH';
+  const attempts: Array<() => Promise<OltCliResult>> = prefer === 'TELNET'
+    ? [() => executeViaTelnet(olt, commands)]
+    : [() => executeViaSsh(olt, commands), () => executeViaTelnet(olt, commands)];
+  let last: OltCliResult = { ok: false, output: '', transportUsed: null, error: 'no transport attempted' };
+  for (const attempt of attempts) {
+    last = await attempt();
+    if (last.ok) return last;
+  }
+  return last;
+}
+
+const CLI_ERROR_RE = /(%.*(invalid|error|unknown|incomplete|ambiguous)|syntax error|unknown command|incomplete command|too many parameters|ambiguous command|bad command|unrecognized command)/i;
 
 async function runProvisioning(olt: any, commands: string[], transport: ProvisionTransport, action: string): Promise<OltProvisioningResult> {
   const vendor = normalizeVendor(olt?.vendor);
@@ -251,25 +479,25 @@ async function runProvisioning(olt: any, commands: string[], transport: Provisio
   if (transport === 'DRY_RUN') {
     return { ok: true, vendor, transport: 'DRY_RUN', simulated: false, applied: false, commands, message: `Dry run: ${commands.length} command(s) generated to ${action} for ${vendor}; nothing applied. Review and apply on the OLT or enable SSH transport.` };
   }
-  // SSH transport (key-based auth; NOT verified against real hardware).
   const host = String(olt?.host || '').trim();
-  const user = String(olt?.username || 'admin').trim();
-  const port = num(olt?.ssh_port, 23) || 23;
-  if (!host) return { ok: false, vendor, transport: 'SSH', simulated: false, applied: false, commands, message: 'OLT host is required for SSH provisioning', error: 'missing host' };
-  if (!commands.length) return { ok: true, vendor, transport: 'SSH', simulated: false, applied: false, commands, message: 'No commands to apply.' };
+  if (!host) return { ok: false, vendor, transport, simulated: false, applied: false, commands, message: 'OLT host is required for provisioning', error: 'missing host' };
+  if (!commands.length) return { ok: true, vendor, transport, simulated: false, applied: false, commands, message: 'No commands to apply.' };
 
-  const script = commands.join('\n');
-  const res = await runSsh(host, user, port, script);
+  const res = await executeOltCli(olt, commands, { transport });
+  const cliError = res.ok && CLI_ERROR_RE.test(res.output);
+  const ok = res.ok && !cliError;
   return {
-    ok: res.ok, vendor, transport: 'SSH', simulated: false, applied: res.ok, commands,
-    message: res.ok ? `Applied ${commands.length} command(s) to ${vendor} OLT at ${host} (${action}).` : `SSH provisioning failed: ${res.output.slice(0, 300)}`,
-    ...(res.ok ? {} : { error: res.output.slice(0, 500) }),
+    ok, vendor, transport: res.transportUsed || transport, simulated: false, applied: ok, commands,
+    message: ok
+      ? `Applied ${commands.length} command(s) to ${vendor} OLT at ${host} via ${res.transportUsed} (${action}).`
+      : `${res.transportUsed || 'CLI'} provisioning failed (${res.error || 'device rejected commands'}): ${res.output.slice(-300)}`,
+    ...(ok ? {} : { error: (res.error || res.output.slice(-500)) }),
   };
 }
 
 /**
  * Provision (authorize) an ONU on the OLT.
- * @param transport DRY_RUN (default; no changes), SSH (key-based; untested vs hardware), SIMULATED.
+ * @param transport DRY_RUN (default; no changes), SSH/TELNET/AUTO (live CLI), SIMULATED.
  */
 export async function provisionOnu(olt: any, req: OnuAuthRequest, transport: ProvisionTransport = 'DRY_RUN'): Promise<OltProvisioningResult> {
   const { commands } = buildAuthorizeOnuCommands(normalizeVendor(olt?.vendor), req);
@@ -278,6 +506,9 @@ export async function provisionOnu(olt: any, req: OnuAuthRequest, transport: Pro
 
 /** Reboot an ONU via the OLT (DRY_RUN default). */
 export async function rebootOnu(olt: any, req: OnuAuthRequest, transport: ProvisionTransport = 'DRY_RUN'): Promise<OltProvisioningResult> {
+  if (normalizeVendor(olt?.vendor) === 'BDCOM') {
+    return { ok: false, vendor: 'BDCOM', transport, simulated: false, applied: false, commands: [], message: 'BDCOM P3310C firmware exposes no ONU reboot CLI command (verified on device 2026-12-10); power-cycle the ONU instead.', error: 'unsupported' };
+  }
   const { commands } = buildRebootOnuCommands(normalizeVendor(olt?.vendor), req);
   return runProvisioning(olt, commands, transport, 'reboot ONU');
 }

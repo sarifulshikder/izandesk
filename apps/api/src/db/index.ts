@@ -725,6 +725,7 @@ export async function initDb() {
   // can bootstrap without depending on a pre-existing schema snapshot.
   await pool.query(`ALTER TABLE network_routers ADD COLUMN IF NOT EXISTS wg_peer_id UUID REFERENCES wg_peers(id) ON DELETE SET NULL;`);
   await pool.query(`ALTER TABLE olts ADD COLUMN IF NOT EXISTS wg_peer_id UUID REFERENCES wg_peers(id) ON DELETE SET NULL;`);
+  await pool.query(`ALTER TABLE olts ADD COLUMN IF NOT EXISTS enable_password TEXT;`).catch(()=>{});
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_olts_wg_peer_id ON olts(wg_peer_id);`);
 
   // Phase 3.1: dual-mode provisioning (API/REST direct router vs RADIUS pool)
