@@ -19,6 +19,7 @@ import { rotateStoredSecrets } from '../integrations/secret-migration';
 import { migrateKycFileEncryption } from '../integrations/kyc';
 import { auditLog, reqActor } from '../integrations/audit';
 import { encryptBuffer, decryptBuffer, isEncryptedBackup, sanitizePgDump } from '../integrations/backup-crypto';
+import { appendMongoSection, extractMongoSection, dumpGenieacsMongo, restoreGenieacsMongo } from '../integrations/mongo-backup';
 
 const router: Router = Router();
 function requireAdmin(req:any,res:any){ if (!['SUPER_ADMIN','NOC_ENGINEER'].includes(String((req as any).user?.role))) { res.status(403).json({ message: 'Forbidden' }); return false; } return true; }
@@ -93,6 +94,21 @@ export async function runDbBackup(trigger: 'manual'|'scheduled' = 'manual') {
     await recordBackupRun({ trigger, ok: false, message: result.message, detail: result.detail });
     return result;
   }
+  // Best-effort GenieACS MongoDB section (devices/tasks/presets/...).
+  // Never fail the PostgreSQL backup because MongoDB is down or ACS unused.
+  let mongoInfo: any = null;
+  try {
+    const dump = await dumpGenieacsMongo();
+    if (dump) {
+      const sql = fs.readFileSync(plainFile, 'utf8');
+      fs.writeFileSync(plainFile, appendMongoSection(sql, dump.sectionJson));
+      mongoInfo = { collections: dump.collections, total_docs: Object.values(dump.collections).reduce((a: number, b: number) => a + b, 0) };
+    } else {
+      mongoInfo = { skipped: 'empty or oversized MongoDB dump' };
+    }
+  } catch (e: any) {
+    mongoInfo = { skipped: String(e?.message || e).slice(0, 200) };
+  }
   let file = plainFile;
   let encrypted = false;
   if (cfg.passphrase) {
@@ -116,8 +132,8 @@ export async function runDbBackup(trigger: 'manual'|'scheduled' = 'manual') {
   }
   const st = fs.statSync(file);
   const retention = applyBackupRetention();
-  const result = { ok: true as const, trigger, backup: { name: path.basename(file), size: st.size, path: file, created_at: st.mtime, encrypted, offsite_copied: offsiteCopied }, retention };
-  await recordBackupRun({ trigger, ok: true, file_name: result.backup.name, file_size_bytes: result.backup.size });
+  const result = { ok: true as const, trigger, backup: { name: path.basename(file), size: st.size, path: file, created_at: st.mtime, encrypted, offsite_copied: offsiteCopied, mongo: mongoInfo }, retention };
+  await recordBackupRun({ trigger, ok: true, file_name: result.backup.name, file_size_bytes: result.backup.size, detail: mongoInfo ? JSON.stringify({ mongo: mongoInfo }) : null });
   return result;
 }
 
@@ -146,14 +162,31 @@ export async function runDbRestore(fileName: string) {
     } else {
       sqlBuf = fs.readFileSync(src);
     }
+    const { sql: plainSql, mongoJson } = extractMongoSection(sqlBuf.toString('utf8'));
     tmpFile = path.join(backupsDir(), `.restore-${Date.now()}.sql`);
-    fs.writeFileSync(tmpFile, sanitizePgDump(sqlBuf.toString('utf8')), { mode: 0o600 });
+    fs.writeFileSync(tmpFile, sanitizePgDump(plainSql), { mode: 0o600 });
     src = tmpFile;
     const dbUrl = process.env.DATABASE_URL || `postgresql://${encodeURIComponent(process.env.PGUSER||process.env.DB_USER||'izandesk_user')}:${encodeURIComponent(process.env.PGPASSWORD||process.env.DB_PASSWORD||'')}@${process.env.PGHOST||process.env.DB_HOST||'localhost'}:${process.env.PGPORT||process.env.DB_PORT||'5432'}/${process.env.PGDATABASE||process.env.DB_NAME||'izandesk'}`;
     const r = await run('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-f', src], 600000);
-    await recordBackupRun({ trigger: 'restore', ok: r.ok, file_name: safe, message: r.ok ? 'restore completed' : 'restore failed', detail: r.ok ? null : String(r.stderr || '').slice(0, 500) });
-    if (!r.ok) return { ok: false as const, message: 'Restore failed (psql unavailable or dump incompatible)', detail: String(r.stderr || '').slice(0, 500) };
-    return { ok: true as const, restored: safe };
+    if (!r.ok) {
+      await recordBackupRun({ trigger: 'restore', ok: false, file_name: safe, message: 'restore failed', detail: String(r.stderr || '').slice(0, 500) });
+      return { ok: false as const, message: 'Restore failed (psql unavailable or dump incompatible)', detail: String(r.stderr || '').slice(0, 500) };
+    }
+    // Replay the GenieACS MongoDB section (if present) after PostgreSQL.
+    const mongo: any = { present: !!mongoJson };
+    if (mongoJson) {
+      try {
+        const mr = await restoreGenieacsMongo(mongoJson);
+        mongo.restored = true;
+        mongo.collections = mr.collections;
+        mongo.note = 'Restart the GenieACS container (docker compose --profile acs restart genieacs) so it resyncs from MongoDB.';
+      } catch (e: any) {
+        mongo.restored = false;
+        mongo.error = String(e?.message || e).slice(0, 300);
+      }
+    }
+    await recordBackupRun({ trigger: 'restore', ok: true, file_name: safe, message: 'restore completed', detail: mongoJson ? JSON.stringify({ mongo }) : null });
+    return { ok: true as const, restored: safe, mongo };
   } finally {
     if (tmpFile) { try { fs.unlinkSync(tmpFile); } catch {} }
   }

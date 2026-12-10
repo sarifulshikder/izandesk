@@ -121,7 +121,14 @@ async function main() {
   check('reconcile: allocated to other conflicts', ipam.reconcileDecision({ status: 'ALLOCATED', subscriber_id: 'other' }, 'sub1', null, '172.30.1.50') === 'conflict-other');
   check('reconcile: subscriber static IP elsewhere conflicts', ipam.reconcileDecision(null, 'sub1', '10.9.9.9', '172.30.1.50') === 'conflict-subscriber-ip');
 
-  console.log(`audit-hardening: ${pass} passed, ${fail} failed`);
+    // Mongo backup section helpers (GenieACS dump inside pg_dump backups)
+  const mongoBackup = require('../dist/integrations/mongo-backup.js');
+  const bundled = mongoBackup.appendMongoSection('SQL;', '{"data":{"devices":[1,2]}}');
+  const split = mongoBackup.extractMongoSection(bundled);
+  check('mongo section append/extract roundtrip', split.sql === 'SQL;' && split.mongoJson === '{"data":{"devices":[1,2]}}');
+  check('extract without marker returns sql only', mongoBackup.extractMongoSection('SQL;').mongoJson === null && mongoBackup.extractMongoSection('SQL;').sql === 'SQL;');
+
+console.log(`audit-hardening: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

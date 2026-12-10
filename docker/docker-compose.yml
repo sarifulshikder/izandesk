@@ -62,6 +62,7 @@ services:
       # Set a long random value in docker/.env; empty disables auto-recovery.
       ACS_PROVISION_TOKEN: ${ACS_PROVISION_TOKEN:-}
       ACS_TIMEOUT_MS: ${ACS_TIMEOUT_MS:-10000}
+      GENIEACS_MONGODB_URL: ${GENIEACS_MONGODB_URL:-mongodb://mongo:27017/genieacs}
       BACKUP_SCHEDULE_ENABLED: ${BACKUP_SCHEDULE_ENABLED:-false}
       BACKUP_SCHEDULE_HOURS: ${BACKUP_SCHEDULE_HOURS:-24}
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-14}
@@ -290,6 +291,12 @@ services:
       - "127.0.0.1:3001:3000"
 
   mongo:
+    # MongoDB 4.4 is the newest series that runs on this host's CPU
+    # (Intel Celeron N2840, no AVX — mongod >= 5.0 dies with SIGILL,
+    # verified live with exit code 132). The GenieACS database is included
+    # in IzanDesk's encrypted backups (see routes/system.ts). On
+    # AVX-capable production hardware, upgrade via mongodump/restore to
+    # a newer series; keep the old volume until the new one is verified.
     image: mongo:4.4
     container_name: izandesk-mongo
     restart: unless-stopped
