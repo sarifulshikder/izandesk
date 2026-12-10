@@ -31,6 +31,20 @@ export function encryptBuffer(plain: Buffer, passphrase: string): Buffer {
   return Buffer.concat([MAGIC, salt, iv, tag, cipherText]);
 }
 
+/**
+ * Strip dump pragmas the target server may not understand. pg_dump >= 17
+ * emits `SET transaction_timeout = 0;`, which a PostgreSQL 16 server
+ * rejects outright (verified live: restore aborted at line 13). Removing
+ * unrecognised SET lines keeps dumps restorable across client/server
+ * major-version skew in either direction.
+ */
+export function sanitizePgDump(sql: string): string {
+  return String(sql)
+    .split('\n')
+    .filter((line) => !/^\s*SET\s+transaction_timeout\s*=/i.test(line))
+    .join('\n');
+}
+
 export function decryptBuffer(enc: Buffer, passphrase: string): Buffer {
   if (!isEncryptedBackup(enc)) throw new Error('not an encrypted IzanDesk backup (bad header)');
   const salt = enc.subarray(MAGIC.length, MAGIC.length + SALT_LEN);

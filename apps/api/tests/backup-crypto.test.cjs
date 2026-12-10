@@ -29,6 +29,12 @@ async function main() {
   try { cryptoMod.encryptBuffer(plain, ''); } catch { emptyThrew = true; }
   check('empty passphrase refused', emptyThrew);
 
+  const dump = ['-- header', 'SET transaction_timeout = 0;', 'SET client_encoding = \'UTF8\';', 'CREATE TABLE t(id int);'].join('\n');
+  const clean = cryptoMod.sanitizePgDump(dump);
+  check('sanitize strips transaction_timeout', !clean.includes('transaction_timeout'));
+  check('sanitize keeps compatible SET lines', clean.includes("SET client_encoding"));
+  check('sanitize keeps DDL', clean.includes('CREATE TABLE t(id int);'));
+
   console.log(`backup-crypto: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }

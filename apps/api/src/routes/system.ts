@@ -18,7 +18,7 @@ import { stepUpSatisfied } from '../security/step-up';
 import { rotateStoredSecrets } from '../integrations/secret-migration';
 import { migrateKycFileEncryption } from '../integrations/kyc';
 import { auditLog, reqActor } from '../integrations/audit';
-import { encryptBuffer, decryptBuffer, isEncryptedBackup } from '../integrations/backup-crypto';
+import { encryptBuffer, decryptBuffer, isEncryptedBackup, sanitizePgDump } from '../integrations/backup-crypto';
 
 const router: Router = Router();
 function requireAdmin(req:any,res:any){ if (!['SUPER_ADMIN','NOC_ENGINEER'].includes(String((req as any).user?.role))) { res.status(403).json({ message: 'Forbidden' }); return false; } return true; }
@@ -134,14 +134,21 @@ export async function runDbRestore(fileName: string) {
   let src = known.path as string;
   let tmpFile: string | null = null;
   try {
+    // Always pass the dump through a sanitized temp copy: decrypt when
+    // needed, and strip pragmas newer servers' pg_dump emits but older
+    // servers reject (e.g. SET transaction_timeout on PG16).
+    let sqlBuf: Buffer;
     if (safe.endsWith('.enc')) {
       if (!cfg.passphrase) throw Object.assign(new Error('BACKUP_ENCRYPTION_PASSPHRASE is not configured; cannot decrypt'), { status: 503 });
       const enc = fs.readFileSync(src);
       if (!isEncryptedBackup(enc)) throw new Error('Backup header is invalid');
-      tmpFile = path.join(backupsDir(), `.restore-${Date.now()}.sql`);
-      fs.writeFileSync(tmpFile, decryptBuffer(enc, cfg.passphrase), { mode: 0o600 });
-      src = tmpFile;
+      sqlBuf = decryptBuffer(enc, cfg.passphrase);
+    } else {
+      sqlBuf = fs.readFileSync(src);
     }
+    tmpFile = path.join(backupsDir(), `.restore-${Date.now()}.sql`);
+    fs.writeFileSync(tmpFile, sanitizePgDump(sqlBuf.toString('utf8')), { mode: 0o600 });
+    src = tmpFile;
     const dbUrl = process.env.DATABASE_URL || `postgresql://${encodeURIComponent(process.env.PGUSER||process.env.DB_USER||'izandesk_user')}:${encodeURIComponent(process.env.PGPASSWORD||process.env.DB_PASSWORD||'')}@${process.env.PGHOST||process.env.DB_HOST||'localhost'}:${process.env.PGPORT||process.env.DB_PORT||'5432'}/${process.env.PGDATABASE||process.env.DB_NAME||'izandesk'}`;
     const r = await run('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-f', src], 600000);
     await recordBackupRun({ trigger: 'restore', ok: r.ok, file_name: safe, message: r.ok ? 'restore completed' : 'restore failed', detail: r.ok ? null : String(r.stderr || '').slice(0, 500) });

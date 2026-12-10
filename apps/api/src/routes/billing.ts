@@ -491,8 +491,11 @@ router.post('/gateways/:gateway', asyncHandler(async (req, res) => {
   const b = req.body || {};
   const encCreds = b.credentials ? encryptCredentialsObject(b.credentials) : null;
   const encSecret = encryptSecretValue(b.webhook_secret);
+  // COALESCE in VALUES too: Postgres checks NOT NULL on the proposed row
+  // before ON CONFLICT handling, so omitted mode/enabled/config would 500
+  // even when updating an existing gateway row.
   const r = await pool.query(`INSERT INTO payment_gateway_configs(gateway, enabled, mode, config, credentials, webhook_secret, updated_at)
-    VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,now())
+    VALUES($1,COALESCE($2,false),COALESCE($3,'SANDBOX'),COALESCE($4::jsonb,'{}'::jsonb),$5::jsonb,$6,now())
     ON CONFLICT (gateway) DO UPDATE SET enabled=COALESCE($2,payment_gateway_configs.enabled), mode=COALESCE($3,payment_gateway_configs.mode), config=COALESCE($4::jsonb,payment_gateway_configs.config), credentials=COALESCE($5::jsonb,payment_gateway_configs.credentials), webhook_secret=COALESCE($6,payment_gateway_configs.webhook_secret), updated_at=now() RETURNING gateway,enabled,mode,config,updated_at`,
     [req.params.gateway, b.enabled, b.mode, b.config ? JSON.stringify(b.config) : null, encCreds ? JSON.stringify(encCreds) : null, encSecret]);
   await auditLog({ ...reqActor(req), action: 'PAYMENT_GATEWAY_CONFIG', entity_type: 'payment_gateway', entity_id: String(req.params.gateway), details: { enabled: r.rows[0]?.enabled, mode: r.rows[0]?.mode, credentials_changed: !!b.credentials, webhook_secret_changed: !!b.webhook_secret } });
