@@ -205,7 +205,7 @@ portal.quick.supportHint|Open a ticket|টিকিট খুলুন
 portal.quickActions|Quick actions|দ্রুত পদক্ষেপ
 portal.sessionExpired|Your session has expired. Please sign in again.|আপনার সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন ইন করুন।
 portal.speedtest.authError|Speed test requires a valid portal session.|স্পিডটেস্টের জন্য বৈধ পোর্টাল সেশন প্রয়োজন।
-portal.speedtest.body|A quick check against the API. Results are indicative, not a guaranteed line rate.|API-র সাথে দ্রুত পরীক্ষা। ফলাফল নির্দেশক, গ্যারান্টিযুক্ত লাইন স্পিড নয়।
+portal.speedtest.body|Runs against the IzanDesk server (not your router/NAS), so this is a rough check of your current session — not a guaranteed line rate.|IzanDesk সার্ভারের বিপরীতে চালানো হয় (আপনার রাউটার/NAS নয়), তাই এটি আপনার বর্তমান সেশনের একটি মোটামুটি পরীক্ষা — গ্যারান্টিযুক্ত লাইন স্পিড নয়।
 portal.speedtest.download|Download|ডাউনলোড
 portal.speedtest.measured|Measured {at}|{at} এ পরিমাপ করা হয়েছে
 portal.speedtest.ping|Ping|পিং

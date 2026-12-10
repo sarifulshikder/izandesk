@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-label="Izan">
+  <defs>
+    <linearGradient id="izanTile" x1="8" y1="2" x2="58" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0d3a2f"/>
+      <stop offset="0.55" stop-color="#0a241d"/>
+      <stop offset="1" stop-color="#06120f"/>
+    </linearGradient>
+    <linearGradient id="izanGlyph" x1="20" y1="16" x2="46" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d8f8ea"/>
+    </linearGradient>
+    <linearGradient id="izanBeam" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8ff3c9"/>
+      <stop offset="1" stop-color="#37d59c"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="17" fill="url(#izanTile)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16.5" fill="none" stroke="#8ff3c9" stroke-opacity="0.22" stroke-width="1"/>
+  <circle cx="49" cy="15" r="13" fill="none" stroke="#4ae3ac" stroke-opacity="0.16" stroke-width="1"/>
+  <circle cx="49" cy="15" r="6" fill="none" stroke="#4ae3ac" stroke-opacity="0.1" stroke-width="1"/>
+  <path d="M22 19v26" stroke="url(#izanGlyph)" stroke-width="7" stroke-linecap="round"/>
+  <path d="M22 19h8M22 45h8" stroke="url(#izanGlyph)" stroke-width="6" stroke-linecap="round"/>
+  <path d="M37 21.5h9.5L36.5 43H46" fill="none" stroke="url(#izanBeam)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="49.5" cy="19.5" r="3.2" fill="#8ff3c9"/>
+  <circle cx="49.5" cy="19.5" r="6" fill="#8ff3c9" opacity="0.16"/>
+</svg>

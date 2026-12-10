@@ -9,6 +9,9 @@ export default function manifest(): MetadataRoute.Manifest {
     display: 'standalone',
     background_color: '#020617',
     theme_color: '#0891b2',
-    icons: [],
+    icons: [
+      { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+      { src: '/izan-logo.svg', sizes: '64x64', type: 'image/svg+xml', purpose: 'any' },
+    ],
   };
 }

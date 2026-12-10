@@ -5,6 +5,7 @@ import { AuthProvider } from '@/lib/auth-context';
 import { AuthGate } from '@/components/auth/auth-gate';
 import { AppShell } from '@/components/layout/app-shell';
 import { ThemeScript } from '@/components/theme-script';
+import { PwaRegister } from '@/components/pwa-register';
 
 export const metadata: Metadata = {
   title: 'IzanDesk ERP — ISP Billing & Network Automation',
@@ -21,6 +22,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
         <ThemeScript />
+        <PwaRegister />
         <AuthProvider>
           <AuthGate>
             <AppShell>{children}</AppShell>
