@@ -151,9 +151,9 @@ export default function RoutersPage() {
         <Stat label="Routers working" value={`${stats.online}/${stats.total}`} icon={Server} accent="text-success" />
         <Stat label="Managed directly" value={stats.apiRest} icon={Link2} accent="text-info" />
         <Stat label="Central-login routers" value={stats.radius} icon={ShieldCheck} accent="text-purple" />
-        <Stat label="Customers online now" value={summary.online || 0} icon={Wifi} accent="text-teal" />
-        <Stat label="Download (all customers)" value={fmtBps(summary.aggRxBps||0)} icon={ArrowDown} accent="text-info" />
-        <Stat label="Upload (all customers)" value={fmtBps(summary.aggTxBps||0)} icon={ArrowUp} accent="text-indigo" />
+        <Stat label="Customers online now" value={summary.online || 0} icon={Wifi} accent="text-teal" href="/subscribers/live" />
+        <Stat label="Download (all customers)" value={fmtBps(summary.aggRxBps||0)} icon={ArrowDown} accent="text-info" href="/bandwidth" />
+        <Stat label="Upload (all customers)" value={fmtBps(summary.aggTxBps||0)} icon={ArrowUp} accent="text-indigo" href="/bandwidth" />
       </div>
 
       <div className="card p-4">
@@ -333,9 +333,10 @@ export default function RoutersPage() {
   );
 }
 
-function Stat({label,value,icon:Icon,accent=''}:any){
+function Stat({label,value,icon:Icon,accent='',href}:any){
   const tone = String(accent).includes('emerald') ? 'success' : String(accent).includes('blue') ? 'info' : String(accent).includes('violet') ? 'purple' : String(accent).includes('cyan') ? 'teal' : String(accent).includes('indigo') ? 'indigo' : 'primary';
-  return <div className={`dash-stat dash-stat-${tone}`}><span className="dash-stat-icon"><Icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span></span></div>;
+  const inner = <><span className="dash-stat-icon"><Icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span></span></>;
+  return href ? <Link href={href} className={`dash-stat dash-stat-${tone}`} title={label}>{inner}</Link> : <div className={`dash-stat dash-stat-${tone}`}>{inner}</div>;
 }
 function Meter({icon:Icon,label,value}:any){ return <div className="px-2.5 py-2 rounded-lg bg-muted/35 border border-border/60"><div className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-[0.1em] text-muted-foreground"><Icon className="w-3 h-3"/>{label}</div><div className="font-semibold text-foreground text-[11px] tabular-nums mt-1">{value}</div></div>; }
 function F({label,children}:any){ return <label className="block"><div className="text-xs font-semibold text-muted-foreground mb-1">{label}</div>{children}</label>; }

@@ -10,17 +10,20 @@ import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/frie
 
 
 
-function Stat({ label, value, sub, tone = 'primary', icon: Icon = Radio }: { label: string; value: React.ReactNode; sub?: string; tone?: string; icon?: any }) {
-  return (
-    <div className={`dash-stat dash-stat-${tone}`}>
+function Stat({ label, value, sub, tone = 'primary', icon: Icon = Radio, href }: { label: string; value: React.ReactNode; sub?: string; tone?: string; icon?: any; href?: string }) {
+  const body = (
+    <>
       <span className="dash-stat-icon"><Icon /></span>
       <span className="dash-stat-body">
         <span className="dash-stat-label">{label}</span>
         <span className="dash-stat-value">{value}</span>
         {sub ? <span className="dash-stat-hint">{sub}</span> : null}
       </span>
-    </div>
+    </>
   );
+  return href
+    ? <Link href={href} className={`dash-stat dash-stat-${tone}`} title={label}>{body}</Link>
+    : <div className={`dash-stat dash-stat-${tone}`}>{body}</div>;
 }
 
 export default function OltsPage() {
@@ -31,6 +34,7 @@ export default function OltsPage() {
   const [wgPeers, setWgPeers] = useState<any[]>([]);
   const [selectedOlt, setSelectedOlt] = useState<string>('');
   const [onuStatusFilter, setOnuStatusFilter] = useState<string>('');
+  const [linkedOnly, setLinkedOnly] = useState(false);
   const [oltStatusFilter, setOltStatusFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +47,7 @@ export default function OltsPage() {
     const oltStatus = String(searchParams?.get('olt_status') || '').toUpperCase();
     if (onuStatus) setOnuStatusFilter(onuStatus);
     if (oltStatus) setOltStatusFilter(oltStatus);
+    if (searchParams?.get('linked') === '1') setLinkedOnly(true);
   }, [searchParams]);
 
   const load = useCallback(async () => {
@@ -95,7 +100,7 @@ export default function OltsPage() {
   }, [olts, oltStatusFilter]);
 
   const filteredOnus = useMemo(() => {
-    if (!onuStatusFilter) return [] as any[];
+    if (!onuStatusFilter) return linkedOnly ? onus.filter((o: any) => o.subscriber_id) : [] as any[];
     return onus.filter(o => {
       const st = String(o.status || '').toUpperCase();
       const opt = String(o.optical_status || '').toUpperCase();
@@ -105,7 +110,7 @@ export default function OltsPage() {
       if (onuStatusFilter === 'WARNING') return opt === 'WARNING';
       return st === onuStatusFilter || opt === onuStatusFilter;
     });
-  }, [onus, onuStatusFilter]);
+  }, [onus, onuStatusFilter, linkedOnly]);
 
   return (
     <div className="space-y-5">
@@ -126,31 +131,32 @@ export default function OltsPage() {
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="stat-grid-7">
-        <Stat label="Fiber cabinets (OLT)" value={stats.olts} sub={`${stats.onlineOlts} working`} tone="primary" icon={Server} />
-        <Stat label="Home devices (ONU)" value={stats.onus} sub={selected ? 'in selected cabinet' : 'all cabinets'} tone="teal" icon={Radio} />
-        <Stat label="New devices found" value={stats.discovered} sub="waiting to be activated" tone="warning" icon={Search} />
-        <Stat label="Matched to customers" value={stats.linked} sub="have a customer account" tone="success" icon={Wifi} />
-        <Stat label="Weak signal" value={stats.warning} sub="worth checking soon" tone="orange" icon={Activity} />
-        <Stat label="Signal problems" value={stats.critical} sub="needs a technician" tone="danger" icon={AlertTriangle} />
+        <Stat label="Fiber cabinets (OLT)" value={stats.olts} sub={`${stats.onlineOlts} working`} tone="primary" icon={Server} href="/olts" />
+        <Stat label="Home devices (ONU)" value={stats.onus} sub={selected ? 'in selected cabinet' : 'all cabinets'} tone="teal" icon={Radio} href="/olts" />
+        <Stat label="New devices found" value={stats.discovered} sub="waiting to be activated" tone="warning" icon={Search} href="/olts?onu_status=DISCOVERED" />
+        <Stat label="Matched to customers" value={stats.linked} sub="have a customer account" tone="success" icon={Wifi} href="/olts?linked=1" />
+        <Stat label="Weak signal" value={stats.warning} sub="worth checking soon" tone="orange" icon={Activity} href="/olts?onu_status=WARNING" />
+        <Stat label="Signal problems" value={stats.critical} sub="needs a technician" tone="danger" icon={AlertTriangle} href="/olts?onu_status=CRITICAL_LOS" />
         <Stat label="View" value={selected ? <span className="text-base">{selected.name}</span> : 'All OLTs'} sub={selected ? 'filtered' : 'no filter'} tone="purple" icon={Package} />
       </div>
 
-      {(onuStatusFilter || oltStatusFilter) && (
+      {(onuStatusFilter || oltStatusFilter || linkedOnly) && (
         <div className="card p-4">
           <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
             <div>
               <h2 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning" />Devices needing attention</h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {onuStatusFilter === 'CRITICAL_LOS' ? `Showing ${filteredOnus.length} device(s) with signal problems or no signal.` : onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matching “${onuStatusFilter}”.` : ''}
+                {onuStatusFilter === 'CRITICAL_LOS' ? `Showing ${filteredOnus.length} device(s) with signal problems or no signal.` : linkedOnly && !onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matched to a customer.` : onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matching “${onuStatusFilter}”.` : ''}
                 {oltStatusFilter ? ` Showing ${filteredOlts.length} cabinet(s) matching “${oltStatusFilter}”.` : ''}
               </p>
             </div>
             <div className="flex gap-2">
-              {onuStatusFilter && <button onClick={()=>setOnuStatusFilter('')} className="btn btn-outline btn-sm">Clear ONU filter</button>}
+              {onuStatusFilter && <button onClick={()=>setOnuStatusFilter('')} className="btn btn-outline btn-sm">Clear device filter</button>}
+              {linkedOnly && <button onClick={()=>setLinkedOnly(false)} className="btn btn-outline btn-sm">Clear matched filter</button>}
               {oltStatusFilter && <button onClick={()=>setOltStatusFilter('')} className="btn btn-outline btn-sm">Clear OLT filter</button>}
             </div>
           </div>
-          {onuStatusFilter && (
+          {(onuStatusFilter || linkedOnly) && (
             <div className="overflow-auto">
               <table className="table table-hover text-[11px] w-full">
                 <thead><tr><th className="px-2 py-2 text-left">Device</th><th className="px-2 py-2 text-left">Fiber cabinet</th><th className="px-2 py-2 text-left">Port</th><th className="px-2 py-2 text-left">Status</th><th className="px-2 py-2 text-left">Signal</th><th className="px-2 py-2 text-left">Signal strength</th><th className="px-2 py-2 text-left">Customer</th><th className="px-2 py-2 text-right">Action</th></tr></thead>

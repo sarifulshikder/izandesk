@@ -2,23 +2,24 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ArrowLeft, RefreshCw, Play, Search, Radio, Wifi, CheckCircle2, X, Server, Activity, Signal, Network, Gauge, AlertTriangle, Layers, RadioTower } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/friendly';
 
-function Stat({ label, value, sub, tone='primary' }: { label: string; value: React.ReactNode; sub?: string; tone?: string }) {
-  return (
-    <div className={`dash-stat dash-stat-${tone}`}>
-      <span className="dash-stat-body">
-        <span className="dash-stat-label">{label}</span>
-        <span className="dash-stat-value text-base">{value}</span>
-        {sub ? <span className="dash-stat-hint">{sub}</span> : null}
-      </span>
-    </div>
+function Stat({ label, value, sub, tone='primary', onClick }: { label: string; value: React.ReactNode; sub?: string; tone?: string; onClick?: () => void }) {
+  const inner = (
+    <span className="dash-stat-body">
+      <span className="dash-stat-label">{label}</span>
+      <span className="dash-stat-value text-base">{value}</span>
+      {sub ? <span className="dash-stat-hint">{sub}</span> : null}
+    </span>
   );
+  return onClick
+    ? <button type="button" onClick={onClick} className={`dash-stat dash-stat-${tone} text-left`} title={label}>{inner}</button>
+    : <div className={`dash-stat dash-stat-${tone}`}>{inner}</div>;
 }
 
 function KV({ k, v, mono = false }: { k: string; v: React.ReactNode; mono?: boolean }) {
@@ -43,6 +44,11 @@ export default function OltDetailPage() {
   const [authModal, setAuthModal] = useState<any>(null);
   const [authSub, setAuthSub] = useState('');
   const [q, setQ] = useState('');
+  const searchParams = useSearchParams();
+  const [chip, setChip] = useState<string>(() => {
+    const sp = String(searchParams?.get('signal') || searchParams?.get('status') || '').toUpperCase();
+    return ['CRITICAL', 'WARNING', 'GOOD', 'WORKING', 'OFFLINE', 'UNLINKED'].includes(sp) ? sp : '';
+  });
   const [histOnu, setHistOnu] = useState<any>(null);
   const [histRows, setHistRows] = useState<any[]>([]);
   const [histLoading, setHistLoading] = useState(false);
@@ -149,6 +155,31 @@ export default function OltDetailPage() {
     return { ponRows, ponCount: ponRows.length, critical, warning, normal, unknownOpt, linked, unlinked, online, offline, discoveredCount };
   }, [onus]);
 
+  const chipCounts = useMemo(() => ({
+    ALL: activeOnus.length,
+    WORKING: activeOnus.filter(o => o.status === 'ONLINE').length,
+    OFFLINE: activeOnus.filter(o => o.status === 'OFFLINE').length,
+    CRITICAL: activeOnus.filter(o => String(o.optical_status || '').toUpperCase() === 'CRITICAL').length,
+    WARNING: activeOnus.filter(o => String(o.optical_status || '').toUpperCase() === 'WARNING').length,
+    GOOD: activeOnus.filter(o => String(o.optical_status || '').toUpperCase() === 'NORMAL').length,
+    UNLINKED: activeOnus.filter(o => !o.subscriber_id).length,
+  }), [activeOnus]);
+
+  const chipFiltered = useMemo(() => !chip ? activeOnus : activeOnus.filter(o => {
+    const st = String(o.status || '').toUpperCase();
+    const opt = String(o.optical_status || '').toUpperCase();
+    if (chip === 'WORKING') return st === 'ONLINE';
+    if (chip === 'OFFLINE') return st === 'OFFLINE';
+    if (chip === 'CRITICAL') return opt === 'CRITICAL';
+    if (chip === 'WARNING') return opt === 'WARNING';
+    if (chip === 'GOOD') return opt === 'NORMAL';
+    if (chip === 'UNLINKED') return !o.subscriber_id;
+    return true;
+  }), [activeOnus, chip]);
+
+  const scrollToTable = () => document.getElementById('onu-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const applyChip = (c: string) => { setChip(c); scrollToTable(); };
+
   if (loading && !olt) return (
     <div className="space-y-4" aria-hidden="true">
       <div className="skeleton h-10 w-64" />
@@ -194,12 +225,12 @@ export default function OltDetailPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         <Stat label="This cabinet" value={<OnuStatusBadge status={olt.status} />} sub={olt.last_seen_at ? `Last checked ${new Date(olt.last_seen_at).toLocaleString()}` : 'Never checked yet'} tone={olt.status==='ONLINE'?'success':olt.status==='OFFLINE'?'danger':'secondary'} />
-        <Stat label="Home devices" value={s.total_onus ?? onus.length} sub={`${derived.ponCount} fiber ports (PON)`} tone="info" />
-        <Stat label="Working / Offline" value={<><span className="text-success">{s.online_onus ?? derived.online}</span><span className="text-muted-foreground text-base"> / </span><span className="text-danger">{s.offline_onus ?? derived.offline}</span></>} tone="success" />
-        <Stat label="Activated" value={s.authorized_onus ?? 0} sub={`${s.discovered_onus ?? derived.discoveredCount} waiting to be activated`} tone="purple" />
-        <Stat label="Matched to customers" value={<span className="text-success">{s.linked_onus ?? derived.linked}</span>} sub={`${derived.unlinked} not matched yet`} tone="teal" />
-        <Stat label="Signal problems" value={<span className="text-danger">{derived.critical}</span>} sub={`${derived.warning} weak signal`} tone="danger" />
-        <Stat label="Good signal" value={<span className="text-success">{derived.normal}</span>} sub={`${derived.unknownOpt} no data yet`} tone="success" />
+        <Stat label="Home devices" value={s.total_onus ?? onus.length} sub={`${derived.ponCount} fiber ports (PON)`} tone="info" onClick={() => applyChip('')} />
+        <Stat label="Working / Offline" value={<><span className="text-success">{s.online_onus ?? derived.online}</span><span className="text-muted-foreground text-base"> / </span><span className="text-danger">{s.offline_onus ?? derived.offline}</span></>} tone="success" onClick={() => applyChip('WORKING')} />
+        <Stat label="Activated" value={s.authorized_onus ?? 0} sub={`${s.discovered_onus ?? derived.discoveredCount} waiting to be activated`} tone="purple" onClick={() => document.getElementById('discovered-devices')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+        <Stat label="Matched to customers" value={<span className="text-success">{s.linked_onus ?? derived.linked}</span>} sub={`${derived.unlinked} not matched yet`} tone="teal" onClick={() => applyChip('UNLINKED')} />
+        <Stat label="Signal problems" value={<span className="text-danger">{derived.critical}</span>} sub={`${derived.warning} weak signal`} tone="danger" onClick={() => applyChip('CRITICAL')} />
+        <Stat label="Good signal" value={<span className="text-success">{derived.normal}</span>} sub={`${derived.unknownOpt} no data yet`} tone="success" onClick={() => applyChip('GOOD')} />
         <Stat label="Average signal" value={s.avg_rx_power_dbm != null ? <SignalMeter rx={Number(s.avg_rx_power_dbm)} showValue={false} /> : '—'} sub={s.avg_rx_power_dbm != null ? `Received ${Number(s.avg_rx_power_dbm).toFixed(1)} dBm on average` : 'No readings yet'} tone="warning" />
       </div>
 
@@ -238,10 +269,10 @@ export default function OltDetailPage() {
           <div className="card p-4">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Gauge className="w-4 h-4 text-primary" />Signal health — in plain words</h2>
             <div className="grid grid-cols-2 gap-2 text-sm">
-              <div className="dash-stat compact dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Good signal</span><span className="dash-stat-value tabular-nums">{derived.normal}</span></span></div>
-              <div className="dash-stat compact dash-stat-warning"><span className="dash-stat-body"><span className="dash-stat-label">Weak signal</span><span className="dash-stat-value tabular-nums">{derived.warning}</span></span></div>
-              <div className="dash-stat compact dash-stat-danger"><span className="dash-stat-body"><span className="dash-stat-label">Signal problem</span><span className="dash-stat-value tabular-nums">{derived.critical}</span></span></div>
-              <div className="dash-stat compact dash-stat-secondary"><span className="dash-stat-body"><span className="dash-stat-label">No data yet</span><span className="dash-stat-value tabular-nums">{derived.unknownOpt}</span></span></div>
+              <button type="button" onClick={() => applyChip('GOOD')} className="dash-stat compact dash-stat-success text-left"><span className="dash-stat-body"><span className="dash-stat-label">Good signal</span><span className="dash-stat-value tabular-nums">{derived.normal}</span></span></button>
+              <button type="button" onClick={() => applyChip('WARNING')} className="dash-stat compact dash-stat-warning text-left"><span className="dash-stat-body"><span className="dash-stat-label">Weak signal</span><span className="dash-stat-value tabular-nums">{derived.warning}</span></span></button>
+              <button type="button" onClick={() => applyChip('CRITICAL')} className="dash-stat compact dash-stat-danger text-left"><span className="dash-stat-body"><span className="dash-stat-label">Signal problem</span><span className="dash-stat-value tabular-nums">{derived.critical}</span></span></button>
+              <button type="button" onClick={() => applyChip('')} className="dash-stat compact dash-stat-secondary text-left"><span className="dash-stat-body"><span className="dash-stat-label">No data yet</span><span className="dash-stat-value tabular-nums">{derived.unknownOpt}</span></span></button>
             </div>
             <div className="alert alert-warning mt-3 text-xs flex items-start gap-2"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-warning" /><span>Signal strength is measured in <b>dBm</b>. Between <b>-27 and -8 dBm</b> is normal. Weaker than -27 (more negative) or stronger than -8 needs attention — usually a dirty/damaged fiber connector or a very long fiber run.</span></div>
           </div>
@@ -268,7 +299,7 @@ export default function OltDetailPage() {
 
         <div className="xl:col-span-2 space-y-4">
           {discovered.length > 0 && (
-            <div className="alert alert-warning">
+            <div className="alert alert-warning scroll-mt-24" id="discovered-devices">
               <h2 className="font-bold flex items-center gap-2 mb-1"><Signal className="w-4 h-4 text-warning" />New devices found — ready to activate ({discovered.length})</h2>
               <p className="text-xs text-muted-foreground mb-3">These home devices are connected to this cabinet but not yet activated. Activating lets them carry internet for a customer.</p>
               <div className="space-y-2 max-h-[240px] overflow-auto">
@@ -294,12 +325,17 @@ export default function OltDetailPage() {
           <div className="card overflow-hidden">
             <div className="px-4 py-3 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <div className="font-semibold">All home devices ({activeOnus.length}{q ? ` / ${onus.filter(o=>o.status!=='DISCOVERED').length}` : ''})</div>
+                <div className="font-semibold">All home devices ({chipFiltered.length}{(chip || q) ? ` / ${activeOnus.length}` : ''})</div>
                 <div className="text-[11px] text-muted-foreground">Signal strength, distance and device temperature — tap “Trend” for history.</div>
               </div>
               <div className="input-icon w-full sm:w-80"><Search className="w-4 h-4"/><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search by customer, device code, serial, or status…" className="form-control" /></div>
             </div>
-            <div className="table-wrap overflow-auto max-h-[620px]">
+            <div className="px-4 py-2.5 border-b border-border/60 flex flex-wrap gap-1.5 items-center" role="group" aria-label="Filter devices">
+              {([['', 'All devices', chipCounts.ALL], ['WORKING', 'Working', chipCounts.WORKING], ['OFFLINE', 'Not connected', chipCounts.OFFLINE], ['CRITICAL', 'Signal problems', chipCounts.CRITICAL], ['WARNING', 'Weak signal', chipCounts.WARNING], ['GOOD', 'Good signal', chipCounts.GOOD], ['UNLINKED', 'Not matched yet', chipCounts.UNLINKED]] as const).map(([k, label, n]) => (
+                <button key={k || 'all'} type="button" onClick={() => setChip(k)} className={`filter-chip ${chip === k ? 'active' : ''}`}>{label} <span className="tabular-nums opacity-70">{n}</span></button>
+              ))}
+            </div>
+            <div id="onu-table" className="table-wrap overflow-auto max-h-[620px] scroll-mt-24">
               <table className="table table-hover text-[11px]">
                 <thead className="sticky top-0 z-10"><tr>
                   <th className="px-3 py-2.5">Device</th>
@@ -310,7 +346,7 @@ export default function OltDetailPage() {
                   <th className="px-3 py-2.5">Status</th>
                 </tr></thead>
                 <tbody>
-                  {activeOnus.map(o => (
+                  {chipFiltered.map(o => (
                     <tr key={o.id} className="border-t border-border/70">
                       <td className="px-3 py-2.5"><div className="font-semibold">{o.name || o.serial_number}</div><div className="text-muted-foreground font-mono">{o.serial_number} • PON {o.pon_port}{o.onu_id ? ` • ONU ${o.onu_id}` : ''}{o.mac_address ? ` • ${o.mac_address}` : ''}</div></td>
                       <td className="px-3 py-2.5">{o.subscriber_name ? <><div>{o.subscriber_name}</div><div className="text-muted-foreground">{o.subscriber_code || ''}</div></> : <span className="text-muted-foreground">Unlinked</span>}</td>
@@ -328,7 +364,7 @@ export default function OltDetailPage() {
                       </td>
                     </tr>
                   ))}
-                  {!activeOnus.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">No ONUs{q ? ' matching search' : ''}.</td></tr>}
+                  {!chipFiltered.length && <tr><td colSpan={6} className="empty-state">No devices match this filter.{(chip || q) && <div className="mt-3"><button type="button" onClick={() => { setChip(''); setQ(''); }} className="btn btn-outline btn-sm">Show all devices</button></div>}</td></tr>}
                 </tbody>
               </table>
             </div>

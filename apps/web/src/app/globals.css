@@ -2873,6 +2873,16 @@ main:focus { outline: none; }
   .subscriber-wizard .btn { min-height: 44px; }
 }
 
+/* Informational stat tiles must not pretend to be clickable: hover lift
+   and pointer cursor are reserved for tiles rendered as links/buttons. */
+div.dash-stat { cursor: default; }
+div.dash-stat:hover {
+  transform: none;
+  box-shadow: var(--shadow-card);
+  border-color: var(--border);
+}
+a.dash-stat, button.dash-stat { cursor: pointer; }
+
 /* Respect reduced-motion preferences */
 @media (prefers-reduced-motion: reduce) {
   .btn, .btn-primary, .card-link, .dash-stat, .sidebar-link, .sidebar-sublink,

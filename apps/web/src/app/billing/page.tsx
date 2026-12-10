@@ -207,18 +207,18 @@ export default function BillingPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {[
-          { label: 'This Month Billed', value: money(metrics?.monthlyBillGenerated), hint: 'net amount invoiced', icon: FileText, tone: 'primary' },
-          { label: 'Today Collections', value: money(metrics?.todayCollections), hint: 'payments posted today', icon: CreditCard, tone: 'success' },
-          { label: 'Month Collections', value: money(metrics?.thisMonthCollections), hint: 'collected month to date', icon: Wallet, tone: 'teal' },
-          { label: 'Outstanding Due', value: money(metrics?.totalDueOutstanding), hint: `${metrics?.overdueInvoices ?? 0} overdue invoices`, icon: AlertTriangle, tone: 'warning' },
-          { label: 'Suspended / Isolated', value: String(metrics?.suspendedDue ?? 0), hint: 'accounts restricted', icon: ShieldAlert, tone: 'danger' },
-          { label: 'Expired', value: String(metrics?.expiredThisMonth ?? 0), hint: 'this month', icon: Clock3, tone: 'orange' },
-        ].map((c:any) => (
-          <div key={c.label} className={`dash-stat dash-stat-${c.tone}`}>
-            <span className="dash-stat-icon"><c.icon /></span>
-            <span className="dash-stat-body"><span className="dash-stat-label">{c.label}</span><span className="dash-stat-value">{c.value}</span><span className="dash-stat-hint">{c.hint}</span></span>
-          </div>
-        ))}
+          { label: 'This Month Billed', value: money(metrics?.monthlyBillGenerated), hint: 'net amount invoiced', icon: FileText, tone: 'primary', href: '/billing/invoices' },
+          { label: 'Today Collections', value: money(metrics?.todayCollections), hint: 'payments posted today', icon: CreditCard, tone: 'success', href: '/collections' },
+          { label: 'Month Collections', value: money(metrics?.thisMonthCollections), hint: 'collected month to date', icon: Wallet, tone: 'teal', href: '/collections' },
+          { label: 'Outstanding Due', value: money(metrics?.totalDueOutstanding), hint: `${metrics?.overdueInvoices ?? 0} overdue invoices`, icon: AlertTriangle, tone: 'warning', href: '/due-report' },
+          { label: 'Suspended / Isolated', value: String(metrics?.suspendedDue ?? 0), hint: 'accounts restricted', icon: ShieldAlert, tone: 'danger', href: '/subscribers?status=SUSPENDED' },
+          { label: 'Expired', value: String(metrics?.expiredThisMonth ?? 0), hint: 'this month', icon: Clock3, tone: 'orange', href: '/subscribers?validity_expired=1' },
+        ].map((c:any) => {
+          const inner = (<><span className="dash-stat-icon"><c.icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{c.label}</span><span className="dash-stat-value">{c.value}</span><span className="dash-stat-hint">{c.hint}</span></span></>);
+          return c.href
+            ? <Link key={c.label} href={c.href} className={`dash-stat dash-stat-${c.tone}`} title={c.label}>{inner}</Link>
+            : <div key={c.label} className={`dash-stat dash-stat-${c.tone}`}>{inner}</div>;
+        })}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
