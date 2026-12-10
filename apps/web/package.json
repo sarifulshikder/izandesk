@@ -11,7 +11,7 @@
   "dependencies": {
     "@izandesk/shared-types": "workspace:*",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.73.0",
+    "lucide-react": "^1.88.0",
     "maplibre-gl": "^5.24.1",
     "next": "^16.4.6",
     "react": "^19.3.1",
