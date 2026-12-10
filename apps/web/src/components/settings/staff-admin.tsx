@@ -332,8 +332,9 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
                   </tr>
                 );
               })}
-              {!rows.length && (
-                <tr><td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">{loading ? 'Loading...' : 'No staff records found.'}</td></tr>
+              {!rows.length && (loading
+                ? <tr><td colSpan={7} className="px-3 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr>
+                : <tr><td colSpan={7} className="empty-state">No staff records found.</td></tr>
               )}
             </tbody>
           </table>

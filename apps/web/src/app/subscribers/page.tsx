@@ -671,7 +671,7 @@ export default function SubscribersPage() {
                 </tr>
               </thead>
               <tbody>
-                {loading ? <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="px-4 py-8 text-center text-muted-foreground">Loading subscribers...</td></tr> :
+                {loading ? <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2,3].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> :
                  rows.length === 0 ? <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="px-4 py-8 text-center text-muted-foreground">No subscribers found. Add one with the wizard.</td></tr> :
                  rows.map(r => (
                   <tr key={r.id} className="border-t border-border/70 hover:bg-muted/30 cursor-pointer" onClick={(e)=>{ if(!(e.target as HTMLElement).closest('button,input')) openDetail(r.id); }}>

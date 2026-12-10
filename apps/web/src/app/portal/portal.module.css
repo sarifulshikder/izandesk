@@ -924,3 +924,14 @@
 .drawerHead { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: 1rem; }
 .drawerNav { display: grid; gap: .3rem; }
 .drawerFooter { display: grid; gap: .4rem; margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--border); }
+
+/* --------------------------------------------------------------------------
+   Small-screen density (phones): tighter rhythm, full-width hero actions
+   -------------------------------------------------------------------------- */
+@media (max-width: 639px) {
+  .content { padding: .85rem .85rem 6.5rem; gap: .85rem; }
+  .hero { padding: 1.1rem; border-radius: 20px; }
+  .greetingTitle { font-size: 1.3rem; }
+  .loginPage { padding: .75rem; }
+  .shell :global(.card-body) { padding: 1rem; }
+}

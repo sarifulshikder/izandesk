@@ -6,6 +6,17 @@ import { apiFetch } from '@/lib/api';
 import { RefreshCw, Plus, Ticket, UserCog, Navigation, Clock, MessageSquare, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
+
+/* Offline ticket queue: creations made without connectivity are kept in
+   localStorage and flushed automatically when the connection returns. */
+const TICKET_QUEUE_KEY = 'izandesk-offline-tickets';
+function readTicketQueue(): any[] {
+  try { const v = JSON.parse(localStorage.getItem(TICKET_QUEUE_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function writeTicketQueue(items: any[]) {
+  try { localStorage.setItem(TICKET_QUEUE_KEY, JSON.stringify(items)); } catch {}
+}
+const isNetworkError = (e: any) => e instanceof TypeError || /failed to fetch|network/i.test(String(e?.message || ''));
 const fmt = (d:any) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-';
 
 export default function TicketsPage() {
@@ -20,6 +31,7 @@ export default function TicketsPage() {
   const [form, setForm] = useState<any>({ subject:'', description:'', category:'SUPPORT', priority:'MEDIUM', subscriber_id:'', assigned_technician_name:'', assigned_technician_phone:'', site_address:'' });
   const [comment, setComment] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [queuedCount, setQueuedCount] = useState(0);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -40,6 +52,29 @@ export default function TicketsPage() {
 
   useEffect(()=>{ load(); }, [load]);
 
+  const flushTicketQueue = useCallback(async () => {
+    if (!token || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    const items = readTicketQueue();
+    if (!items.length) { setQueuedCount(0); return; }
+    const remaining: any[] = [];
+    let sent = 0;
+    for (const item of items) {
+      try { await apiFetch('/api/tickets', { method: 'POST', body: JSON.stringify(item.form) }, token); sent++; }
+      catch { remaining.push(item); }
+    }
+    writeTicketQueue(remaining);
+    setQueuedCount(remaining.length);
+    if (sent > 0) { setMsg(`Sent ${sent} offline ticket${sent > 1 ? 's' : ''}`); await load(); }
+  }, [token, load]);
+
+  useEffect(() => {
+    setQueuedCount(readTicketQueue().length);
+    flushTicketQueue();
+    const onOnline = () => { flushTicketQueue(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [flushTicketQueue]);
+
   const openDetail = async (id:string) => {
     if (!token) return;
     try { const d = await apiFetch<any>(`/api/tickets/${id}`, {}, token); setSelected(d.data); } catch(e:any){ setErr(e.message); }
@@ -51,7 +86,17 @@ export default function TicketsPage() {
       await apiFetch('/api/tickets', { method:'POST', body: JSON.stringify(form) }, token);
       setShowNew(false); setForm({ subject:'', description:'', category:'SUPPORT', priority:'MEDIUM', subscriber_id:'', assigned_technician_name:'', assigned_technician_phone:'', site_address:'' });
       setMsg('Ticket created'); await load();
-    } catch(e:any){ setErr(e.message); }
+    } catch(e:any){
+      if (isNetworkError(e)) {
+        const q = readTicketQueue();
+        q.push({ form, queued_at: new Date().toISOString() });
+        writeTicketQueue(q);
+        setQueuedCount(q.length);
+        setShowNew(false);
+        setForm({ subject:'', description:'', category:'SUPPORT', priority:'MEDIUM', subscriber_id:'', assigned_technician_name:'', assigned_technician_phone:'', site_address:'' });
+        setMsg('You are offline — this ticket is saved on this device and will be sent automatically when the connection returns.');
+      } else { setErr(e.message); }
+    }
   };
 
   const update = async (id:string, patch:any) => {
@@ -112,6 +157,7 @@ export default function TicketsPage() {
       </div>
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
+      {queuedCount > 0 && <div className="alert alert-warning">{queuedCount} ticket{queuedCount > 1 ? 's' : ''} waiting to send — automatically submitted when you are back online.</div>}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><Clock /></span><span className="dash-stat-body"><span className="dash-stat-label">Open / In Progress</span><span className="dash-stat-value">{stats.open}</span><span className="dash-stat-hint">active workload</span></span></div>
@@ -141,7 +187,7 @@ export default function TicketsPage() {
                     <td className="px-3 py-2.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
                   </tr>
                 ))}
-                {!tickets.length && <tr><td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">{loading?'Loading tickets...':'No tickets found.'}</td></tr>}
+                {loading ? <tr><td colSpan={5} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> : !tickets.length && <tr><td colSpan={5} className="empty-state">No tickets found.</td></tr>}
               </tbody>
             </table>
           </div>

@@ -23,11 +23,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <a href="#main-content" className="skip-link">Skip to main content</a>
       <div className="page">
         <Sidebar />
         <div className="page-wrapper">
           <Header />
-          <main className="page-body pb-24 lg:pb-10">
+          <main id="main-content" tabIndex={-1} className="page-body pb-24 lg:pb-10">
             <div className="container-xl space-y-5">{children}</div>
           </main>
         </div>

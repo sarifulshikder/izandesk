@@ -136,12 +136,12 @@ export function Header() {
 
       <LanguageToggle />
 
-      <button onClick={toggleTheme} className="topbar-icon-btn shrink-0" title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
+      <button onClick={toggleTheme} className="topbar-icon-btn shrink-0" title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
         {theme === 'dark' ? <Sun className="w-4 h-4 text-warning" /> : <Moon className="w-4 h-4" />}
       </button>
 
       <div className="relative shrink-0">
-        <button onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); }} className="topbar-icon-btn relative" title={t('Notifications')}>
+        <button onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); }} className="topbar-icon-btn relative" title={t('Notifications')} aria-label={t('Notifications')} aria-expanded={notifOpen}>
           <Bell className="w-4 h-4" />
           {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 rounded-full bg-danger text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[var(--card)]">{unread}</span>}
         </button>

@@ -94,7 +94,7 @@
   --border: #e0e7e2;
   --border-strong: #cdd8d1;
   --muted: #edf2ee;
-  --muted-foreground: #63766e;
+  --muted-foreground: #52665d;
   --primary: #0b6b55;
   --primary-foreground: #ffffff;
   --primary-hover: #085743;
@@ -139,7 +139,7 @@
   --rail-border: rgb(11 107 85 / 0.1);
   --rail-text: #0f2a22;
   --rail-text-strong: #0a2119;
-  --rail-muted: #63766e;
+  --rail-muted: #52665d;
   --rail-link: #25483c;
   --rail-link-muted: #5f7a6f;
   --rail-hover-text: #0b6b55;
@@ -2788,6 +2788,23 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
   border-radius: 14px;
   background: color-mix(in srgb, var(--muted) 42%, transparent);
 }
+
+/* Skip link: invisible until keyboard-focused */
+.skip-link {
+  position: fixed;
+  top: -60px;
+  left: 1rem;
+  z-index: 100;
+  padding: .5rem .9rem;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: .8rem;
+  font-weight: 700;
+  transition: top .15s ease;
+}
+.skip-link:focus-visible { top: .75rem; }
+main:focus { outline: none; }
 
 /* Command palette + overlay tokens */
 .palette-panel { animation: palette-in .16s ease-out; }

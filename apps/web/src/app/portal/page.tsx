@@ -1682,8 +1682,8 @@ export default function CustomerPortalPage() {
             {focusView.view.length > 1 ? (
               <svg viewBox="0 0 700 160" className="w-full h-full" preserveAspectRatio="none" role="img" aria-label={t('portal.overview.liveRate')}>
                 <defs>
-                  <linearGradient id="portalLtRx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#34c38f" stopOpacity="0.35"/><stop offset="100%" stopColor="#34c38f" stopOpacity="0.02"/></linearGradient>
-                  <linearGradient id="portalLtTx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#556ee6" stopOpacity="0.28"/><stop offset="100%" stopColor="#556ee6" stopOpacity="0.02"/></linearGradient>
+                  <linearGradient id="portalLtRx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style={{ stopColor: 'var(--glass-teal)' }} stopOpacity="0.35"/><stop offset="100%" style={{ stopColor: 'var(--glass-teal)' }} stopOpacity="0.02"/></linearGradient>
+                  <linearGradient id="portalLtTx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style={{ stopColor: 'var(--glass-blue)' }} stopOpacity="0.28"/><stop offset="100%" style={{ stopColor: 'var(--glass-blue)' }} stopOpacity="0.02"/></linearGradient>
                 </defs>
                 {(() => {
                   const vals = focusView.view;
@@ -1695,8 +1695,8 @@ export default function CustomerPortalPage() {
                   return <>
                     <polygon points={`0,160 ${tx} 700,160`} fill="url(#portalLtTx)" />
                     <polygon points={`0,160 ${rx} 700,160`} fill="url(#portalLtRx)" />
-                    <polyline fill="none" stroke="#556ee6" strokeWidth="2" points={tx} />
-                    <polyline fill="none" stroke="#34c38f" strokeWidth="2.5" points={rx} />
+                    <polyline fill="none" style={{ stroke: 'var(--glass-blue)' }} strokeWidth="2" points={tx} />
+                    <polyline fill="none" style={{ stroke: 'var(--glass-teal)' }} strokeWidth="2.5" points={rx} />
                   </>;
                 })()}
               </svg>

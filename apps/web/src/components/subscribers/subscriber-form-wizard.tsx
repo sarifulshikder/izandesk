@@ -927,7 +927,7 @@ export function SubscriberFormWizard({
             <button onClick={() => setLang(l => l === 'en' ? 'bn' : 'en')} title="Language" className="p-2 rounded-lg hover:bg-muted inline-flex items-center gap-1 text-xs font-semibold">
               <Languages className="w-4 h-4" />{lang === 'en' ? 'বাংলা' : 'EN'}
             </button>
-            <button onClick={requestClose} className="p-2 rounded-lg hover:bg-muted"><X className="w-4 h-4" /></button>
+            <button onClick={requestClose} className="p-2 rounded-lg hover:bg-muted" aria-label="Close"><X className="w-4 h-4" /></button>
           </div>
         </div>
 
