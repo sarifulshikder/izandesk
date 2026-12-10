@@ -81,11 +81,25 @@ export async function initQueues(): Promise<boolean> {
       const w = new Worker(
         qName,
         async (job) => {
-          const handler = registeredHandlers.get(`${def.name}:${job.name}`);
+          let handler = registeredHandlers.get(`${def.name}:${job.name}`);
+          if (!handler) {
+            // Boot grace: a worker can pick up a persisted repeatable job in
+            // the milliseconds between construction and handler registration
+            // (paused:true applies after ready). Wait briefly for the handler
+            // to appear instead of failing the job outright.
+            for (let i = 0; i < 20 && !handler; i++) {
+              await new Promise((r) => setTimeout(r, 250));
+              handler = registeredHandlers.get(`${def.name}:${job.name}`);
+            }
+          }
           if (!handler) throw new Error(`No handler registered for ${def.name}:${job.name}`);
           return await handler(job);
         },
-        { connection, concurrency: def.concurrency },
+        // Paused at birth: BullMQ workers consume immediately, and repeatable
+        // jobs persisted from a previous boot become due at once — before
+        // registerQueueHandler() calls run in startSchedulers. Workers are
+        // resumed via resumeQueues() after every handler is registered.
+        { connection, concurrency: def.concurrency, paused: true },
       );
       w.on('failed', (job, err) => {
         logger.warn({ queue: def.name, job: job?.name, jobId: job?.id, err: err?.message }, '[Queues] job failed');
@@ -108,6 +122,14 @@ export async function initQueues(): Promise<boolean> {
     await closeQueues();
     return false;
   }
+}
+
+/** Resume all workers after every handler has been registered. */
+export async function resumeQueues(): Promise<void> {
+  for (const w of workers.values()) {
+    try { await w.resume(); } catch { /* ignore */ }
+  }
+  if (workers.size) logger.info('[Queues] workers resumed (all handlers registered)');
 }
 
 export async function scheduleRecurringJob(

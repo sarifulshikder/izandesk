@@ -30,7 +30,7 @@ import { auditLog } from './integrations/audit';
 import { logger, requestLogger } from './infra/logger';
 import { adjustStreamClients } from './infra/metrics';
 import { closeRedis, initRedis, isRedisReady, redisDel, redisGetCounter, redisIncrWindow, redisSetNxEx } from './infra/redis';
-import { closeQueues, initQueues, isQueuesActive, registerQueueHandler, scheduleRecurringJob } from './infra/queues';
+import { closeQueues, initQueues, isQueuesActive, registerQueueHandler, resumeQueues, scheduleRecurringJob } from './infra/queues';
 import { getJwtSecret } from './security/token-secret';
 import { encryptCredentialsObject, encryptSecretValue, decryptSecretValue } from './security/secret-store';
 import { getChannel, logMessage } from './integrations/messaging';
@@ -787,6 +787,11 @@ async function bootstrap() {
     startBackupScheduler();
     startReportScheduler();
     startNetworkCollector();
+
+    // Workers were created paused (see infra/queues.ts): every handler and
+    // recurring schedule above is now registered, so persisted repeatables
+    // can be consumed safely instead of failing with "No handler registered".
+    await resumeQueues();
 
     if (isQueuesActive()) {
       void scheduleRecurringJob('ops', 'sched:compliance-maintenance', 'compliance-maintenance', 24 * 60 * 60 * 1000);
