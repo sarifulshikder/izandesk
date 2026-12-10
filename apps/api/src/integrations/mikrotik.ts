@@ -1039,6 +1039,46 @@ export async function mikrotikAddressListRemove(r: RouterRow, opts: { list: stri
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
 
+/**
+ * Remove ALL entries in a list whose comment matches `commentPrefix`
+ * (e.g. `IzanDesk:izn-expired:<username>`). Reactivation cleanup by IP alone
+ * misses entries created under a previous dynamic session IP — those stale
+ * entries later walled-garden whoever the pool assigns that IP to next.
+ * Returns the removed addresses.
+ */
+export async function mikrotikAddressListRemoveByComment(r: RouterRow, opts: { list: string; commentPrefix: string }): Promise<{ ok: boolean; removed: string[]; mode?: string }> {
+  const mode = String(r.integration_mode || 'API').toUpperCase();
+  const list = String(opts.list || '').trim();
+  const prefix = String(opts.commentPrefix || '').trim();
+  if (!list || !prefix) throw new Error('list and commentPrefix are required');
+  const matches = (x: any) => String(x.list) === list && String(x.comment || '').startsWith(prefix);
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const all: any[] = await restFetch(o, `/ip/firewall/address-list?list=${encodeURIComponent(list)}`)
+      .catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ip/firewall/address-list?list=${encodeURIComponent(list)}`); throw e; }) as any;
+    const hits = (Array.isArray(all) ? all : []).filter(matches);
+    const removed: string[] = [];
+    for (const ex of hits) {
+      const id = ex['.id'] || ex.id;
+      await restSend(o, 'DELETE', `/ip/firewall/address-list/${id}`).catch(async (e) => { if (o.scheme === 'https') return restSendHttps(o, 'DELETE', `/ip/firewall/address-list/${id}`); throw e; });
+      removed.push(String(ex.address || ''));
+    }
+    return { ok: true, removed, mode: 'REST' };
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let __ok = true;
+  try {
+    const all: any[] = await api.write('/ip/firewall/address-list/print').catch(() => []) as any;
+    const hits = (all || []).filter(matches);
+    const removed: string[] = [];
+    for (const ex of hits) {
+      await api.write('/ip/firewall/address-list/remove', [`=.id=${ex['.id']}`]);
+      removed.push(String(ex.address || ''));
+    }
+    return { ok: true, removed, mode: 'API' };
+  } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+}
+
 /** Framed IP currently assigned to a PPP user on the router (from /ppp/active). */
 export async function mikrotikActiveAddressForUser(r: RouterRow, username: string): Promise<string | null> {
   const mode = String(r.integration_mode || 'API').toUpperCase();

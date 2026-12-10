@@ -3,7 +3,7 @@ import { pool } from '../db';
 import { withSchedulerRun } from './scheduler-observability';
 import { emitNocAlert } from './noc-alerts';
 import { emitEventAlert, type EventAlertKey } from './event-alerts';
-import { mikrotikSyncPppSecret, mikrotikRemovePppSecret, mikrotikPurgePppUser, mikrotikEnsureWalledGarden, mikrotikEnsureFupProfile, mikrotikEnsureParentalProfile, mikrotikDisconnectPppUser, mikrotikProvisionWalledGardenRedirect, mikrotikAddressListAdd, mikrotikAddressListRemove, mikrotikActiveAddressForUser, PARENTAL_CONTROL_PROFILE } from './mikrotik';
+import { mikrotikSyncPppSecret, mikrotikRemovePppSecret, mikrotikPurgePppUser, mikrotikEnsureWalledGarden, mikrotikEnsureFupProfile, mikrotikEnsureParentalProfile, mikrotikDisconnectPppUser, mikrotikProvisionWalledGardenRedirect, mikrotikAddressListAdd, mikrotikAddressListRemove, mikrotikAddressListRemoveByComment, mikrotikActiveAddressForUser, PARENTAL_CONTROL_PROFILE } from './mikrotik';
 import { syncSubscriberToRadiusDb, sendCoaPacket } from './radius';
 import { runMessagingSchedulerSweep, trySendTemplateToSubscriber } from './messaging';
 import { auditLog } from './audit';
@@ -306,11 +306,13 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
              JSON.stringify({ router: router.name || router.host, username: effective.username, active_removed: results.router.active_removed, secret: results.router.secret, mode: results.router.mode }), 'enforcement']).catch(() => {});
           await auditLog({ action: 'SUBSCRIBER_PPP_PURGED', entity_type: 'subscriber', entity_id: subId, details: { username: effective.username, router: router.name || router.host, active_removed: results.router.active_removed, secret: results.router.secret, reason: desired.reason || null } }).catch(() => {});
         }
-        // No session survives a purge — drop any stale captive address-list entries.
-        if (sessionIp) {
-          for (const l of ['izn-expired', 'izn-walled-garden']) {
-            await mikrotikAddressListRemove(router, { list: l, address: sessionIp }).catch(() => {});
-          }
+        // No session survives a purge — drop stale captive entries by current
+        // IP AND by IzanDesk comment (entries added under an older dynamic
+        // IP would otherwise linger and wall whoever gets that IP next).
+        for (const l of ['izn-expired', 'izn-walled-garden']) {
+          if (sessionIp) await mikrotikAddressListRemove(router, { list: l, address: sessionIp }).catch(() => {});
+          const uname = String(cur.username || effective.username || subId);
+          await mikrotikAddressListRemoveByComment(router, { list: l, commentPrefix: `IzanDesk:${l}:${uname}` }).catch(() => {});
         }
       } else {
         // Keep secret sync and captive provisioning independent: a profile
@@ -332,12 +334,20 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
           if (sessionIp) {
             results.captive = await mikrotikAddressListAdd(router, { list: captiveList, address: sessionIp, comment: `IzanDesk:${captiveList}:${cur.username || subId}` }).catch((e: any) => ({ ok: false, error: e.message }));
           }
-        } else if (!walled && effStatus === 'ACTIVE' && sessionIp) {
+        } else if (!walled && effStatus === 'ACTIVE') {
           // Reactivated/renewed: remove captive entries so traffic flows normally.
+          // By current session IP when online, and always by IzanDesk comment
+          // — entries added under a previous dynamic IP (or while the user
+          // was offline at payment time) must not survive reactivation.
           results.captive_cleared = [];
+          const uname = String(cur.username || effective.username || subId);
           for (const l of ['izn-expired', 'izn-walled-garden']) {
-            const r = await mikrotikAddressListRemove(router, { list: l, address: sessionIp }).catch((e: any) => ({ ok: false, error: e.message }));
-            (results.captive_cleared as any[]).push({ list: l, ...r });
+            if (sessionIp) {
+              const r = await mikrotikAddressListRemove(router, { list: l, address: sessionIp }).catch((e: any) => ({ ok: false, error: e.message }));
+              (results.captive_cleared as any[]).push({ list: l, ...r });
+            }
+            const rc = await mikrotikAddressListRemoveByComment(router, { list: l, commentPrefix: `IzanDesk:${l}:${uname}` }).catch((e: any) => ({ ok: false, error: e.message }));
+            (results.captive_cleared as any[]).push({ list: l, by_comment: rc });
           }
         }
       }
