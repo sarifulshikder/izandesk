@@ -1,5 +1,6 @@
-import XLSX = require('xlsx');
 import { pool } from '../db';
+import { excelSerialToYmd } from './excel';
+export { parseWorkbookRows } from './excel';
 import { hashPassword } from '../utils/password';
 
 /**
@@ -119,21 +120,8 @@ export function normKey(v: any): string {
   return String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-export function parseWorkbookRows(buffer: Buffer): { rows: any[]; headers: string[] } {
-  // XLSX assumes a legacy codepage for CSV buffers, which mangles UTF-8
-  // (e.g. Bangla area names). Decode text formats as UTF-8 first; real XLS/XLSX
-  // files are zip/OLE binaries and keep the buffer path.
-  const head = buffer.subarray(0, 4).toString('latin1');
-  const isZip = head.startsWith('PK');
-  const isOle = head.charCodeAt(0) === 0xd0 && head.charCodeAt(1) === 0xcf;
-  const wb = (!isZip && !isOle)
-    ? XLSX.read(buffer.toString('utf8'), { type: 'string', cellDates: true })
-    : XLSX.read(buffer, { type: 'buffer', cellDates: true });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }) as any[];
-  const headers = rows.length ? Object.keys(rows[0]) : [];
-  return { rows, headers };
-}
+// parseWorkbookRows now lives in ./excel (ExcelJS-based, async) and is
+// re-exported above so existing migration imports keep working.
 
 /** Score each preset by how many of its alias groups match the headers. */
 export function detectSource(headers: string[]): { source: string; score: number; matches: Record<string, number> } {
@@ -185,9 +173,7 @@ export function parseDateLoose(v: any): string | null {
   if (v === null || v === undefined || String(v).trim() === '') return null;
   if (v instanceof Date) return Number.isFinite(v.getTime()) ? v.toISOString().slice(0, 10) : null;
   if (typeof v === 'number' && v > 20000 && v < 80000) {
-    const d = XLSX.SSF.parse_date_code(v);
-    if (!d) return null;
-    return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`;
+    return excelSerialToYmd(v);
   }
   const s = String(v).trim();
   const iso = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);

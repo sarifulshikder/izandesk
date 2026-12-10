@@ -13,7 +13,17 @@ import { auditLog, reqActor } from '../integrations/audit';
  * rollback never deletes a subscriber that already has business records.
  */
 const router: Router = Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const okType = ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/csv', 'application/csv'].includes(file.mimetype);
+    if (!okType && !/\.(xlsx|csv)$/i.test(file.originalname)) {
+      return cb(new Error('Only XLSX or CSV files are allowed'));
+    }
+    cb(null, true);
+  },
+});
 
 const MIGRATION_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR'];
 function requireRole(req: any, res: any, roles = MIGRATION_ROLES) {
@@ -36,7 +46,7 @@ router.get('/sources', asyncHandler(async (req, res) => {
 router.post('/detect', upload.single('file'), asyncHandler(async (req, res) => {
   if (!requireRole(req, res)) return;
   if (!req.file) return res.status(400).json({ message: 'file is required' });
-  const { rows, headers } = parseWorkbookRows(req.file.buffer);
+  const { rows, headers } = await parseWorkbookRows(req.file.buffer);
   const detected = detectSource(headers);
   const sample = rows.slice(0, 3).map((r) => mapRow(r, detected.source));
   res.json({ ok: true, file_name: req.file.originalname, headers, rows: rows.length, detected_source: detected.source, scores: detected.matches, sample });
@@ -45,7 +55,7 @@ router.post('/detect', upload.single('file'), asyncHandler(async (req, res) => {
 router.post('/preview', upload.single('file'), asyncHandler(async (req, res) => {
   if (!requireRole(req, res)) return;
   if (!req.file) return res.status(400).json({ message: 'file is required' });
-  const { rows, headers } = parseWorkbookRows(req.file.buffer);
+  const { rows, headers } = await parseWorkbookRows(req.file.buffer);
   if (!rows.length) return res.status(400).json({ message: 'No data rows found in the first sheet' });
   const b = req.body || {};
   const source = SOURCE_PRESETS[String(b.source || '').toUpperCase()] ? String(b.source).toUpperCase() : detectSource(headers).source;

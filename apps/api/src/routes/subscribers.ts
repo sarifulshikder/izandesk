@@ -12,7 +12,7 @@ import multer = require('multer');
 import path = require('path');
 import fs = require('fs');
 import crypto = require('crypto');
-import XLSX = require('xlsx');
+import { parseWorkbookRows } from '../integrations/excel';
 import PDFDocument = require('pdfkit');
 import { hashPassword, verifyPassword, generateNtPasswordHash, isHashed, sanitizePassword } from '../utils/password';
 import { mikrotikPing, mikrotikPppPlan, mikrotikRemovePppSecret } from '../integrations/mikrotik';
@@ -128,12 +128,11 @@ const importUpload = multer({
   fileFilter: (_req, file, cb) => {
     const allowed = [
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
-      'application/vnd.ms-excel', // .xls
       'text/csv', // .csv
       'application/csv',
     ];
-    if (!allowed.includes(file.mimetype) && !/\.(xlsx|xls|csv)$/i.test(file.originalname)) {
-      return cb(new ValidationError('Only XLSX, XLS or CSV files are allowed'));
+    if (!allowed.includes(file.mimetype) && !/\.(xlsx|csv)$/i.test(file.originalname)) {
+      return cb(new ValidationError('Only XLSX or CSV files are allowed (legacy .xls is not supported)'));
     }
     cb(null, true);
   },
@@ -1597,16 +1596,13 @@ router.post('/import/preview', importUpload.single('file'), asyncHandler(async (
   if (importScope.restricted && importScope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
   if (!req.file) return res.status(400).json({ message: 'file is required' });
 
-  let workbook: any;
+  let rows: any[];
   try {
-    workbook = XLSX.readFile(req.file.path);
+    rows = (await parseWorkbookRows(fs.readFileSync(req.file.path))).rows;
   } finally {
     // Always remove the upload, even when the file cannot be parsed.
     try { fs.unlinkSync(req.file.path); } catch {}
   }
-  const sheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }) as any[];
 
   if (rows.length === 0) return res.json({ ok: true, preview: [], errors: ['No data rows found'], valid: 0, invalid: 0 });
 
@@ -1628,15 +1624,12 @@ router.post('/import/execute', importUpload.single('file'), asyncHandler(async (
   if (!req.file) return res.status(400).json({ message: 'file is required' });
   const force = boolVal(req.body.force, false); // skip validation errors if true
 
-  let workbook: any;
+  let rows: any[];
   try {
-    workbook = XLSX.readFile(req.file.path);
+    rows = (await parseWorkbookRows(fs.readFileSync(req.file.path))).rows;
   } finally {
     try { fs.unlinkSync(req.file.path); } catch {}
   }
-  const sheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }) as any[];
 
   // Same validator as the preview endpoint — the two can no longer diverge.
   const refs = await loadImportRefs();

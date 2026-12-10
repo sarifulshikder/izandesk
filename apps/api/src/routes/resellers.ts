@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import XLSX = require('xlsx');
+import { writeWorkbookBuffer } from '../integrations/excel';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { recalcSubscriberDue, reactivateSubscriber, getInvoiceWithItems, applyProvisioningState, computeNewExpiry, emitSubscriberEvent } from '../integrations/billing';
@@ -1547,10 +1547,7 @@ router.get('/:id/export/xlsx', asyncHandler(async (req, res) => {
   const headers = ['Customer ID','Full Name','Username','Status','Phone','Email','Package','Monthly Bill','Due','Expiry','IPv4','MAC','Address','IPv6','IPv6 Prefix','Zone','Area','Created'];
   const keys = ['client_code','full_name','username','status','phone','email','package_name','monthly_bill','current_due','expiry_date',
     'ip_address','mac_address','address','ipv6_address','ipv6_prefix','zone','area','created_at'];
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows.map((r: any) => keys.map(k => r[k] ?? ''))]);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Subscribers');
-  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  const buf = await writeWorkbookBuffer([headers, ...rows.map((r: any) => keys.map(k => r[k] ?? ''))], 'Subscribers');
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="reseller-subscribers-${req.params.id}.xlsx"`);
   res.send(buf);

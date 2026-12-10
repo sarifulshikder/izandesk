@@ -53,7 +53,7 @@ async function dueReminderTest() {
     const body = String(log?.params[6] || '');
     check('reminder: UNPAID invoices are included', invoiceSql.includes("'UNPAID','PARTIAL','OVERDUE'"));
     check('reminder: overdue invoices are not excluded by a lower date bound', !invoiceSql.includes('i.due_date >= CURRENT_DATE'));
-    check('reminder: failed logs do not count as sent', dedupeSql.includes("status IN ('SENT','SIMULATED')"));
+    check('reminder: failed logs do not count as sent', dedupeSql.includes("status='SENT'") && !dedupeSql.includes('SIMULATED'));
     check('reminder: template variables render with real values', body.includes('INV-1001') && body.includes('750') && body.includes('IzanDesk') && !body.includes('{{'));
   } finally {
     fake.restore();

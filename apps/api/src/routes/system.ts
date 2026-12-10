@@ -18,6 +18,7 @@ import { stepUpSatisfied } from '../security/step-up';
 import { rotateStoredSecrets } from '../integrations/secret-migration';
 import { migrateKycFileEncryption } from '../integrations/kyc';
 import { auditLog, reqActor } from '../integrations/audit';
+import { encryptBuffer, decryptBuffer, isEncryptedBackup } from '../integrations/backup-crypto';
 
 const router: Router = Router();
 function requireAdmin(req:any,res:any){ if (!['SUPER_ADMIN','NOC_ENGINEER'].includes(String((req as any).user?.role))) { res.status(403).json({ message: 'Forbidden' }); return false; } return true; }
@@ -38,7 +39,7 @@ function backupsDir() {
 
 function listBackupFiles(dir = backupsDir()) {
   if (!fs.existsSync(dir)) return [] as any[];
-  return fs.readdirSync(dir).filter(f=>/\.sql(\.gz)?$/.test(f)).map(f=>{ const st=fs.statSync(path.join(dir,f)); return { name:f, size: st.size, created_at: st.mtime, path: path.join(dir,f) }; }).sort((a:any,b:any)=>+new Date(b.created_at)-+new Date(a.created_at));
+  return fs.readdirSync(dir).filter(f=>/\.sql(\.gz|\.enc)?$/.test(f)).map(f=>{ const st=fs.statSync(path.join(dir,f)); return { name:f, size: st.size, created_at: st.mtime, path: path.join(dir,f), encrypted: f.endsWith('.enc') }; }).sort((a:any,b:any)=>+new Date(b.created_at)-+new Date(a.created_at));
 }
 
 export function getBackupConfig() {
@@ -46,7 +47,9 @@ export function getBackupConfig() {
   const hours = Math.max(1, Number(process.env.BACKUP_SCHEDULE_HOURS || 24) || 24);
   const retentionCount = Math.max(0, Number(process.env.BACKUP_RETENTION_COUNT || 14) || 14);
   const retentionDays = Math.max(0, Number(process.env.BACKUP_RETENTION_DAYS || 30) || 30);
-  return { enabled, hours, retentionCount, retentionDays, dir: backupsDir() };
+  const passphrase = String(process.env.BACKUP_ENCRYPTION_PASSPHRASE || '');
+  const offsiteDir = String(process.env.BACKUP_OFFSITE_DIR || '').trim() || null;
+  return { enabled, hours, retentionCount, retentionDays, dir: backupsDir(), encryptionConfigured: passphrase.length >= 12, passphrase: passphrase || null, offsiteDir };
 }
 
 export function applyBackupRetention(cfg = getBackupConfig()) {
@@ -75,23 +78,78 @@ async function recordBackupRun(row: { trigger: string; ok: boolean; file_name?: 
 }
 
 export async function runDbBackup(trigger: 'manual'|'scheduled' = 'manual') {
+  const cfg = getBackupConfig();
   const dir = backupsDir();
   const ts = new Date().toISOString().replace(/[:.]/g,'-');
-  const file = path.join(dir, `izandesk-${ts}.sql`);
+  const plainFile = path.join(dir, `izandesk-${ts}.sql`);
   // Prefer explicit DATABASE_URL, then PG* vars, then the same DB_* vars the pool uses (container env)
-  const dbUrl = process.env.DATABASE_URL || `postgresql://${encodeURIComponent(process.env.PGUSER||process.env.DB_USER||'izandesk_user')}:${encodeURIComponent(process.env.PGPASSWORD||process.env.DB_PASSWORD||'izandesk_secret_password')}@${process.env.PGHOST||process.env.DB_HOST||'localhost'}:${process.env.PGPORT||process.env.DB_PORT||'5432'}/${process.env.PGDATABASE||process.env.DB_NAME||'izandesk'}`;
-  const r = await run('pg_dump', [dbUrl, '-f', file], 120000);
+  const dbUrl = process.env.DATABASE_URL || `postgresql://${encodeURIComponent(process.env.PGUSER||process.env.DB_USER||'izandesk_user')}:${encodeURIComponent(process.env.PGPASSWORD||process.env.DB_PASSWORD||'')}@${process.env.PGHOST||process.env.DB_HOST||'localhost'}:${process.env.PGPORT||process.env.DB_PORT||'5432'}/${process.env.PGDATABASE||process.env.DB_NAME||'izandesk'}`;
+  // --clean --if-exists makes the dump restorable into a live database
+  // (objects are dropped first) — restore itself stays a gated, confirmed op.
+  const r = await run('pg_dump', ['--clean', '--if-exists', dbUrl, '-f', plainFile], 120000);
   if (!r.ok) {
-    try { if (fs.existsSync(file) && fs.statSync(file).size === 0) fs.unlinkSync(file); } catch {}
+    try { if (fs.existsSync(plainFile) && fs.statSync(plainFile).size === 0) fs.unlinkSync(plainFile); } catch {}
     const result = { ok: false as const, trigger, message: 'Backup failed (pg_dump unavailable or DB unreachable)', detail: String(r.stderr||'').slice(0,500) };
     await recordBackupRun({ trigger, ok: false, message: result.message, detail: result.detail });
     return result;
   }
+  let file = plainFile;
+  let encrypted = false;
+  if (cfg.passphrase) {
+    const encFile = `${plainFile}.enc`;
+    const plain = fs.readFileSync(plainFile);
+    fs.writeFileSync(encFile, encryptBuffer(plain, cfg.passphrase), { mode: 0o600 });
+    try { fs.unlinkSync(plainFile); } catch {}
+    file = encFile;
+    encrypted = true;
+  }
+  // Optional second location (mounted volume / synced folder). The local
+  // copy alone does not survive loss of the host.
+  let offsiteCopied = false;
+  if (cfg.offsiteDir) {
+    try {
+      fs.mkdirSync(cfg.offsiteDir, { recursive: true });
+      fs.copyFileSync(file, path.join(cfg.offsiteDir, path.basename(file)));
+      offsiteCopied = true;
+      applyBackupRetention({ ...cfg, dir: cfg.offsiteDir });
+    } catch {}
+  }
   const st = fs.statSync(file);
   const retention = applyBackupRetention();
-  const result = { ok: true as const, trigger, backup: { name: path.basename(file), size: st.size, path: file, created_at: st.mtime }, retention };
+  const result = { ok: true as const, trigger, backup: { name: path.basename(file), size: st.size, path: file, created_at: st.mtime, encrypted, offsite_copied: offsiteCopied }, retention };
   await recordBackupRun({ trigger, ok: true, file_name: result.backup.name, file_size_bytes: result.backup.size });
   return result;
+}
+
+/**
+ * Restore a backup file produced by runDbBackup. DESTRUCTIVE: the dump is
+ * created with --clean/--if-exists, so psql drops existing objects first.
+ * SUPER_ADMIN + fresh MFA step-up + explicit confirm_file match required.
+ */
+export async function runDbRestore(fileName: string) {
+  const cfg = getBackupConfig();
+  const safe = path.basename(String(fileName || ''));
+  const known = listBackupFiles().find((f: any) => f.name === safe);
+  if (!known) throw Object.assign(new Error('Backup file not found in the backup directory'), { status: 404 });
+  let src = known.path as string;
+  let tmpFile: string | null = null;
+  try {
+    if (safe.endsWith('.enc')) {
+      if (!cfg.passphrase) throw Object.assign(new Error('BACKUP_ENCRYPTION_PASSPHRASE is not configured; cannot decrypt'), { status: 503 });
+      const enc = fs.readFileSync(src);
+      if (!isEncryptedBackup(enc)) throw new Error('Backup header is invalid');
+      tmpFile = path.join(backupsDir(), `.restore-${Date.now()}.sql`);
+      fs.writeFileSync(tmpFile, decryptBuffer(enc, cfg.passphrase), { mode: 0o600 });
+      src = tmpFile;
+    }
+    const dbUrl = process.env.DATABASE_URL || `postgresql://${encodeURIComponent(process.env.PGUSER||process.env.DB_USER||'izandesk_user')}:${encodeURIComponent(process.env.PGPASSWORD||process.env.DB_PASSWORD||'')}@${process.env.PGHOST||process.env.DB_HOST||'localhost'}:${process.env.PGPORT||process.env.DB_PORT||'5432'}/${process.env.PGDATABASE||process.env.DB_NAME||'izandesk'}`;
+    const r = await run('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-f', src], 600000);
+    await recordBackupRun({ trigger: 'restore', ok: r.ok, file_name: safe, message: r.ok ? 'restore completed' : 'restore failed', detail: r.ok ? null : String(r.stderr || '').slice(0, 500) });
+    if (!r.ok) return { ok: false as const, message: 'Restore failed (psql unavailable or dump incompatible)', detail: String(r.stderr || '').slice(0, 500) };
+    return { ok: true as const, restored: safe };
+  } finally {
+    if (tmpFile) { try { fs.unlinkSync(tmpFile); } catch {} }
+  }
 }
 
 async function tryAcquireBackupLock(minutes = 30) {
@@ -168,12 +226,10 @@ async function redisPing(): Promise<{ ok: boolean | null; detail?: string; versi
 }
 
 router.get('/health', asyncHandler(async (_req, res) => {
+  // Public probe payload: booleans only. Sizing/version detail lives behind
+  // /diagnostics (admin), so an unauthenticated caller learns nothing useful.
   const checks: any = { api: { ok: true }, db: { ok: false }, redis: { ok: null }, disk: { ok: null }, memory: { ok: true }, time: new Date().toISOString() };
   try { await pool.query('SELECT 1'); checks.db = { ok: true }; } catch { checks.db = { ok: false }; }
-  try {
-    const mu = process.memoryUsage();
-    checks.memory = { ok: true, rss: mu.rss, heapUsed: mu.heapUsed, heapTotal: mu.heapTotal };
-  } catch {}
   try {
     checks.redis = await redisPing();
     // Existing health UI treats null as "N/A" rather than a failed service.
@@ -183,7 +239,7 @@ router.get('/health', asyncHandler(async (_req, res) => {
     if (typeof (fs as any).statfsSync === 'function') {
       const stat = (fs as any).statfsSync('/');
       const total = stat.bsize * stat.blocks; const free = stat.bsize * stat.bfree;
-      checks.disk = { ok: free/total > 0.05, total, free, usedPercent: +(((total-free)/total)*100).toFixed(2) };
+      checks.disk = { ok: free/total > 0.05 };
     } else {
       checks.disk = { ok: null, note: 'statfs not available in this runtime' };
     }
@@ -209,11 +265,11 @@ router.get('/diagnostics', asyncHandler(async (req, res) => {
 router.get('/backups', asyncHandler(async (req, res) => {
   if (!requireAdmin(req,res)) return;
   const dir = backupsDir();
-  const files = listBackupFiles(dir).map((f:any)=>({ name:f.name, size:f.size, created_at:f.created_at }));
+  const files = listBackupFiles(dir).map((f:any)=>({ name:f.name, size:f.size, created_at:f.created_at, encrypted: !!f.encrypted }));
   const cfg = getBackupConfig();
   const runs = await pool.query('SELECT * FROM backup_runs ORDER BY created_at DESC LIMIT 20').catch(()=>({rows:[]}));
   const last = runs.rows[0] || null;
-  res.json({ ok: true, dir, files, runs: runs.rows, last_run: last, config: { enabled: cfg.enabled, schedule_hours: cfg.hours, retention_count: cfg.retentionCount, retention_days: cfg.retentionDays } });
+  res.json({ ok: true, dir, files, runs: runs.rows, last_run: last, config: { enabled: cfg.enabled, schedule_hours: cfg.hours, retention_count: cfg.retentionCount, retention_days: cfg.retentionDays, encryption_configured: cfg.encryptionConfigured, offsite_configured: !!cfg.offsiteDir } });
 }));
 
 router.post('/backups/run', asyncHandler(async (req, res) => {
@@ -221,6 +277,31 @@ router.post('/backups/run', asyncHandler(async (req, res) => {
   const result = await runDbBackup('manual');
   if (!result.ok) { const fail: any = result; return res.status(500).json({ ok: false, message: fail.message, detail: fail.detail }); }
   res.json({ ok: true, backup: result.backup, retention: result.retention });
+}));
+
+/**
+ * Destructive restore. SUPER_ADMIN + MFA step-up + confirm:true +
+ * confirm_file must equal the exact backup filename. There is deliberately
+ * no bulk/auto restore path.
+ */
+router.post('/backups/restore', asyncHandler(async (req, res) => {
+  const user = (req as any).user;
+  if (!user || String(user.role) !== 'SUPER_ADMIN') return res.status(403).json({ ok: false, message: 'Restore requires SUPER_ADMIN' });
+  if (!await stepUpSatisfied(req, user)) return res.status(403).json({ ok: false, message: 'MFA step-up required to restore a backup', step_up_required: true });
+  const b = req.body || {};
+  const file = String(b.file || '').trim();
+  if (!file || b.confirm !== true || String(b.confirm_file || '') !== file) {
+    return res.status(400).json({ ok: false, message: 'Restore requires { file, confirm: true, confirm_file: <same filename> }' });
+  }
+  try {
+    const result = await runDbRestore(file);
+    await auditLog({ ...reqActor(req), action: 'BACKUP_RESTORE', entity_type: 'backup', entity_id: file, details: { ok: result.ok } });
+    if (!result.ok) return res.status(500).json(result);
+    res.json({ ok: true, restored: (result as any).restored });
+  } catch (e: any) {
+    const status = Number(e?.status || 500);
+    res.status(status).json({ ok: false, message: String(e?.message || 'restore failed') });
+  }
 }));
 
 router.get('/alerts', asyncHandler(async (req, res) => {
