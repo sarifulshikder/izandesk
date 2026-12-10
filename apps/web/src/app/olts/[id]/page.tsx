@@ -324,7 +324,7 @@ export default function OltDetailPage() {
       </div>
 
       {authModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-lg card my-8">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-lg card my-8">
           <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold">Authorize ONU</h2><button onClick={() => setAuthModal(null)} className="btn btn-ghost btn-icon"><X className="w-4 h-4" /></button></div>
           <div className="p-5 space-y-3 text-sm">
             <div className="p-3 rounded-xl bg-muted/40 border border-border"><div className="font-mono font-semibold">{authModal.serial_number}</div><div className="text-xs text-muted-foreground">{olt.name} • PON {authModal.pon_port}</div></div>
@@ -340,7 +340,7 @@ export default function OltDetailPage() {
       )}
 
       {histOnu && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto">
           <div className="w-full max-w-2xl card my-8">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <div>

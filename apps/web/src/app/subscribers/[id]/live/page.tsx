@@ -242,17 +242,17 @@ export default function SubscriberLivePage() {
         <div className="w-full h-48 relative overflow-hidden rounded-xl bg-gradient-to-b from-muted/30 to-muted/10 border border-border/40 p-2">
           <svg viewBox="0 0 700 180" className="w-full h-full" preserveAspectRatio="none">
             <defs>
-              <linearGradient id="rxGradSub" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#06B6D4" stopOpacity="0.35"/><stop offset="100%" stopColor="#06B6D4" stopOpacity="0.02"/></linearGradient>
-              <linearGradient id="txGradSub" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6366F1" stopOpacity="0.28"/><stop offset="100%" stopColor="#6366F1" stopOpacity="0.02"/></linearGradient>
+              <linearGradient id="rxGradSub" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style={{ stopColor: 'var(--glass-cyan)' }} stopOpacity="0.35"/><stop offset="100%" style={{ stopColor: 'var(--glass-cyan)' }} stopOpacity="0.02"/></linearGradient>
+              <linearGradient id="txGradSub" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style={{ stopColor: 'var(--glass-blue)' }} stopOpacity="0.28"/><stop offset="100%" style={{ stopColor: 'var(--glass-blue)' }} stopOpacity="0.02"/></linearGradient>
             </defs>
             <polygon points={chart.txArea} fill="url(#txGradSub)" />
             <polygon points={chart.rxArea} fill="url(#rxGradSub)" />
-            <polyline fill="none" stroke="#6366F1" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={chart.txPts} />
-            <polyline fill="none" stroke="#06B6D4" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={chart.rxPts} />
+            <polyline fill="none" style={{ stroke: 'var(--glass-blue)' }} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" points={chart.txPts} />
+            <polyline fill="none" style={{ stroke: 'var(--glass-cyan)' }} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={chart.rxPts} />
           </svg>
           <div className="absolute bottom-2 left-3 text-[10px] font-mono text-muted-foreground flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-            <span>Updating every 1s via SNMP • Peak scale {fmtBps(chart.max)} • RX cyan / TX indigo</span>
+            <span>Updating every 1s via SNMP • Peak scale {fmtBps(chart.max)} • RX glass-cyan / TX glass-blue</span>
           </div>
         </div>
       </div>

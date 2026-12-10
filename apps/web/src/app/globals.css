@@ -2789,10 +2789,38 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
   background: color-mix(in srgb, var(--muted) 42%, transparent);
 }
 
+/* Command palette + overlay tokens */
+.palette-panel { animation: palette-in .16s ease-out; }
+@keyframes palette-in {
+  from { opacity: 0; transform: translateY(-6px) scale(.99); }
+  to { opacity: 1; transform: none; }
+}
+.palette-icon-tile {
+  background: rgb(var(--glass-blue-rgb) / .1);
+  border: 1px solid rgb(var(--glass-blue-rgb) / .22);
+  color: var(--glass-blue);
+}
+.palette-badge {
+  background: rgb(var(--glass-blue-rgb) / .12);
+  color: var(--glass-blue);
+  border: 1px solid rgb(var(--glass-blue-rgb) / .25);
+}
+.modal-backdrop { display: flex; }
+
+/* Mobile density: smaller table type/padding, 16px inputs (stops iOS
+   focus-zoom), comfortable touch targets */
+@media (max-width: 767px) {
+  .table { font-size: .72rem; }
+  .table thead th, .table tbody td { padding: .5rem .6rem; }
+  .form-control, .form-select, textarea.form-control { font-size: 16px; }
+  .btn { min-height: 38px; }
+}
+.table-wrap { -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+
 /* Respect reduced-motion preferences */
 @media (prefers-reduced-motion: reduce) {
   .btn, .btn-primary, .card-link, .dash-stat, .sidebar-link, .sidebar-sublink,
-  .hero-mini-btn, .topbar-icon-btn, .topbar-chip, .pulse-active, .hero-breathe {
+  .hero-mini-btn, .topbar-icon-btn, .topbar-chip, .pulse-active, .hero-breathe, .palette-panel {
     transition: none !important;
     animation: none !important;
     transform: none !important;
