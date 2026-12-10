@@ -57,6 +57,11 @@ services:
       SECRETS_ENCRYPTION_KEYS: ${SECRETS_ENCRYPTION_KEYS:-}
       SECRETS_ENCRYPTION_ACTIVE_KEY_ID: ${SECRETS_ENCRYPTION_ACTIVE_KEY_ID:-}
       MFS_SMS_INGEST_TOKEN: ${MFS_SMS_INGEST_TOKEN:-}
+      # Shared secret GenieACS provisions present to IzanDesk's internal
+      # auto-recovery lookup (serial -> subscriber PPPoE credentials).
+      # Set a long random value in docker/.env; empty disables auto-recovery.
+      ACS_PROVISION_TOKEN: ${ACS_PROVISION_TOKEN:-}
+      ACS_TIMEOUT_MS: ${ACS_TIMEOUT_MS:-10000}
       BACKUP_SCHEDULE_ENABLED: ${BACKUP_SCHEDULE_ENABLED:-false}
       BACKUP_SCHEDULE_HOURS: ${BACKUP_SCHEDULE_HOURS:-24}
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-14}
@@ -254,7 +259,7 @@ services:
         exec radiusd -f -l stdout
 
   genieacs:
-    image: drumsergio/genieacs:latest
+    image: drumsergio/genieacs@sha256:615498adb538a1815ff07d78323ee8636089ea8efac8a61b9819df88cf49ca57
     container_name: izandesk-genieacs
     restart: unless-stopped
     profiles: ["acs"]
@@ -275,10 +280,14 @@ services:
         "IPBIN=$$(command -v ip 2>/dev/null || true); if [ -z \"$$IPBIN\" ]; then apt-get update >/dev/null 2>&1 && apt-get install -y iproute2 >/dev/null 2>&1 || true; IPBIN=$$(command -v ip 2>/dev/null || echo /usr/bin/ip); fi; if [ -x \"$$IPBIN\" ] && [ -f /etc/genieacs-routes.txt ]; then while IFS= read -r r; do r=\"$${r%%#*}\"; r=\"$$(echo \"$$r\" | xargs || true)\"; [ -z \"$$r\" ] && continue; \"$$IPBIN\" route replace $$r 2>/dev/null || true; done < /etc/genieacs-routes.txt; fi; exec /usr/bin/supervisord -c /etc/supervisor/conf.d/genieacs.conf"
       ]
     ports:
+      # 7547 (CWMP) + 7567 (file server) must be reachable by CPEs.
+      # 7557 (NBI API) + 3001 (GenieACS UI) are admin surfaces: bind to
+      # localhost only — IzanDesk reaches the NBI over the Docker network
+      # (http://genieacs:7557), never via the published host port.
       - "7547:7547"
-      - "7557:7557"
+      - "127.0.0.1:7557:7557"
       - "7567:7567"
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
 
   mongo:
     image: mongo:4.4

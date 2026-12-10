@@ -34,6 +34,7 @@ export default function AcsPage() {
   const [local, setLocal] = useState<any>(null);
   const [catalog, setCatalog] = useState<{presets:any[];provisions:any[];files:any[]}>({presets:[],provisions:[],files:[]});
   const [wifi, setWifi] = useState({ ssid: '', password: '', ssid_path: '', password_path: '' });
+  const [restore, setRestore] = useState({ username: '', ssid: '', password: '', reboot: true });
   const [param, setParam] = useState({ mode: 'get' as 'get'|'set', name: 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress', value: '', type: 'xsd:string' });
   const [subscribers, setSubscribers] = useState<any[]>([]);
   const [linkSubId, setLinkSubId] = useState('');
@@ -81,6 +82,7 @@ export default function AcsPage() {
       setFaults(f.data || []);
       setLocal(l);
       setLinkSubId(String(d?.local?.subscriber_id || ''));
+      setRestore(r => ({ ...r, username: String(d?.local?.subscriber_username || r.username || '') }));
     } catch (e:any) { setErr(e.message); }
     finally { setBusy(null); }
   }, [token]);
@@ -134,8 +136,30 @@ export default function AcsPage() {
   const sync = () => run('Sync', async () => { await apiFetch('/api/acs/sync', { method:'POST' }, token!); });
   const refreshDevice = () => selected?.id && run('Refresh', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/refresh`, { method:'POST', body: JSON.stringify({ root: 'InternetGatewayDevice.' }) }, token!); });
   const rebootDevice = () => selected?.id && confirm('Reboot this CPE device via TR-069?') && run('Reboot', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/reboot`, { method:'POST' }, token!); });
-  const factoryReset = () => selected?.id && run('Factory reset', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/factory-reset`, { method:'POST', body: JSON.stringify({ confirm: 'FACTORY_RESET' }) }, token!); }, false);
+  const factoryReset = () => selected?.id && confirm('Reset this router to factory defaults? This wipes its configuration (Wi-Fi and PPPoE login). You can push the saved config back afterwards with "Restore router config" in the Actions tab. Continue?') && run('Factory reset', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/factory-reset`, { method:'POST', body: JSON.stringify({ confirm: 'FACTORY_RESET' }) }, token!); }, false);
   const saveWifi = () => selected?.id && run('Wi-Fi update', async () => { await apiFetch('/api/acs/wifi', { method:'POST', body: JSON.stringify({ device_id: selected.id, ssid: wifi.ssid || undefined, password: wifi.password || undefined, ssid_path: wifi.ssid_path || undefined, password_path: wifi.password_path || undefined }) }, token!); });
+
+  const restoreConfig = async () => {
+    if (!selected?.id || !token) return;
+    setErr(null); setMsg(null); setBusy('Restore router config');
+    try {
+      const r = await apiFetch<any>(`/api/acs/devices/${encodeURIComponent(selected.id)}/restore-config`, { method: 'POST', body: JSON.stringify({ pppoe_username: restore.username || undefined, ssid: restore.ssid || undefined, wifi_password: restore.password || undefined, reboot: restore.reboot }) }, token);
+      setMsg(`Restore queued for ${r.subscriber?.username || 'this subscriber'}: ${(r.applied || []).join(', ')}. ${r.note || ''}`);
+      await loadDetail(selected.id, { keepMsg: true });
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusy(null); }
+  };
+
+  const installAutoRecovery = async () => {
+    if (!token) return;
+    setErr(null); setMsg(null); setBusy('Install auto-recovery');
+    try {
+      const r = await apiFetch<any>('/api/acs/install-auto-recovery', { method: 'POST', body: JSON.stringify({}) }, token);
+      setMsg(`Auto-recovery installed in GenieACS (provision + preset "${r.provision}"). ${r.note || ''}`);
+      await loadCatalog();
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusy(null); }
+  };
   const runParam = () => selected?.id && run(param.mode === 'get' ? 'Get parameter' : 'Set parameter', async () => {
     if (param.mode === 'get') await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/get-params`, { method:'POST', body: JSON.stringify({ parameterNames: [param.name] }) }, token!);
     else await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/set-params`, { method:'POST', body: JSON.stringify({ parameterValues: [[param.name, param.value, param.type || 'xsd:string']] }) }, token!);
@@ -455,6 +479,16 @@ export default function AcsPage() {
               {tab==='actions' && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div className="rounded-xl border border-border p-3 space-y-2">
+                    <div className="font-semibold text-sm flex items-center gap-2"><RotateCcw className="w-4 h-4"/>Restore router config</div>
+                    <p className="text-xs text-muted-foreground">Customer reset their router? Push their saved PPPoE login (from their subscriber record) back to this router, optionally set Wi-Fi, and restart it — no home visit needed. Leave the password field empty to use the saved subscriber password.</p>
+                    <input className="form-control" placeholder="PPPoE username (from subscriber)" value={restore.username} onChange={e=>setRestore({...restore,username:e.target.value})} />
+                    <input className="form-control" placeholder="New Wi-Fi name / SSID (optional)" value={restore.ssid} onChange={e=>setRestore({...restore,ssid:e.target.value})} />
+                    <input type="password" className="form-control" placeholder="New Wi-Fi password (optional)" value={restore.password} onChange={e=>setRestore({...restore,password:e.target.value})} autoComplete="new-password" />
+                    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={restore.reboot} onChange={e=>setRestore({...restore,reboot:e.target.checked})} />Restart router after pushing config</label>
+                    <button onClick={restoreConfig} disabled={!canDanger || !detail?.local?.subscriber_id || busy==='Restore router config'} className="btn btn-primary w-full"><RotateCcw className="w-4 h-4"/>{busy==='Restore router config' ? 'Queueing…' : 'Push saved PPPoE config'}</button>
+                    {!detail?.local?.subscriber_id && <div className="text-xs text-warning">Link this device to a subscriber first (Overview tab) — Restore needs their saved PPPoE login.</div>}
+                  </div>
+                  <div className="rounded-xl border border-border p-3 space-y-2">
                     <div className="font-semibold text-sm flex items-center gap-2"><Wifi className="w-4 h-4"/>Wi-Fi Update</div>
                     <input className="form-control" placeholder="New SSID (optional)" value={wifi.ssid} onChange={e=>setWifi({...wifi,ssid:e.target.value})} />
                     <input type="password" className="form-control" placeholder="New Wi-Fi password (optional)" value={wifi.password} onChange={e=>setWifi({...wifi,password:e.target.value})} />
@@ -514,6 +548,13 @@ export default function AcsPage() {
 
               {tab==='catalog' && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <div className="rounded-xl border border-border p-3 lg:col-span-3 space-y-2">
+                    <div className="font-semibold text-sm flex items-center gap-2"><RotateCcw className="w-4 h-4"/>Auto-recovery after factory reset</div>
+                    <p className="text-xs text-muted-foreground">Installs a GenieACS provision + preset: when a linked router informs GenieACS after a reset, IzanDesk automatically re-applies that customer&apos;s saved PPPoE credentials — the router heals itself, no visit and no phone call. {String(user?.role)==='SUPER_ADMIN' ? 'Super Admin only.' : ''}</p>
+                    {String(user?.role)==='SUPER_ADMIN'
+                      ? <button onClick={installAutoRecovery} disabled={busy==='Install auto-recovery'} className="btn btn-outline btn-sm">{busy==='Install auto-recovery' ? 'Installing…' : 'Install / update auto-recovery in GenieACS'}</button>
+                      : <span className="text-xs text-muted-foreground">Only Super Admin can install this.</span>}
+                  </div>
                   <div className="rounded-xl border border-border p-3"><div className="font-semibold text-sm flex items-center gap-2 mb-2"><FileCode2 className="w-4 h-4"/>Presets ({catalog.presets.length})</div><div className="space-y-1 max-h-72 overflow-auto text-xs">{catalog.presets.length ? catalog.presets.map((p:any,i:number)=><div key={p._id||i} className="p-2 rounded border border-border/60"><div className="font-medium">{p._id || p.name || '(preset)'}</div><div className="text-muted-foreground truncate">weight: {p.weight ?? '-'} • events: {Array.isArray(p.events)?p.events.join(', '):'-'}</div></div>) : <div className="text-muted-foreground">No presets or ACS not reachable.</div>}</div></div>
                   <div className="rounded-xl border border-border p-3"><div className="font-semibold text-sm flex items-center gap-2 mb-2"><Activity className="w-4 h-4"/>Provisions ({catalog.provisions.length})</div><div className="space-y-1 max-h-72 overflow-auto text-xs">{catalog.provisions.length ? catalog.provisions.map((p:any,i:number)=><div key={p._id||i} className="p-2 rounded border border-border/60 font-mono truncate" title={p._id}>{p._id || '(provision)'}</div>) : <div className="text-muted-foreground">No provisions or ACS not reachable.</div>}</div></div>
                   <div className="rounded-xl border border-border p-3"><div className="font-semibold text-sm flex items-center gap-2 mb-2"><Database className="w-4 h-4"/>Files ({catalog.files.length})</div><div className="space-y-1 max-h-72 overflow-auto text-xs">{catalog.files.length ? catalog.files.map((f:any,i:number)=><div key={f._id||i} className="p-2 rounded border border-border/60"><div className="font-medium truncate" title={f._id || f.filename}>{f.filename || f._id || '(file)'}</div><div className="text-muted-foreground truncate">{f.metadata?.fileType || f['metadata.fileType'] || ''} {f.length ? `• ${f.length} bytes` : ''}</div></div>) : <div className="text-muted-foreground">No files or ACS not reachable.</div>}</div></div>

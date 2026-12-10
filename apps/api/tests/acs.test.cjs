@@ -94,5 +94,28 @@ check('flatten: nested primitive leaf', paths.includes('InternetGatewayDevice.WA
 check('flatten: typed node pushed as leaf', acs.flattenParams({ Foo: { _type: 'xsd:string' } }).some(r => r.path === 'Foo' && r.type === 'xsd:string'));
 check('flatten: non-object array pushed as leaf', acs.flattenParams({ Tags: ['a'] }).some(r => r.path === 'Tags' && Array.isArray(r.value)));
 
+  /* Sensitive-param masking + ManagementServer blocklist (audit regressions) */
+  check('sensitive: PPPoE password path', acs.isSensitiveParamPath('InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Password') === true);
+  check('sensitive: WiFi KeyPassphrase', acs.isSensitiveParamPath('Device.WiFi.SSID.1.KeyPassphrase') === true);
+  check('sensitive: serial is not sensitive', acs.isSensitiveParamPath('InternetGatewayDevice.DeviceInfo.SerialNumber') === false);
+  const masked = acs.maskParameterValues([['A.Password', 'secret1', 'xsd:string'], ['B.SSID', 'home', 'xsd:string']]);
+  check('maskParameterValues masks passwords only', masked[0][1] === '***' && masked[1][1] === 'home');
+  check('blocked: TR-098 ManagementServer.URL', acs.isBlockedSetParamPath('InternetGatewayDevice.ManagementServer.URL') === true);
+  check('blocked: TR-181 ConnectionRequestPassword', acs.isBlockedSetParamPath('Device.ManagementServer.ConnectionRequestPassword') === true);
+  check('not blocked: PeriodicInformEnable tuning allowed', acs.isBlockedSetParamPath('InternetGatewayDevice.ManagementServer.PeriodicInformEnable') === false);
+  check('not blocked: PPP password allowed', acs.isBlockedSetParamPath('InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Password') === false);
+  const scrubbed = acs.scrubDeviceSecrets({ WAN: { Password: { _value: 'p@ss', _type: 'xsd:string' }, Username: { _value: 'user1' } } });
+  check('scrubDeviceSecrets masks _value passwords', scrubbed.WAN.Password._value === '***' && scrubbed.WAN.Username._value === 'user1');
+  const flatMasked = acs.flattenParams({ InternetGatewayDevice: { WANDevice: { 1: { WANConnectionDevice: { 1: { WANPPPConnection: { 1: { Password: { _value: 'p@ss' } } } } } } } } }, '', [], 0, { maskSensitive: true });
+  check('flattenParams maskSensitive masks password leaves', flatMasked.find(r => r.path.endsWith('.Password'))?.value === '***');
+  const script = acs.buildProvisionScript('testtoken123456', 'http://api:4000');
+  check('provision script targets internal lookup by serial', script.includes('/api/acs/internal/provision?serial=') && script.includes('WANPPPConnection.1') && script.includes("'.Username'") && script.includes('Device.PPP.Interface.1'));
+
+  /* Regression: object-only TR-069 nodes must not leak as objects (React crash) */
+  const sObj = acs.pickDeviceSummary({ _id: 'X-1', InternetGatewayDevice: { DeviceInfo: { Manufacturer: { _object: true, _writable: true }, ModelName: { _value: 'M1' } } } });
+  check('summary: object-only manufacturer becomes null', sObj.manufacturer === null && sObj.model_name === 'M1');
+  const dObj = acs.buildDiagnostics({ InternetGatewayDevice: { LANDevice: { 1: { Hosts: { Host: { 1: { HostName: { _object: true }, IPAddress: { _value: '10.0.0.9' } } } } } } } });
+  check('diagnostics: object-only hostname becomes null', dObj.hosts.length === 1 && dObj.hosts[0].hostname === null && dObj.hosts[0].ip === '10.0.0.9');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -3,6 +3,7 @@ import { getSchedulerMetrics } from '../integrations/scheduler-observability';
 import { isRedisEnabled, isRedisReady } from '../infra/redis';
 import { getQueuesOverview } from '../infra/queues';
 import { renderAppPrometheusLines } from '../infra/metrics';
+import { getAcsHealthCached } from './acs';
 
 type ProbeDeps = {
   getDbReady: () => boolean;
@@ -27,7 +28,8 @@ export function registerProbeRoutes(app: Express, deps: ProbeDeps) {
     const liveDbReady = deps.getDbReady() && await deps.probeDbReady();
     const kernelReady = deps.getKernel().isReady();
     const ok = liveDbReady && kernelReady;
-    res.status(ok ? 200 : 503).json({ ok, service: 'izandesk-api', dbReady: liveDbReady, kernelReady, pluginCount: deps.getKernel().listPlugins().length });
+    const acs = await getAcsHealthCached().catch(() => ({ configured: false, reachable: false, baseUrl: null }));
+    res.status(ok ? 200 : 503).json({ ok, service: 'izandesk-api', dbReady: liveDbReady, kernelReady, pluginCount: deps.getKernel().listPlugins().length, acs });
   });
 
   app.get('/api/metrics', async (_req: Request, res: Response) => {

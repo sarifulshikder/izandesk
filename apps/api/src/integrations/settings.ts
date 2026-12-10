@@ -119,6 +119,7 @@ export const SETTINGS_SCHEMA: SettingDef[] = [
   { key: 'acs.genieacs_url', category: 'acs', label: 'GenieACS NBI URL', type: 'string', default: '', description: 'GenieACS Northbound Interface base URL (e.g. http://genieacs:7557 or http://<server>:7557). Env GENIEACS_URL is used as fallback if not set here.' },
   { key: 'acs.genieacs_user', category: 'acs', label: 'GenieACS Username', type: 'string', default: '', description: 'Optional HTTP Basic auth username for GenieACS NBI.' },
   { key: 'acs.genieacs_pass', category: 'acs', label: 'GenieACS Password', type: 'password', default: '', secret: true, description: 'Optional HTTP Basic auth password for GenieACS NBI.' },
+  { key: 'acs.provision_token', category: 'acs', label: 'ACS Auto-Recovery Provision Token', type: 'password', default: '', secret: true, description: 'Shared secret GenieACS auto-recovery provisions present to IzanDesk when fetching a subscriber PPPoE credentials by CPE serial. Env ACS_PROVISION_TOKEN overrides this setting. Minimum 16 characters.' },
 
   // ---- ai copilot ----
   { key: 'ai.enabled', category: 'ai', label: 'Enable AI Copilot', type: 'boolean', default: true },

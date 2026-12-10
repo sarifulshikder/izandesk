@@ -1,7 +1,11 @@
 import { Router } from 'express';
+import crypto = require('crypto');
 import { pool } from '../db';
 import { asyncHandler, networkGuard } from './helpers';
 import { getCached } from '../integrations/settings';
+import { decryptSecretValue } from '../security/secret-store';
+import { emitNocAlert } from '../integrations/noc-alerts';
+import { withSchedulerRun } from '../integrations/scheduler-observability';
 
 const router: Router = Router();
 // Per-user sliding-window throttle for mutating ACS actions. Connection
@@ -70,7 +74,9 @@ async function acsFetch(p: string, init: any = {}) {
   const headers: any = { ...(init.headers || {}) };
   if (init.body && headers['Content-Type'] == null) headers['Content-Type'] = 'application/json';
   if (cfg.user) headers['Authorization'] = 'Basic ' + Buffer.from(`${cfg.user}:${cfg.pass}`).toString('base64');
-  const r = await fetch(url, { ...init, headers } as any);
+  const timeoutMs = Math.max(1000, Number(process.env.ACS_TIMEOUT_MS) || 10000);
+  const timeoutSignal = (AbortSignal as any)?.timeout ? (AbortSignal as any).timeout(timeoutMs) : undefined;
+  const r = await fetch(url, { ...init, headers, signal: timeoutSignal } as any);
   const text = await r.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -87,6 +93,9 @@ async function acsFetch(p: string, init: any = {}) {
 function pv(v: any): any {
   if (v && typeof v === 'object' && !Array.isArray(v)) {
     if ('_value' in v) return (v as any)._value;
+    // Object nodes ({_object,_writable}) without a value must never leak
+    // into API/UI payloads as renderable objects.
+    return undefined;
   }
   return v;
 }
@@ -98,7 +107,54 @@ function pmeta(v: any) {
   return { value: v };
 }
 
-export function flattenParams(node: any, prefix = '', out: Array<{ path: string; value: any; type?: string; timestamp?: string; writable?: boolean; object?: boolean }> = [], depth = 0): any[] {
+export const SENSITIVE_PARAM_RE = /(password|passwd|passphrase|preshared|pre-shared|secret|private[_-]?key)/i;
+
+export function isSensitiveParamPath(path: string): boolean {
+  return SENSITIVE_PARAM_RE.test(String(path || ''));
+}
+
+/** Mask values of sensitive parameters (PPPoE/Wi-Fi passwords) for audit logs. */
+export function maskParameterValues(parameterValues: any[]): any[] {
+  return (parameterValues || []).map((p: any) => Array.isArray(p)
+    ? [String(p[0]), isSensitiveParamPath(String(p[0])) ? '***' : p[1], p[2] || 'xsd:string']
+    : p);
+}
+
+/**
+ * Refuse to let even privileged staff repoint a CPE at a rogue ACS:
+ * identity/credential paths under ManagementServer are never settable
+ * through the generic set-params API. Periodic-inform tuning stays allowed.
+ */
+export function isBlockedSetParamPath(path: string): boolean {
+  return /(^|\.)ManagementServer\.(URL|Username|Password|ConnectionRequestUsername|ConnectionRequestPassword)(\.|$)/i.test(String(path || ''));
+}
+
+/** Deep-copy a GenieACS device document with credential values masked. */
+export function scrubDeviceSecrets(node: any, depth = 0): any {
+  if (depth > 25 || node == null) return node;
+  if (Array.isArray(node)) return node.map((x) => scrubDeviceSecrets(x, depth + 1));
+  if (typeof node === 'object') {
+    const out: any = {};
+    for (const [k, v] of Object.entries(node)) {
+      if (SENSITIVE_PARAM_RE.test(k)) {
+        if (v && typeof v === 'object' && !Array.isArray(v) && '_value' in (v as any)) out[k] = { ...(v as any), _value: '***' };
+        else if (typeof v === 'string') out[k] = '***';
+        else out[k] = v;
+      } else {
+        out[k] = scrubDeviceSecrets(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return node;
+}
+
+/** Only senior network roles may see cached CPE credential parameter values. */
+export function canSeeAcsSecrets(req: any): boolean {
+  return ['SUPER_ADMIN', 'NOC_ENGINEER'].includes(String(req?.user?.role || ''));
+}
+
+export function flattenParams(node: any, prefix = '', out: Array<{ path: string; value: any; type?: string; timestamp?: string; writable?: boolean; object?: boolean }> = [], depth = 0, opts: { maskSensitive?: boolean } = {}): any[] {
   if (!node || typeof node !== 'object' || depth > 20) return out;
   for (const [k, v] of Object.entries(node)) {
     if (k.startsWith('_')) continue;
@@ -108,11 +164,11 @@ export function flattenParams(node: any, prefix = '', out: Array<{ path: string;
       const hasValue = '_value' in o;
       const isObj = o._object === true || (!hasValue && Object.keys(o).some(x => !x.startsWith('_')));
       if (hasValue || o._type || o._timestamp) {
-        out.push({ path, value: pv(v), type: o._type, timestamp: o._timestamp, writable: o._writable, object: o._object });
+        out.push({ path, value: opts.maskSensitive && isSensitiveParamPath(path) ? '***' : pv(v), type: o._type, timestamp: o._timestamp, writable: o._writable, object: o._object });
       }
       if (isObj) {
         const nextPrefix = path.endsWith('.') ? path : path + '.';
-        flattenParams(v, nextPrefix, out, depth + 1);
+        flattenParams(v, nextPrefix, out, depth + 1, opts);
       }
     } else {
       out.push({ path, value: v });
@@ -284,7 +340,7 @@ export function pickDeviceSummary(d: any) {
   const g = (path: string) => {
     try { return path.split('.').reduce((o: any, k) => (o && o[k] != null ? o[k] : undefined), d); } catch { return undefined; }
   };
-  const val = (x: any) => (x && typeof x === 'object' && '_value' in x ? x._value : x);
+  const val = (x: any) => (x && typeof x === 'object' ? ('_value' in x ? x._value : undefined) : x);
   const id = d?._id || d?.id || '';
   const serial = val(g('_deviceId._SerialNumber')) || val(g('DeviceID.SerialNumber')) || val(g('InternetGatewayDevice.DeviceInfo.SerialNumber')) || val(g('Device.DeviceInfo.SerialNumber'));
   const oui = val(g('_deviceId._OUI')) || val(g('DeviceID.OUI'));
@@ -414,7 +470,8 @@ router.get('/devices/:id', asyncHandler(async (req, res) => {
     ).catch(()=>({rows:[] as any[]}));
     const diagnostics = buildDiagnostics(device);
     const includeFlat = String(req.query.flat || '') === '1' || String(req.query.flat || '') === 'true';
-    res.json({ ok: true, configured: true, data: device, summary, local: lr.rows[0] || null, diagnostics, flat_params: includeFlat ? flattenParams(device) : undefined });
+    const canSee = canSeeAcsSecrets(req);
+    res.json({ ok: true, configured: true, data: canSee ? device : scrubDeviceSecrets(device), summary, local: lr.rows[0] || null, diagnostics, flat_params: includeFlat ? flattenParams(device, '', [], 0, { maskSensitive: !canSee }) : undefined });
   } catch (e: any) { res.status(e.status || 502).json({ ok: false, configured: true, message: e.message }); }
 }));
 
@@ -437,7 +494,7 @@ router.get('/devices/:id/parameters', asyncHandler(async (req, res) => {
   const data = await acsFetch(`/devices/${qs({ query: { _id: id } })}`);
   const device = Array.isArray(data) ? data[0] : data;
   if (!device) return res.status(404).json({ ok: false, message: 'Device not found in ACS' });
-  let flat = flattenParams(device);
+  let flat = flattenParams(device, '', [], 0, { maskSensitive: !canSeeAcsSecrets(req) });
   if (search) flat = flat.filter(p => p.path.toLowerCase().includes(search) || String(p.value ?? '').toLowerCase().includes(search));
   res.json({ ok: true, total: flat.length, data: flat.slice(0, limit) });
 }));
@@ -572,12 +629,14 @@ router.post('/devices/:id/set-params', requireRole(['SUPER_ADMIN','NOC_ENGINEER'
   let parameterValues = req.body?.parameterValues;
   if (!Array.isArray(parameterValues) || !parameterValues.length) return res.status(400).json({ ok: false, message: 'parameterValues is required (e.g. [["Path", "value", "xsd:string"]])' });
   parameterValues = parameterValues.map((p: any) => Array.isArray(p) ? [String(p[0]), p[1] == null ? '' : String(p[1]), String(p[2] || 'xsd:string')] : p);
+  const blockedPaths = parameterValues.map((p: any) => String(p[0])).filter((pth: string) => isBlockedSetParamPath(pth));
+  if (blockedPaths.length) return res.status(400).json({ ok: false, message: `Refusing to change ACS identity paths: ${blockedPaths.join(', ')}` });
   try {
     const data = await acsFetch(`/devices/${encodeURIComponent(id)}/tasks${qs({ connection_request: '' })}`, { method: 'POST', body: JSON.stringify({ name: 'setParameterValues', parameterValues }) });
-    await logAction({ device_id: id, action: 'SET_PARAMS', task_name: 'setParameterValues', task_id: data?._id, payload: { parameterValues: parameterValues.map((p:any)=>[p[0], String(p[0]).toLowerCase().includes('pass') ? '***' : p[1], p[2]]) }, result: data, status: 'QUEUED', created_by: (req as any).user?.id });
+    await logAction({ device_id: id, action: 'SET_PARAMS', task_name: 'setParameterValues', task_id: data?._id, payload: { parameterValues: maskParameterValues(parameterValues) }, result: data, status: 'QUEUED', created_by: (req as any).user?.id });
     res.json({ ok: true, task: data });
   } catch (e: any) {
-    await logAction({ device_id: id, action: 'SET_PARAMS', task_name: 'setParameterValues', payload: { parameterValues }, status: 'FAILED', error_message: e.message, created_by: (req as any).user?.id });
+    await logAction({ device_id: id, action: 'SET_PARAMS', task_name: 'setParameterValues', payload: { parameterValues: maskParameterValues(parameterValues) }, status: 'FAILED', error_message: e.message, created_by: (req as any).user?.id });
     res.status(e.status || 502).json({ ok: false, message: e.message });
   }
 }));
@@ -622,12 +681,217 @@ router.post('/wifi', asyncHandler(async (req, res) => {
   try {
     const task = { name: 'setParameterValues', parameterValues: params };
     const data = await acsFetch(`/devices/${encodeURIComponent(deviceId)}/tasks${qs({ connection_request: '' })}`, { method: 'POST', body: JSON.stringify(task) });
-    await logAction({ device_id: deviceId, action: 'WIFI_UPDATE', task_name: 'setParameterValues', task_id: data?._id, payload: { parameterValues: params.map(p => [p[0], String(p[0]).toLowerCase().includes('pass') ? '***' : p[1], p[2]]) }, result: data, status: 'QUEUED', created_by: (req as any).user?.id });
+    await logAction({ device_id: deviceId, action: 'WIFI_UPDATE', task_name: 'setParameterValues', task_id: data?._id, payload: { parameterValues: maskParameterValues(params) }, result: data, status: 'QUEUED', created_by: (req as any).user?.id });
     res.json({ ok: true, device_id: deviceId, task: data });
   } catch (e: any) {
     await logAction({ device_id: deviceId, action: 'WIFI_UPDATE', task_name: 'setParameterValues', status: 'FAILED', error_message: e.message, created_by: (req as any).user?.id });
     res.status(e.status || 502).json({ ok: false, message: e.message });
   }
+}));
+
+/* ------------------------------------------------------------------ */
+/* One-click router restore + GenieACS auto-recovery provisioning      */
+/* ------------------------------------------------------------------ */
+
+function safeTokenEqual(provided: string, expected: string): boolean {
+  const a = Buffer.from(String(provided || ''));
+  const b = Buffer.from(String(expected || ''));
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Internal credential lookup called by the GenieACS auto-recovery
+ * provision (server-side, inside the GenieACS container) on CPE inform.
+ * Mounted WITHOUT staff auth in main.ts — protected instead by the shared
+ * ACS_PROVISION_TOKEN secret, and it only ever returns credentials for a
+ * device already linked to a subscriber in IzanDesk.
+ */
+export async function resolveAcsProvisionToken(): Promise<string> {
+  const envToken = String(process.env.ACS_PROVISION_TOKEN || '').trim();
+  if (envToken) return envToken;
+  // Direct DB read (not the settings cache): the token may have been set
+  // after boot, and this lookup is rare (once per CPE inform).
+  try {
+    const row = (await pool.query("SELECT value FROM settings WHERE key='acs.provision_token' LIMIT 1")).rows[0];
+    const v = row?.value;
+    return String(typeof v === 'string' ? v : JSON.stringify(v ?? '')).replace(/^"|"$/g, '').trim();
+  } catch { return ''; }
+}
+
+export async function handleAcsProvisionLookup(req: any, res: any) {
+  const token = await resolveAcsProvisionToken();
+  if (!token || token.length < 16) return res.status(501).json({ ok: false, message: 'ACS provision token is not configured (env ACS_PROVISION_TOKEN or Settings > ACS, min 16 chars)' });
+  const provided = String(req.headers['x-acs-provision-token'] || req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  if (!safeTokenEqual(provided, token)) return res.status(401).json({ ok: false, message: 'invalid token' });
+  const serial = String(req.query?.serial || '').trim();
+  if (!serial) return res.status(400).json({ ok: false, message: 'serial query parameter is required' });
+  const dev = (await pool.query(
+    `SELECT subscriber_id FROM acs_devices WHERE serial_number = $1 OR genieacs_id LIKE $2 LIMIT 1`,
+    [serial, `%${serial.replace(/[%_]/g, '')}%`],
+  )).rows[0];
+  if (!dev?.subscriber_id) return res.status(404).json({ ok: false, message: 'device not linked to a subscriber' });
+  const sub = (await pool.query('SELECT username, password, client_code FROM subscribers WHERE id=$1 LIMIT 1', [dev.subscriber_id])).rows[0];
+  if (!sub) return res.status(404).json({ ok: false, message: 'linked subscriber not found' });
+  res.json({ ok: true, pppoe_username: sub.username, pppoe_password: decryptSecretValue(String(sub.password || '')), client_code: sub.client_code || null });
+}
+
+/**
+ * GenieACS provision (server-side JS) installed by the auto-recovery
+ * feature. On every CPE inform it looks the device up in IzanDesk by
+ * serial and re-applies PPPoE credentials when they differ — which is
+ * exactly what happens after a factory reset. Uses a synchronous child
+ * `node -e` HTTP call because the GenieACS provision context is sync.
+ */
+export function buildProvisionScript(token: string, baseUrl: string): string {
+  const lines = [
+    "// IzanDesk auto-recovery provision (managed by IzanDesk ACS page).",
+    "// On CPE inform: fetch subscriber PPPoE credentials from IzanDesk by",
+    "// serial and re-apply them when the CPE lost its config (factory reset).",
+    "const ACS_TOKEN = '__ACS_TOKEN__';",
+    "const ACS_BASE = '__ACS_BASE__';",
+    "function paramVal(path) {",
+    "  try {",
+    "    const r = declare.getParameterValues(1, [path]);",
+    "    if (!r || !r.length) return null;",
+    "    const f = Array.isArray(r) ? r[0] : r;",
+    "    if (f == null) return null;",
+    "    if (typeof f === 'object') return f.value !== undefined ? f.value : (f._value !== undefined ? f._value : null);",
+    "    return f;",
+    "  } catch (e) { return null; }",
+    "}",
+    "function trySet(path, value, type) {",
+    "  try { declare.setParameterValues(1, [[path, String(value), type || 'xsd:string']]); return true; } catch (e) { return false; }",
+    "}",
+    "function fetchCredsSync(serial) {",
+    "  try {",
+    "    const cp = require('child_process');",
+    "    const code = 'const http=require(\"http\");http.get(process.argv[1],{headers:{\"x-acs-provision-token\":process.argv[2]}},res=>{let d=\"\";res.on(\"data\",c=>d+=c);res.on(\"end\",()=>process.stdout.write(d))}).on(\"error\",e=>{process.stderr.write(e.message);process.exit(2)});';",
+    "    const out = cp.execFileSync(process.execPath, ['-e', code, ACS_BASE + '/api/acs/internal/provision?serial=' + encodeURIComponent(serial), ACS_TOKEN], { timeout: 8000 }).toString();",
+    "    const j = JSON.parse(out);",
+    "    return j && j.ok ? j : null;",
+    "  } catch (e) { return null; }",
+    "}",
+    "function applyCreds(creds) {",
+    "  const u = String(creds.pppoe_username || ''); const p = String(creds.pppoe_password || '');",
+    "  if (!u) return;",
+    "  const wan98 = 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1';",
+    "  const cur98 = paramVal(wan98 + '.Username');",
+    "  if (cur98 !== null && String(cur98) !== u) { trySet(wan98 + '.Username', u); trySet(wan98 + '.Password', p); trySet(wan98 + '.Enable', 'true', 'xsd:boolean'); }",
+    "  const wan181 = 'Device.PPP.Interface.1';",
+    "  const cur181 = paramVal(wan181 + '.Username');",
+    "  if (cur181 !== null && String(cur181) !== u) { trySet(wan181 + '.Username', u); trySet(wan181 + '.Password', p); trySet(wan181 + '.Enable', 'true', 'xsd:boolean'); }",
+    "}",
+    "function getSerial() {",
+    "  try { if (typeof device !== 'undefined' && device && device._deviceId && device._deviceId._SerialNumber) return device._deviceId._SerialNumber._value || null; } catch (e) {}",
+    "  try { if (this && this._deviceId && this._deviceId._SerialNumber) return this._deviceId._SerialNumber._value || null; } catch (e) {}",
+    "  return paramVal('InternetGatewayDevice.DeviceInfo.SerialNumber') || paramVal('Device.DeviceInfo.SerialNumber');",
+    "}",
+    "const serial = getSerial();",
+    "if (serial) { const creds = fetchCredsSync(String(serial)); if (creds) applyCreds(creds); }",
+  ];
+  return lines.join('\n').split('__ACS_TOKEN__').join(token).split('__ACS_BASE__').join(baseUrl);
+}
+
+// GenieACS NBI verified live: provisions are PUT as raw script text,
+// presets are PUT as JSON; both are create-or-update (idempotent reinstall).
+async function nbiPutProvision(name: string, script: string) {
+  return acsFetch(`/provisions/${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: script });
+}
+async function nbiPutPreset(name: string, preset: any) {
+  return acsFetch(`/presets/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(preset) });
+}
+
+router.post('/install-auto-recovery', requireRole(['SUPER_ADMIN']), asyncHandler(async (req, res) => {
+  const token = await resolveAcsProvisionToken();
+  if (!token || token.length < 16) return res.status(501).json({ ok: false, message: 'ACS provision token is not configured (set ACS_PROVISION_TOKEN in docker/.env or Settings > ACS > provision token, 32+ chars).' });
+  const baseUrl = String(req.body?.base_url || 'http://api:4000').replace(/\/$/, '');
+  const provisionName = 'izandesk-auto-recovery';
+  const script = buildProvisionScript(token, baseUrl);
+  let provisionRes: any = null;
+  try {
+    provisionRes = await nbiPutProvision(provisionName, script);
+    await nbiPutPreset(provisionName, { weight: 900, events: ['inform'], configurations: [], actions: [{ task: { name: 'provision', provision: provisionName } }] });
+  } catch (e: any) {
+    return res.status(e.status || 502).json({ ok: false, message: `GenieACS rejected the auto-recovery install: ${e.message}` });
+  }
+  await logAction({ device_id: '(fleet)', action: 'INSTALL_AUTO_RECOVERY', task_name: 'provision', payload: { provision: provisionName, preset: provisionName, base_url: baseUrl }, result: { provision: provisionRes?._id || provisionName }, status: 'DONE', created_by: (req as any).user?.id });
+  res.json({ ok: true, provision: provisionName, preset: provisionName, base_url: baseUrl, note: 'Installed in GenieACS. On each CPE inform the provision looks up the linked subscriber in IzanDesk and re-applies PPPoE credentials when they differ (e.g. after a factory reset). Verify with the first real device inform; failures appear in that device faults.' });
+}));
+
+/**
+ * One-click recovery for "customer factory-reset their router": pushes the
+ * linked subscriber's PPPoE credentials (from their IzanDesk record) plus
+ * optional Wi-Fi changes to the CPE via TR-069, then reboots it. Paths are
+ * chosen from the device model actually present in its GenieACS document
+ * (TR-098 and/or TR-181). ManagementServer identity paths are never touched.
+ */
+router.post('/devices/:id/restore-config', requireRole(['SUPER_ADMIN', 'NOC_ENGINEER']), asyncHandler(async (req, res) => {
+  const id = String(req.params.id);
+  const b = req.body || {};
+  const dev = (await pool.query('SELECT * FROM acs_devices WHERE genieacs_id=$1 LIMIT 1', [id])).rows[0];
+  if (!dev?.subscriber_id) return res.status(400).json({ ok: false, message: 'Device is not linked to a subscriber yet. Link it on the Overview tab first, then run Restore router config.' });
+  const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1 LIMIT 1', [dev.subscriber_id])).rows[0];
+  if (!sub) return res.status(404).json({ ok: false, message: 'Linked subscriber record not found' });
+  const pppUser = String(b.pppoe_username || sub.username || '').trim();
+  const pppPass = b.pppoe_password != null && String(b.pppoe_password) !== '' ? String(b.pppoe_password) : decryptSecretValue(String(sub.password || ''));
+  const ssid = b.ssid != null && String(b.ssid).trim() !== '' ? String(b.ssid).trim() : null;
+  const wifiPass = b.wifi_password != null && String(b.wifi_password) !== '' ? String(b.wifi_password) : null;
+  if (!pppUser || !pppPass) return res.status(400).json({ ok: false, message: 'No PPPoE credentials available: the subscriber record has no password saved. Type the PPPoE username/password here, or set the subscriber password first.' });
+  let device: any = null;
+  try {
+    const data: any = await acsFetch(`/devices/${qs({ query: { _id: id } })}`);
+    device = Array.isArray(data) ? data[0] : data;
+  } catch (e: any) { return res.status(e.status || 502).json({ ok: false, message: `Could not read device from GenieACS: ${e.message}` }); }
+  if (!device) return res.status(404).json({ ok: false, message: 'Device not found in ACS' });
+  const params: any[] = [];
+  const push = (path: string, value: any, type = 'xsd:string') => { params.push([path, value, type]); };
+  const has = (path: string) => getPath(device, path) !== undefined;
+  // TR-098 (InternetGatewayDevice.*)
+  if (has('InternetGatewayDevice.WANDevice')) {
+    const wan = 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1';
+    if (has(`${wan}.Username`) || has(wan)) { push(`${wan}.Username`, pppUser); push(`${wan}.Password`, pppPass); push(`${wan}.Enable`, 'true', 'xsd:boolean'); }
+    for (const i of [1, 2]) {
+      const w = `InternetGatewayDevice.LANDevice.1.WLANConfiguration.${i}`;
+      if (has(w)) {
+        if (ssid) push(`${w}.SSID`, ssid);
+        if (wifiPass) push(`${w}.KeyPassphrase`, wifiPass);
+        if (has(`${w}.Enable`)) push(`${w}.Enable`, 'true', 'xsd:boolean');
+      }
+    }
+    if (has('InternetGatewayDevice.ManagementServer.PeriodicInformEnable')) { push('InternetGatewayDevice.ManagementServer.PeriodicInformEnable', 'true', 'xsd:boolean'); push('InternetGatewayDevice.ManagementServer.PeriodicInformInterval', '3600', 'xsd:unsignedInt'); }
+  }
+  // TR-181 (Device.*)
+  if (has('Device.PPP') || has('Device.WiFi')) {
+    const wan = 'Device.PPP.Interface.1';
+    if (has(`${wan}.Username`) || has('Device.PPP.Interface')) { push(`${wan}.Username`, pppUser); push(`${wan}.Password`, pppPass); push(`${wan}.Enable`, 'true', 'xsd:boolean'); }
+    for (const i of [1, 2]) {
+      const ssidObj = `Device.WiFi.SSID.${i}`;
+      const apObj = `Device.WiFi.AccessPoint.${i}`;
+      if (has(ssidObj)) {
+        if (ssid) push(`${ssidObj}.SSID`, ssid);
+        if (wifiPass) push(`${ssidObj}.KeyPassphrase`, wifiPass);
+      } else if (has(apObj)) {
+        if (ssid) push(`${apObj}.SSID`, ssid);
+        if (wifiPass) push(`${apObj}.KeyPassphrase`, wifiPass);
+      }
+      if (has(`${apObj}.Enable`)) push(`${apObj}.Enable`, 'true', 'xsd:boolean');
+    }
+    if (has('Device.ManagementServer.PeriodicInformEnable')) { push('Device.ManagementServer.PeriodicInformEnable', 'true', 'xsd:boolean'); push('Device.ManagementServer.PeriodicInformInterval', '3600', 'xsd:unsignedInt'); }
+  }
+  const blockedLocal = params.map((p: any) => String(p[0])).filter((pth: string) => isBlockedSetParamPath(pth));
+  if (blockedLocal.length) return res.status(400).json({ ok: false, message: `Internal error: blocked paths generated (${blockedLocal.join(', ')})` });
+  if (!params.length) return res.status(400).json({ ok: false, message: 'Could not find WAN PPPoE parameters on this device model. Run Discover device settings first, then check the parameter names.' });
+  let task: any = null;
+  try {
+    task = await acsFetch(`/devices/${encodeURIComponent(id)}/tasks${qs({ connection_request: '' })}`, { method: 'POST', body: JSON.stringify({ name: 'setParameterValues', parameterValues: params }) });
+  } catch (e: any) { return res.status(e.status || 502).json({ ok: false, message: `Could not queue config task in GenieACS: ${e.message}` }); }
+  let rebootTask: any = null;
+  if (b.reboot !== false) {
+    rebootTask = await acsFetch(`/devices/${encodeURIComponent(id)}/tasks`, { method: 'POST', body: JSON.stringify({ name: 'reboot' }) }).catch(() => null);
+  }
+  const applied = params.map((p: any) => String(p[0]));
+  await logAction({ device_id: id, action: 'RESTORE_CONFIG', task_name: 'setParameterValues', task_id: task?._id, payload: { applied, reboot_queued: !!rebootTask, parameterValues: maskParameterValues(params) }, result: task, status: 'QUEUED', created_by: (req as any).user?.id });
+  res.json({ ok: true, subscriber: { username: pppUser, client_code: sub.client_code || null }, applied: applied.map((pth: string) => isSensitiveParamPath(pth) ? `${pth} = ***` : pth), task, reboot_task: rebootTask, note: 'Config queued in GenieACS and delivered when the CPE next informs (a connection request was sent now). If this was a factory-reset router that also lost its ACS URL, the device must inform once before tasks can be delivered — ask the customer to power-cycle it.' });
 }));
 
 router.get('/devices/:id/tasks', asyncHandler(async (req, res) => {
@@ -706,14 +970,64 @@ router.get('/actions', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: r.rows || [] });
 }));
 
-router.post('/sync', requireRole(['SUPER_ADMIN','NOC_ENGINEER']), asyncHandler(async (_req, res) => {
-  const cfg = await getAcsConfig();
-  if (!cfg.configured) return res.status(501).json({ ok: false, configured: false, message: 'GenieACS not configured. Set it in Settings > ACS / TR-069 or via GENIEACS_URL env.' });
+export async function syncAcsDevices(): Promise<number> {
   const data = await acsFetch(`/devices/${qs({ limit: 500, projection: '_id,_deviceId,_lastInform,InternetGatewayDevice.DeviceInfo,Device.DeviceInfo,InternetGatewayDevice.ManagementServer,Device.ManagementServer,_tags' })}`);
   const arr = Array.isArray(data) ? data : [];
   let count = 0;
   for (const d of arr) { const s = pickDeviceSummary(d); await upsertAcsDevice(s); count++; }
-  res.json({ ok: true, synced: count });
+  return count;
+}
+
+/** Periodic job: sync device summaries + alert NOC about linked CPEs silent >36h. */
+export async function runAcsDeviceSyncJob(): Promise<{ synced: number; staleAlerts: number }> {
+  const fallback = { synced: 0, staleAlerts: 0 };
+  const out = await withSchedulerRun('acs-device-sync', async () => {
+    const cfg = await getAcsConfig();
+    if (!cfg.configured) return fallback;
+    let synced = 0;
+    try { synced = await syncAcsDevices(); } catch { return fallback; }
+    let staleAlerts = 0;
+    try {
+      const stale = (await pool.query(`
+        SELECT d.genieacs_id, d.serial_number, d.model_name, d.last_inform_at, s.client_code, s.username, s.id AS subscriber_id
+        FROM acs_devices d JOIN subscribers s ON s.id = d.subscriber_id
+        WHERE d.last_inform_at IS NULL OR d.last_inform_at < now() - interval '36 hours'
+        ORDER BY d.last_inform_at NULLS FIRST
+        LIMIT 100`)).rows;
+      for (const r of stale) {
+        const who = r.client_code || r.username || r.serial_number || r.genieacs_id;
+        const row = await emitNocAlert({ severity: 'WARNING', source: 'ACS', title: `CPE silent >36h: ${who}`, message: `Linked home router ${r.model_name || ''} (serial ${r.serial_number || '-'}) for ${who} has not informed GenieACS since ${r.last_inform_at || 'ever'}. Check the customer router/ONT is powered and online.`, details: { device_id: r.genieacs_id, serial_number: r.serial_number, model_name: r.model_name, subscriber_id: r.subscriber_id, client_code: r.client_code }, dedupeMinutes: 1440 }).catch(() => null);
+        if (row) staleAlerts++;
+      }
+    } catch {}
+    return { synced, staleAlerts };
+  });
+  return out ?? fallback;
+}
+
+let __acsHealthCache: { at: number; value: { configured: boolean; reachable: boolean; baseUrl: string | null } } | null = null;
+export async function getAcsHealthCached(): Promise<{ configured: boolean; reachable: boolean; baseUrl: string | null }> {
+  const now = Date.now();
+  if (__acsHealthCache && now - __acsHealthCache.at < 30000) return __acsHealthCache.value;
+  let value = { configured: false, reachable: false, baseUrl: null as string | null };
+  try {
+    const cfg = await getAcsConfig();
+    value = { configured: cfg.configured, reachable: false, baseUrl: cfg.base || null };
+    if (cfg.configured) {
+      const probe = acsFetch('/devices/?limit=1&projection=_id').catch(() => null);
+      const r = await Promise.race([probe, new Promise((res) => setTimeout(() => res(null), 3000))]);
+      value.reachable = r !== null && r !== undefined;
+    }
+  } catch {}
+  __acsHealthCache = { at: now, value };
+  return value;
+}
+
+router.post('/sync', requireRole(['SUPER_ADMIN','NOC_ENGINEER']), asyncHandler(async (_req, res) => {
+  const cfg = await getAcsConfig();
+  if (!cfg.configured) return res.status(501).json({ ok: false, configured: false, message: 'GenieACS not configured. Set it in Settings > ACS / TR-069 or via GENIEACS_URL env.' });
+  const synced = await syncAcsDevices();
+  res.json({ ok: true, synced });
 }));
 
 /** Customer-portal helpers. These intentionally expose only status and Wi-Fi
@@ -795,7 +1109,7 @@ export async function updatePortalSubscriberWifi(subscriberId: string, input: an
       action: 'WIFI_UPDATE',
       task_name: 'setParameterValues',
       task_id: data?._id,
-      payload: { parameterValues: params.map((p) => [p[0], String(p[0]).toLowerCase().includes('pass') ? '***' : p[1], p[2]]) },
+      payload: { parameterValues: maskParameterValues(params) },
       result: data,
       status: 'QUEUED',
       created_by: `portal:${subscriberId}`,

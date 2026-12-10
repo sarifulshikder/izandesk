@@ -67,7 +67,7 @@ import portalRouter from './routes/portal';
 import captiveRouter from './routes/captive';
 import systemRouter from './routes/system';
 import { registerProbeRoutes } from './routes/probes';
-import acsRouter from './routes/acs';
+import acsRouter, { handleAcsProvisionLookup, runAcsDeviceSyncJob } from './routes/acs';
 import financeRouter from './routes/finance';
 import hrRouter from './routes/hr';
 import procurementRouter from './routes/procurement';
@@ -91,7 +91,7 @@ import { mfaEnabled, mfaRequiredFor } from './security/mfa';
 import { createRateLimiter } from './security/rate-limit';
 import { createSession, newSessionId, revokeAllSessions, sessionActive, touchSession } from './security/sessions';
 import { verifyPurposeToken, verifyStaffToken } from './security/staff-tokens';
-import { hasNetworkRead } from './routes/helpers';
+import { hasNetworkRead, asyncHandler } from './routes/helpers';
 import { createAuthSecurityRouter } from './routes/auth-security';
 import { startBillingScheduler } from './integrations/billing';
 import { startBillingHealthMonitor } from './integrations/billing-health';
@@ -353,6 +353,8 @@ async function bootstrap() {
   app.use('/api/captive', captiveRouter);
   app.use('/api/system', (req, res, next) => { const h = req.headers.authorization; if (h?.startsWith('Bearer ')) return authMiddleware(req, res, next); return next(); }, systemRouter);
   app.use('/api/settings', authMiddleware, settingsRouter);
+  // GenieACS auto-recovery provision lookup: token-protected (no staff auth).
+  app.get('/api/acs/internal/provision', asyncHandler(handleAcsProvisionLookup));
   app.use('/api/acs', authMiddleware, acsRouter);
 
   app.post('/api/auth/login', async (req, res) => {
@@ -780,6 +782,7 @@ async function bootstrap() {
       await pruneSchedulerJobRuns().catch(() => {});
     };
     registerQueueHandler('ops', 'compliance-maintenance', runMaintenance);
+    registerQueueHandler('ops', 'acs-device-sync', async () => { await runAcsDeviceSyncJob(); });
 
     await initQueues();
     startBillingScheduler();
@@ -795,10 +798,14 @@ async function bootstrap() {
 
     if (isQueuesActive()) {
       void scheduleRecurringJob('ops', 'sched:compliance-maintenance', 'compliance-maintenance', 24 * 60 * 60 * 1000);
+      void scheduleRecurringJob('ops', 'sched:acs-device-sync', 'acs-device-sync', 30 * 60 * 1000);
       void runMaintenance();
+      void runAcsDeviceSyncJob();
     } else {
       void runMaintenance();
       setInterval(() => { void runMaintenance(); }, 24 * 60 * 60 * 1000).unref();
+      setInterval(() => { void runAcsDeviceSyncJob(); }, 30 * 60 * 1000).unref();
+      void runAcsDeviceSyncJob();
     }
   };
 
