@@ -92,13 +92,13 @@ export default function BandwidthPage() {
         <div>
           <span className="page-eyebrow">Network · QoS</span>
           <h1 className="page-title"><span className="page-title-icon"><Gauge /></span>Bandwidth &amp; QoS Packages</h1>
-          <p className="page-subtitle">Manage speed packages, burst limits, queue types and sync to MikroTik routers (Simple Queues / Queue Trees).</p>
+          <p className="page-subtitle">Internet speed packages customers can buy — set prices and speeds here, then send them to the routers (burst and queue settings are for engineers).</p>
         </div>
         <div className="page-actions">
           <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
           <button onClick={()=>{ setShowImport(true); setImportItems([]); setImportSelected({}); setImportMsg(null); setError(null); }} className="btn btn-outline"><Download className="w-4 h-4"/>Import from Router</button>
-          <button onClick={sync} disabled={syncing} className="btn btn-outline"><Router className="w-4 h-4"/>{syncing?'Syncing...':'Sync to Routers'}</button>
-          <button onClick={()=>{setForm({name:'',profile_name:'',download_mbps:'',upload_mbps:'',burst_download_mbps:'',burst_upload_mbps:'',burst_threshold_download_mbps:'',burst_threshold_upload_mbps:'',burst_time_sec:'',priority:8,queue_type:'',price:0,description:'',is_active:true,data_cap_gb:'',fup_speed_mbps:'',validity_value:1,validity_unit:'CALENDAR_MONTH'}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4"/>Add Package</button>
+          <button onClick={sync} disabled={syncing} className="btn btn-outline"><Router className="w-4 h-4"/>{syncing?'Sending...':'Send to routers'}</button>
+          <button onClick={()=>{setForm({name:'',profile_name:'',download_mbps:'',upload_mbps:'',burst_download_mbps:'',burst_upload_mbps:'',burst_threshold_download_mbps:'',burst_threshold_upload_mbps:'',burst_time_sec:'',priority:8,queue_type:'',price:0,description:'',is_active:true,data_cap_gb:'',fup_speed_mbps:'',validity_value:1,validity_unit:'CALENDAR_MONTH'}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4"/>Add package</button>
         </div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}

@@ -367,14 +367,14 @@ export default function GisPage() {
         <div>
           <span className="page-eyebrow">Geospatial operations · Fiber topology</span>
           <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="page-title">Fiber GIS Map</h1>
+            <h1 className="page-title"><span className="page-title-icon"><Map /></span>Fiber map</h1>
             {!canWrite && <span className="badge badge-warning">Read-only</span>}
           </div>
-          <p className="page-subtitle">PostGIS subscriber pins, distribution boxes and fiber route tracing · {subCount} mapped subscribers · {boxCount} boxes · {routeCount} routes</p>
+          <p className="page-subtitle">Where every subscriber, distribution box and fiber route is — {subCount} mapped subscribers · {boxCount} boxes · {routeCount} routes</p>
         </div>
         <div className="page-actions">
           <button onClick={() => { load(); setFitKey(k => k + 1); }} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
-          {canWrite && <button onClick={openNewBox} className="btn btn-primary"><Plus className="w-4 h-4" />Add Box</button>}
+          {canWrite && <button onClick={openNewBox} className="btn btn-primary"><Plus className="w-4 h-4" />Add distribution box</button>}
         </div>
       </div>
 
@@ -407,7 +407,7 @@ export default function GisPage() {
       {bbox && (
         <div className="flex items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
           <span>Showing pins in the current view ({subCount}). Pan or zoom to load another area.</span>
-          <button onClick={() => setBbox(null)} className="btn btn-outline py-1 shrink-0">Clear view / load all</button>
+          <button onClick={() => setBbox(null)} className="btn btn-outline py-1 shrink-0">Show whole area</button>
         </div>
       )}
 
@@ -530,7 +530,7 @@ export default function GisPage() {
                   )}
                 </div>
                 <Inp label="Notes" value={form.notes || ''} onChange={v => setForm({ ...form, notes: v })} />
-                <button onClick={saveBox} className="w-full mt-2 btn btn-primary">Save Distribution Box</button>
+                <button onClick={saveBox} className="w-full mt-2 btn btn-primary">Save box</button>
               </div>
             </Panel>
           )}
@@ -558,7 +558,7 @@ export default function GisPage() {
                   <button onClick={() => setDraftPoints(p => p.slice(0, -1))} className="px-3 py-2 rounded-xl border border-border text-xs">Undo point</button>
                   <button onClick={() => setDraftPoints([])} className="px-3 py-2 rounded-xl border border-border text-xs">Clear points</button>
                 </div>
-                <button onClick={saveRoute} className="w-full mt-2 btn btn-primary">Save Fiber Route</button>
+                <button onClick={saveRoute} className="w-full mt-2 btn btn-primary">Save fiber route</button>
               </div>
             </Panel>
           )}

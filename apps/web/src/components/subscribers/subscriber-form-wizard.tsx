@@ -917,7 +917,7 @@ export function SubscriberFormWizard({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-0 sm:p-4 overflow-auto" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
-      <div ref={modalRef} className="w-full max-w-5xl card my-0 sm:my-4 md:my-6 min-h-[100dvh] sm:min-h-0 flex flex-col sm:max-h-[92vh]">
+      <div ref={modalRef} className="subscriber-wizard w-full max-w-5xl card my-0 sm:my-4 md:my-6 min-h-[100dvh] sm:min-h-0 flex flex-col sm:max-h-[92vh]">
         <div className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 border-b border-border gap-2">
           <div className="min-w-0">
             <h2 className="font-bold text-base sm:text-lg truncate">{initial ? t('editSubscriber') : t('addSubscriber')}</h2>
@@ -932,7 +932,7 @@ export function SubscriberFormWizard({
         </div>
 
         <div className="px-3 sm:px-5 pt-3 sm:pt-4">
-          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+          <div className="wizard-step-rail flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
             {activeSteps.map(s => (
               <button key={s.id} onClick={() => { if (s.id < step || validateThrough(s.id - 1)) setStep(s.id); }} className={`text-left p-2.5 rounded-xl border text-xs min-w-[120px] shrink-0 ${step === s.id ? 'border-primary bg-primary/10' : 'border-border bg-muted/20'}`}>
                 <div className="flex items-center gap-2 font-semibold text-foreground"><span className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px] ${step >= s.id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>{step > s.id ? <CheckCircle2 className="w-3.5 h-3.5" /> : s.id}</span>{t(stepKey(s.id))}</div>

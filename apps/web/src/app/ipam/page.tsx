@@ -132,8 +132,8 @@ export default function IpamPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · IP address management</span>
-          <h1 className="page-title"><span className="page-title-icon"><Network /></span>IPAM</h1>
-          <p className="page-subtitle">Define pools, allocate addresses to subscribers and detect duplicates. Allocation syncs the subscriber&apos;s IP so RADIUS/PPP provisioning uses the same value.</p>
+          <h1 className="page-title"><span className="page-title-icon"><Network /></span>IP addresses</h1>
+          <p className="page-subtitle">Ranges of internet addresses (pools): assign one to each customer and spot duplicates. Assigned addresses are used automatically for the customer’s login.</p>
         </div>
         <div className="page-actions">
           <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
@@ -170,7 +170,7 @@ export default function IpamPage() {
         </div>
         <div className="flex justify-end gap-2">
           {editingPool && <button onClick={() => { setEditingPool(null); setPoolDraft(emptyPool); }} className="btn btn-outline">Cancel</button>}
-          <button onClick={savePool} disabled={busy === 'pool' || !poolDraft.name || !poolDraft.cidr} className="btn btn-primary"><Plus className="w-4 h-4" />{editingPool ? 'Save pool' : 'Create pool'}</button>
+          <button onClick={savePool} disabled={busy === 'pool' || !poolDraft.name || !poolDraft.cidr} className="btn btn-primary"><Plus className="w-4 h-4" />{editingPool ? 'Save pool' : 'Create address pool'}</button>
         </div>
       </div>
 
@@ -190,7 +190,7 @@ export default function IpamPage() {
                   <td className="tabular-nums">{p.address_allocated || 0} / {p.address_total || 0} <span className="text-muted-foreground">({p.address_free || 0} free)</span></td>
                   <td>
                     <div className="flex flex-wrap gap-1.5">
-                      <button onClick={() => generate(p)} disabled={busy === 'gen-' + p.id} className="btn btn-outline btn-sm">Generate</button>
+                      <button onClick={() => generate(p)} disabled={busy === 'gen-' + p.id} className="btn btn-outline btn-sm" title="Generate">Create addresses</button>
                       <button onClick={() => editPool(p)} className="btn btn-outline btn-sm">Edit</button>
                       <button onClick={() => deletePool(p)} disabled={busy === 'del-' + p.id} className="btn btn-outline btn-sm text-danger"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
@@ -221,7 +221,7 @@ export default function IpamPage() {
             </select>
           </div>
           <div><label className="form-label">Specific IP (optional)</label><input className="form-control font-mono" value={alloc.ip} onChange={e => setAlloc(a => ({ ...a, ip: e.target.value }))} placeholder="10.10.0.25" /></div>
-          <div className="flex items-end"><button onClick={allocate} disabled={busy === 'alloc'} className="btn btn-primary w-full"><Network className="w-4 h-4" />Allocate</button></div>
+          <div className="flex items-end"><button onClick={allocate} disabled={busy === 'alloc'} className="btn btn-primary w-full"><Network className="w-4 h-4" />Assign address</button></div>
         </div>
       </div>
 
@@ -255,7 +255,7 @@ export default function IpamPage() {
                   </td>
                   <td>{a.subscriber_name ? `${a.client_code || ''} · ${a.subscriber_name}` : '-'}</td>
                   <td className="text-xs text-muted-foreground">{a.assigned_at ? new Date(a.assigned_at).toLocaleString() : '-'}</td>
-                  <td>{a.status !== 'FREE' && <button onClick={() => release(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-sm"><XCircle className="w-3.5 h-3.5" />Release</button>}</td>
+                  <td>{a.status !== 'FREE' && <button onClick={() => release(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-sm" title="Release"><XCircle className="w-3.5 h-3.5" />Free address</button>}</td>
                 </tr>
               ))}
               {!addresses.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-10">{loading ? 'Loading addresses…' : 'No addresses. Generate a pool to populate its range.'}</td></tr>}

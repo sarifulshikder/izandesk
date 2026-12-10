@@ -2865,6 +2865,14 @@ main:focus { outline: none; }
 }
 .table-wrap { -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
 
+/* Subscriber wizard on phones: snapping step rail + larger touch targets */
+@media (max-width: 639px) {
+  .wizard-step-rail { scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .wizard-step-rail::-webkit-scrollbar { display: none; }
+  .wizard-step-rail > button { min-width: 104px; scroll-snap-align: start; }
+  .subscriber-wizard .btn { min-height: 44px; }
+}
+
 /* Respect reduced-motion preferences */
 @media (prefers-reduced-motion: reduce) {
   .btn, .btn-primary, .card-link, .dash-stat, .sidebar-link, .sidebar-sublink,
