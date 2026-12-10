@@ -67,6 +67,8 @@ function toActor(user: any) {
     email: user.email || '',
     role: String(user.role || ''),
     resellerId: user.resellerId || null,
+    scopeType: user.scopeType || null,
+    scopeId: user.scopeId || null,
   };
 }
 
@@ -131,12 +133,13 @@ export function createMcpAuth(opts: McpAuthOptions) {
         allowedTools: Array.isArray(record.allowed_tools) ? record.allowed_tools : null,
       } as McpAuthInfo;
 
-      keys[keyId] = { ...record, last_used_at: new Date().toISOString() };
-      // Last-used is best-effort only; never block a valid request over a cache write.
+      // Atomic per-key last-used update: rewriting the whole settings blob
+      // here raced revocation and could resurrect a revoked key from a
+      // stale in-memory copy. jsonb_set touches only this key's field.
       await pool.query(
-        `INSERT INTO settings(key, category, value, updated_by) VALUES('mcp.api_keys','mcp',$1::jsonb,$2)
-         ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`,
-        [JSON.stringify(keys), user.name || user.id],
+        `UPDATE settings SET value = jsonb_set(value, ARRAY[$1, 'last_used_at'], to_jsonb($2::text), true), updated_at = now()
+         WHERE key = 'mcp.api_keys'`,
+        [keyId, new Date().toISOString()],
       ).catch(() => {});
       await auditLog({
         actor_id: user.id, actor_name: user.name, actor_role: user.role,

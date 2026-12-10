@@ -44,6 +44,23 @@ export function speakReply(text: string, enabled: boolean) {
   } catch { /* speech is best-effort */ }
 }
 
+/** One-line human summary of a pending action, shown before confirmation. */
+export function actionSummary(a: AiMessageAction): string {
+  const p: any = (a as any).payload || {};
+  switch (a.type) {
+    case 'set_subscriber_status': return `Set status of "${p.identifier}" to ${p.status}`;
+    case 'topup_reseller_wallet': return `Credit ৳${Number(p.amount || 0).toLocaleString()} to reseller "${p.identifier}"`;
+    case 'create_subscriber': return `Create subscriber ${p.username} (random credentials, PENDING)`;
+    case 'create_ticket': return `Open ticket "${p.subject}" (${p.priority || 'MEDIUM'})${p.identifier ? ` for ${p.identifier}` : ''}`;
+    case 'record_payment': return `Record payment of ৳${Number(p.amount || 0).toLocaleString()} from "${p.identifier}" via ${p.gateway || 'cash'}`;
+    case 'assign_package': return `Assign package "${p.package_name}" to "${p.identifier}"`;
+    case 'close_ticket': return `${p.status || 'CLOSED'} ticket ${p.ticket_no || p.identifier || ''}`.trim();
+    case 'approve_kyc': return `Approve pending KYC document for "${p.identifier}"`;
+    case 'reject_kyc': return `Reject KYC document for "${p.identifier}"${p.reason ? ` — ${p.reason}` : ''}`;
+    default: return 'Apply this action';
+  }
+}
+
 export async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); } catch { /* clipboard may be unavailable */ }
 }
@@ -53,24 +70,23 @@ export default function ChatMessage({
   msg, index: _index, voice = false, compact = false, onAction,
 }: { msg: AiMessage; index: number; voice?: boolean; compact?: boolean; onAction?: (action: AiMessageAction) => void }) {
   const [copied, setCopied] = useState(false);
+  const [actionState, setActionState] = useState<'pending' | 'confirmed' | 'cancelled'>('pending');
   const appliedAction = useRef(false);
   const { theme, setTheme } = useAuth();
   const isUser = msg.role === 'user';
   const doCopy = async () => { await copyText(msg.content); setCopied(true); setTimeout(() => setCopied(false), 1500); };
 
-  // A Copilot theme command applies once, on the message that carried it.
-  // The action is a closed allowlist from the local engine; never trust arbitrary payloads.
+  // Theme commands apply immediately (harmless, reversible). Every other
+  // action waits for the explicit Confirm tap below — the chat parser used
+  // to execute suspensions/payments the instant a message arrived.
   useEffect(() => {
     const a = msg.action;
     if (msg.role !== 'assistant' || appliedAction.current || !a) return;
+    if (a.type !== 'set_theme') return;
     appliedAction.current = true;
-    if (a.type === 'set_theme') {
-      if (a.value === 'toggle') setTheme(theme === 'dark' ? 'light' : 'dark');
-      else setTheme(a.value);
-    } else {
-      onAction?.(a);
-    }
-  }, [msg.action, msg.role, theme, setTheme, onAction]);
+    if (a.value === 'toggle') setTheme(theme === 'dark' ? 'light' : 'dark');
+    else setTheme(a.value);
+  }, [msg.action, msg.role, theme, setTheme]);
 
   return (
     <div className={`flex gap-2 sm:gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -101,6 +117,22 @@ export default function ChatMessage({
                     </span>
                   </Link>
                 ))}
+              </div>
+            )}
+            {msg.action && msg.action.type !== 'set_theme' && (
+              <div className="mt-3 rounded-lg border border-warning/40 bg-warning/5 p-3">
+                {actionState === 'pending' ? (
+                  <>
+                    <div className="text-xs font-semibold mb-1">Confirm this action?</div>
+                    <div className="text-xs text-muted-foreground mb-2.5">{actionSummary(msg.action)}</div>
+                    <div className="flex gap-2">
+                      <button className="btn btn-primary btn-sm" onClick={() => { setActionState('confirmed'); onAction?.(msg.action as AiMessageAction); }}>Confirm</button>
+                      <button className="btn btn-outline btn-sm" onClick={() => setActionState('cancelled')}>Cancel</button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs text-muted-foreground">{actionState === 'confirmed' ? '✓ Action executed — see the result below.' : 'Cancelled — nothing was changed.'}</div>
+                )}
               </div>
             )}
             <div className="flex items-center gap-2 pt-2 mt-2 border-t border-border/50 text-[11px] text-muted-foreground">

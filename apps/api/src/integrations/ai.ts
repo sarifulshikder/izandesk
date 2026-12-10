@@ -13,7 +13,7 @@
 import { randomBytes } from 'crypto';
 import { getCached } from './settings';
 
-export type AIActor = { id: string; name: string; email?: string; role: string; resellerId?: string | null };
+export type AIActor = { id: string; name: string; email?: string; role: string; resellerId?: string | null; scopeType?: string | null; scopeId?: string | null };
 export type AICard = { title: string; badge?: string; desc?: string; url?: string; prompt?: string };
 /** Frontend actions are a closed allowlist — the model never supplies these.
  *  Mutations carry only server-generated values, never free-form model output. */
@@ -60,11 +60,11 @@ export function capabilitiesFor(role: string): string[] {
 
 export function quickPromptsFor(role: string, lang: 'bn' | 'en'): string[] {
   if (lang === 'en') {
-    if (role === 'RESELLER') return ['How many customers do I have?', 'My due customers', 'My wallet balance', 'My open tickets', 'Switch theme'];
-    if (role === 'TECHNICIAN') return ['My open tickets', 'Customers expiring soon', 'Online users now', 'OLT health', 'Switch theme'];
-    if (role === 'NOC_ENGINEER') return ['Router health', 'Online users now', 'OLT / ONU status', 'Customers expiring soon', 'Switch theme'];
-    if (role === 'BILLING_OPERATOR') return ["Today's collection", 'Customers with dues', 'Payment gateway breakdown', 'Reseller wallets', 'Switch theme'];
-    return ["Today's collection", 'Total customers', 'Router health', 'Open tickets', 'Customers with dues', 'Switch theme'];
+    if (role === 'RESELLER') return ['Daily briefing', 'How many customers do I have?', 'My due customers', 'My wallet balance', 'My open tickets', 'Switch theme'];
+    if (role === 'TECHNICIAN') return ['Daily briefing', 'My open tickets', 'Customers expiring soon', 'Online users now', 'OLT health', 'Switch theme'];
+    if (role === 'NOC_ENGINEER') return ['Daily briefing', 'Router health', 'Online users now', 'OLT / ONU status', 'Customers expiring soon', 'Switch theme'];
+    if (role === 'BILLING_OPERATOR') return ['Daily briefing', "Today's collection", 'Churn risk customers', 'Customers with dues', 'Payment gateway breakdown', 'Reseller wallets', 'Switch theme'];
+    return ['Daily briefing', "Today's collection", 'Total customers', 'Router health', 'Open tickets', 'Customers with dues', 'Switch theme'];
   }
   if (role === 'RESELLER') return ['আমার কতজন গ্রাহক আছে?', 'আমার বকেয়া গ্রাহক', 'আমার ওয়ালেট ব্যালেন্স', 'আমার খোলা টিকেট', 'থিম বদলান'];
   if (role === 'TECHNICIAN') return ['আমার খোলা টিকেট', 'শীঘ্রই মেয়াদ শেষ হওয়া গ্রাহক', 'অনলাইন ইউজার', 'OLT স্ট্যাটাস', 'থিম বদলান'];
@@ -262,6 +262,13 @@ export function detectIntent(message: string): Detection {
   const text = message.trim().toLowerCase();
   const theme = detectThemeCommand(text);
   if (theme) return { intent: 'ui_theme', lang, value: theme };
+  if (/(daily briefing|morning briefing|shift handover|briefing|আজকের সারাংশ|ব্রিফিং)/i.test(text)) return { intent: 'daily_briefing', lang };
+  if (/(churn|at risk|likely to leave|risk customer|ঝুঁকিপূর্ণ|হারাবে)/i.test(text)) return { intent: 'churn_risk', lang };
+  if (/(area performance|compare areas|best area|worst area|area wise|area-wise|এলাকাভিত্তিক)/i.test(text)) return { intent: 'area_performance', lang };
+  if (/(slow|diagnos|speed problem|why.{0,24}slow)/i.test(text)) {
+    const ent = extractEntity(text) || commandTarget(text, ['slow', 'diagnose', 'diagnosis', 'connection', 'very', 'is', 'it', 'the', 'problem', 'speed']);
+    if (ent) return { intent: 'slow_check', lang, entity: ent };
+  }
   // Explicit creation commands only — questions ("how do I add a customer?")
   // stay informational. The payload is generated here, never from user text.
   const createVerb = /\b(create|add|register|onboard|provision)\b|তৈরি|যোগ কর/i.test(text);
@@ -304,7 +311,7 @@ export function detectIntent(message: string): Detection {
   return { intent: 'free_form', lang };
 }
 
-type Ctx = { role: string; actor: AIActor };
+type Ctx = { role: string; actor: AIActor; errors: number };
 type Row = Record<string, any>;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -334,20 +341,40 @@ async function normalizeActor(pool: any, actor: AIActor): Promise<AIActor> {
   return { ...actor, resellerId: NO_RESELLER_UUID };
 }
 
-async function one(pool: any, sql: string, params: any[] = []): Promise<Row> {
-  try { const r = await pool.query(sql, params); return r.rows?.[0] || {}; } catch (e: any) { console.error('[AI] one() query failed:', e?.message || e); return {}; }
+async function one(ctx: any, pool: any, sql: string, params: any[] = []): Promise<Row> {
+  try { const r = await pool.query(sql, params); return r.rows?.[0] || {}; } catch (e: any) { console.error('[AI] one() query failed:', e?.message || e); if (ctx) ctx.errors = (ctx.errors || 0) + 1; return {}; }
 }
-async function many(pool: any, sql: string, params: any[] = []): Promise<Row[]> {
-  try { const r = await pool.query(sql, params); return r.rows || []; } catch (e: any) { console.error('[AI] many() query failed:', e?.message || e); return []; }
+async function many(ctx: any, pool: any, sql: string, params: any[] = []): Promise<Row[]> {
+  try { const r = await pool.query(sql, params); return r.rows || []; } catch (e: any) { console.error('[AI] many() query failed:', e?.message || e); if (ctx) ctx.errors = (ctx.errors || 0) + 1; return []; }
 }
 const num = (v: any) => Number(v || 0);
 const money = (v: any, symbol = '৳') => `${symbol}${num(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** Role-scoped WHERE fragments. Every query that touches customer data uses these. */
+/** Role-scoped WHERE fragments. Every query that touches customer data uses these.
+ *  Resellers are scoped to their own subscribers; staff accounts with an
+ *  AREA/ZONE client scope are scoped exactly like the REST APIs
+ *  (subscriber-scope.ts) so AI/MCP cannot bypass staff scoping. */
 function subScope(ctx: Ctx, alias = 's'): { sql: string; params: any[] } {
-  return ctx.actor.role === 'RESELLER' && ctx.actor.resellerId
-    ? { sql: ` AND ${alias}.reseller_id = $R`, params: [ctx.actor.resellerId] }
-    : { sql: '', params: [] };
+  const actor: any = ctx.actor;
+  if (actor.role === 'RESELLER' && actor.resellerId) {
+    return { sql: ` AND ${alias}.reseller_id = $R`, params: [actor.resellerId] };
+  }
+  const st = String(actor.scopeType || 'ALL').toUpperCase();
+  if (st === 'AREA' || st === 'ZONE') {
+    if (!actor.scopeId) return { sql: ' AND FALSE', params: [] }; // scoped but unresolvable: fail closed
+    if (st === 'AREA') {
+      return { sql: ` AND (${alias}.area_id = $R OR ${alias}.zone_id IN (SELECT z.id FROM zones z WHERE z.area_id = $R))`, params: [actor.scopeId, actor.scopeId] };
+    }
+    return { sql: ` AND ${alias}.zone_id = $R`, params: [actor.scopeId] };
+  }
+  return { sql: '', params: [] };
+}
+
+/** Scope predicate for tables keyed by subscriber_id (e.g. tickets). */
+function subscriberIdScopeWhere(ctx: Ctx, idExpr: string): { sql: string; params: any[] } {
+  const inner = subScope(ctx, 'ss');
+  if (!inner.sql) return { sql: '', params: [] };
+  return { sql: ` AND ${idExpr} IN (SELECT ss.id FROM subscribers ss WHERE TRUE${inner.sql})`, params: inner.params };
 }
 function bind(sql: string, params: any[]): [string, any[]] {
   // $R is the role-scope placeholder; these queries contain no other $n tokens.
@@ -366,43 +393,45 @@ async function baseStats(pool: any, ctx: Ctx): Promise<Record<string, any>> {
         COUNT(*) FILTER (WHERE s.status='EXPIRED')::int expired,
         COUNT(*) FILTER (WHERE s.status='PENDING')::int pending,
         COALESCE(SUM(s.monthly_bill),0)::numeric mrr FROM subscribers s WHERE TRUE${sc.sql}`, sc.params);
-      return one(pool, sql, p);
+      return one(ctx, pool, sql, p);
     })(),
     (async () => {
       const [sql, p] = bind(`SELECT COALESCE(SUM(p.amount),0)::numeric total, COUNT(*)::int cnt
         FROM payments p LEFT JOIN subscribers s ON s.id=p.subscriber_id
         WHERE p.status IN ('PAID','COMPLETED','VERIFIED') AND p.created_at::date = CURRENT_DATE${sc.sql}`, sc.params);
-      return one(pool, sql, p);
+      return one(ctx, pool, sql, p);
     })(),
     (async () => {
       const [sql, p] = bind(`SELECT COALESCE(SUM(i.due_amount),0)::numeric total,
         COUNT(*) FILTER (WHERE i.due_amount > 0)::int cnt FROM invoices i
         LEFT JOIN subscribers s ON s.id=i.subscriber_id WHERE i.status <> 'VOID'${sc.sql}`, sc.params);
-      return one(pool, sql, p);
+      return one(ctx, pool, sql, p);
     })(),
     (async () => {
       const [sql, p] = bind(`SELECT COUNT(*) FILTER (WHERE ss.status='ONLINE')::int online,
         COALESCE(SUM(ss.rx_bps),0)::bigint rx, COALESCE(SUM(ss.tx_bps),0)::bigint tx
         FROM subscriber_sessions ss LEFT JOIN subscribers s ON s.id=ss.subscriber_id WHERE TRUE${sc.sql}`, sc.params);
-      return one(pool, sql, p);
+      return one(ctx, pool, sql, p);
     })(),
     (async () => {
       const role = ctx.actor.role;
-      let where = 'WHERE TRUE'; const params: any[] = [];
-      if (role === 'RESELLER' && ctx.actor.resellerId) { where += ' AND t.reseller_id=$1'; params.push(ctx.actor.resellerId); }
-      else if (role === 'TECHNICIAN') { where += ' AND t.assigned_technician_id=$1'; params.push(ctx.actor.id); }
-      return one(pool, `SELECT COUNT(*) FILTER (WHERE t.status NOT IN ('CLOSED','RESOLVED'))::int open,
+      const scT = subscriberIdScopeWhere(ctx, 't.subscriber_id');
+      const [where0, p0] = bind(`WHERE TRUE${scT.sql}`, scT.params);
+      let where = where0; const params: any[] = [...p0];
+      if (role === 'RESELLER' && ctx.actor.resellerId) { params.push(ctx.actor.resellerId); where += ` AND t.reseller_id=$${params.length}`; }
+      else if (role === 'TECHNICIAN') { params.push(ctx.actor.id); where += ` AND t.assigned_technician_id=$${params.length}`; }
+      return one(ctx, pool, `SELECT COUNT(*) FILTER (WHERE t.status NOT IN ('CLOSED','RESOLVED'))::int open,
         COUNT(*) FILTER (WHERE t.sla_breached)::int breached, COUNT(*)::int total FROM tickets t ${where}`, params);
     })(),
     NETWORK_ROLES.includes(ctx.actor.role) || ctx.actor.role === 'BILLING_OPERATOR'
-      ? one(pool, `SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE is_enabled)::int enabled,
+      ? one(ctx, pool, `SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE is_enabled)::int enabled,
           COUNT(*) FILTER (WHERE status='ONLINE')::int online FROM network_routers`) : Promise.resolve({}),
     NETWORK_ROLES.includes(ctx.actor.role) || ctx.actor.role === 'TECHNICIAN'
-      ? one(pool, `SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE status='ONLINE')::int online FROM olts`) : Promise.resolve({}),
+      ? one(ctx, pool, `SELECT COUNT(*)::int total, COUNT(*) FILTER (WHERE status='ONLINE')::int online FROM olts`) : Promise.resolve({}),
     (async () => {
       if (ctx.actor.role !== 'RESELLER') return MONEY_ROLES.includes(ctx.actor.role)
-        ? one(pool, `SELECT COALESCE(SUM(wallet_balance),0)::numeric total, COUNT(*) FILTER (WHERE status='ACTIVE')::int cnt FROM resellers`) : {};
-      return one(pool, `SELECT COALESCE(wallet_balance,0)::numeric total, 1::int cnt FROM resellers WHERE id=$1`, [ctx.actor.resellerId]);
+        ? one(ctx, pool, `SELECT COALESCE(SUM(wallet_balance),0)::numeric total, COUNT(*) FILTER (WHERE status='ACTIVE')::int cnt FROM resellers`) : {};
+      return one(ctx, pool, `SELECT COALESCE(wallet_balance,0)::numeric total, 1::int cnt FROM resellers WHERE id=$1`, [ctx.actor.resellerId]);
     })(),
   ]);
   const val = (r: PromiseSettledResult<any>) => r.status === 'fulfilled' ? r.value : {};
@@ -434,7 +463,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
         const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.phone, SUM(i.due_amount)::numeric AS due_amount, s.monthly_bill
           FROM invoices i JOIN subscribers s ON s.id=i.subscriber_id
           WHERE i.due_amount > 0${sc.sql} GROUP BY s.id, s.client_code, s.full_name, s.phone, s.monthly_bill ORDER BY due_amount DESC LIMIT 10`, sc.params);
-        rows = await many(pool, sql, p);
+        rows = await many(ctx, pool, sql, p);
       }
       break;
     }
@@ -442,7 +471,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
       const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.phone, s.package_name, s.expiry_date
         FROM subscribers s WHERE s.expiry_date IS NOT NULL AND s.expiry_date <= (CURRENT_DATE + INTERVAL '7 days')${sc.sql}
         ORDER BY s.expiry_date ASC LIMIT 15`, sc.params);
-      rows = await many(pool, sql, p);
+      rows = await many(ctx, pool, sql, p);
       stats.expiring_soon = rows.length;
       break;
     }
@@ -450,8 +479,8 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
       const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.package_name, s.created_at, s.status
         FROM subscribers s WHERE s.created_at >= date_trunc('month', CURRENT_DATE)${sc.sql}
         ORDER BY s.created_at DESC LIMIT 10`, sc.params);
-      rows = await many(pool, sql, p);
-      stats.new_this_month = num((await one(pool, ...(() => {
+      rows = await many(ctx, pool, sql, p);
+      stats.new_this_month = num((await one(ctx, pool, ...(() => {
         const [q2, p2] = bind(`SELECT COUNT(*)::int n FROM subscribers s WHERE s.created_at >= date_trunc('month', CURRENT_DATE)${sc.sql}`, sc.params);
         return [q2, p2] as [string, any[]];
       })())).n);
@@ -459,7 +488,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
     }
     case 'customer_stats':
     case 'greeting': {
-      stats.new_this_month = num((await one(pool, ...(() => {
+      stats.new_this_month = num((await one(ctx, pool, ...(() => {
         const [q2, p2] = bind(`SELECT COUNT(*)::int n FROM subscribers s WHERE s.created_at >= date_trunc('month', CURRENT_DATE)${sc.sql}`, sc.params);
         return [q2, p2] as [string, any[]];
       })())).n);
@@ -467,40 +496,42 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
     }
     case 'router_health': {
       if (can(NETWORK_ROLES) || role === 'BILLING_OPERATOR' || role === 'TECHNICIAN') {
-        rows = await many(pool, `SELECT name, host, integration_mode, status, last_seen_at FROM network_routers ORDER BY name LIMIT 15`);
+        rows = await many(ctx, pool, `SELECT name, host, integration_mode, status, last_seen_at FROM network_routers ORDER BY name LIMIT 15`);
       }
       break;
     }
     case 'olt_health': {
       if (can(NETWORK_ROLES) || role === 'TECHNICIAN') {
-        rows = await many(pool, `SELECT o.name, o.vendor, o.status, COUNT(u.id)::int onus,
+        rows = await many(ctx, pool, `SELECT o.name, o.vendor, o.status, COUNT(u.id)::int onus,
           COUNT(u.id) FILTER (WHERE u.status='ONLINE')::int online_onus FROM olts o
           LEFT JOIN onus u ON u.olt_id=o.id GROUP BY o.id ORDER BY o.name LIMIT 15`);
-        stats.onu_total = num((await one(pool, `SELECT COUNT(*)::int n FROM onus`)).n);
+        stats.onu_total = num((await one(ctx, pool, `SELECT COUNT(*)::int n FROM onus`)).n);
       }
       break;
     }
     case 'tickets': {
-      let where = 'WHERE TRUE'; const params: any[] = [];
-      if (role === 'RESELLER' && ctx.actor.resellerId) { where += ' AND t.reseller_id=$1'; params.push(ctx.actor.resellerId); }
-      else if (role === 'TECHNICIAN') { where += ' AND t.assigned_technician_id=$1'; params.push(ctx.actor.id); }
-      rows = await many(pool, `SELECT t.ticket_no, t.subject, t.status, t.priority, t.category, t.created_at
+      const scT = subscriberIdScopeWhere(ctx, 't.subscriber_id');
+      const [where0, p0] = bind(`WHERE TRUE${scT.sql}`, scT.params);
+      let where = where0; const params: any[] = [...p0];
+      if (role === 'RESELLER' && ctx.actor.resellerId) { params.push(ctx.actor.resellerId); where += ` AND t.reseller_id=$${params.length}`; }
+      else if (role === 'TECHNICIAN') { params.push(ctx.actor.id); where += ` AND t.assigned_technician_id=$${params.length}`; }
+      rows = await many(ctx, pool, `SELECT t.ticket_no, t.subject, t.status, t.priority, t.category, t.created_at
         FROM tickets t ${where} ORDER BY t.created_at DESC LIMIT 10`, params);
-      stats.open_tickets = num((await one(pool, `SELECT COUNT(*) FILTER (WHERE status NOT IN ('CLOSED','RESOLVED'))::int n FROM tickets t ${where}`, params)).n);
+      stats.open_tickets = num((await one(ctx, pool, `SELECT COUNT(*) FILTER (WHERE status NOT IN ('CLOSED','RESOLVED'))::int n FROM tickets t ${where}`, params)).n);
       break;
     }
     case 'leads': {
       if (can(CRM_ROLES)) {
-        rows = await many(pool, `SELECT status, COUNT(*)::int n FROM leads GROUP BY status ORDER BY n DESC`);
+        rows = await many(ctx, pool, `SELECT status, COUNT(*)::int n FROM leads GROUP BY status ORDER BY n DESC`);
         stats.leads_total = rows.reduce((a, r) => a + num(r.n), 0);
       }
       break;
     }
     case 'reseller_wallet': {
       if (role === 'RESELLER' && ctx.actor.resellerId) {
-        rows = await many(pool, `SELECT r.name, r.wallet_balance, r.credit_limit FROM resellers r WHERE r.id=$1`, [ctx.actor.resellerId]);
+        rows = await many(ctx, pool, `SELECT r.name, r.wallet_balance, r.credit_limit FROM resellers r WHERE r.id=$1`, [ctx.actor.resellerId]);
       } else if (can(MONEY_ROLES)) {
-        rows = await many(pool, `SELECT r.name, r.wallet_balance, r.credit_limit FROM resellers r
+        rows = await many(ctx, pool, `SELECT r.name, r.wallet_balance, r.credit_limit FROM resellers r
           WHERE r.status='ACTIVE' ORDER BY r.wallet_balance DESC LIMIT 10`);
       }
       break;
@@ -509,14 +540,14 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
       if (can([...MONEY_ROLES, ...NETWORK_ROLES, 'RESELLER'])) {
         const p = role === 'RESELLER' && ctx.actor.resellerId ? [ctx.actor.resellerId] : [];
         const extra = role === 'RESELLER' ? ' AND v.reseller_id=$1' : '';
-        rows = await many(pool, `SELECT v.status, COUNT(*)::int n, COALESCE(SUM(v.price),0)::numeric value
+        rows = await many(ctx, pool, `SELECT v.status, COUNT(*)::int n, COALESCE(SUM(v.price),0)::numeric value
           FROM hotspot_vouchers v WHERE TRUE${extra} GROUP BY v.status ORDER BY n DESC`, p);
       }
       break;
     }
     case 'inventory': {
       if (can(['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'TECHNICIAN'])) {
-        rows = await many(pool, `SELECT i.name, i.category, i.reorder_level,
+        rows = await many(ctx, pool, `SELECT i.name, i.category, i.reorder_level,
           COUNT(DISTINCT s.id)::int on_hand FROM inventory_items i
           LEFT JOIN inventory_serials s ON s.item_id=i.id AND s.status IN ('IN_STOCK','AVAILABLE')
           GROUP BY i.id HAVING COUNT(DISTINCT s.id) < i.reorder_level ORDER BY i.reorder_level DESC LIMIT 10`);
@@ -525,7 +556,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
       break;
     }
     case 'packages': {
-      rows = await many(pool, `SELECT name, profile_name, download_mbps, upload_mbps, price FROM bandwidth_packages
+      rows = await many(ctx, pool, `SELECT name, profile_name, download_mbps, upload_mbps, price FROM bandwidth_packages
         WHERE is_active=true ORDER BY download_mbps ASC LIMIT 15`);
       break;
     }
@@ -535,13 +566,13 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
           FROM payments p LEFT JOIN subscribers s ON s.id=p.subscriber_id
           WHERE p.created_at >= (CURRENT_DATE - INTERVAL '30 days') AND p.status IN ('PAID','COMPLETED','VERIFIED')${sc.sql}
           GROUP BY p.gateway ORDER BY total DESC`, sc.params);
-        rows = await many(pool, sql, p);
+        rows = await many(ctx, pool, sql, p);
       }
       break;
     }
     case 'staff_collection': {
       if (can(MONEY_ROLES)) {
-        rows = await many(pool, `SELECT COALESCE(payer_info->>'collector_name','Unassigned') AS collector,
+        rows = await many(ctx, pool, `SELECT COALESCE(payer_info->>'collector_name','Unassigned') AS collector,
           COUNT(*)::int n, COALESCE(SUM(amount),0)::numeric total FROM payments
           WHERE created_at >= date_trunc('month', CURRENT_DATE) AND status IN ('PAID','COMPLETED','VERIFIED')
           GROUP BY 1 ORDER BY total DESC LIMIT 10`);
@@ -550,9 +581,9 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
     }
     case 'kyc': {
       if (can(CRM_ROLES)) {
-        stats.kyc_pending = num((await one(pool, `SELECT COUNT(*)::int n FROM kyc_documents WHERE status IN ('PENDING','UNDER_REVIEW','RESUBMISSION_REQUIRED')`)).n);
-        stats.kyc_expiring = num((await one(pool, `SELECT COUNT(*)::int n FROM kyc_documents WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_DATE + 30 AND status NOT IN ('EXPIRED','NOT_APPLICABLE')`)).n);
-        stats.kyc_attention = num((await one(pool, `SELECT COUNT(*)::int n FROM subscriber_kyc_profiles WHERE overall_status='ATTENTION'`)).n);
+        stats.kyc_pending = num((await one(ctx, pool, `SELECT COUNT(*)::int n FROM kyc_documents WHERE status IN ('PENDING','UNDER_REVIEW','RESUBMISSION_REQUIRED')`)).n);
+        stats.kyc_expiring = num((await one(ctx, pool, `SELECT COUNT(*)::int n FROM kyc_documents WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_DATE + 30 AND status NOT IN ('EXPIRED','NOT_APPLICABLE')`)).n);
+        stats.kyc_attention = num((await one(ctx, pool, `SELECT COUNT(*)::int n FROM subscriber_kyc_profiles WHERE overall_status='ATTENTION'`)).n);
       }
       break;
     }
@@ -563,7 +594,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
         LEFT JOIN (SELECT subscriber_id, SUM(due_amount) due FROM invoices WHERE due_amount>0 GROUP BY subscriber_id) i ON i.subscriber_id=s.id
         WHERE (s.client_code ILIKE $E OR s.username ILIKE $E OR s.full_name ILIKE $E OR s.phone ILIKE $E)${sc.sql} LIMIT 5`, sc.params);
       const text = sql.replace(/\$E/g, () => `$${p.length + 1}`);
-      rows = await many(pool, text, [...p, `%${entity}%`]);
+      rows = await many(ctx, pool, text, [...p, `%${entity}%`]);
       break;
     }
     case 'subscriber_onu': {
@@ -577,28 +608,98 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
         LEFT JOIN olts ol ON ol.id = o.olt_id
         WHERE (s.client_code ILIKE $E OR s.username ILIKE $E OR s.full_name ILIKE $E OR s.phone ILIKE $E)${sc.sql}
         ORDER BY o.updated_at DESC NULLS LAST LIMIT 5`, sc.params);
-      rows = await many(pool, sql.replace(/\$E/g, () => `$${p.length + 1}`), [...p, `%${entity}%`]);
+      rows = await many(ctx, pool, sql.replace(/\$E/g, () => `$${p.length + 1}`), [...p, `%${entity}%`]);
       break;
     }
     case 'subscriber_live': {
       if (!entity) break;
-      const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.username, s.status AS subscriber_status, s.package_name,
+      const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.username, s.status AS subscriber_status, s.package_name, bp.download_mbps AS plan_mbps,
         ss.status AS session_status, ss.ip_address, ss.mac_address, ss.rx_bps, ss.tx_bps, ss.rx_bytes, ss.tx_bytes, ss.uptime_sec, ss.updated_at,
         r.name AS router_name
         FROM subscribers s
         LEFT JOIN (SELECT DISTINCT ON (username) username, status, ip_address, mac_address, rx_bps, tx_bps, rx_bytes, tx_bytes, uptime_sec, updated_at, router_id
                    FROM subscriber_sessions ORDER BY username, updated_at DESC) ss ON ss.username = s.username
         LEFT JOIN network_routers r ON r.id = ss.router_id
+        LEFT JOIN bandwidth_packages bp ON bp.name = s.package_name
         WHERE (s.client_code ILIKE $E OR s.username ILIKE $E OR s.full_name ILIKE $E OR s.phone ILIKE $E)${sc.sql}
         ORDER BY ss.updated_at DESC NULLS LAST LIMIT 5`, sc.params);
-      rows = await many(pool, sql.replace(/\$E/g, () => `$${p.length + 1}`), [...p, `%${entity}%`]);
+      rows = await many(ctx, pool, sql.replace(/\$E/g, () => `$${p.length + 1}`), [...p, `%${entity}%`]);
       break;
     }
     case 'gis_sites': {
       if (can(['SUPER_ADMIN', 'NOC_ENGINEER', 'BILLING_OPERATOR', 'TECHNICIAN'])) {
-        stats.gis_sites = num((await one(pool, `SELECT COUNT(*)::int n FROM distribution_boxes`)).n);
-        stats.gis_routes = num((await one(pool, `SELECT COUNT(*)::int n FROM fiber_routes`)).n);
+        stats.gis_sites = num((await one(ctx, pool, `SELECT COUNT(*)::int n FROM distribution_boxes`)).n);
+        stats.gis_routes = num((await one(ctx, pool, `SELECT COUNT(*)::int n FROM fiber_routes`)).n);
       }
+      break;
+    }
+    case 'daily_briefing': {
+      const [dueSql, dueP] = bind(`SELECT COUNT(*)::int n, COALESCE(SUM(current_due),0)::numeric amt FROM subscribers s WHERE COALESCE(s.current_due,0) > 0${sc.sql}`, sc.params);
+      const dueR = await one(ctx, pool, dueSql, dueP);
+      const [expSql, expP] = bind(`SELECT COUNT(*)::int n FROM subscribers s WHERE s.expiry_date IS NOT NULL AND s.expiry_date <= CURRENT_DATE + INTERVAL '7 days' AND s.expiry_date >= CURRENT_DATE${sc.sql}`, sc.params);
+      const expR = await one(ctx, pool, expSql, expP);
+      const [collSql, collP] = bind(`SELECT COALESCE(SUM(p.amount),0)::numeric amt FROM payments p LEFT JOIN subscribers s ON s.id = p.subscriber_id WHERE p.status IN ('PAID','COMPLETED','VERIFIED') AND p.created_at::date = CURRENT_DATE${sc.sql}`, sc.params);
+      const collR = await one(ctx, pool, collSql, collP);
+      const critR = await one(ctx, pool, `SELECT COUNT(*)::int n FROM onus WHERE status = 'LOS' OR (rx_power_dbm IS NOT NULL AND (rx_power_dbm >= -8 OR rx_power_dbm <= -27))`);
+      stats.briefing_due_count = num(dueR.n); stats.briefing_due_amount = num(dueR.amt);
+      stats.briefing_expiring_7d = num(expR.n); stats.briefing_collected_today = num(collR.amt);
+      stats.briefing_critical_onus = num(critR.n);
+      if (can(NETWORK_ROLES) || role === 'BILLING_OPERATOR') {
+        const rOff = await one(ctx, pool, `SELECT COUNT(*)::int n FROM network_routers WHERE is_enabled = true AND status <> 'ONLINE'`);
+        const oOff = await one(ctx, pool, `SELECT COUNT(*)::int n FROM olts WHERE status <> 'ONLINE'`);
+        stats.briefing_routers_offline = num(rOff.n); stats.briefing_olts_offline = num(oOff.n);
+      }
+      if (can(MONEY_ROLES) || role === 'RESELLER') {
+        const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.phone, SUM(i.due_amount)::numeric AS due_amount, s.monthly_bill
+          FROM invoices i JOIN subscribers s ON s.id=i.subscriber_id
+          WHERE i.due_amount > 0${sc.sql} GROUP BY s.id, s.client_code, s.full_name, s.phone, s.monthly_bill ORDER BY due_amount DESC LIMIT 5`, sc.params);
+        rows = await many(ctx, pool, sql, p);
+      }
+      break;
+    }
+    case 'churn_risk': {
+      const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.phone, s.package_name, s.expiry_date, COALESCE(i.due,0) AS due
+        FROM subscribers s
+        LEFT JOIN (SELECT subscriber_id, SUM(due_amount) due FROM invoices WHERE due_amount > 0 GROUP BY subscriber_id) i ON i.subscriber_id = s.id
+        WHERE COALESCE(i.due,0) > 0
+          AND (s.expiry_date <= CURRENT_DATE + INTERVAL '7 days'
+               OR NOT EXISTS (SELECT 1 FROM subscriber_sessions ss WHERE ss.username = s.username AND ss.status = 'ONLINE'))${sc.sql}
+        ORDER BY due DESC LIMIT 15`, sc.params);
+      rows = await many(ctx, pool, sql, p);
+      stats.churn_count = rows.length;
+      break;
+    }
+    case 'area_performance': {
+      const [sql, p] = bind(`SELECT a.name AS area, COUNT(s.id)::int total,
+        COUNT(ss.subscriber_id)::int online,
+        COALESCE(SUM(i.due),0)::numeric due_amount,
+        COUNT(*) FILTER (WHERE s.expiry_date IS NOT NULL AND s.expiry_date <= CURRENT_DATE + INTERVAL '7 days')::int expiring
+        FROM areas a
+        JOIN subscribers s ON s.area_id = a.id
+        LEFT JOIN (SELECT DISTINCT ON (subscriber_id) subscriber_id, status FROM subscriber_sessions WHERE subscriber_id IS NOT NULL ORDER BY subscriber_id, updated_at DESC) ss
+          ON ss.subscriber_id = s.id AND ss.status = 'ONLINE'
+        LEFT JOIN (SELECT subscriber_id, SUM(due_amount) due FROM invoices WHERE due_amount > 0 GROUP BY subscriber_id) i ON i.subscriber_id = s.id
+        WHERE TRUE${sc.sql}
+        GROUP BY a.id, a.name ORDER BY total DESC LIMIT 15`, sc.params);
+      rows = await many(ctx, pool, sql, p);
+      break;
+    }
+    case 'slow_check': {
+      if (!entity) break;
+      const live = await intentExtras(pool, ctx, 'subscriber_live', entity);
+      const onu = await intentExtras(pool, ctx, 'subscriber_onu', entity);
+      rows = live.rows;
+      stats = { ...live.stats, ...onu.stats };
+      const o0: any = onu.rows?.[0] || {};
+      const r0: any = rows[0] || {};
+      stats.onu_rx_power_dbm = o0.rx_power_dbm ?? null;
+      stats.onu_status = o0.onu_status ?? null;
+      stats.onu_name = o0.onu_name ?? null;
+      stats.session_status = r0.session_status ?? null;
+      stats.plan_mbps = r0.plan_mbps ?? null;
+      stats.rx_bps = r0.rx_bps ?? null;
+      stats.tx_bps = r0.tx_bps ?? null;
+      stats.slow_entity = entity;
       break;
     }
     case 'revenue_month': {
@@ -606,7 +707,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
         COALESCE(SUM(p.amount) FILTER (WHERE p.created_at >= (CURRENT_DATE - INTERVAL '30 days')),0)::numeric last30
         FROM payments p LEFT JOIN subscribers s ON s.id=p.subscriber_id
         WHERE p.created_at >= date_trunc('month', CURRENT_DATE) AND p.status IN ('PAID','COMPLETED','VERIFIED')${sc.sql}`, sc.params);
-      const r = await one(pool, sql, p);
+      const r = await one(ctx, pool, sql, p);
       stats.month_collection = num(r.total); stats.last30_collection = num(r.last30);
       break;
     }
@@ -617,10 +718,10 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
 /* ----------------------------- rendering ----------------------------- */
 
 const BN = {
-  title: { collection: '💰 কালেকশন ও আর্থিক বিবরণী', customers: '👥 গ্রাহক ও সাবস্ক্রাইবার লাইভ পরিসংখ্যান', dues: '💳 গ্রাহক বকেয়া (Due Bill) সামারি', online: '🔌 লাইভ অনলাইন PPPoE সংযোগের অবস্থা', expiring: '⚠️ মেয়াদোত্তীর্ণ গ্রাহকদের তালিকা', router: '🚀 রাউটার ও সার্ভার স্ট্যাটাস', olt: '🛰️ OLT / ONU অবস্থা', ticket: '🎫 টিকেট ও অভিযোগ', newconn: '🌟 নতুন সংযোগ লাইভ রিপোর্ট', reseller: '🤝 রিসেলার ওয়ালেট', hotspot: '📶 হটস্পট ভাউচার', stock: '📦 ইনভেন্টরি স্টক', package: '📋 প্যাকেজ রেট তালিকা', gateway: '💳 পেমেন্ট গেটওয়ে বিশ্লেষণ', staff: '🧾 স্টাফ কালেকশন', lead: '🎯 লিড পাইপলাইন', kyc: '🪪 KYC ভেরিফিকেশন', gis: '🗺️ GIS সাইট', customer: '🧾 গ্রাহক প্রোফাইল', theme: '🎨 থিম ও ইন্টারফেস', help: '🤖 IzanDesk AI Copilot' },
+  title: { collection: '💰 কালেকশন ও আর্থিক বিবরণী', customers: '👥 গ্রাহক ও সাবস্ক্রাইবার লাইভ পরিসংখ্যান', dues: '💳 গ্রাহক বকেয়া (Due Bill) সামারি', online: '🔌 লাইভ অনলাইন PPPoE সংযোগের অবস্থা', expiring: '⚠️ মেয়াদোত্তীর্ণ গ্রাহকদের তালিকা', router: '🚀 রাউটার ও সার্ভার স্ট্যাটাস', olt: '🛰️ OLT / ONU অবস্থা', ticket: '🎫 টিকেট ও অভিযোগ', newconn: '🌟 নতুন সংযোগ লাইভ রিপোর্ট', reseller: '🤝 রিসেলার ওয়ালেট', hotspot: '📶 হটস্পট ভাউচার', stock: '📦 ইনভেন্টরি স্টক', package: '📋 প্যাকেজ রেট তালিকা', gateway: '💳 পেমেন্ট গেটওয়ে বিশ্লেষণ', staff: '🧾 স্টাফ কালেকশন', lead: '🎯 লিড পাইপলাইন', kyc: '🪪 KYC ভেরিফিকেশন', gis: '🗺️ GIS সাইট', customer: '🧾 গ্রাহক প্রোফাইল', theme: '🎨 থিম ও ইন্টারফেস', briefing: '🎛️ আজকের ব্রিফিং', churn: '⚠️ ঝুঁকিপূর্ণ গ্রাহক', area: '🗺️ এলাকাভিত্তিক অবস্থা', slow: '🐢 স্লো স্পিড ডায়াগনস্টিক', help: '🤖 IzanDesk AI Copilot' },
 };
 const EN = {
-  title: { collection: '💰 Collection & finance', customers: '👥 Live subscriber statistics', dues: '💳 Customer dues summary', online: '🔌 Live PPPoE sessions', expiring: '⚠️ Customers expiring soon', router: '🚀 Router & server status', olt: '🛰️ OLT / ONU status', ticket: '🎫 Tickets & complaints', newconn: '🌟 New connections report', reseller: '🤝 Reseller wallets', hotspot: '📶 Hotspot vouchers', stock: '📦 Inventory stock', package: '📋 Package rates', gateway: '💳 Payment gateway breakdown', staff: '🧾 Staff collections', lead: '🎯 Lead pipeline', kyc: '🪪 KYC verification', gis: '🗺️ GIS sites', customer: '🧾 Customer profile', theme: '🎨 Theme & interface', help: '🤖 IzanDesk AI Copilot' },
+  title: { collection: '💰 Collection & finance', customers: '👥 Live subscriber statistics', dues: '💳 Customer dues summary', online: '🔌 Live PPPoE sessions', expiring: '⚠️ Customers expiring soon', router: '🚀 Router & server status', olt: '🛰️ OLT / ONU status', ticket: '🎫 Tickets & complaints', newconn: '🌟 New connections report', reseller: '🤝 Reseller wallets', hotspot: '📶 Hotspot vouchers', stock: '📦 Inventory stock', package: '📋 Package rates', gateway: '💳 Payment gateway breakdown', staff: '🧾 Staff collections', lead: '🎯 Lead pipeline', kyc: '🪪 KYC verification', gis: '🗺️ GIS sites', customer: '🧾 Customer profile', theme: '🎨 Theme & interface', briefing: '🎛️ Daily briefing', churn: '⚠️ Churn-risk customers', area: '🗺️ Area performance', slow: '🐢 Slow-speed diagnostic', help: '🤖 IzanDesk AI Copilot' },
 };
 
 function table(headers: string[], rows: any[][]) {
@@ -690,6 +791,54 @@ export function render(intent: string, lang: 'bn' | 'en', s: Record<string, any>
           [bn ? 'এই মাসে নতুন' : 'New this month', s.new_this_month ?? 0, '—'],
         ]);
       cards.push({ title: bn ? 'গ্রাহক তালিকা' : 'Subscriber list', url: '/clients' });
+      break;
+    }
+    case 'daily_briefing': {
+      const lines: string[] = [];
+      if (s.briefing_collected_today != null) lines.push(bn ? `• **আজকের কালেকশন:** ${money(s.briefing_collected_today)}` : `• **Collected today:** ${money(s.briefing_collected_today)}`);
+      if (s.briefing_due_count != null) lines.push(bn ? `• **বকেয়া গ্রাহক:** ${s.briefing_due_count} জন (${money(s.briefing_due_amount)})` : `• **Customers with dues:** ${s.briefing_due_count} (${money(s.briefing_due_amount)})`);
+      if (s.briefing_expiring_7d != null) lines.push(bn ? `• **আগামী ৭ দিনে মেয়াদ শেষ:** ${s.briefing_expiring_7d} জন` : `• **Expiring in 7 days:** ${s.briefing_expiring_7d}`);
+      if (s.open_tickets != null) lines.push(bn ? `• **খোলা টিকেট:** ${s.open_tickets}${s.breached_tickets ? ` (${s.breached_tickets} SLA breach)` : ''}` : `• **Open tickets:** ${s.open_tickets}${s.breached_tickets ? ` (${s.breached_tickets} SLA breach)` : ''}`);
+      if (s.briefing_critical_onus != null) lines.push(bn ? `• **ক্রিটিকাল ONU:** ${s.briefing_critical_onus}` : `• **Critical ONUs:** ${s.briefing_critical_onus}`);
+      if (s.briefing_routers_offline != null) lines.push(bn ? `• **অফলাইন রাউটার:** ${s.briefing_routers_offline} · **অফলাইন OLT:** ${s.briefing_olts_offline ?? 0}` : `• **Routers offline:** ${s.briefing_routers_offline} · **OLTs offline:** ${s.briefing_olts_offline ?? 0}`);
+      body = `### ${T.briefing}\n\n` + (lines.length ? lines.join('\n') : (bn ? 'আজ কোনো সারসংক্ষেপ তথ্য নেই।' : 'No briefing data available.'));
+      if (rows.length) body += '\n\n' + table(bn ? ['কাস্টমার আইডি','নাম','বকেয়া'] : ['Client ID','Name','Due'], rows.map(r => [esc(r.client_code), esc(r.full_name), money(r.due_amount)]));
+      cards.push({ title: bn ? 'ড্যাশবোর্ড' : 'Dashboard', url: '/' });
+      break;
+    }
+    case 'churn_risk': {
+      body = `### ${T.churn}\n\n` + (rows.length
+        ? table(bn ? ['কাস্টমার আইডি','নাম','বকেয়া','মেয়াদ শেষ'] : ['Client ID','Name','Due','Expires'], rows.map(r => [esc(r.client_code), esc(r.full_name), money(r.due), esc(String(r.expiry_date || '').slice(0, 10))]))
+        : (bn ? 'ঝুঁকিপূর্ণ কোনো গ্রাহক নেই।' : 'No churn-risk customers right now.'));
+      cards.push({ title: bn ? 'বকেয়া রিপোর্ট' : 'Due report', url: '/due-report' });
+      break;
+    }
+    case 'area_performance': {
+      body = `### ${T.area}\n\n` + (rows.length
+        ? table(bn ? ['এলাকা','মোট','অনলাইন','বকেয়া','মেয়াদ শেষ'] : ['Area','Total','Online','Due','Expiring'], rows.map(r => [esc(r.area), String(r.total), `${r.online} (${pct(num(r.online), num(r.total))})`, money(r.due_amount), String(r.expiring)]))
+        : (bn ? 'এলাকার তথ্য নেই।' : 'No area data available.'));
+      break;
+    }
+    case 'slow_check': {
+      const r0: any = rows[0] || {};
+      const plan = num(s.plan_mbps); const rxMbps = num(s.rx_bps) / 1e6; const txMbps = num(s.tx_bps) / 1e6;
+      const verdicts: string[] = [];
+      if (!rows.length) verdicts.push(bn ? 'এই গ্রাহকের কোনো সেশন পাওয়া যায়নি।' : 'No session found for this subscriber.');
+      else if (String(s.session_status || '').toUpperCase() !== 'ONLINE') verdicts.push(bn ? 'সাবস্ক্রাইবার এখন অনলাইনে নেই — প্রথমে সংযোগ/ONU যাচাই করুন।' : 'Subscriber is not online right now — check the connection/ONU first.');
+      else if (plan > 0 && rxMbps > 0 && rxMbps < plan * 0.5) verdicts.push(bn ? `ডাউনলোড প্ল্যানের অর্ধেকেরও কম (${rxMbps.toFixed(1)} / ${plan} Mbps) — সম্ভাব্য কনজেশন, দুর্বল অপটিক্যাল বা রাউটার সীমা যাচাই করুন।` : `Download is under half the plan speed (${rxMbps.toFixed(1)} / ${plan} Mbps) — check congestion, optical levels, or router limits.`);
+      else if (plan > 0) verdicts.push(bn ? `স্পিড প্ল্যানের কাছাকাছি আছে (${rxMbps.toFixed(1)} / ${plan} Mbps)।` : `Speed is near plan (${rxMbps.toFixed(1)} / ${plan} Mbps).`);
+      const onuRx = s.onu_rx_power_dbm != null ? Number(s.onu_rx_power_dbm) : null;
+      if (onuRx != null && onuRx <= -27) verdicts.push(bn ? `ONU অপটিক্যাল সিগন্যাল ক্রিটিকাল (${onuRx} dBm)।` : `ONU optical signal is critical (${onuRx} dBm).`);
+      else if (onuRx != null && onuRx <= -25) verdicts.push(bn ? `ONU অপটিক্যাল সিগন্যাল দুর্বল (${onuRx} dBm)।` : `ONU optical signal is weak (${onuRx} dBm).`);
+      body = `### ${T.slow}\n\n` + verdicts.map(v => `• ${v}`).join('\n') +
+        (rows.length ? '\n\n' + table(bn ? ['মেট্রিক','মান'] : ['Metric','Value'], [
+          [bn ? 'গ্রাহক' : 'Subscriber', `${esc(r0.full_name || '')} (${esc(r0.client_code || '')})`],
+          [bn ? 'সেশন' : 'Session', `${esc(String(s.session_status || '—'))} · ${esc(r0.username || '')}`],
+          ['Rx / Tx', `${rxMbps.toFixed(1)} / ${txMbps.toFixed(1)} Mbps`],
+          [bn ? 'প্ল্যান' : 'Plan', plan > 0 ? `${plan} Mbps` : '—'],
+          ['ONU Rx', onuRx != null ? `${onuRx} dBm` : '—'],
+        ]) : '');
+      cards.push({ title: bn ? 'লাইভ সেশন' : 'Live sessions', url: '/subscribers/live' });
       break;
     }
     case 'dues': {
@@ -980,7 +1129,21 @@ function denyText(bn: boolean) {
 
 /** Hard role gate: the local engine never renders a denied topic, and the
  *  response `stats` blob is filtered too, so no hidden totals leak through. */
-const INTENT_ROLES: Record<string, string[]> = {
+export const INTENT_ROLES: Record<string, string[]> = {
+  // Intents NOT listed here (help, greeting, free_form, sms_templates,
+  // ui_theme) are intentionally available to every authenticated role.
+  daily_briefing: [...STAFF_ROLES, 'RESELLER'],
+  churn_risk: [...MONEY_ROLES, ...CRM_ROLES, 'RESELLER'],
+  area_performance: [...STAFF_ROLES, 'RESELLER'],
+  slow_check: [...NETWORK_ROLES, ...CRM_ROLES, 'RESELLER'],
+  expiry: [...STAFF_ROLES, 'RESELLER'],
+  new_connections: [...STAFF_ROLES, 'RESELLER'],
+  customer_stats: [...STAFF_ROLES, 'RESELLER'],
+  online_users: [...STAFF_ROLES, 'RESELLER'],
+  tickets: [...STAFF_ROLES, 'RESELLER'],
+  hotspot: [...MONEY_ROLES, ...NETWORK_ROLES, 'RESELLER'],
+  packages: [...STAFF_ROLES, 'RESELLER'],
+  customer_lookup: [...STAFF_ROLES, 'RESELLER'],
   collection_today: [...MONEY_ROLES, 'RESELLER'],
   dues: [...MONEY_ROLES, 'RESELLER'],
   payment_gateways: [...MONEY_ROLES, 'RESELLER'],
@@ -1024,6 +1187,7 @@ const TITLE_KEYS: Record<string, string> = {
   new_connections: 'newconn', reseller_wallet: 'reseller', hotspot: 'hotspot', inventory: 'stock',
   packages: 'package', payment_gateways: 'gateway', staff_collection: 'staff', leads: 'lead', kyc: 'kyc',
   gis_sites: 'gis', customer_lookup: 'customer', ui_theme: 'theme', create_subscriber: 'customer',
+  daily_briefing: 'briefing', churn_risk: 'churn', area_performance: 'area', slow_check: 'slow',
   set_subscriber_status: 'customer', topup_reseller_wallet: 'reseller', create_ticket: 'ticket',
   record_payment: 'collection', assign_package: 'customer', close_ticket: 'ticket',
   approve_kyc: 'kyc', reject_kyc: 'kyc',
@@ -1049,13 +1213,13 @@ type ExtReply = { reply: string; provider: 'gemini' | 'openai' | 'nim'; action?:
 
 /** External LLM intents that mutate records — the external path never gets
  *  the full action set, and only where INTENT_ROLES allows the actor's role. */
-const LLM_MUTATION_INTENTS = ['set_subscriber_status', 'topup_reseller_wallet', 'create_ticket', 'create_subscriber'];
+const LLM_MUTATION_INTENTS = ['set_subscriber_status', 'topup_reseller_wallet', 'create_ticket', 'create_subscriber', 'record_payment', 'assign_package', 'close_ticket', 'approve_kyc', 'reject_kyc'];
 const LLM_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 
 /** Top live rows for LLM context — read-only, role-gated, bounded size. */
 async function readOnlyRows(pool: any, ctx: Ctx): Promise<Row[]> {
   const out: Row[] = [];
-  for (const intent of ['dues', 'expiry', 'new_connections', 'router_health', 'olt_health', 'tickets', 'reseller_wallet', 'subscriber_live']) {
+  for (const intent of ['dues', 'expiry', 'new_connections', 'router_health', 'olt_health', 'tickets', 'reseller_wallet', 'subscriber_live', 'packages', 'churn_risk']) {
     if (!intentAllowed(intent, ctx.actor.role)) continue;
     const { rows } = await intentExtras(pool, ctx, intent, undefined);
     out.push(...rows.slice(0, 15));
@@ -1063,16 +1227,27 @@ async function readOnlyRows(pool: any, ctx: Ctx): Promise<Row[]> {
   return out;
 }
 
-function buildExternalContext(ctx: Ctx, stats: Record<string, any>, rows: Row[]): string {
+const PII_FIELD_RE = /phone|email|full_?name|address|nid|mac/i;
+/** Strip person-identifying fields before anything leaves the server. Client
+ *  codes, usernames, packages, amounts and dates remain so the model can
+ *  still reason and name actionable entities. */
+export function sanitizeContextRow(r: Row): Row {
+  const s: Row = {};
+  for (const [k, v] of Object.entries(r || {}).slice(0, 12)) {
+    if (PII_FIELD_RE.test(k)) continue;
+    s[k] = typeof v === 'bigint' ? v.toString() : v;
+  }
+  return s;
+}
+function buildExternalContext(ctx: Ctx, stats: Record<string, any>, rows: Row[]): { context: string; samples: Row[] } {
   const samples: Row[] = [];
   for (const r of rows) {
     if (samples.length >= 30) break;
-    const s: Row = {};
-    for (const [k, v] of Object.entries(r || {}).slice(0, 10)) s[k] = typeof v === 'bigint' ? v.toString() : v;
-    samples.push(s);
+    samples.push(sanitizeContextRow(r));
   }
-  return JSON.stringify({ scope: ctx.actor.role, period: 'live / current billing cycle',
+  const context = JSON.stringify({ scope: ctx.actor.role, period: 'live / current billing cycle',
     metrics: filterStatsForRole(stats, ctx.actor.role), currency: 'BDT', samples });
+  return { context, samples };
 }
 
 /** Identifiers the external LLM may name — harvested from live context rows
@@ -1092,7 +1267,10 @@ function externalEntityIds(rows: Row[], message: string): Set<string> {
 
 function isAllowlistedId(ids: Set<string>, id: string): boolean {
   const v = String(id || '').trim().toLowerCase();
-  return v.length >= 3 && ids.has(v);
+  if (v.length < 3) return false;
+  if (ids.has(v)) return true;
+  for (const x of ids) if (String(x).toLowerCase() === v) return true;
+  return false;
 }
 
 function statusValue(parsed: any): 'ACTIVE' | 'SUSPENDED' | undefined {
@@ -1136,6 +1314,37 @@ export function externalActionFromLLM(llmText: string, ctx: Ctx, message: string
     case 'create_subscriber':
       // Server generates the draft (username, password); the model only picks the intent.
       return { intent, action: { type: 'create_subscriber', payload: randomSubscriberDraft() } };
+    case 'record_payment': {
+      const id = String(parsed.identifier || '').trim();
+      const amount = Number(parsed.amount);
+      if (!isAllowlistedId(ids, id) || !Number.isFinite(amount) || !(amount > 0) || amount > 100000) return undefined;
+      const gwRaw = String(parsed.gateway || '').toLowerCase();
+      const gateway = /^[a-z_]{1,20}$/.test(gwRaw) ? gwRaw : 'manual';
+      return { intent, action: { type: 'record_payment', payload: { identifier: id, amount, gateway } } };
+    }
+    case 'assign_package': {
+      const id = String(parsed.identifier || '').trim();
+      const pkg = String(parsed.package_name || '').trim();
+      if (!isAllowlistedId(ids, id) || !/^[A-Za-z0-9_-]{2,32}$/.test(pkg)) return undefined;
+      return { intent, action: { type: 'assign_package', payload: { identifier: id, package_name: pkg } } };
+    }
+    case 'close_ticket': {
+      const no = String(parsed.ticket_no || parsed.identifier || '').trim();
+      const st = String(parsed.status || 'CLOSED').toUpperCase();
+      if (!isAllowlistedId(ids, no) || !['CLOSED', 'RESOLVED'].includes(st)) return undefined;
+      return { intent, action: { type: 'close_ticket', payload: { ticket_no: no, status: st as 'CLOSED' | 'RESOLVED' } } };
+    }
+    case 'approve_kyc': {
+      const id = String(parsed.identifier || '').trim();
+      if (!isAllowlistedId(ids, id)) return undefined;
+      return { intent, action: { type: 'approve_kyc', payload: { identifier: id } } };
+    }
+    case 'reject_kyc': {
+      const id = String(parsed.identifier || '').trim();
+      const reason = String(parsed.reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!isAllowlistedId(ids, id) || reason.length < 3) return undefined;
+      return { intent, action: { type: 'reject_kyc', payload: { identifier: id, reason } } };
+    }
   }
 }
 
@@ -1147,7 +1356,7 @@ function parseJsonReply(text: string): any {
 function finishExternal(rawText: any, ctx: Ctx, message: string, ids: Set<string>, provider: 'gemini' | 'openai' | 'nim'): ExtReply {
   const text = typeof rawText === 'string' ? rawText : '';
   const parsed = parseJsonReply(text);
-  if (parsed && parsed.type === 'action') {
+  if (parsed && (parsed.type === 'action' || LLM_MUTATION_INTENTS.includes(String(parsed.intent || '')))) {
     const ext = externalActionFromLLM(text, ctx, message, ids);
     if (ext) return { provider, intent: ext.intent, action: ext.action, reply: '' };
   }
@@ -1157,6 +1366,18 @@ function finishExternal(rawText: any, ctx: Ctx, message: string, ids: Set<string
 
 /** Lightweight connection check for the configured external provider. Used by
  *  the AI settings page — a free-form question is the real test. */
+/** NIM base URL guard: block cloud-metadata endpoints; http is allowed for
+ *  self-hosted NIM containers on private networks (documented setup). */
+export function safeNimBaseUrl(raw: string): string | null {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const h = u.hostname.toLowerCase();
+    if (h === '169.254.169.254' || h === '169.254.170.2' || h === 'metadata.google.internal' || h === 'fd00:ec2::254') return null;
+    return String(raw).replace(/\/+$/, '');
+  } catch { return null; }
+}
+
 export async function testExternalProvider(providerRaw?: string, keyRaw?: string): Promise<{ ok: boolean; message: string }> {
   const providers = ['gemini', 'openai', 'nim'];
   const providerName = providers.includes(String(providerRaw || '')) ? String(providerRaw) : String(await getCached('ai.provider', 'auto'));
@@ -1170,7 +1391,8 @@ export async function testExternalProvider(providerRaw?: string, keyRaw?: string
       return { ok: r.ok, message: r.ok ? 'OpenAI connection OK' : `OpenAI returned ${r.status}` };
     }
     if (providerName === 'nim') {
-      const base = String(await getCached('ai.nim_base_url', 'https://integrate.api.nvidia.com/v1')).replace(/\/+$/, '');
+      const base = safeNimBaseUrl(String(await getCached('ai.nim_base_url', 'https://integrate.api.nvidia.com/v1')));
+      if (!base) return { ok: false, message: 'Invalid NIM base URL' };
       const r = await fetch(`${base}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: timeout });
       if (r.ok) return { ok: true, message: 'NIM connection OK' };
       // Some NIM builds don't serve /models — fall back to a minimal chat call.
@@ -1184,7 +1406,7 @@ export async function testExternalProvider(providerRaw?: string, keyRaw?: string
       return { ok: r2.ok, message: r2.ok ? 'NIM connection OK' : `NIM returned ${r2.status}` };
     }
     const model = String(await getCached('ai.gemini_model', 'gemini-3.8-flash'));
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}?key=${encodeURIComponent(key)}`, { signal: timeout });
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}`, { headers: { 'x-goog-api-key': key }, signal: timeout });
     return { ok: r.ok, message: r.ok ? `Gemini connection OK (${model})` : `Gemini returned ${r.status}` };
   } catch (e: any) {
     return { ok: false, message: `Connection failed: ${e?.message || e}` };
@@ -1200,19 +1422,23 @@ async function freeFormExternal(pool: any, ctx: Ctx, message: string, lang: 'bn'
   if (!key) return null;
 
   const rows = await readOnlyRows(pool, ctx);
-  const context = buildExternalContext(ctx, s, rows);
-  const ids = externalEntityIds(rows, message);
+  const { context, samples } = buildExternalContext(ctx, s, rows);
+  const ids = externalEntityIds(samples, message);
   const hist = (Array.isArray(history) ? history.slice(-6).filter((h: any) => h && typeof h.content === 'string' && h.content) : [])
     .map((h: any) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${String(h.content).slice(0, 4000)}`);
   const histSection = hist.length ? `\n\nHistory (previous turns):\n${hist.join('\n')}` : '';
   const system = `You are IzanDesk AI Copilot, an ISP operations assistant. Reply in ${lang === 'bn' ? 'Bengali' : 'English'}. ` +
     `Reply ONLY with valid JSON in ${lang === 'bn' ? 'Bengali' : 'English'}. Rules: ` +
     `If the user asked a question about ISP operations data, reply with {"type":"answer","text":"<short practical answer>"} - never invent numbers; if the answer is not in the context, say you don't have that data and suggest asking one of the supported topics. ` +
-    `If the user clearly stated a command that matches one of the actions below, reply with the matching action object; otherwise reply with an answer. Actions: ` +
-    `"set_subscriber_status": {"intent":"set_subscriber_status","identifier":"<client code / username / phone / name>","status":"ACTIVE" or "SUSPENDED"} - only when the user asked to suspend/activate/restore a subscriber; ` +
+    `If the user clearly stated a command that matches one of the actions below, reply with {"type":"action", ...action fields} using EXACTLY the "intent" names shown; otherwise reply with an answer. Actions: ` +
+    `"set_subscriber_status": {"intent":"set_subscriber_status","identifier":"<client code / username from context>","status":"ACTIVE" or "SUSPENDED"} - only when the user asked to suspend/activate/restore a subscriber; ` +
     `"topup_reseller_wallet": {"intent":"topup_reseller_wallet","identifier":"<reseller>","amount":<positive number>} - only for explicit recharge commands, amount in BDT; ` +
     `"create_ticket": {"intent":"create_ticket","subject":"<≤120 chars, from the user's words>","priority":"LOW|MEDIUM|HIGH|CRITICAL","identifier":"<optional subscriber code>"} - only when the user asked to open/raise/file a ticket; ` +
-    `"create_subscriber": {"intent":"create_subscriber"} - only when the user explicitly asks to create a subscriber with random credentials. ` +
+    `"create_subscriber": {"intent":"create_subscriber"} - only when the user explicitly asks to create a subscriber with random credentials; ` +
+    `"record_payment": {"intent":"record_payment","identifier":"<subscriber>","amount":<positive number>,"gateway":"<bkash|nagad|rocket|cash>"} - only when the user states a payment was received/recorded; ` +
+    `"assign_package": {"intent":"assign_package","identifier":"<subscriber>","package_name":"<package name from context>"} - only when the user asks to assign/change a package; ` +
+    `"close_ticket": {"intent":"close_ticket","ticket_no":"<TKT id from context>","status":"CLOSED or RESOLVED"} - only when the user asks to close/resolve a ticket; ` +
+    `"approve_kyc" / "reject_kyc": {"intent":"approve_kyc","identifier":"<subscriber>"} / {"intent":"reject_kyc","identifier":"<subscriber>","reason":"<short reason>"} - only when the user explicitly asks to approve/reject a KYC document. ` +
     `Keep the answer text short. Identifiers must appear in the context or the user's message; never invent identifiers or numbers. Context: ${context}${histSection}`;
 
   try {
@@ -1231,7 +1457,8 @@ async function freeFormExternal(pool: any, ctx: Ctx, message: string, lang: 'bn'
     if (provider === 'nim') {
       // NVIDIA NIM exposes an OpenAI-compatible Chat Completions API, both for
       // NIM Cloud (integrate.api.nvidia.com) and self-hosted NIM containers.
-      const base = String(await getCached('ai.nim_base_url', 'https://integrate.api.nvidia.com/v1')).replace(/\/+$/, '');
+      const base = safeNimBaseUrl(String(await getCached('ai.nim_base_url', 'https://integrate.api.nvidia.com/v1')));
+      if (!base) return null;
       const model = String(await getCached('ai.nim_model', 'nvidia/nemotron-3-ultra-550b-a55b'));
       const r = await fetch(`${base}/chat/completions`, {
         method: 'POST',
@@ -1244,8 +1471,8 @@ async function freeFormExternal(pool: any, ctx: Ctx, message: string, lang: 'bn'
       return finishExternal(j?.choices?.[0]?.message?.content, ctx, message, ids, 'nim');
     }
     const model = String(await getCached('ai.gemini_model', 'gemini-3.8-flash'));
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: message }] }], generationConfig: { maxOutputTokens: 500, responseMimeType: 'application/json' } }),
       signal: (AbortSignal as any).timeout(12000),
     });
@@ -1266,7 +1493,7 @@ export async function askAI(pool: any, actorInput: AIActor, message: string, his
   //        the local answer if the provider isn't ready).
   // 'auto' (default): external provider when ready, else local.
   const mode = opts?.mode === 'local' || opts?.mode === 'llm' ? opts.mode : 'auto';
-  const ctx: Ctx = { role: actor.role, actor };
+  const ctx: Ctx = { role: actor.role, actor, errors: 0 };
   const start = Date.now();
   const detected = detectIntent(message);
   const allowed = intentAllowed(detected.intent, actor.role);
@@ -1308,6 +1535,10 @@ export async function askAI(pool: any, actorInput: AIActor, message: string, his
     }
   }
 
+  if (ctx.errors > 0) {
+    reply += `\n\n⚠️ ${detected.lang === 'bn' ? 'কিছু লাইভ কুয়েরি ব্যর্থ হয়েছে' : 'Some live queries failed'} (${ctx.errors}) — ${detected.lang === 'bn' ? 'সংখ্যাগুলো অসম্পূর্ণ হতে পারে।' : 'figures may be incomplete.'}`;
+  }
+
   return {
     reply,
     provider,
@@ -1316,7 +1547,7 @@ export async function askAI(pool: any, actorInput: AIActor, message: string, his
     cards,
     quickPrompts: quickPromptsFor(actor.role, detected.lang),
     stats: filterStatsForRole(merged, actor.role),
-    meta: { role: actor.role, restricted: !allowed, latency_ms: Date.now() - start, at: new Date().toISOString() },
+    meta: { role: actor.role, restricted: !allowed, latency_ms: Date.now() - start, at: new Date().toISOString(), ...(ctx.errors > 0 ? { degraded: true, query_errors: ctx.errors } : {}) },
     ...(action ? { action } : {}),
   };
 }
@@ -1334,7 +1565,7 @@ export async function runAIIntent(
 ): Promise<AIResult> {
   const actor = await normalizeActor(pool, actorInput);
   const start = Date.now();
-  const ctx: Ctx = { role: actor.role, actor };
+  const ctx: Ctx = { role: actor.role, actor, errors: 0 };
   const detected: Detection = {
     intent: target.intent,
     lang: target.lang || 'en',
@@ -1356,6 +1587,10 @@ export async function runAIIntent(
     cards = rendered.cards;
   }
 
+  if (ctx.errors > 0) {
+    reply += `\n\n⚠️ Some live queries failed (${ctx.errors}) — figures may be incomplete.`;
+  }
+
   return {
     reply,
     provider: 'local',
@@ -1364,6 +1599,6 @@ export async function runAIIntent(
     cards,
     quickPrompts: quickPromptsFor(actor.role, detected.lang),
     stats: filterStatsForRole(merged, actor.role),
-    meta: { role: actor.role, restricted: !allowed, latency_ms: Date.now() - start, at: new Date().toISOString() },
+    meta: { role: actor.role, restricted: !allowed, latency_ms: Date.now() - start, at: new Date().toISOString(), ...(ctx.errors > 0 ? { degraded: true, query_errors: ctx.errors } : {}) },
   };
 }

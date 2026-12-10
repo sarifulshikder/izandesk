@@ -45,6 +45,8 @@ function contextFor(req: Request, pool: any): McpContext {
       name: String(user.name || user.email || user.id || 'unknown'),
       role: String(user.role || ''),
       resellerId: user.resellerId || null,
+      scopeType: user.scopeType || null,
+      scopeId: user.scopeId || null,
     },
     actorSource: auth.source === 'api_key' ? 'api_key' : 'jwt',
     keyId: auth.keyId,

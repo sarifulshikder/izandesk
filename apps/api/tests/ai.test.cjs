@@ -74,6 +74,25 @@ check('render: reject_kyc mentions reject', ai.render('reject_kyc', 'en', {}, []
 
   check('testExternalProvider: openai with empty key → ok false', (await ai.testExternalProvider('openai', '')).ok === false);
 
+  /* ---------------- PII stripping + new intents + scope ---------------- */
+  const sanitized = ai.sanitizeContextRow({ client_code: 'C1', full_name: 'Rashed Rahman', phone: '01711000000', email: 'r@x.bd', mac_address: 'aa:bb', due: 500 });
+  check('sanitizeContextRow strips PII fields', !('phone' in sanitized) && !('full_name' in sanitized) && !('email' in sanitized) && !('mac_address' in sanitized) && sanitized.client_code === 'C1' && sanitized.due === 500);
+  check('safeNimBaseUrl blocks metadata endpoints', ai.safeNimBaseUrl('http://169.254.169.254/latest') === null && ai.safeNimBaseUrl('https://integrate.api.nvidia.com/v1/') === 'https://integrate.api.nvidia.com/v1');
+  check('detect daily briefing', ai.detectIntent('give me the daily briefing').intent === 'daily_briefing');
+  check('detect churn risk', ai.detectIntent('which customers are at churn risk').intent === 'churn_risk');
+  check('detect area performance', ai.detectIntent('show area performance').intent === 'area_performance');
+  const slow = ai.detectIntent('rasel connection is very slow, diagnose it');
+  check('detect slow_check with entity', slow.intent === 'slow_check' && !!slow.entity);
+  check('LLM record_payment validated', actionOf({ type: 'action', intent: 'record_payment', identifier: 'rasel', amount: 500, gateway: 'bkash' }, admin, 'record payment 500 from rasel')?.payload.gateway === 'bkash');
+  check('LLM record_payment over cap rejected', actionOf({ type: 'action', intent: 'record_payment', identifier: 'rasel', amount: 999999 }, admin, 'record payment') === undefined);
+  check('LLM assign_package validated', actionOf({ type: 'action', intent: 'assign_package', identifier: 'rasel', package_name: 'addon-50' }, admin, 'assign addon-50 to rasel')?.payload.package_name === 'addon-50');
+  check('LLM close_ticket validated', actionOf({ type: 'action', intent: 'close_ticket', ticket_no: 'TKT-000123', status: 'RESOLVED' }, admin, 'close TKT-000123')?.payload.status === 'RESOLVED');
+  check('LLM reject_kyc without reason rejected', actionOf({ type: 'action', intent: 'reject_kyc', identifier: 'rasel' }, admin, 'reject kyc rasel') === undefined);
+  check('LLM reject_kyc with reason ok', actionOf({ type: 'action', intent: 'reject_kyc', identifier: 'rasel', reason: 'blurry nid' }, admin, 'reject kyc rasel blurry nid')?.payload.reason === 'blurry nid');
+  const scopedActor = { id: 'u9', name: 'Area Op', role: 'BILLING_OPERATOR', scopeType: 'AREA', scopeId: 'area-1' };
+  const rScoped = await ai.askAI(fakePool, scopedActor, 'customer lookup rasel');
+  check('askAI: area-scoped actor accepted (scope threaded, no crash)', !!rScoped.reply);
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('askAI smoke error:', e); process.exit(1); });

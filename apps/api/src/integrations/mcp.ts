@@ -16,7 +16,7 @@
  * per-request `_meta`) and the initialization-based 2024-11-05 … 2025-11-25
  * revisions (`initialize`) used by Claude Desktop, Cursor and Claude Code.
  */
-import { runAIIntent, capabilitiesFor, type AIActor, type AIResult } from './ai';
+import { runAIIntent, capabilitiesFor, INTENT_ROLES, type AIActor, type AIResult } from './ai';
 import type { AIAction } from './ai';
 import { executeAiAction, type AiActionExecutorConfig } from './ai-actions';
 import { auditLog } from './audit';
@@ -276,6 +276,35 @@ export const MCP_TOOLS: McpTool[] = [
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
   },
 
+  {
+    name: 'izandesk_daily_briefing', title: 'Daily briefing',
+    description: 'Composite morning briefing: collections today, dues, expiring subscribers, open/SLA-breached tickets, critical ONUs and offline devices. Role-scoped.',
+    category: 'meta', kind: 'query', intent: 'daily_briefing',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'izandesk_churn_risk', title: 'Churn-risk customers',
+    description: 'Subscribers with dues who are also expiring within 7 days or currently offline — prioritized by amount owed. Role-scoped.',
+    category: 'finance', kind: 'query', intent: 'churn_risk',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'izandesk_area_performance', title: 'Area performance',
+    description: 'Per-area totals: subscribers, online count, dues outstanding and expiring soon. Role-scoped.',
+    category: 'subscribers', kind: 'query', intent: 'area_performance',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'izandesk_slow_subscriber', title: 'Diagnose slow subscriber',
+    description: 'Diagnostic for a slow connection: live session rates vs plan speed, session status, and ONU optical level with a plain-language verdict.',
+    category: 'network', kind: 'query', intent: 'slow_check',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', additionalProperties: false, properties: { identifier: identifierProp }, required: ['identifier'] },
+  },
+
   // ── Mutating tools — all require confirm:true ─────────────────────────────
   {
     name: 'izandesk_create_subscriber', title: 'Create subscriber',
@@ -419,35 +448,6 @@ export const MCP_TOOLS: McpTool[] = [
 
 const TOOL_BY_NAME = new Map(MCP_TOOLS.map((t) => [t.name, t]));
 
-/** Mirrors ai.ts INTENT_ROLES exactly — MCP inherits AI Copilot permissions. */
-const MONEY_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR'];
-const NETWORK_ROLES = ['SUPER_ADMIN', 'NOC_ENGINEER'];
-const CRM_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'TECHNICIAN'];
-const INTENT_ROLES: Record<string, string[]> = {
-  collection_today: [...MONEY_ROLES, 'RESELLER'],
-  dues: [...MONEY_ROLES, 'RESELLER'],
-  payment_gateways: [...MONEY_ROLES, 'RESELLER'],
-  reseller_wallet: [...MONEY_ROLES, 'RESELLER'],
-  revenue_month: MONEY_ROLES,
-  staff_collection: MONEY_ROLES,
-  router_health: [...NETWORK_ROLES, 'BILLING_OPERATOR', 'TECHNICIAN'],
-  olt_health: [...NETWORK_ROLES, 'TECHNICIAN'],
-  subscriber_onu: [...NETWORK_ROLES, 'TECHNICIAN'],
-  subscriber_live: [...NETWORK_ROLES, 'BILLING_OPERATOR', 'TECHNICIAN', 'RESELLER'],
-  create_subscriber: ['SUPER_ADMIN'],
-  set_subscriber_status: ['SUPER_ADMIN'],
-  topup_reseller_wallet: ['SUPER_ADMIN'],
-  create_ticket: ['SUPER_ADMIN'],
-  record_payment: MONEY_ROLES,
-  assign_package: ['SUPER_ADMIN', 'BILLING_OPERATOR'],
-  close_ticket: CRM_ROLES,
-  approve_kyc: CRM_ROLES,
-  reject_kyc: CRM_ROLES,
-  leads: CRM_ROLES,
-  kyc: CRM_ROLES,
-  gis_sites: [...NETWORK_ROLES, 'BILLING_OPERATOR', 'TECHNICIAN'],
-  inventory: ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'TECHNICIAN'],
-};
 
 export function toolAllowed(tool: McpTool, ctx: McpContext): boolean {
   if (ctx.allowedTools && !ctx.allowedTools.includes('*') && !ctx.allowedTools.includes(tool.name)) return false;

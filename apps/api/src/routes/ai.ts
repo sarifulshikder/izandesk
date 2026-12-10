@@ -4,6 +4,7 @@ import { asyncHandler, ValidationError } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
 import { getAllSettings, getCached, maskedView, setCategory } from '../integrations/settings';
 import { askAI, capabilitiesFor, quickPromptsFor, testExternalProvider } from '../integrations/ai';
+import { redisIncrWindow } from '../infra/redis';
 
 const router: Router = Router();
 
@@ -29,6 +30,18 @@ function rateLimit(req: any, res: any, next: any) {
   (async () => {
     const limit = Number(await getCached('ai.rate_limit_per_min', 30)) || 30;
     const key = String(req.user?.id || 'anon');
+    // Redis fixed-window first (shared across API instances); the in-memory
+    // bucket below is the fallback when Redis is unavailable.
+    try {
+      const r = await redisIncrWindow(`iz:ai:rl:${key}`, 60_000);
+      if (r) {
+        if (r.count > limit) {
+          res.status(429).json({ message: 'AI Copilot rate limit reached. Please wait a minute.', retry_after_sec: Math.max(1, Math.ceil(r.ttlMs / 1000)) });
+          return;
+        }
+        return next();
+      }
+    } catch {}
     const now = Date.now();
     let b = buckets.get(key);
     if (!b || now >= b.reset) { b = { count: 0, reset: now + 60_000 }; buckets.set(key, b); }
@@ -83,7 +96,7 @@ router.post('/chat', rateLimit, asyncHandler(async (req, res) => {
       }))
     : [];
   const u = req.user as any;
-  const actor = { id: u.id, name: u.name || u.email, role: u.role, resellerId: u.resellerId || null };
+  const actor = { id: u.id, name: u.name || u.email, role: u.role, resellerId: u.resellerId || null, scopeType: u.scopeType || null, scopeId: u.scopeId || null };
   const started = Date.now();
   const mode = (['local', 'llm'].includes(String(b.mode || '')) ? String(b.mode) : 'auto') as 'auto' | 'local' | 'llm';
   const result = await askAI(pool, actor, b.message.trim(), history, { mode });
