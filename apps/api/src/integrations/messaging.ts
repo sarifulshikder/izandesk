@@ -202,7 +202,7 @@ export async function dispatchMessage(opts: { channel_id?: string; channel_type?
     related_id: opts.related_id || null,
     payload: { variables: opts.variables || {}, meta: opts.meta || {}, result },
     error_message: result.ok ? null : (result.error || result.note || 'Failed'),
-    sent_at: result.ok && (result.status === 'SENT' || result.status === 'SIMULATED') ? new Date() : null,
+    sent_at: result.ok && result.status === 'SENT' ? new Date() : null,
   });
   return { ok: !!result.ok || result.status === 'SIMULATED', result, log, channel };
 }
@@ -252,8 +252,10 @@ export async function runMessagingSchedulerSweep() {
         due_invoices: due.due_invoices,
       };
       for (const ch of channels) {
-        // Failed sends must be retried; only a delivered/simulated send counts.
-        const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE channel_id=$1 AND related_type='DAILY_REVENUE_SUMMARY' AND status IN ('SENT','SIMULATED') AND created_at::date=CURRENT_DATE LIMIT 1`, [ch.id])).rows[0];
+        // Failed sends must be retried; only a delivered (SENT) send counts.
+        // SIMULATED means the provider is not configured yet — counting it
+        // would silently suppress the reminder forever.
+        const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE channel_id=$1 AND related_type='DAILY_REVENUE_SUMMARY' AND status='SENT' AND created_at::date=CURRENT_DATE LIMIT 1`, [ch.id])).rows[0];
         if (sent) continue;
         await dispatchMessage({ channel_id: ch.id, template_name: 'daily_revenue_summary_telegram', variables: vars, related_type: 'DAILY_REVENUE_SUMMARY', to: ch.config?.chat_id || ch.credentials?.chat_id || null, requireEnabled: false }).catch(()=>{});
       }
@@ -271,7 +273,7 @@ export async function runMessagingSchedulerSweep() {
         AND i.due_date <= (CURRENT_DATE + ($1::int * INTERVAL '1 day'))
       ORDER BY i.due_date ASC LIMIT 100`, [warnDays])).rows;
     for (const r of rows) {
-      const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE related_type='INVOICE_DUE_REMINDER' AND related_id=$1 AND status IN ('SENT','SIMULATED') AND created_at::date=CURRENT_DATE LIMIT 1`, [String(r.invoice_id)])).rows[0];
+      const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE related_type='INVOICE_DUE_REMINDER' AND related_id=$1 AND status='SENT' AND created_at::date=CURRENT_DATE LIMIT 1`, [String(r.invoice_id)])).rows[0];
       if (sent) continue;
       await dispatchMessage({ channel_type: 'SMS', template_name: 'invoice_due_reminder_sms', to: r.phone, variables: { name: r.full_name, invoice_no: r.invoice_number, invoice_number: r.invoice_number, amount: r.due_amount, due: r.due_amount, due_date: r.due_date, brand: 'IzanDesk' }, related_type: 'INVOICE_DUE_REMINDER', related_id: String(r.invoice_id), requireEnabled: false }).catch(()=>{});
     }
@@ -295,7 +297,7 @@ export async function runMessagingSchedulerSweep() {
         AND s.phone IS NOT NULL AND s.phone <> ''
       ORDER BY s.expiry_date ASC LIMIT 100`, [warnDays])).rows;
     for (const r of expiryRows) {
-      const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE related_type='VALIDITY_EXPIRY_REMINDER' AND related_id=$1 AND status IN ('SENT','SIMULATED') AND created_at::date=CURRENT_DATE LIMIT 1`, [String(r.subscriber_id)])).rows[0];
+      const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE related_type='VALIDITY_EXPIRY_REMINDER' AND related_id=$1 AND status='SENT' AND created_at::date=CURRENT_DATE LIMIT 1`, [String(r.subscriber_id)])).rows[0];
       if (sent) continue;
       await dispatchMessage({ channel_type: 'SMS', template_name: 'validity_expiry_reminder_sms', to: r.phone, variables: { name: r.full_name, client_code: r.client_code, username: r.username, expiry_date: r.expiry_date, days_left: Math.ceil((new Date(r.expiry_date).getTime() - new Date(today).getTime()) / (1000*60*60*24)), brand: 'IzanDesk' }, related_type: 'VALIDITY_EXPIRY_REMINDER', related_id: String(r.subscriber_id), requireEnabled: false }).catch(()=>{});
     }

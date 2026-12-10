@@ -6,7 +6,7 @@ import { autoLinkOnusBulk } from '../integrations/onu-autolink';
 import { syncOnuToInventory, syncAllLinkedOnusToInventory } from '../integrations/onu-inventory-sync';
 import { encryptSecretValue } from '../security/secret-store';
 import { getOnuOpticalHistory, recordOnuOpticalSamples } from '../integrations/telemetry-history';
-import { provisionOnu, type ProvisionTransport } from '../integrations/olt-provisioning';
+import { provisionOnu, rebootOnu, deauthorizeOnu, type ProvisionTransport } from '../integrations/olt-provisioning';
 
 const router: Router = Router();
 router.use(networkGuard);
@@ -258,6 +258,42 @@ router.post('/onus/:id/authorize', asyncHandler(async (req, res) => {
   } catch (e: any) { provisioning = { simulated: true, applied: false, error: String(e?.message || e) }; }
 
   res.json({ ok: true, message: provisioning.applied ? 'ONU authorized and provisioned on OLT.' : 'ONU authorized successfully (OLT provisioning not applied; see provisioning).', inventory_sync: invSync, provisioning, onu: { ...r.rows[0], optical_status: opticalStatus(r.rows[0].rx_power_dbm != null ? Number(r.rows[0].rx_power_dbm) : null) } });
+}));
+
+/** Shared OLT provisioning call for reboot/deauthorize (DRY_RUN default). */
+async function oltActionForOnu(onu: any, b: any, action: 'reboot' | 'deauthorize') {
+  const olt = onu.olt_id
+    ? (await pool.query('SELECT * FROM olts WHERE id=$1', [onu.olt_id])).rows[0]
+    : null;
+  const transport: ProvisionTransport = (String(b.transport || (process.env.OLT_PROVISION_TRANSPORT || 'DRY_RUN')) as ProvisionTransport);
+  const req = {
+    board: onu.slot_no ?? onu.board ?? b.board ?? null,
+    port: onu.pon_port ?? onu.port ?? b.port ?? null,
+    onuId: onu.onu_id ?? onu.onu_index ?? b.onu_id ?? null,
+    serial: onu.serial_number ?? null,
+    name: onu.name || onu.serial_number || null,
+  };
+  const fn = action === 'reboot' ? rebootOnu : deauthorizeOnu;
+  return fn({ ...(olt || {}), vendor: olt?.vendor || b.vendor || (process.env.OLT_VENDOR || 'SIMULATED') }, req, transport);
+}
+
+// Reboot ONU via OLT (DRY_RUN default; SSH only when explicitly enabled)
+router.post('/onus/:id/reboot', asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const onu = (await pool.query('SELECT * FROM onus WHERE id=$1', [req.params.id])).rows[0];
+  if (!onu) return res.status(404).json({ message: 'ONU not found' });
+  const provisioning = await oltActionForOnu(onu, b, 'reboot').catch((e: any) => ({ ok: false, simulated: true, applied: false, error: String(e?.message || e) }));
+  res.json({ ok: true, message: (provisioning as any).applied ? 'ONU reboot applied on OLT.' : 'ONU reboot not applied; see provisioning.', provisioning });
+}));
+
+// Deauthorize ONU: remove from OLT (DRY_RUN default) + mark DB DEAUTHORIZED
+router.post('/onus/:id/deauthorize', asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const onu = (await pool.query('SELECT * FROM onus WHERE id=$1', [req.params.id])).rows[0];
+  if (!onu) return res.status(404).json({ message: 'ONU not found' });
+  const provisioning = await oltActionForOnu(onu, b, 'deauthorize').catch((e: any) => ({ ok: false, simulated: true, applied: false, error: String(e?.message || e) }));
+  const r = await pool.query(`UPDATE onus SET status='DEAUTHORIZED', updated_at=now() WHERE id=$1 RETURNING *`, [req.params.id]);
+  res.json({ ok: true, message: (provisioning as any).applied ? 'ONU deauthorized on OLT.' : 'ONU marked DEAUTHORIZED in IzanDesk (OLT provisioning not applied; see provisioning).', provisioning, onu: r.rows[0] });
 }));
 
 // Refresh telemetry (SNMP-capable adapter with fallback)

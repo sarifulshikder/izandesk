@@ -194,6 +194,37 @@ export function buildAuthorizeOnuCommands(vendor: any, req: OnuAuthRequest): { v
   return { vendor: driver.vendor, commands };
 }
 
+/**
+ * Reboot commands per vendor (best-effort CLI generation, same unverified
+ * status as authorize; DRY_RUN remains the default transport).
+ */
+export function buildRebootOnuCommands(vendor: any, req: OnuAuthRequest): { vendor: OltVendor; commands: string[] } {
+  const v = normalizeVendor(vendor);
+  const b = boardOf(req); const p = portOf(req); const o = onuOf(req);
+  switch (v) {
+    case 'HUAWEI': return { vendor: v, commands: ['enable', 'config', `interface gpon ${b}/${p}`, `ont reboot ${p} ${o}`, 'quit'] };
+    case 'ZTE': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon-onu_${b}/${p}:${o}`, 'reboot', 'end', 'write'] };
+    case 'VSOL': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon 0/${p}`, `onu ${o} reboot`, 'end', 'write'] };
+    case 'CDATA': return { vendor: v, commands: ['enable', 'config', `interface gpon 0/${p}`, `onu ${o} reboot`, 'exit', 'write'] };
+    case 'SIMULATED': return { vendor: v, commands: [] };
+    default: return { vendor: v, commands: [`# Generic OLT reboot ONU board=${b} port=${p} onu=${o}`, '# Vendor-specific CLI not mapped; review before applying.'] };
+  }
+}
+
+/** Deauthorize/delete commands per vendor (best-effort; see reboot note). */
+export function buildDeauthorizeOnuCommands(vendor: any, req: OnuAuthRequest): { vendor: OltVendor; commands: string[] } {
+  const v = normalizeVendor(vendor);
+  const b = boardOf(req); const p = portOf(req); const o = onuOf(req);
+  switch (v) {
+    case 'HUAWEI': return { vendor: v, commands: ['enable', 'config', `interface gpon ${b}/${p}`, `ont delete ${p} ${o}`, 'quit', 'save'] };
+    case 'ZTE': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon-olt_${b}/${p}`, `no onu ${o}`, 'end', 'write'] };
+    case 'VSOL': return { vendor: v, commands: ['enable', 'configure terminal', `interface gpon 0/${p}`, `no onu ${o}`, 'end', 'write'] };
+    case 'CDATA': return { vendor: v, commands: ['enable', 'config', `interface gpon 0/${p}`, `no onu ${o}`, 'exit', 'write'] };
+    case 'SIMULATED': return { vendor: v, commands: [] };
+    default: return { vendor: v, commands: [`# Generic OLT deauthorize ONU board=${b} port=${p} onu=${o}`, '# Vendor-specific CLI not mapped; review before applying.'] };
+  }
+}
+
 /** Run a single shell command, resolving (never rejecting). */
 function runSsh(host: string, user: string, port: number, command: string, timeoutMs = 15000): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
@@ -212,21 +243,13 @@ function runSsh(host: string, user: string, port: number, command: string, timeo
   });
 }
 
-/**
- * Provision an ONU on the OLT.
- * @param olt OLT row (vendor, host, ssh_port, username, ...). Password is NOT used.
- * @param req ONU authorization request.
- * @param transport DRY_RUN (default; no changes), SSH (key-based; untested vs hardware), SIMULATED.
- */
-export async function provisionOnu(olt: any, req: OnuAuthRequest, transport: ProvisionTransport = 'DRY_RUN'): Promise<OltProvisioningResult> {
+async function runProvisioning(olt: any, commands: string[], transport: ProvisionTransport, action: string): Promise<OltProvisioningResult> {
   const vendor = normalizeVendor(olt?.vendor);
-  const { commands } = buildAuthorizeOnuCommands(vendor, req);
-
   if (vendor === 'SIMULATED' || transport === 'SIMULATED') {
     return { ok: true, vendor, transport: 'SIMULATED', simulated: true, applied: false, commands: [], message: 'Simulated OLT provisioning; no OLT changes made.' };
   }
   if (transport === 'DRY_RUN') {
-    return { ok: true, vendor, transport: 'DRY_RUN', simulated: false, applied: false, commands, message: `Dry run: ${commands.length} command(s) generated for ${vendor}; nothing applied. Review and apply on the OLT or enable SSH transport.` };
+    return { ok: true, vendor, transport: 'DRY_RUN', simulated: false, applied: false, commands, message: `Dry run: ${commands.length} command(s) generated to ${action} for ${vendor}; nothing applied. Review and apply on the OLT or enable SSH transport.` };
   }
   // SSH transport (key-based auth; NOT verified against real hardware).
   const host = String(olt?.host || '').trim();
@@ -235,12 +258,32 @@ export async function provisionOnu(olt: any, req: OnuAuthRequest, transport: Pro
   if (!host) return { ok: false, vendor, transport: 'SSH', simulated: false, applied: false, commands, message: 'OLT host is required for SSH provisioning', error: 'missing host' };
   if (!commands.length) return { ok: true, vendor, transport: 'SSH', simulated: false, applied: false, commands, message: 'No commands to apply.' };
 
-  // Pipe all commands as a single script to an interactive-ish shell.
   const script = commands.join('\n');
   const res = await runSsh(host, user, port, script);
   return {
     ok: res.ok, vendor, transport: 'SSH', simulated: false, applied: res.ok, commands,
-    message: res.ok ? `Applied ${commands.length} command(s) to ${vendor} OLT at ${host}.` : `SSH provisioning failed: ${res.output.slice(0, 300)}`,
+    message: res.ok ? `Applied ${commands.length} command(s) to ${vendor} OLT at ${host} (${action}).` : `SSH provisioning failed: ${res.output.slice(0, 300)}`,
     ...(res.ok ? {} : { error: res.output.slice(0, 500) }),
   };
+}
+
+/**
+ * Provision (authorize) an ONU on the OLT.
+ * @param transport DRY_RUN (default; no changes), SSH (key-based; untested vs hardware), SIMULATED.
+ */
+export async function provisionOnu(olt: any, req: OnuAuthRequest, transport: ProvisionTransport = 'DRY_RUN'): Promise<OltProvisioningResult> {
+  const { commands } = buildAuthorizeOnuCommands(normalizeVendor(olt?.vendor), req);
+  return runProvisioning(olt, commands, transport, 'authorize ONU');
+}
+
+/** Reboot an ONU via the OLT (DRY_RUN default). */
+export async function rebootOnu(olt: any, req: OnuAuthRequest, transport: ProvisionTransport = 'DRY_RUN'): Promise<OltProvisioningResult> {
+  const { commands } = buildRebootOnuCommands(normalizeVendor(olt?.vendor), req);
+  return runProvisioning(olt, commands, transport, 'reboot ONU');
+}
+
+/** Deauthorize/remove an ONU on the OLT (DRY_RUN default). */
+export async function deauthorizeOnu(olt: any, req: OnuAuthRequest, transport: ProvisionTransport = 'DRY_RUN'): Promise<OltProvisioningResult> {
+  const { commands } = buildDeauthorizeOnuCommands(normalizeVendor(olt?.vendor), req);
+  return runProvisioning(olt, commands, transport, 'deauthorize ONU');
 }

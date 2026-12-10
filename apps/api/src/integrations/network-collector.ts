@@ -321,7 +321,7 @@ export async function collectOltOpticalOnce(): Promise<{ ok: boolean; olts: numb
       // Only SNMP-managed OLTs have a meaningful reachability signal. Simulated
       // telemetry must never be treated as proof that hardware went down.
       if (olt.snmp_community) {
-        const probe = await oltTest(olt).catch(() => ({ ok: false, mode: 'simulated', error: 'OLT probe failed' }));
+        const probe = await oltTest(olt).catch(() => ({ ok: false, mode: 'unreachable', error: 'OLT probe failed' }));
         const nextStatus = probe.ok && probe.mode === 'snmp' ? 'ONLINE' : 'OFFLINE';
         await pool.query(
           `UPDATE olts SET status=$1, last_seen_at=CASE WHEN $1='ONLINE' THEN now() ELSE last_seen_at END, updated_at=now() WHERE id=$2`,

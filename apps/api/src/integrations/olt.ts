@@ -577,7 +577,7 @@ export async function oltTest(olt: OltRow) {
     return { ok: true, mode: 'snmp', sysDescr, sysName, uptime };
   } catch (e: any) {
     recordPollMetric('olt', false, Date.now() - started);
-    return { ok: false, mode: 'simulated', error: e.message || String(e) };
+    return { ok: false, mode: 'unreachable', error: e.message || String(e) };
   }
 }
 
@@ -684,16 +684,9 @@ export async function oltDiscoverOnus(olt: OltRow) {
     return { ok: false, mode: 'snmp', error: 'SNMP reachable but no ONU table matched (no EPON ONU interfaces found)' };
   } catch (e: any) {
     recordPollMetric('olt', false, Date.now() - started);
-    // Simulated fallback
-    const discovered = [];
-    for (let i=0; i<3; i++) {
-      const pon = `0/1/${Math.floor(Math.random()*8)+1}`;
-      const sn = `${String(olt.vendor||'ONU').substring(0,4).toUpperCase()}${Math.random().toString(16).substring(2,10).toUpperCase()}`;
-      const rx = -(18 + Math.random()*8);
-      const tx = +(1 + Math.random()*3);
-      discovered.push({ pon_port: pon, onu_id: String(Math.floor(Math.random()*64)), serial_number: sn, name: `Unconfigured-${sn.slice(-4)}`, status: 'DISCOVERED', rx_power_dbm: +rx.toFixed(2), tx_power_dbm: +tx.toFixed(2) });
-    }
-    return { ok: true, mode: 'simulated', onus: discovered, note: e.message };
+    // Unreachable OLT: report failure honestly. Fabricating discovered ONUs
+    // (the old simulated fallback) polluted inventory and masked outages.
+    return { ok: false, mode: 'unreachable', onus: [], note: e.message, error: e.message };
   }
 }
 
@@ -750,6 +743,7 @@ export async function oltRefreshTelemetry(olt: OltRow, onus: any[]) {
     }) };
   } catch (e: any) {
     recordPollMetric('olt', false, Date.now() - started);
-    return { ok: true, mode: 'simulated', reason: e.message, onus: onus.map(o => ({ id: o.id, status: o.status, rx_power_dbm: o.rx_power_dbm ?? -(17 + Math.random()*12), tx_power_dbm: o.tx_power_dbm ?? +(0.5 + Math.random()*3.5) })) };
+    // Keep last-known values as stale; never invent optical readings.
+    return { ok: true, mode: 'stale', reason: e.message, onus: onus.map(o => ({ id: o.id, status: o.status, rx_power_dbm: o.rx_power_dbm ?? null, tx_power_dbm: o.tx_power_dbm ?? null })) };
   }
 }
