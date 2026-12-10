@@ -10,7 +10,7 @@ import { auditLog } from './audit';
 import { getCached, getBusinessTimezone, getBusinessDateYmd, getBusinessToday, ymdInTimezone, parseCalendarDate, calendarYmd, addCalendarDays, addValidity } from './settings';
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
 import { getJwtSecret } from '../security/token-secret';
-import { getSubscriberMonthlyUsage, monthlyCapBytes, getSubscriberDailyUsage, getSubscriberWeeklyUsage, getSubscriberWindowUsage, computeRolloverBytes, dhakaMonthKey, DHAKA_PREV_MONTH_START_SQL, DHAKA_MONTH_START_SQL } from './usage';
+import { getSubscriberMonthlyUsage, monthlyCapBytes, getSubscriberDailyUsage, getSubscriberWeeklyUsage, getSubscriberWindowUsage, getBulkMonthlyUsage, getBulkWindowUsage, DHAKA_DAY_START_SQL, DHAKA_WEEK_START_SQL, computeRolloverBytes, dhakaMonthKey, DHAKA_PREV_MONTH_START_SQL, DHAKA_MONTH_START_SQL } from './usage';
 import { scopeWhere as scopeWhereOrFalse, subscriberIdScope as subscriberIdScopeOrFalse, type ClientScope } from '../routes/subscriber-scope';
 
 type AnyObj = Record<string, any>;
@@ -197,6 +197,10 @@ export async function runBatchInvoicing(opts: { subscriber_ids?: string[]; cycle
   q += ` ORDER BY s.created_at ASC`;
   const subs = (await pool.query(q, params)).rows;
   const results: any[] = [];
+  // Sequential on purpose (measured): parallel chunks collide on the
+  // COUNT-derived invoice_number and thrash retries. The pattern-ops index
+  // on invoice_number (migration 014) makes numbering cheap; revisit
+  // concurrency only with sequence-based numbering.
   for (const s of subs) {
     try { results.push(await generateInvoiceForSubscriber(s, { cycleDate })); } catch (e: any) { results.push({ ok: false, subscriber_id: s.id, error: e.message }); }
   }
@@ -1433,7 +1437,10 @@ async function executeFupDecision(sub: any, d: FupDecision, opts: { forceAction?
     if (nas?.radius_secret && nas?.host && sub.username) {
       const coa = await sendCoaPacket({ host: nas.host, port: Number(nas.coa_port || 3799), secret: String(nas.radius_secret), username: sub.username, action: 'COA', attributes: rl ? { 'Mikrotik-Rate-Limit': rl } : {} });
       coaOk = coa?.ok ?? null;
-      if (!coa.ok) {
+      // A CoA timeout means the NAS did not answer at all; a second
+      // DISCONNECT attempt would just burn another timeout window. The
+      // RADIUS DB sync above already throttles the next session.
+      if (!coa.ok && !String(coa.error || '').includes('timeout')) {
         const dc = await sendCoaPacket({ host: nas.host, port: Number(nas.coa_port || 3799), secret: String(nas.radius_secret), username: sub.username, action: 'DISCONNECT' }).catch(()=>null);
         coaOk = dc?.ok ?? coaOk;
       }
@@ -1529,16 +1536,54 @@ export async function runFupEnforcementSweep() {
   const rows = (await pool.query(`${FUP_SUB_SELECT}
     WHERE s.username IS NOT NULL AND s.username <> '' AND s.status <> 'TERMINATED'`)).rows;
   let applied = 0, cleared = 0, skipped = 0, errors = 0;
-  for (const sub of rows) {
+
+  // Bulk usage prefetch: the per-subscriber path paid one monthly query
+  // (plus daily/weekly) per subscriber, and its history fallback could
+  // seq-scan subscriber_session_history per row. Two grouped queries total.
+  // If bulk yields nothing at all (e.g. empty accounting tables), fall back
+  // to the per-subscriber path below to preserve exact legacy semantics.
+  let monthlyMap: Map<string, any> | null = null;
+  try {
+    const bulk = await getBulkMonthlyUsage(rows.map((r: any) => ({ id: String(r.id), username: String(r.username || '') })));
+    // Engage bulk only when accounting data exists; on an empty/fresh
+    // accounting DB the per-subscriber path is equally correct (and fast).
+    const anySignal = [...bulk.values()].some((v: any) => Number(v.used_bytes || 0) > 0 || v.source === 'session_history');
+    if (anySignal) monthlyMap = bulk;
+  } catch { monthlyMap = null; }
+  const usernames = rows.map((r: any) => String(r.username || ''));
+  const dailyMap = rows.some((r: any) => r.fup_daily_cap_gb != null)
+    ? await getBulkWindowUsage(usernames, DHAKA_DAY_START_SQL).catch(() => new Map())
+    : new Map<string, any>();
+  const weeklyMap = rows.some((r: any) => r.fup_weekly_cap_gb != null)
+    ? await getBulkWindowUsage(usernames, DHAKA_WEEK_START_SQL).catch(() => new Map())
+    : new Map<string, any>();
+
+  const processOne = async (sub: any) => {
     try {
-      const usage = await getSubscriberMonthlyUsage(String(sub.id), sub.username);
-      if (usage.error) { skipped++; continue; }
-      const windows = await fupWindowUsage(sub);
+      let usage: any = monthlyMap?.get(String(sub.id));
+      if (!usage) {
+        usage = await getSubscriberMonthlyUsage(String(sub.id), sub.username);
+      }
+      if (usage.error) { skipped++; return; }
+      const windows = monthlyMap
+        ? {
+            dailyUsedBytes: sub.fup_daily_cap_gb != null ? (dailyMap.get(String(sub.username))?.error ? null : (dailyMap.get(String(sub.username))?.used_bytes ?? 0)) : undefined,
+            weeklyUsedBytes: sub.fup_weekly_cap_gb != null ? (weeklyMap.get(String(sub.username))?.error ? null : (weeklyMap.get(String(sub.username))?.used_bytes ?? 0)) : undefined,
+          }
+        : await fupWindowUsage(sub);
       const decision = decideFupState(sub, usage.used_bytes, windows);
       const result = await executeFupDecision(sub, decision, { usageSource: usage.source });
       if (!result.changed) skipped++;
       else if (result.fup_exceeded) applied++; else cleared++;
     } catch { errors++; }
+  };
+
+  // Bounded concurrency: enforcement includes per-subscriber DB writes and
+  // (for RADIUS/router-mode fleets) network calls; fully sequential sweeps
+  // do not scale past a few hundred subscribers.
+  const CONCURRENCY = 8;
+  for (let i = 0; i < rows.length; i += CONCURRENCY) {
+    await Promise.all(rows.slice(i, i + CONCURRENCY).map(processOne));
   }
   return { ok: true, evaluated: rows.length, applied, cleared, skipped, errors };
 }

@@ -60,6 +60,13 @@ export async function getSchedulerStatus(limitPerJob = 1) {
   return { jobs: r.rows, backoff };
 }
 
+/** Retention prune for scheduler_job_runs (was growing unbounded). */
+export async function pruneSchedulerJobRuns(retentionDays = 90): Promise<{ deleted: number }> {
+  const days = Math.max(7, Math.floor(Number(retentionDays) || 90));
+  const r = await pool.query(`DELETE FROM scheduler_job_runs WHERE started_at < now() - ($1::int * interval '1 day')`, [days]).catch(() => ({ rowCount: 0 } as any));
+  return { deleted: Number((r as any).rowCount || 0) };
+}
+
 export async function getSchedulerMetrics() {
   const r = await pool.query(`
     SELECT job_name,

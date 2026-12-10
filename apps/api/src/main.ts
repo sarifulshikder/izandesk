@@ -38,6 +38,7 @@ import { migratePlaintextSecretsToEncrypted } from './integrations/secret-migrat
 import { getLiveSessionsSnapshot, subscribeLiveSessions } from './integrations/live-sessions';
 import { pruneTelemetryHistory } from './integrations/telemetry-history';
 import { pruneNatLogs } from './integrations/nat-logs';
+import { pruneSchedulerJobRuns } from './integrations/scheduler-observability';
 import {
   findStaffById, findStaffByIdentifier, findStaffByRole,
   isDemoAccountsDisabled, syncBootstrapStaffUsers, toUserSession,
@@ -776,6 +777,7 @@ async function bootstrap() {
       await runKycMaintenance();
       await pruneTelemetryHistory();
       await pruneNatLogs().catch(() => {});
+      await pruneSchedulerJobRuns().catch(() => {});
     };
     registerQueueHandler('ops', 'compliance-maintenance', runMaintenance);
 

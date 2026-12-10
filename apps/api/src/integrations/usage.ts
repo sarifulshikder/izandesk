@@ -152,7 +152,7 @@ export async function getSubscriberMonthlyUsage(subscriberId: string, username: 
               (SELECT period_end FROM month_bounds) AS period_end
        FROM subscriber_session_history s CROSS JOIN month_bounds b
        WHERE s.recorded_at >= b.month_start
-         AND (s.username=$1 OR ($2::text IS NOT NULL AND s.subscriber_id::text=$2::text))`,
+         AND (s.username=$1 OR s.subscriber_id=$2)`,
       [uname, sid],
     );
     const h = hist.rows[0] || {};
@@ -254,6 +254,150 @@ export async function getSubscriberWindowUsage(subscriberId: string, username: s
 
 export const getSubscriberDailyUsage = (sid: string, u: string) => getSubscriberWindowUsage(sid, u, DHAKA_DAY_START_SQL);
 export const getSubscriberWeeklyUsage = (sid: string, u: string) => getSubscriberWindowUsage(sid, u, DHAKA_WEEK_START_SQL);
+
+/**
+ * Bulk monthly usage for many subscribers in two grouped queries (radacct,
+ * then session-history fallback) instead of one query per subscriber.
+ * The per-subscriber fallback used to seq-scan subscriber_session_history
+ * (~4s per subscriber on a 1.4M-row table) because a `::text` cast on
+ * subscriber_id defeated both history indexes; the sweep path must never
+ * pay that per row. Returns a map keyed by subscriber id; subscribers with
+ * no accounting rows map to zero usage (source 'radacct').
+ */
+export async function getBulkMonthlyUsage(subs: Array<{ id: string; username: string }>): Promise<Map<string, MonthlyUsage>> {
+  const out = new Map<string, MonthlyUsage>();
+  const list = (subs || []).filter((s) => s && s.id);
+  if (!list.length) return out;
+  const usernames = list.map((s) => String(s.username || '')).filter(Boolean);
+  const ids = list.map((s) => String(s.id));
+  const zero = (): MonthlyUsage => ({ used_bytes: 0, download_bytes: 0, upload_bytes: 0, source: 'radacct', period_start: null, period_end: null });
+  for (const s of list) out.set(String(s.id), zero());
+  if (!usernames.length) return out;
+
+  const monthStart = dhakaMonthStartSql();
+  // 1) Radacct, grouped by username, same overlap allocation as monthly.
+  try {
+    const r = await pool.query(
+      `WITH month_bounds AS (SELECT ${monthStart} AS month_start, now() AS period_end),
+       rad_sessions AS (
+         SELECT a.*, ${radiusSessionEndSql('a')} AS session_end
+         FROM radacct a CROSS JOIN month_bounds b
+         WHERE a.username = ANY($1::text[])
+           AND a.acctstarttime < now()
+           AND ${radiusSessionEndSql('a')} >= b.month_start
+       ), rad_alloc AS (
+         SELECT username,
+                COALESCE(acctoutputoctets,0)::double precision AS download_bytes,
+                COALESCE(acctinputoctets,0)::double precision AS upload_bytes,
+                LEAST(1::double precision, GREATEST(0::double precision, COALESCE(
+                  EXTRACT(EPOCH FROM (session_end - GREATEST(acctstarttime, b.month_start)))
+                  / NULLIF(COALESCE(NULLIF(acctsessiontime,0)::double precision, EXTRACT(EPOCH FROM (session_end - acctstarttime))), 0), 1))) AS overlap_fraction
+         FROM rad_sessions CROSS JOIN month_bounds b
+         WHERE session_end > GREATEST(acctstarttime, b.month_start)
+       )
+       SELECT username, COUNT(*)::int AS rows,
+              COALESCE(SUM(download_bytes * overlap_fraction),0)::bigint AS download_bytes,
+              COALESCE(SUM(upload_bytes * overlap_fraction),0)::bigint AS upload_bytes
+       FROM rad_alloc GROUP BY username`,
+      [usernames],
+    );
+    const byUsername = new Map<string, { rows: number; download: number; upload: number }>();
+    for (const row of r.rows) {
+      byUsername.set(String(row.username), { rows: Number(row.rows || 0), download: Math.max(0, Number(row.download_bytes || 0)), upload: Math.max(0, Number(row.upload_bytes || 0)) });
+    }
+    for (const s of list) {
+      const hit = byUsername.get(String(s.username || ''));
+      if (hit && hit.rows > 0) {
+        out.set(String(s.id), { used_bytes: hit.download + hit.upload, download_bytes: hit.download, upload_bytes: hit.upload, source: 'radacct', period_start: null, period_end: null });
+      }
+    }
+  } catch (e: any) {
+    throw e;
+  }
+
+  // 2) Session-history fallback for subscribers with no radacct rows,
+  //    one grouped scan of the month slice instead of a scan per subscriber.
+  const missing = list.filter((s) => out.get(String(s.id))?.source !== 'radacct' || (out.get(String(s.id))?.used_bytes || 0) === 0);
+  // NOTE: radacct users at exactly 0 bytes are indistinguishable from absent
+  // here; including them in the fallback is harmless (history rows for a
+  // radacct-covered user would only exist if radacct had no rows, which is
+  // the branch above) — but to avoid double-source surprises we only fall
+  // back when the radacct entry is absent/zero AND history has rows.
+  if (missing.length) {
+    try {
+      const h = await pool.query(
+        `SELECT s.subscriber_id::text AS subscriber_id, s.username,
+                COALESCE(SUM(COALESCE(s.rx_bytes,0)),0)::bigint AS download_bytes,
+                COALESCE(SUM(COALESCE(s.tx_bytes,0)),0)::bigint AS upload_bytes
+         FROM subscriber_session_history s
+         WHERE s.recorded_at >= ${monthStart}
+           AND (s.username = ANY($1::text[]) OR s.subscriber_id = ANY($2::uuid[]))
+         GROUP BY s.subscriber_id, s.username`,
+        [usernames, ids],
+      );
+      const bySubId = new Map<string, { download: number; upload: number }>();
+      const byUsername = new Map<string, { download: number; upload: number }>();
+      for (const row of h.rows) {
+        const entry = { download: Math.max(0, Number(row.download_bytes || 0)), upload: Math.max(0, Number(row.upload_bytes || 0)) };
+        if (row.subscriber_id) bySubId.set(String(row.subscriber_id), entry);
+        if (row.username) byUsername.set(String(row.username), entry);
+      }
+      for (const s of list) {
+        const cur = out.get(String(s.id));
+        if (cur && cur.used_bytes > 0 && cur.source === 'radacct') continue;
+        const hit = bySubId.get(String(s.id)) || byUsername.get(String(s.username || ''));
+        if (hit) {
+          out.set(String(s.id), { used_bytes: hit.download + hit.upload, download_bytes: hit.download, upload_bytes: hit.upload, source: 'session_history', period_start: null, period_end: null });
+        }
+      }
+    } catch {
+      // History is a fallback source; radacct results already in the map stand.
+    }
+  }
+  return out;
+}
+
+/** Bulk radacct window usage grouped by username (daily/weekly FUP caps). */
+export async function getBulkWindowUsage(usernamesIn: string[], startExpr: string, endExpr: string = 'now()'): Promise<Map<string, WindowUsage>> {
+  const out = new Map<string, WindowUsage>();
+  const usernames = [...new Set((usernamesIn || []).map((u) => String(u || '')).filter(Boolean))];
+  if (!usernames.length) return out;
+  try {
+    const r = await pool.query(
+      `WITH bounds AS (SELECT (${startExpr}) AS w_start, (${endExpr}) AS w_end),
+       sess AS (
+         SELECT a.*, ${radiusSessionEndSql('a')} AS session_end
+         FROM radacct a CROSS JOIN bounds b
+         WHERE a.username = ANY($1::text[])
+           AND a.acctstarttime < b.w_end
+           AND ${radiusSessionEndSql('a')} > b.w_start
+       ), alloc AS (
+         SELECT username,
+                COALESCE(acctoutputoctets,0)::double precision AS download_bytes,
+                COALESCE(acctinputoctets,0)::double precision AS upload_bytes,
+                LEAST(1::double precision, GREATEST(0::double precision, COALESCE(
+                  EXTRACT(EPOCH FROM (LEAST(session_end, b.w_end) - GREATEST(acctstarttime, b.w_start)))
+                  / NULLIF(COALESCE(NULLIF(acctsessiontime,0)::double precision,
+                        EXTRACT(EPOCH FROM (session_end - acctstarttime))), 0), 1))) AS overlap_fraction
+         FROM sess CROSS JOIN bounds b
+         WHERE session_end > GREATEST(acctstarttime, b.w_start) AND LEAST(session_end, b.w_end) > GREATEST(acctstarttime, b.w_start)
+       )
+       SELECT username,
+              COALESCE(SUM(download_bytes * overlap_fraction),0)::bigint AS download_bytes,
+              COALESCE(SUM(upload_bytes * overlap_fraction),0)::bigint AS upload_bytes
+       FROM alloc GROUP BY username`,
+      [usernames],
+    );
+    for (const row of r.rows) {
+      const download = Math.max(0, Number(row.download_bytes || 0));
+      const upload = Math.max(0, Number(row.upload_bytes || 0));
+      out.set(String(row.username), { used_bytes: download + upload, download_bytes: download, upload_bytes: upload, source: 'radacct' });
+    }
+  } catch (e: any) {
+    for (const u of usernames) out.set(u, { used_bytes: 0, download_bytes: 0, upload_bytes: 0, source: 'none', error: String(e?.message || e || 'bulk window usage unavailable') });
+  }
+  return out;
+}
 
 /** Pure rollover computation: unused allowance carried forward, capped at one month. */
 export function computeRolloverBytes(capGb: any, lastMonthUsedBytes: number): number {

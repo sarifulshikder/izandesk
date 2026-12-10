@@ -7,6 +7,9 @@ import { Pool, types } from 'pg';
 // YYYY-MM-DD strings so every API and UI consumer sees the stored calendar date.
 types.setTypeParser(1082, (value: string) => value);
 
+const DB_TIMEZONE_RAW = process.env.APP_TIMEZONE || process.env.BUSINESS_TIMEZONE || 'Asia/Dhaka';
+const DB_TIMEZONE = /^[A-Za-z_]+\/[A-Za-z_]+$/.test(DB_TIMEZONE_RAW) || DB_TIMEZONE_RAW === 'UTC' ? DB_TIMEZONE_RAW : 'Asia/Dhaka';
+
 const pool = new Pool({
   host: process.env.DB_HOST || 'localhost',
   port: Number(process.env.DB_PORT || 5432),
@@ -16,6 +19,7 @@ const pool = new Pool({
   // environment (docker/.env). Production bootstrap already hard-fails on
   // known-default passwords; a silent fallback only hides misconfiguration.
   password: process.env.DB_PASSWORD || '',
+  options: `-c timezone=${DB_TIMEZONE}`,
 });
 
 // Postgres defaults to UTC, so CURRENT_DATE, created_at::date, date_trunc()
@@ -23,13 +27,9 @@ const pool = new Pool({
 // Asia/Dhaka. Pin every pooled connection to the business timezone so "today"
 // means the same calendar day for SQL and for the API/UI. timestamptz values
 // are still stored as instants; only their display/casting changes.
-const DB_TIMEZONE = process.env.APP_TIMEZONE || process.env.BUSINESS_TIMEZONE || 'Asia/Dhaka';
-pool.on('connect', (client) => {
-  client.query("SELECT set_config('TimeZone', $1, false)", [DB_TIMEZONE]).catch((err) => {
-    console.error(`[db] could not set session timezone to ${DB_TIMEZONE}:`, err?.message || err);
-  });
-});
-
+// Applied as a connection startup parameter (options): the previous
+// pool.on('connect') set_config fired unawaited and raced the first query
+// on new connections (pg deprecation warning + intermittently UTC sessions).
 // A dropped idle connection is routine during DB restarts/failover. Without a
 // listener, pg emits an unhandled 'error' event and takes down the whole API.
 pool.on('error', (err) => {
@@ -986,6 +986,7 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_invoices_subscriber_id ON invoices(subscriber_id);
     CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
     CREATE INDEX IF NOT EXISTS idx_invoices_due_date ON invoices(due_date);
+    CREATE INDEX IF NOT EXISTS idx_invoices_number_pattern ON invoices(invoice_number varchar_pattern_ops);
     CREATE INDEX IF NOT EXISTS idx_payments_subscriber_id ON payments(subscriber_id);
     CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);
     CREATE INDEX IF NOT EXISTS idx_payments_payment_ref ON payments(payment_ref);
