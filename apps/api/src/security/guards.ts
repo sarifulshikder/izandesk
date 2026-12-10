@@ -15,12 +15,14 @@ const INSECURE_SECRETS = new Set([
   'izandesk-dev-secret-change-me',
   'secret',
   'dev-secret',
+  'replace-with-32-plus-random-chars',
 ]);
 
 const INSECURE_DB_PASSWORDS = new Set([
   'izandesk_secret_password',
   'postgres',
   'password',
+  'replace-with-a-long-random-password',
 ]);
 
 export function enabled(value: string | undefined): boolean {
@@ -36,6 +38,7 @@ export type SecurityStatus = {
   dbPasswordConfigured: boolean;
   kycEncryptionConfigured: boolean;
   secretsEncryptionConfigured: boolean;
+  genieacsSecretConfigured: boolean;
   lanOriginsAllowed: boolean;
   warnings: string[];
 };
@@ -53,15 +56,18 @@ export function getSecurityStatus(): SecurityStatus {
   const secretsEncryptionConfigured = isSecretsEncryptionConfigured();
   const demoAccountsDisabled = enabled(process.env.DISABLE_DEMO_ACCOUNTS);
   const webOriginConfigured = String(process.env.WEB_ORIGIN || '').trim().length > 0;
-  const lanOriginsAllowed = String(process.env.ALLOW_LAN_ORIGINS || 'true').toLowerCase() !== 'false';
+  const lanOriginsAllowed = String(process.env.ALLOW_LAN_ORIGINS || 'false').toLowerCase() === 'true';
+  const genieacsSecret = String(process.env.GENIEACS_UI_JWT_SECRET || '').trim();
+  const genieacsSecretConfigured = genieacsSecret.length >= 32 && !INSECURE_SECRETS.has(genieacsSecret.toLowerCase());
 
   if (!jwtSecretConfigured) warnings.push('JWT_SECRET is missing, too short (<32 chars), or a known default value.');
   if (!dbPasswordConfigured) warnings.push('DB_PASSWORD is missing or a known default value.');
   if (!kycEncryptionConfigured) warnings.push('KYC_ENCRYPTION_KEYS / KYC_ENCRYPTION_ACTIVE_KEY_ID is missing or inconsistent; KYC files fall back to a JWT_SECRET-derived demo key.');
   if (!secretsEncryptionConfigured) warnings.push('SECRETS_ENCRYPTION_KEY / SECRETS_ENCRYPTION_KEYS is missing; stored secrets fall back to a JWT_SECRET-derived key.');
   if (!demoAccountsDisabled) warnings.push('Demo accounts are enabled (DISABLE_DEMO_ACCOUNTS is not true).');
-  if (!webOriginConfigured) warnings.push('WEB_ORIGIN is empty; browser origin policy is unrestricted.');
+  if (!webOriginConfigured) warnings.push('WEB_ORIGIN is empty; only loopback and same-origin CORS requests are accepted.');
   if (lanOriginsAllowed) warnings.push('ALLOW_LAN_ORIGINS is enabled; private-network origins are accepted.');
+  if (!genieacsSecretConfigured) warnings.push('GENIEACS_UI_JWT_SECRET is missing, too short (<32 chars), or a known default value.');
 
   return {
     strict,
@@ -72,6 +78,7 @@ export function getSecurityStatus(): SecurityStatus {
     dbPasswordConfigured,
     kycEncryptionConfigured,
     secretsEncryptionConfigured,
+    genieacsSecretConfigured,
     lanOriginsAllowed,
     warnings,
   };

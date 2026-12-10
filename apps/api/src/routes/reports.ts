@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
+import { isScopedStaffUser } from './subscriber-scope';
 
 const router: Router = Router();
 // Reports are ISP-wide (payroll, partner wallets, P&L) — resellers must use
 // their own scoped partner reports instead.
-function guard(req:any,res:any){ if(!['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'].includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
+function guard(req:any,res:any){ if(isScopedStaffUser(req)){ res.status(403).json({message:'Scoped staff accounts cannot access organisation-wide reports'}); return false;} if(!['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'].includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
 function toCsv(rows:any[], cols?:string[]){
   const keys = cols || Object.keys(rows[0]||{});
   const esc=(v:any)=>{ const s=v==null?'':(typeof v==='object'?JSON.stringify(v):String(v)); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; };

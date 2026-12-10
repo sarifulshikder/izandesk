@@ -99,6 +99,10 @@ jobs:
           MIGRATE_ON_START: 'true'
           DISABLE_DEMO_ACCOUNTS: 'false'
           SECURITY_ALLOW_INSECURE_DEMO: 'true'
+          # Compose now requires explicit secrets (no baked-in defaults).
+          JWT_SECRET: ci-only-jwt-secret-for-e2e-stack
+          POSTGRES_PASSWORD: izandesk_secret_password
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-e2e
 
       - name: Wait for web and API
         run: |

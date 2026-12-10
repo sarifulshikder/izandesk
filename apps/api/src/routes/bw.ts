@@ -3,6 +3,7 @@ import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
 import { getBusinessDateYmd } from '../integrations/settings';
+import { isScopedStaffUser } from './subscriber-scope';
 
 /**
  * Dedicated bandwidth (BW) clients and upstream/IIG-NTTN billing.
@@ -20,6 +21,7 @@ const READ_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'TECHNICI
 function canRead(req: any) { return READ_ROLES.includes(String(req.user?.role || '')); }
 function canWrite(req: any) { return WRITE_ROLES.includes(String(req.user?.role || '')); }
 function guardRead(req: any, res: any) {
+  if (isScopedStaffUser(req)) { res.status(403).json({ message: 'Scoped staff accounts cannot access organisation-wide bandwidth billing' }); return false; }
   if (canRead(req)) return true;
   res.status(403).json({ message: 'Forbidden' });
   return false;

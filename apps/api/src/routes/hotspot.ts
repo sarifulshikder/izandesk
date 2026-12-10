@@ -3,6 +3,7 @@ import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import crypto from 'crypto';
 import { auditLog, reqActor } from '../integrations/audit';
+import { resellerScope } from './subscriber-scope';
 
 const router: Router = Router();
 
@@ -27,11 +28,27 @@ async function syncVoucherToRadius(v:any, active:boolean){
   } catch(e:any){ return {ok:false,error:e.message}; }
 }
 function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR','RESELLER']){ if(!roles.includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
-function makeCode(){ return crypto.randomBytes(4).toString('hex').toUpperCase(); }
+function makeCode(){ return crypto.randomBytes(8).toString('hex').toUpperCase(); }
+
+/** True when a voucher is unassigned or belongs to the given reseller. */
+export function voucherOwnedBy(v:any, resellerUuid:string|null){ return !resellerUuid || !v?.reseller_id || String(v.reseller_id) === String(resellerUuid); }
+
+/** Resolve the caller's reseller UUID (null for unrestricted staff). */
+export async function callerResellerUuid(req:any): Promise<string|null> {
+  if (String((req as any).user?.role || '') !== 'RESELLER') return null;
+  const s = await resellerScope(req);
+  return s.uuid;
+}
 
 router.get('/vouchers', asyncHandler(async (req,res)=>{
   if(!guard(req,res)) return; const { status, batch_no, q } = req.query as any;
   const where:string[]=[]; const params:any[]=[];
+  // Reseller callers only ever see their own vouchers (codes included).
+  if (String((req as any).user?.role || '') === 'RESELLER') {
+    const uuid = await callerResellerUuid(req);
+    if (!uuid) return res.json({ok:true,data:[]});
+    params.push(uuid); where.push(`v.reseller_id=$${params.length}`);
+  }
   if(status){ params.push(status); where.push(`v.status=$${params.length}`); }
   if(batch_no){ params.push(batch_no); where.push(`v.batch_no=$${params.length}`); }
   if(q){ params.push(`%${String(q).toLowerCase()}%`); where.push(`(lower(v.code) LIKE $${params.length} OR lower(COALESCE(v.plan_name,'')) LIKE $${params.length})`); }
@@ -46,7 +63,7 @@ router.post('/vouchers/generate', asyncHandler(async (req,res)=>{
   if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR'])) return; const b=req.body||{}; const count=Math.min(1000, Math.max(1, Number(b.count||1)));
   const batch = b.batch_no || `BATCH-${Date.now()}`; const rows:any[]=[];
   for(let i=0;i<count;i++){
-    const code = b.prefix ? `${b.prefix}${makeCode()}` : makeCode()+makeCode().slice(0,4);
+    const code = b.prefix ? `${b.prefix}${makeCode()}` : makeCode();
     const r=await pool.query(`INSERT INTO hotspot_vouchers(batch_no,code,plan_name,package_name,price,duration_hours,data_limit_mb,status,reseller_id,notes)
       VALUES($1,$2,$3,$4,$5,$6,$7,'AVAILABLE',$8,$9) RETURNING *`,
       [batch, code, b.plan_name||null, b.package_name||null, Number(b.price||0), b.duration_hours?Number(b.duration_hours):null, b.data_limit_mb?Number(b.data_limit_mb):null, b.reseller_id||null, b.notes||null]);
@@ -58,8 +75,21 @@ router.post('/vouchers/generate', asyncHandler(async (req,res)=>{
 
 router.post('/vouchers/:id/sell', asyncHandler(async (req,res)=>{
   if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR','RESELLER'])) return; const b=req.body||{};
+  let effectiveResellerId = b.reseller_id||null;
+  if (String((req as any).user?.role || '') === 'RESELLER') {
+    const uuid = await callerResellerUuid(req);
+    if (!uuid) return res.status(403).json({message:'No reseller account is linked to this login'});
+    const existing=(await pool.query('SELECT * FROM hotspot_vouchers WHERE id=$1',[req.params.id])).rows[0];
+    if (!existing) return res.status(404).json({message:'Not found'});
+    if (!voucherOwnedBy(existing, uuid)) return res.status(403).json({message:'Voucher belongs to another reseller'});
+    if (b.subscriber_id) {
+      const sub=(await pool.query('SELECT reseller_id FROM subscribers WHERE id=$1',[b.subscriber_id])).rows[0];
+      if (sub && sub.reseller_id && String(sub.reseller_id) !== String(uuid)) return res.status(403).json({message:'Subscriber belongs to another reseller'});
+    }
+    effectiveResellerId = uuid;
+  }
   const r=await pool.query(`UPDATE hotspot_vouchers SET status='SOLD', sold_at=now(), subscriber_id=$2, reseller_id=COALESCE($3,reseller_id), notes=COALESCE($4,notes) WHERE id=$1 AND status='AVAILABLE' RETURNING *`,
-    [req.params.id, b.subscriber_id||null, b.reseller_id||null, b.notes||null]);
+    [req.params.id, b.subscriber_id||null, effectiveResellerId, b.notes||null]);
   if(!r.rows[0]) return res.status(400).json({message:'Voucher not available or not found'});
   const v=r.rows[0];
   if(Number(v.price||0)>0){
@@ -73,9 +103,15 @@ router.post('/vouchers/:id/sell', asyncHandler(async (req,res)=>{
 router.post('/vouchers/:id/activate', asyncHandler(async (req,res)=>{
   if(!guard(req,res)) return; const b=req.body||{};
   const v0=(await pool.query('SELECT * FROM hotspot_vouchers WHERE id=$1',[req.params.id])).rows[0]; if(!v0) return res.status(404).json({message:'Not found'});
+  let claimResellerId: string|null = null;
+  if (String((req as any).user?.role || '') === 'RESELLER') {
+    claimResellerId = await callerResellerUuid(req);
+    if (!claimResellerId) return res.status(403).json({message:'No reseller account is linked to this login'});
+    if (!voucherOwnedBy(v0, claimResellerId)) return res.status(403).json({message:'Voucher belongs to another reseller'});
+  }
   const hours = Number(b.duration_hours || v0.duration_hours || 24);
-  const r=await pool.query(`UPDATE hotspot_vouchers SET status='ACTIVE', activated_at=now(), expires_at=now() + ($2 || ' hours')::interval, subscriber_id=COALESCE($3,subscriber_id), mac_address=COALESCE($4,mac_address) WHERE id=$1 RETURNING *`,
-    [req.params.id, String(hours), b.subscriber_id||null, b.mac_address||null]);
+  const r=await pool.query(`UPDATE hotspot_vouchers SET status='ACTIVE', activated_at=now(), expires_at=now() + ($2 || ' hours')::interval, subscriber_id=COALESCE($3,subscriber_id), mac_address=COALESCE($4,mac_address), reseller_id=COALESCE($5,reseller_id) WHERE id=$1 RETURNING *`,
+    [req.params.id, String(hours), b.subscriber_id||null, b.mac_address||null, claimResellerId]);
   const sync = await syncVoucherToRadius(r.rows[0], true);
   await auditLog({ ...reqActor(req), action:'HOTSPOT_VOUCHER_ACTIVATE', entity_type:'hotspot_voucher', entity_id:req.params.id, details:{hours, radius_sync: sync} });
   res.json({ok:true,data:r.rows[0], sync});

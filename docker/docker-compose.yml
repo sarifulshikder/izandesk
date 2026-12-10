@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-izandesk}
       POSTGRES_USER: ${POSTGRES_USER:-izandesk_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-izandesk_secret_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (set a long random value in docker/.env)}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -41,7 +41,7 @@ services:
       PORTAL_URL: ${PORTAL_URL:-}
       CAPTIVE_PORTAL_BASE_URL: ${CAPTIVE_PORTAL_BASE_URL:-}
       WEB_ORIGIN: ${WEB_ORIGIN:-}
-      ALLOW_LAN_ORIGINS: ${ALLOW_LAN_ORIGINS:-true}
+      ALLOW_LAN_ORIGINS: ${ALLOW_LAN_ORIGINS:-false}
       DISABLE_DEMO_ACCOUNTS: ${DISABLE_DEMO_ACCOUNTS:-true}
       SECURITY_STRICT_MODE: ${SECURITY_STRICT_MODE:-false}
       SECURITY_ALLOW_INSECURE_DEMO: ${SECURITY_ALLOW_INSECURE_DEMO:-false}
@@ -57,6 +57,14 @@ services:
       SECRETS_ENCRYPTION_KEYS: ${SECRETS_ENCRYPTION_KEYS:-}
       SECRETS_ENCRYPTION_ACTIVE_KEY_ID: ${SECRETS_ENCRYPTION_ACTIVE_KEY_ID:-}
       MFS_SMS_INGEST_TOKEN: ${MFS_SMS_INGEST_TOKEN:-}
+      BACKUP_SCHEDULE_ENABLED: ${BACKUP_SCHEDULE_ENABLED:-false}
+      BACKUP_SCHEDULE_HOURS: ${BACKUP_SCHEDULE_HOURS:-24}
+      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-14}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_ENCRYPTION_PASSPHRASE: ${BACKUP_ENCRYPTION_PASSPHRASE:-}
+      BACKUP_OFFSITE_DIR: ${BACKUP_OFFSITE_DIR:-}
+      NAT_LOG_INGEST_TOKEN: ${NAT_LOG_INGEST_TOKEN:-}
+      PLUGIN_ALLOWLIST: ${PLUGIN_ALLOWLIST:-}
       INVOICE_SHARE_SECRET: ${INVOICE_SHARE_SECRET:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SMTP_HOST: ${SMTP_HOST:-}
@@ -74,7 +82,7 @@ services:
       DB_PORT: 5432
       DB_NAME: ${POSTGRES_DB:-izandesk}
       DB_USER: ${POSTGRES_USER:-izandesk_user}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-izandesk_secret_password}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (set a long random value in docker/.env)}
       REDIS_HOST: redis
       # OLT plug-and-play: fall back to SNMP inside the WireGuard hub + auto-route.
       OLT_ALLOW_DOCKER_EXEC: ${OLT_ALLOW_DOCKER_EXEC:-true}
@@ -207,7 +215,7 @@ services:
       - "1813:1813/udp"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-izandesk_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-izandesk_secret_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (set a long random value in docker/.env)}
       POSTGRES_DB: ${POSTGRES_DB:-izandesk}
       # Keep PostgreSQL on UTC: stored timestamps stay UTC and CURRENT_DATE
       # billing windows must not roll over at Dhaka midnight.
@@ -255,7 +263,7 @@ services:
       - redis
     environment:
       GENIEACS_MONGODB_CONNECTION_URL: ${GENIEACS_MONGODB_CONNECTION_URL:-mongodb://mongo:27017/genieacs}
-      GENIEACS_UI_JWT_SECRET: ${GENIEACS_UI_JWT_SECRET:-change-me}
+      GENIEACS_UI_JWT_SECRET: ${GENIEACS_UI_JWT_SECRET:?GENIEACS_UI_JWT_SECRET is required (set 32+ random chars in docker/.env)}
       TZ: ${TZ:-Asia/Dhaka}
     volumes:
       - ./genieacs/routes.txt:/etc/genieacs-routes.txt:ro

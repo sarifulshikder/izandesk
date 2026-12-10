@@ -11,7 +11,9 @@ import { openapiSpec } from '../openapi.generated';
 const router: Router = Router();
 
 router.get('/openapi.json', (_req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=300');
+  // Staff-authenticated (mounted behind authMiddleware in main.ts): never
+  // cache this publicly or through a shared proxy.
+  res.setHeader('Cache-Control', 'private, no-store');
   res.json(openapiSpec);
 });
 
@@ -54,7 +56,10 @@ const HTML = `<!doctype html>
 <main id="main"></main>
 <script>
 (async () => {
-  const spec = await (await fetch('./openapi.json')).json();
+  const tok = localStorage.getItem('izandesk_token') || sessionStorage.getItem('izandesk_token') || prompt('Staff bearer token required to view the API reference (sign in to IzanDesk first):') || '';
+  const specRes = await fetch('./openapi.json', { headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
+  if (!specRes.ok) throw new Error('API reference requires a staff login (HTTP ' + specRes.status + '). Sign in to IzanDesk, then reload this page.');
+  const spec = await specRes.json();
   document.getElementById('desc').textContent = spec.info.description;
   const tagSel = document.getElementById('tag');
   const byTag = new Map();

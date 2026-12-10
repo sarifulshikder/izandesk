@@ -3,10 +3,11 @@ import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
 import { buildAccountingVouchers, renderCsv, renderQuickBooksIif, renderTallyXml, summarizeVouchers } from '../integrations/accounting-export';
+import { isScopedStaffUser } from './subscriber-scope';
 
 const router: Router = Router();
 function okRole(req:any, roles:string[]) { return roles.includes(String((req as any).user?.role||'')); }
-function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR']){ if(!okRole(req,roles)){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
+function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR']){ if(isScopedStaffUser(req)){ res.status(403).json({message:'Scoped staff accounts cannot access organisation-wide finance data'}); return false;} if(!okRole(req,roles)){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
 
 async function createJournal(opts:{ date?:any; description?:string; source_type?:string; source_id?:string; created_by?:string; lines: Array<{account_id?:string|null; debit?:number; credit?:number; memo?:string}> }) {
   const no = `JE-${Date.now()}-${Math.random().toString(36).slice(2,5).toUpperCase()}`;

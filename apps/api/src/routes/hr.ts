@@ -2,9 +2,10 @@ import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
+import { isScopedStaffUser } from './subscriber-scope';
 
 const router: Router = Router();
-function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR']){ if(!roles.includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
+function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR']){ if(isScopedStaffUser(req)){ res.status(403).json({message:'Scoped staff accounts cannot access HR/payroll data'}); return false;} if(!roles.includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
 
 router.get('/employees', asyncHandler(async (req,res)=>{
   if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR','TECHNICIAN','NOC_ENGINEER'])) return;

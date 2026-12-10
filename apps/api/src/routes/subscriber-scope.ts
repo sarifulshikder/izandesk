@@ -62,6 +62,19 @@ export async function clientScope(req: any): Promise<ClientScope> {
 }
 
 /**
+ * True for staff accounts restricted to an area/zone/reseller client scope.
+ * Org-wide modules (finance, HR, payroll-heavy reports) must deny these
+ * accounts outright — their queries have no per-area dimension to filter by.
+ * SUPER_ADMIN is never scoped here (super admins are not client-scoped).
+ */
+export function isScopedStaffUser(req: any): boolean {
+  const user = req?.user || {};
+  if (user.role === 'SUPER_ADMIN') return false;
+  const t = String(user.scopeType || 'ALL').toUpperCase();
+  return t === 'AREA' || t === 'ZONE' || t === 'RESELLER';
+}
+
+/**
  * Append a scope predicate to an existing WHERE clause. Params are mutated so
  * callers can keep using positional placeholders. Returns an empty string when
  * the caller is unrestricted.

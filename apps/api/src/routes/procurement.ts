@@ -3,9 +3,10 @@ import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
 import { getBusinessDateYmd } from '../integrations/settings';
+import { isScopedStaffUser } from './subscriber-scope';
 
 const router: Router = Router();
-function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR']){ if(!roles.includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
+function guard(req:any,res:any, roles=['SUPER_ADMIN','BILLING_OPERATOR']){ if(isScopedStaffUser(req)){ res.status(403).json({message:'Scoped staff accounts cannot access organisation-wide procurement data'}); return false;} if(!roles.includes(String((req as any).user?.role||''))){ res.status(403).json({message:'Forbidden'}); return false;} return true; }
 
 router.get('/vendors', asyncHandler(async (req,res)=>{ if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'])) return; const r=await pool.query('SELECT * FROM vendors ORDER BY created_at DESC'); res.json({ok:true,data:r.rows}); }));
 router.post('/vendors', asyncHandler(async (req,res)=>{ if(!guard(req,res)) return; const b=req.body||{}; if(!b.name) return res.status(400).json({message:'name required'}); const r=await pool.query('INSERT INTO vendors(name,company_name,phone,email,address,category,status) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[b.name,b.company_name||null,b.phone||null,b.email||null,b.address||null,b.category||null,b.status||'ACTIVE']); await auditLog({ ...reqActor(req), action:'VENDOR_CREATE', entity_type:'vendor', entity_id:r.rows[0].id, details:{name:b.name} }); res.status(201).json({ok:true,data:r.rows[0]}); }));

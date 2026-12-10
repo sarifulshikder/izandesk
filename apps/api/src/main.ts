@@ -37,6 +37,7 @@ import { getChannel, logMessage } from './integrations/messaging';
 import { migratePlaintextSecretsToEncrypted } from './integrations/secret-migration';
 import { getLiveSessionsSnapshot, subscribeLiveSessions } from './integrations/live-sessions';
 import { pruneTelemetryHistory } from './integrations/telemetry-history';
+import { pruneNatLogs } from './integrations/nat-logs';
 import {
   findStaffById, findStaffByIdentifier, findStaffByRole,
   isDemoAccountsDisabled, syncBootstrapStaffUsers, toUserSession,
@@ -160,7 +161,8 @@ const PORT = Number(process.env.API_PORT || 4000);
 assertProductionSecurity();
 const JWT_SECRET = getJwtSecret();
 const WEB_ORIGIN = process.env.WEB_ORIGIN || '';
-const ALLOW_LAN_ORIGINS = (process.env.ALLOW_LAN_ORIGINS || 'true').toLowerCase() !== 'false';
+// Fail closed: LAN/private-network browser origins are opt-in (ALLOW_LAN_ORIGINS=true).
+const ALLOW_LAN_ORIGINS = (process.env.ALLOW_LAN_ORIGINS || 'false').toLowerCase() === 'true';
 
 const DEMO_ACCOUNTS_DISABLED = isDemoAccountsDisabled();
 if (!DEMO_ACCOUNTS_DISABLED && process.env.NODE_ENV === 'production') {
@@ -267,12 +269,15 @@ async function bootstrap() {
   // Don't advertise the framework in the X-Powered-By response header.
   app.disable('x-powered-by');
   app.use(requestLogger());
-  const allowedOrigins = WEB_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean);
+  // A wildcard origin must never be reflected together with credentials:
+  // drop '*' entries (set explicit origins in WEB_ORIGIN instead).
+  const allowedOrigins = WEB_ORIGIN.split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
   const lanOriginAllowed = (origin: string): boolean => {
-    if (!ALLOW_LAN_ORIGINS) return false;
     try {
       const host = new URL(origin).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      // Loopback is always safe for local development tooling.
       if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+      if (!ALLOW_LAN_ORIGINS) return false;
       const parts = host.split('.').map(Number);
       if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
       const [a, b] = parts;
@@ -284,9 +289,10 @@ async function bootstrap() {
   app.use(cors({
     origin: (origin, cb) => {
       if (!origin) return cb(null, true);
-      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) return cb(null, true);
+      if (allowedOrigins.includes(origin)) return cb(null, true);
       if (lanOriginAllowed(origin)) return cb(null, true);
-      if (allowedOrigins.length === 0) return cb(null, true);
+      // Fail closed: an unset WEB_ORIGIN no longer reflects arbitrary origins
+      // with credentials. Same-origin deployments send no cross-origin calls.
       return cb(null, false);
     },
     credentials: true,
@@ -337,7 +343,9 @@ async function bootstrap() {
     lite: LITE_MODE,
   });
   app.use('/api/branding', brandingRouter);
-  app.use('/api/docs', docsRouter);
+  // The spec enumerates the full API surface: require a staff session for
+  // openapi.json. The HTML shell stays public so it can explain the 401.
+  app.use('/api/docs', (req, res, next) => { if (req.path.endsWith('/openapi.json')) return authMiddleware(req, res, next); return next(); }, docsRouter);
   app.use('/api/portal', portalRouter);
   // Public captive expiry portal (router-redirected notice page): no auth,
   // rate-limited per IP inside the router.
@@ -767,6 +775,7 @@ async function bootstrap() {
       await runAuditRetention();
       await runKycMaintenance();
       await pruneTelemetryHistory();
+      await pruneNatLogs().catch(() => {});
     };
     registerQueueHandler('ops', 'compliance-maintenance', runMaintenance);
 

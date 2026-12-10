@@ -32,6 +32,13 @@ export class PluginKernel extends EventEmitter {
 
   public async init(): Promise<void> {
     console.log(`[PluginKernel] Scanning plugins directory: ${this.pluginsDir}`);
+    // Plugins execute with full process privileges (require()). The kernel
+    // is not a sandbox: PLUGIN_ALLOWLIST (comma-separated folder/ids) is the
+    // production control — anything not listed is skipped, never loaded.
+    const allowlist = String(process.env.PLUGIN_ALLOWLIST || '').trim();
+    if (process.env.NODE_ENV === 'production' && !allowlist) {
+      console.warn('[PluginKernel] WARNING: PLUGIN_ALLOWLIST is not set in production — every plugin folder will be loaded. Set PLUGIN_ALLOWLIST to the payment/sms plugins this deployment trusts.');
+    }
     if (!fs.existsSync(this.pluginsDir)) {
       fs.mkdirSync(this.pluginsDir, { recursive: true });
     }
@@ -80,6 +87,13 @@ export class PluginKernel extends EventEmitter {
     const indexPath = path.join(this.pluginsDir, pluginFolder, 'index.js');
     if (!fs.existsSync(indexPath)) {
       // if folder removed or invalid, remove tracked plugin by folder match
+      this.removePluginsByFolder(pluginFolder);
+      return;
+    }
+
+    const allowlist = String(process.env.PLUGIN_ALLOWLIST || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (allowlist.length && !allowlist.includes(pluginFolder.toLowerCase())) {
+      console.warn(`[PluginKernel] Skipping plugin folder ${pluginFolder}: not in PLUGIN_ALLOWLIST`);
       this.removePluginsByFolder(pluginFolder);
       return;
     }
