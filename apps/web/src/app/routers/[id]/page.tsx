@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ArrowLeft, RefreshCw, Play, Server, Activity, Wifi, ShieldCheck, Link2, Globe, Cpu, HardDrive, ArrowDown, ArrowUp, Network, Users, Signal, Search, Wrench, AlertTriangle, CheckCircle2, Router } from 'lucide-react';
+import { OnuStatusBadge } from '@/components/olt/friendly';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 
 function modeBadge(m: string) {
@@ -164,20 +165,20 @@ export default function RouterDetailPage() {
         <div className="space-y-1">
           <Link href="/routers" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="w-3.5 h-3.5" />Back to Routers</Link>
           <span className="page-eyebrow">Network · Router Detail</span>
-          <h1 className="page-title"><span className="page-title-icon"><Router /></span><Server className="w-6 h-6 text-primary" />{router.name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
+          <h1 className="page-title"><span className="page-title-icon"><Router /></span>{router.name}</h1>
           <div className="page-subtitle flex flex-wrap gap-x-3 gap-y-1 items-center">
             <span className={modeBadge(mode)}>{mode}</span>
             <span>{router.router_type || 'Router'} {router.ros_version || ''}</span>
-            <span>• Host: <span className="font-mono text-foreground">{router.host}</span></span>
+            <span>• Address: <span className="font-mono text-foreground">{router.host}</span></span>
             <span>• Site: {router.site || '—'}</span>
           </div>
         </div>
         <div className="page-actions">
           <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
-          <button onClick={testConn} className="btn btn-outline"><Play className="w-4 h-4" />Test</button>
-          {isDirect && <button onClick={provisionWalledGarden} className="btn btn-outline"><Globe className="w-4 h-4" />Provision Walled Garden</button>}
-          {mode === 'RADIUS' && <button onClick={syncRadiusNas} className="btn btn-outline"><ShieldCheck className="w-4 h-4" />Sync RADIUS NAS</button>}
-          <Link href="/routers" className="btn btn-outline"><Network className="w-4 h-4" />Overview &amp; Import</Link>
+          <button onClick={testConn} className="btn btn-outline" title="Test connection"><Play className="w-4 h-4" />Check connection</button>
+          {isDirect && <button onClick={provisionWalledGarden} className="btn btn-outline" title="Provision Walled Garden"><Globe className="w-4 h-4" />Set up payment-required page</button>}
+          {mode === 'RADIUS' && <button onClick={syncRadiusNas} className="btn btn-outline" title="Sync RADIUS NAS"><ShieldCheck className="w-4 h-4" />Sync to central login</button>}
+          <Link href="/routers" className="btn btn-outline"><Network className="w-4 h-4" />All routers &amp; import</Link>
         </div>
       </div>
 
@@ -185,14 +186,14 @@ export default function RouterDetailPage() {
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
-        <Stat label="Status" value={<span className={`badge ${router.status==='ONLINE'?'badge-success':router.status==='OFFLINE'?'badge-danger':'badge-secondary'}`}>{router.status || 'UNKNOWN'}</span>} sub={router.last_seen_at ? new Date(router.last_seen_at).toLocaleString() : 'Never seen'} tone={router.status==='ONLINE'?'success':router.status==='OFFLINE'?'danger':'secondary'} />
-        <Stat label="Uptime" value={fmtUptime(Number(router.uptime_seconds || 0))} sub={router.identity || '-'} tone="info" />
-        <Stat label="CPU" value={router.cpu_load != null ? `${Number(router.cpu_load).toFixed(1)}%` : (isDirect ? '—' : 'N/A')} sub={isDirect ? 'RouterOS telemetry' : 'RADIUS NAS'} tone="warning" />
-        <Stat label="Memory" value={router.memory_total_mb ? `${Number(router.memory_used_mb||0).toFixed(0)}/${Number(router.memory_total_mb||0).toFixed(0)} MB` : (isDirect ? '—' : 'N/A')} tone="purple" />
-        <Stat label="Aggregate RX" value={fmtBps(Number(router.rx_bps || derived.totalRx || 0))} sub="Current/derived" tone="teal" />
-        <Stat label="Aggregate TX" value={fmtBps(Number(router.tx_bps || derived.totalTx || 0))} sub="Current/derived" tone="indigo" />
-        <Stat label="Sessions" value={st.online_sessions ?? derived.online} sub={`${st.total_sessions ?? sessions.length} total tracked`} tone="success" />
-        <Stat label="Assigned Subs" value={st.assigned_subscribers ?? 0} sub="Provisioned to router" tone="primary" />
+        <Stat label="This router" value={<OnuStatusBadge status={router.status} />} sub={router.last_seen_at ? `Last checked ${new Date(router.last_seen_at).toLocaleString()}` : 'Never checked yet'} tone={router.status==='ONLINE'?'success':router.status==='OFFLINE'?'danger':'secondary'} />
+        <Stat label="Running for" value={fmtUptime(Number(router.uptime_seconds || 0))} sub={router.identity || '-'} tone="info" />
+        <Stat label="Processor load" value={router.cpu_load != null ? `${Number(router.cpu_load).toFixed(1)}%` : (isDirect ? '—' : 'N/A')} sub={isDirect ? 'Router processor' : 'Central login system'} tone="warning" />
+        <Stat label="Memory used" value={router.memory_total_mb ? `${Number(router.memory_used_mb||0).toFixed(0)}/${Number(router.memory_total_mb||0).toFixed(0)} MB` : (isDirect ? '—' : 'N/A')} tone="purple" />
+        <Stat label="Download now" value={fmtBps(Number(router.rx_bps || derived.totalRx || 0))} sub="All customers combined" tone="teal" />
+        <Stat label="Upload now" value={fmtBps(Number(router.tx_bps || derived.totalTx || 0))} sub="All customers combined" tone="indigo" />
+        <Stat label="Customers online" value={st.online_sessions ?? derived.online} sub={`${st.total_sessions ?? sessions.length} tracked in total`} tone="success" />
+        <Stat label="Customers assigned" value={st.assigned_subscribers ?? 0} sub="Set up on this router" tone="primary" />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">

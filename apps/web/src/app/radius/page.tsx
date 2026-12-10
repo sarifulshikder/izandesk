@@ -60,11 +60,11 @@ export default function RadiusPage() {
         <div>
           <span className="page-eyebrow">Network · AAA</span>
           <h1 className="page-title"><span className="page-title-icon"><KeyRound /></span>RADIUS &amp; AAA</h1>
-          <p className="page-subtitle">FreeRADIUS user sync (radcheck/radreply) and RFC 3576 CoA/PoD actions</p>
+          <p className="page-subtitle">The central login system (FreeRADIUS): send subscriber logins to routers, and change or end a live session right away.</p>
         </div>
         <div className="page-actions">
           <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4" />Refresh</button>
-          <button onClick={sync} disabled={syncing} className="btn btn-primary"><UserCheck className="w-4 h-4" />{syncing ? 'Syncing...' : 'Sync Users to RADIUS'}</button>
+          <button onClick={sync} disabled={syncing} className="btn btn-primary" title="Sync Users to RADIUS"><UserCheck className="w-4 h-4" />{syncing ? 'Syncing...' : 'Sync subscriber logins'}</button>
         </div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
@@ -72,7 +72,7 @@ export default function RadiusPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 card overflow-hidden">
-          <div className="px-4 py-3 border-b border-border font-semibold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary" />RADIUS Users (radcheck/radreply)</div>
+          <div className="px-3 py-3 border-b border-border font-semibold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary" />Subscriber logins on routers <span className="text-[11px] font-normal text-muted-foreground">(radcheck/radreply)</span></div>
           <div className="table-wrap overflow-auto max-h-[520px]">
             <table className="table table-hover text-[11px]">
               <thead className="sticky top-0 z-10"><tr><th className="px-3 py-2.5">User</th><th className="px-3 py-2.5">Profile/IP</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Synced</th></tr></thead>
@@ -81,11 +81,11 @@ export default function RadiusPage() {
                   <tr key={u.id} className="border-t border-border/70">
                     <td className="px-3 py-2.5"><div className="font-semibold">{u.full_name || u.username}</div><div className="text-xs text-muted-foreground font-mono">{u.username} {u.client_code ? `• ${u.client_code}` : ''}</div></td>
                     <td className="px-3 py-2.5 text-xs"><div>{u.profile || '-'}</div><div className="text-muted-foreground">{u.framed_ip_address || 'dynamic'}</div></td>
-                    <td className="px-3 py-2.5 text-xs"><span className={`badge ${u.status==='SYNCED'?'badge-success':u.status==='DISABLED'?'badge-warning':'badge-secondary'}`}>{u.status}</span></td>
+                    <td className="px-3 py-2.5 text-xs"><span className={`badge ${u.status==='SYNCED'?'badge-success':u.status==='DISABLED'?'badge-warning':'badge-secondary'}`} title={u.status}>{u.status==='SYNCED' ? 'Sent to routers' : u.status==='DISABLED' ? 'Blocked' : u.status}</span></td>
                     <td className="px-3 py-2.5 text-xs text-muted-foreground tabular-nums">{u.last_synced_at ? new Date(u.last_synced_at).toLocaleString() : '-'}</td>
                   </tr>
                 ))}
-                {!users.length && <tr><td colSpan={4} className="px-3 py-8 text-center text-muted-foreground">No RADIUS users synced yet. Click "Sync Users to RADIUS".</td></tr>}
+                {!users.length && <tr><td colSpan={4} className="px-3 py-8 text-center text-muted-foreground">No logins sent yet. Click “Sync subscriber logins”.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -93,7 +93,7 @@ export default function RadiusPage() {
 
         <div className="space-y-5">
           <div className="card p-4">
-            <h2 className="font-bold mb-3 flex items-center gap-2"><Zap className="w-4 h-4 text-primary" />CoA / PoD (RFC 3576)</h2>
+            <h2 className="font-bold mb-3 flex items-center gap-2"><Zap className="w-4 h-4 text-primary" />Change a live session <span className="text-[11px] font-normal text-muted-foreground">(CoA/PoD)</span></h2>
             <div className="space-y-3 text-sm">
               <label className="block"><div className="form-label">Subscriber / Username</div>
                 <select className="form-select" value={form.username} onChange={e=>setForm({...form, username: e.target.value})}>
@@ -103,9 +103,9 @@ export default function RadiusPage() {
               </label>
               <label className="block"><div className="form-label">Action</div>
                 <select className="form-select" value={form.action} onChange={e=>setForm({...form, action: e.target.value})}>
-                  <option value="DISCONNECT">DISCONNECT (PoD)</option>
-                  <option value="CHANGE_SPEED">CHANGE_SPEED (CoA)</option>
-                  <option value="RECONNECT">RECONNECT / Refresh</option>
+                  <option value="DISCONNECT">Disconnect customer now</option>
+                  <option value="CHANGE_SPEED">Change speed</option>
+                  <option value="RECONNECT">Reconnect / refresh</option>
                 </select>
               </label>
               <label className="block"><div className="form-label">Router (optional)</div>
@@ -114,18 +114,18 @@ export default function RadiusPage() {
                   {routers.map((r:any)=>(<option key={r.id} value={r.id}>{r.name}</option>))}
                 </select>
               </label>
-              <label className="block"><div className="form-label">Attributes (JSON)</div>
+              <label className="block"><div className="form-label">Speed settings (JSON) — only for “Change speed”</div>
                 <textarea className="form-control font-mono text-xs" value={form.attributes} onChange={e=>setForm({...form, attributes: e.target.value})} />
               </label>
-              <button onClick={sendCoa} disabled={!form.username} className="btn btn-primary w-full"><Send className="w-4 h-4" />Send CoA/PoD</button>
-              <p className="text-[11px] text-muted-foreground">Actions execute via simulated RFC 3576 adapter (disconnect updates live session state).</p>
+              <button onClick={sendCoa} disabled={!form.username} className="btn btn-primary w-full" title="Send CoA/PoD"><Send className="w-4 h-4" />Apply to live session</button>
+              <p className="text-[11px] text-muted-foreground">Sent to the router over UDP (RFC 3576 CoA/PoD) using its RADIUS shared secret — the router must acknowledge for the change to apply.</p>
             </div>
           </div>
         </div>
       </div>
 
       <div className="card overflow-hidden">
-        <div className="px-4 py-3 border-b border-border font-semibold flex items-center gap-2"><Unplug className="w-4 h-4 text-primary" />CoA / PoD History</div>
+        <div className="px-4 py-3 border-b border-border font-semibold flex items-center gap-2"><Unplug className="w-4 h-4 text-primary" />Live-session actions history</div>
         <div className="table-wrap overflow-auto max-h-[360px]">
           <table className="table table-hover text-[11px]">
             <thead className="sticky top-0 z-10"><tr><th className="px-3 py-2.5">Time</th><th className="px-3 py-2.5">User</th><th className="px-3 py-2.5">Action</th><th className="px-3 py-2.5">Router</th><th className="px-3 py-2.5">Status / Response</th></tr></thead>

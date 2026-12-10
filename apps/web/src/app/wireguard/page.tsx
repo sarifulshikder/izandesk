@@ -88,26 +88,26 @@ export default function WireGuardPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · Overlay VPN</span>
-          <h1 className="page-title"><span className="page-title-icon"><Cable /></span><Shield className="w-6 h-6 text-primary"/>WireGuard Overlay (NAT/CGNAT Sites)</h1>
-          <p className="page-subtitle">Plug-and-play hub-and-spoke tunnels to reach MikroTik routers without public IPs and manage <b>OLTs behind them</b>.</p>
+          <h1 className="page-title"><span className="page-title-icon"><Cable /></span>Private tunnels to faraway sites</h1>
+          <p className="page-subtitle">A private tunnel (WireGuard) lets IzanDesk reach routers that have no public internet address — including the <b>fiber cabinets behind them</b> (NAT/CGNAT sites).</p>
         </div>
         <div className="page-actions">
           <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
-          <button onClick={()=>{ setPeerForm({name:'', site_name:'', router_id:'', tunnel_ip:'', allowed_ips:'', olt_mgmt_cidrs:'', keepalive_sec:25, provision_mode:'AUTO'}); setPeerModal('new'); }} className="btn btn-primary"><Plus className="w-4 h-4"/>Add Site/Peer</button>
+          <button onClick={()=>{ setPeerForm({name:'', site_name:'', router_id:'', tunnel_ip:'', allowed_ips:'', olt_mgmt_cidrs:'', keepalive_sec:25, provision_mode:'AUTO'}); setPeerModal('new'); }} className="btn btn-primary"><Plus className="w-4 h-4"/>Add site</button>
         </div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
 
       <div className="stat-grid">
-        <Stat label="Peers Online" value={`${onlineCount}/${peers.length}`} icon={Activity} tone="success" />
-        <Stat label="Hub" value={hub?.enabled ? 'Enabled' : 'Configured'} icon={Server} tone="primary" />
-        <Stat label="Overlay" value={hub?.overlay_cidr || '10.77.0.0/16'} icon={Network} tone="info" />
-        <Stat label="Endpoint" value={hub?.endpoint_host ? `${hub.endpoint_host}:${hub.endpoint_port||hub?.listen_port||51820}` : 'Not set'} icon={Globe} tone="purple" />
+        <Stat label="Sites connected" value={`${onlineCount}/${peers.length}`} icon={Activity} tone="success" />
+        <Stat label="Tunnel hub" value={hub?.enabled ? 'On' : 'Set up'} icon={Server} tone="primary" />
+        <Stat label="Tunnel network" value={hub?.overlay_cidr || '10.77.0.0/16'} icon={Network} tone="info" />
+        <Stat label="Public address" value={hub?.endpoint_host ? `${hub.endpoint_host}:${hub.endpoint_port||hub?.listen_port||51820}` : 'Not set'} icon={Globe} tone="purple" />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-1 card p-4 space-y-3">
-          <div className="flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>Hub Configuration</h2><button onClick={()=>{ setHubForm({ ...(hub||{}), endpoint_host: hub?.endpoint_host||'', endpoint_port: hub?.endpoint_port||51820, hub_address: hub?.hub_address||'10.77.0.1/16', overlay_cidr: hub?.overlay_cidr||'10.77.0.0/16', enabled: hub?.enabled ?? true }); setHubModal(true); }} className="btn btn-ghost btn-icon"><Pencil className="w-4 h-4"/></button></div>
+          <div className="flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>Tunnel hub settings</h2><button onClick={()=>{ setHubForm({ ...(hub||{}), endpoint_host: hub?.endpoint_host||'', endpoint_port: hub?.endpoint_port||51820, hub_address: hub?.hub_address||'10.77.0.1/16', overlay_cidr: hub?.overlay_cidr||'10.77.0.0/16', enabled: hub?.enabled ?? true }); setHubModal(true); }} className="btn btn-ghost btn-icon"><Pencil className="w-4 h-4"/></button></div>
           <div className="text-xs space-y-2 text-muted-foreground">
             <Row k="Public endpoint" v={hub?.endpoint_host ? `${hub.endpoint_host}:${hub.endpoint_port||hub?.listen_port||51820}` : <span className="badge badge-warning">Set public DNS/IP (reachable by routers)</span>} />
             <Row k="Hub tunnel address" v={hub?.hub_address || '-'} />
@@ -117,7 +117,7 @@ export default function WireGuardPage() {
             <Row k="Runtime" v={runtime?.ok ? <span className="badge badge-success">OK ({runtime.source||'wg'})</span> : <span className="badge badge-warning">Unavailable (config/provisioning still works)</span>} />
           </div>
           <div className="toolbar-strip pt-1">
-            <button onClick={initHub} className="btn btn-outline"><KeyRound className="w-4 h-4"/>Init/Generate Keys</button>
+            <button onClick={initHub} className="btn btn-outline"><KeyRound className="w-4 h-4"/>Create tunnel keys</button>
           </div>
           <div className="alert alert-primary text-[11px] space-y-1">
             <div className="font-semibold text-foreground">Plug-and-play flow</div>
@@ -142,8 +142,8 @@ export default function WireGuardPage() {
                     {p.last_error && <div className="text-xs text-danger mt-1">{p.last_error}</div>}
                   </div>
                   <div className="toolbar-strip shrink-0 justify-end">
-                    <button onClick={()=>showBootstrap(p)} className="btn btn-outline btn-sm" title="Bootstrap script"><Copy className="w-3.5 h-3.5"/>Script</button>
-                    {p.router_id && <button onClick={()=>provision(p.id)} className="btn btn-primary btn-sm" title="Provision to linked router"><Play className="w-3.5 h-3.5"/>Provision</button>}
+                    <button onClick={()=>showBootstrap(p)} className="btn btn-outline btn-sm" title="Bootstrap script"><Copy className="w-3.5 h-3.5"/>Setup script</button>
+                    {p.router_id && <button onClick={()=>provision(p.id)} className="btn btn-primary btn-sm" title="Provision to linked router"><Play className="w-3.5 h-3.5"/>Send to router</button>}
                     <button onClick={()=>{ setPeerForm({ ...p, allowed_ips: (p.allowed_ips||[]).join(', '), olt_mgmt_cidrs: (p.olt_mgmt_cidrs||[]).join(', '), router_id: p.router_id||'' }); setPeerModal(p); }} className="btn btn-ghost btn-icon btn-sm"><Pencil className="w-4 h-4"/></button>
                     <button onClick={()=>delPeer(p.id)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button>
                   </div>
@@ -210,8 +210,8 @@ function Row({k,v}:any){ return <div className="flex items-start justify-between
 function Mini({label,value,tone='secondary'}:any){ return <div className={`dash-stat compact dash-stat-${tone}`}><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value text-sm break-all">{value}</span></span></div>; }
 function F({label,children}:any){ return <label className="block"><div className="form-label">{label}</div>{children}</label>; }
 function Modal({title,onClose,onSave,children,wide}:any){ return (
-  <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto"><div className={`w-full ${wide?'max-w-3xl':'max-w-2xl'} card my-8`}>
-    <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold">{title}</h2><button onClick={onClose} className="btn btn-ghost btn-icon"><X className="w-4 h-4"/></button></div>
+  <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className={`w-full ${wide?'max-w-3xl':'max-w-2xl'} card my-8`}>
+    <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold">{title}</h2><button onClick={onClose} className="btn btn-ghost btn-icon" aria-label="Close"><X className="w-4 h-4"/></button></div>
     <div className="p-5">{children}</div>
     <div className="px-5 py-4 border-t border-border flex justify-end gap-2"><button onClick={onClose} className="btn btn-outline">Cancel</button><button onClick={onSave} className="btn btn-primary">Save</button></div>
   </div></div>

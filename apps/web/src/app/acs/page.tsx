@@ -232,12 +232,12 @@ export default function AcsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · CPE Management</span>
-          <h1 className="page-title"><span className="page-title-icon"><Network /></span><Wifi className="w-6 h-6 text-primary"/>ACS / TR-069 (GenieACS)</h1>
-          <p className="page-subtitle">Manage CPE devices via GenieACS: connected clients, live traffic/stats, Wi-Fi, diagnostics, and full parameter output.</p>
+          <h1 className="page-title"><span className="page-title-icon"><Network /></span>Home Wi-Fi devices</h1>
+          <p className="page-subtitle">Customer home routers (CPEs), managed remotely via GenieACS — see who is connected, check Wi-Fi, restart a device, or run diagnostics without a visit.</p>
         </div>
         <div className="page-actions">
           <button onClick={loadDevices} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button>
-          <button onClick={sync} disabled={!canDanger || !status?.configured || busy==='Sync'} className="btn btn-primary"><Database className="w-4 h-4"/>Sync from ACS</button>
+          <button onClick={sync} disabled={!canDanger || !status?.configured || busy==='Sync'} className="btn btn-primary" title="Sync from ACS"><Database className="w-4 h-4"/>Sync devices</button>
         </div>
       </div>
 
@@ -292,9 +292,9 @@ export default function AcsPage() {
                   <div className="text-xs text-muted-foreground mt-1">Serial: {detail?.summary?.serial_number || selected.serial_number || '-'} • IP: {detail?.summary?.ip_address || selected.ip_address || '-'} • Last inform: {fmtDate(detail?.summary?.last_inform_at || selected.last_inform_at)}</div>
                 </div>
                 <div className="page-actions">
-                  <button onClick={refreshDevice} disabled={!canManage || busy==='Refresh'} className="btn btn-outline btn-sm"><RotateCcw className="w-3.5 h-3.5"/>Refresh Object</button>
-                  <button onClick={rebootDevice} disabled={!canDanger || busy==='Reboot'} className="btn btn-warning btn-sm"><Power className="w-3.5 h-3.5"/>Reboot</button>
-                  {String(user?.role)==='SUPER_ADMIN' && <button onClick={factoryReset} disabled={busy==='Factory reset'} className="btn btn-danger btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>Factory Reset</button>}
+                  <button onClick={refreshDevice} disabled={!canManage || busy==='Refresh'} className="btn btn-outline btn-sm"><RotateCcw className="w-3.5 h-3.5"/>Refresh this device</button>
+                  <button onClick={rebootDevice} disabled={!canDanger || busy==='Reboot'} className="btn btn-warning btn-sm" title="Reboot"><Power className="w-3.5 h-3.5"/>Restart device</button>
+                  {String(user?.role)==='SUPER_ADMIN' && <button onClick={factoryReset} disabled={busy==='Factory reset'} className="btn btn-danger btn-sm" title="Factory Reset"><AlertTriangle className="w-3.5 h-3.5"/>Reset to factory</button>}
                 </div>
               </div>
 
@@ -351,14 +351,14 @@ export default function AcsPage() {
                     </div>
                     <div className="page-actions">
                       {!autoPolling ? (
-                        <button onClick={autoDiagnose} disabled={!canManage || !!busy} className="btn btn-primary btn-sm"><Play className="w-3.5 h-3.5"/>Auto Diagnose (Full)</button>
+                        <button onClick={autoDiagnose} disabled={!canManage || !!busy} className="btn btn-primary btn-sm" title="Auto Diagnose (Full)"><Play className="w-3.5 h-3.5"/>Run full check</button>
                       ) : (
-                        <button onClick={stopAutoDiagnose} className="btn btn-warning btn-sm">Stop Auto</button>
+                        <button onClick={stopAutoDiagnose} className="btn btn-warning btn-sm">Stop check</button>
                       )}
-                      <button onClick={discoverParameters} disabled={!canManage || !!busy} className="btn btn-outline btn-sm">Discover Parameters</button>
-                      <button onClick={()=>diagnosticRefresh('basic')} disabled={!canManage || !!busy} className="btn btn-outline btn-sm">Refresh Basic</button>
-                      <button onClick={()=>diagnosticRefresh('standard')} disabled={!canManage || !!busy} className="btn btn-primary btn-sm">Refresh Hosts/Wi-Fi/Stats</button>
-                      <button onClick={()=>diagnosticRefresh('auto')} disabled={!canManage || !!busy} className="btn btn-outline btn-sm">Refresh TR-098+TR-181</button>
+                      <button onClick={discoverParameters} disabled={!canManage || !!busy} className="btn btn-outline btn-sm">Discover device settings</button>
+                      <button onClick={()=>diagnosticRefresh('basic')} disabled={!canManage || !!busy} className="btn btn-outline btn-sm">Quick refresh</button>
+                      <button onClick={()=>diagnosticRefresh('standard')} disabled={!canManage || !!busy} className="btn btn-primary btn-sm">Refresh Wi-Fi &amp; usage</button>
+                      <button onClick={()=>diagnosticRefresh('auto')} disabled={!canManage || !!busy} className="btn btn-outline btn-sm">Deep refresh (TR-098/181)</button>
                       <button onClick={reloadLive} disabled={busy==='detail' || autoPolling} className="btn btn-outline btn-sm"><RefreshCw className="w-3.5 h-3.5"/>Reload Live Data</button>
                     </div>
                   </div>

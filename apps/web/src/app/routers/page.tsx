@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network, Radio, Gauge, Router } from 'lucide-react';
+import { OnuStatusBadge } from '@/components/olt/friendly';
 
 const modeBadge = (m: string) => m === 'RADIUS' ? 'badge badge-purple' : m === 'REST' ? 'badge badge-teal' : 'badge badge-info';
 const statusBadge = (s: string) => String(s || '').toUpperCase() === 'ONLINE' ? 'badge badge-success' : String(s || '').toUpperCase() === 'OFFLINE' ? 'badge badge-danger' : 'badge badge-secondary';
@@ -136,27 +137,27 @@ export default function RoutersPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network operations · Access layer</span>
-          <h1 className="page-title"><span className="page-title-icon"><Router /></span><Network className="w-6 h-6 text-primary" />Network &amp; NAS Overview</h1>
-          <p className="page-subtitle">Manage RouterOS (API/REST) and RADIUS NAS devices, sessions and live telemetry.</p>
+          <h1 className="page-title"><span className="page-title-icon"><Router /></span>Routers &amp; network gateways</h1>
+          <p className="page-subtitle">The routers that connect subscribers to the internet — check which are working, how many customers are online, and total traffic.</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <button onClick={load} className="btn btn-outline inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`} />Refresh</button>
-          <button onClick={()=>{setForm({name:'',host:'',integration_mode:'API',api_port:8728,rest_port:443,username:'admin',password:'',router_type:'MIKROTIK',ros_version:'v7',use_ssl:false,site:'',is_enabled:true,radius_secret:'',coa_port:3799,nas_identifier:'',snmp_enabled:false,snmp_community:'public',snmp_port:161}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4"/>Add Router / NAS</button>
+          <button onClick={()=>{setForm({name:'',host:'',integration_mode:'API',api_port:8728,rest_port:443,username:'admin',password:'',router_type:'MIKROTIK',ros_version:'v7',use_ssl:false,site:'',is_enabled:true,radius_secret:'',coa_port:3799,nas_identifier:'',snmp_enabled:false,snmp_community:'public',snmp_port:161}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4"/>Add router</button>
         </div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
 
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
-        <Stat label="Routers/NAS Online" value={`${stats.online}/${stats.total}`} icon={Server} accent="text-success" />
-        <Stat label="API/REST" value={stats.apiRest} icon={Link2} accent="text-info" />
-        <Stat label="RADIUS NAS" value={stats.radius} icon={ShieldCheck} accent="text-purple" />
-        <Stat label="Active Sessions" value={summary.online || 0} icon={Wifi} accent="text-teal" />
-        <Stat label="Aggregate RX" value={fmtBps(summary.aggRxBps||0)} icon={ArrowDown} accent="text-info" />
-        <Stat label="Aggregate TX" value={fmtBps(summary.aggTxBps||0)} icon={ArrowUp} accent="text-indigo" />
+        <Stat label="Routers working" value={`${stats.online}/${stats.total}`} icon={Server} accent="text-success" />
+        <Stat label="Managed directly" value={stats.apiRest} icon={Link2} accent="text-info" />
+        <Stat label="Central-login routers" value={stats.radius} icon={ShieldCheck} accent="text-purple" />
+        <Stat label="Customers online now" value={summary.online || 0} icon={Wifi} accent="text-teal" />
+        <Stat label="Download (all customers)" value={fmtBps(summary.aggRxBps||0)} icon={ArrowDown} accent="text-info" />
+        <Stat label="Upload (all customers)" value={fmtBps(summary.aggTxBps||0)} icon={ArrowUp} accent="text-indigo" />
       </div>
 
       <div className="card p-4">
-        <h2 className="font-bold mb-3 flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>Routers & NAS <span className="text-xs font-normal text-muted-foreground">({routers.length})</span></h2>
+        <h2 className="font-bold mb-3 flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>All routers <span className="text-xs font-normal text-muted-foreground">({routers.length})</span></h2>
         <div className="space-y-3 max-h-[760px] overflow-auto">
           {routers.map(r => {
             const m = String(r.integration_mode||'API').toUpperCase();
@@ -169,7 +170,7 @@ export default function RoutersPage() {
                         {r.name} <ExternalLink className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100" />
                       </Link>
                       <span className={modeBadge(m)}>{m}</span>
-                      <span className={statusBadge(r.status)}>{r.status}</span>
+                      <OnuStatusBadge status={r.status} />
                       {r.snmp_enabled && <span className="badge badge-teal" title={`SNMP v2c • UDP ${r.snmp_port||161}`}>SNMP</span>}
                       <span className="text-[10px] text-muted-foreground">{r.router_type} {r.ros_version}</span>
                     </div>
@@ -180,7 +181,7 @@ export default function RoutersPage() {
                     </div>
                   </div>
                   <div className="flex gap-1 shrink-0 flex-wrap justify-end">
-                    <Link href={`/routers/${r.id}`} className="p-2 rounded-lg hover:bg-muted" title="Open 360° view"><ExternalLink className="w-4 h-4"/></Link>
+                    <Link href={`/routers/${r.id}`} className="p-2 rounded-lg hover:bg-muted" title="Open details"><ExternalLink className="w-4 h-4"/></Link>
                     <button onClick={()=>testConn(r.id)} className="p-2 rounded-lg hover:bg-muted" title="Test connection"><Play className="w-4 h-4"/></button>
                     <button onClick={()=>testSnmp(r)} className="p-2 rounded-lg hover:bg-teal/10 text-teal" title="Test SNMP"><Radio className="w-4 h-4"/></button>
                     <button onClick={()=>syncPlanSpeeds(r)} className="p-2 rounded-lg hover:bg-info/10 text-info" title="Sync plan speeds from router"><Gauge className="w-4 h-4"/></button>
@@ -192,33 +193,33 @@ export default function RoutersPage() {
                 </div>
                 {m !== 'RADIUS' ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
-                    <Meter icon={Cpu} label="CPU" value={`${Number(r.cpu_load||0).toFixed(1)}%`} />
-                    <Meter icon={HardDrive} label="Memory" value={`${Number(r.memory_used_mb||0).toFixed(0)}/${Number(r.memory_total_mb||0).toFixed(0)} MB`} />
-                    <Meter icon={ArrowDown} label="RX" value={fmtBps(Number(r.rx_bps||0))} />
-                    <Meter icon={ArrowUp} label="TX" value={fmtBps(Number(r.tx_bps||0))} />
+                    <Meter icon={Cpu} label="Processor load" value={`${Number(r.cpu_load||0).toFixed(1)}%`} />
+                    <Meter icon={HardDrive} label="Memory used" value={`${Number(r.memory_used_mb||0).toFixed(0)}/${Number(r.memory_total_mb||0).toFixed(0)} MB`} />
+                    <Meter icon={ArrowDown} label="Download" value={fmtBps(Number(r.rx_bps||0))} />
+                    <Meter icon={ArrowUp} label="Upload" value={fmtBps(Number(r.tx_bps||0))} />
                   </div>
                 ) : (
-                  <div className="mt-3 text-xs p-2 rounded-lg bg-purple/5 border border-purple/20 text-purple inline-flex items-center gap-2"><ShieldCheck className="w-4 h-4"/>RADIUS NAS • AAA/CoA pool. Open 360° view for details.</div>
+                  <div className="mt-3 text-xs p-2 rounded-lg bg-purple/5 border border-purple/20 text-purple inline-flex items-center gap-2"><ShieldCheck className="w-4 h-4"/>Uses the central login system (RADIUS). Open details for sessions and sync.</div>
                 )}
                 <div className="flex items-center justify-between gap-2 mt-2 text-[11px] text-muted-foreground">
                   <span>Uptime: {formatUptime(Number(r.uptime_seconds||0))} • Last seen: {r.last_seen_at ? new Date(r.last_seen_at).toLocaleTimeString() : '-'}</span>
-                  <Link href={`/routers/${r.id}`} className="text-primary hover:underline inline-flex items-center gap-1">Open 360° <ExternalLink className="w-3 h-3" /></Link>
+                  <Link href={`/routers/${r.id}`} className="text-primary hover:underline inline-flex items-center gap-1">Open details <ExternalLink className="w-3 h-3" /></Link>
                 </div>
               </div>
             );
           })}
-          {!routers.length && <div className="text-sm text-muted-foreground py-8 text-center">No routers configured. Click “Add Router / NAS” to get started.</div>}
+          {!routers.length && <div className="text-sm text-muted-foreground py-8 text-center">No routers yet. Click “Add router” to get started.</div>}
         </div>
       </div>
 
       {importRouter && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-4xl card my-8">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-4xl card my-8">
           <div className="flex items-center justify-between px-5 py-4 border-b border-border">
             <div>
               <h2 className="font-bold">Import from MikroTik</h2>
               <div className="text-xs text-muted-foreground mt-0.5">{importRouter.name} ({importRouter.host}) — PPP/Hotspot users & profiles/packages</div>
             </div>
-            <button onClick={()=>setImportRouter(null)} className="p-2 rounded-lg hover:bg-muted"><X className="w-4 h-4"/></button>
+            <button onClick={()=>setImportRouter(null)} className="p-2 rounded-lg hover:bg-muted" aria-label="Close"><X className="w-4 h-4"/></button>
           </div>
           <div className="p-5 space-y-4">
             <div className="flex flex-col md:flex-row gap-3 md:items-end">
