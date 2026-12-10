@@ -35,6 +35,7 @@ export default function OltsPage() {
   const [selectedOlt, setSelectedOlt] = useState<string>('');
   const [onuStatusFilter, setOnuStatusFilter] = useState<string>('');
   const [linkedOnly, setLinkedOnly] = useState(false);
+  const [allOnly, setAllOnly] = useState(false);
   const [oltStatusFilter, setOltStatusFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export default function OltsPage() {
     setOnuStatusFilter(onuStatus);
     setOltStatusFilter(oltStatus);
     setLinkedOnly(!onuStatus && searchParams?.get('linked') === '1');
+    setAllOnly(!onuStatus && searchParams?.get('linked') !== '1' && searchParams?.get('all') === '1');
   }, [searchParams]);
 
   const load = useCallback(async () => {
@@ -103,6 +105,7 @@ export default function OltsPage() {
   }, [olts, oltStatusFilter]);
 
   const filteredOnus = useMemo(() => {
+    if (allOnly && !onuStatusFilter && !linkedOnly) return onus;
     if (linkedOnly && !onuStatusFilter) return onus.filter((o: any) => o.subscriber_id);
     if (!onuStatusFilter) return [] as any[];
     return onus.filter(o => {
@@ -114,7 +117,7 @@ export default function OltsPage() {
       if (onuStatusFilter === 'WARNING') return opt === 'WARNING';
       return st === onuStatusFilter || opt === onuStatusFilter;
     });
-  }, [onus, onuStatusFilter, linkedOnly]);
+  }, [onus, onuStatusFilter, linkedOnly, allOnly]);
 
   return (
     <div className="space-y-5">
@@ -136,7 +139,7 @@ export default function OltsPage() {
 
       <div className="stat-grid-7">
         <Stat label="Fiber cabinets (OLT)" value={stats.olts} sub={`${stats.onlineOlts} working`} tone="primary" icon={Server} href="/olts" />
-        <Stat label="Home devices (ONU)" value={stats.onus} sub={selected ? 'in selected cabinet' : 'all cabinets'} tone="teal" icon={Radio} href="/olts" />
+        <Stat label="Home devices (ONU)" value={stats.onus} sub={selected ? 'in selected cabinet' : 'all cabinets'} tone="teal" icon={Radio} href="/olts?all=1" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
         <Stat label="New devices found" value={stats.discovered} sub="waiting to be activated" tone="warning" icon={Search} href="/olts?onu_status=DISCOVERED" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
         <Stat label="Matched to customers" value={stats.linked} sub="have a customer account" tone="success" icon={Wifi} href="/olts?linked=1" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
         <Stat label="Weak signal" value={stats.warning} sub="worth checking soon" tone="orange" icon={Activity} href="/olts?onu_status=WARNING" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
@@ -144,23 +147,24 @@ export default function OltsPage() {
         <Stat label="View" value={selected ? <span className="text-base">{selected.name}</span> : 'All OLTs'} sub={selected ? 'filtered' : 'no filter'} tone="purple" icon={Package} />
       </div>
 
-      {(onuStatusFilter || oltStatusFilter || linkedOnly) && (
+      {(onuStatusFilter || oltStatusFilter || linkedOnly || allOnly) && (
         <div className="card p-4 scroll-mt-24" id="attention-card">
           <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
             <div>
-              <h2 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning" />Devices needing attention</h2>
+              <h2 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning" />{allOnly && !onuStatusFilter && !linkedOnly ? 'All home devices' : 'Devices needing attention'}</h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {onuStatusFilter === 'CRITICAL_LOS' ? `Showing ${filteredOnus.length} device(s) with signal problems or no signal.` : linkedOnly && !onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matched to a customer.` : onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matching “${onuStatusFilter}”.` : ''}
+                {allOnly && !onuStatusFilter && !linkedOnly ? `Showing all ${filteredOnus.length} device(s) across all cabinets.` : onuStatusFilter === 'CRITICAL_LOS' ? `Showing ${filteredOnus.length} device(s) with signal problems or no signal.` : linkedOnly && !onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matched to a customer.` : onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matching “${onuStatusFilter}”.` : ''}
                 {oltStatusFilter ? ` Showing ${filteredOlts.length} cabinet(s) matching “${oltStatusFilter}”.` : ''}
               </p>
             </div>
             <div className="flex gap-2">
               {onuStatusFilter && <button onClick={()=>setOnuStatusFilter('')} className="btn btn-outline btn-sm">Clear device filter</button>}
               {linkedOnly && <button onClick={()=>setLinkedOnly(false)} className="btn btn-outline btn-sm">Clear matched filter</button>}
+              {allOnly && !onuStatusFilter && !linkedOnly && <button onClick={()=>setAllOnly(false)} className="btn btn-outline btn-sm">Clear all-devices filter</button>}
               {oltStatusFilter && <button onClick={()=>setOltStatusFilter('')} className="btn btn-outline btn-sm">Clear OLT filter</button>}
             </div>
           </div>
-          {(onuStatusFilter || linkedOnly) && (
+          {(onuStatusFilter || linkedOnly || allOnly) && (
             <div className="overflow-auto">
               <table className="table table-hover text-[11px] w-full">
                 <thead><tr><th className="px-2 py-2 text-left">Device</th><th className="px-2 py-2 text-left">Fiber cabinet</th><th className="px-2 py-2 text-left">Port</th><th className="px-2 py-2 text-left">Status</th><th className="px-2 py-2 text-left">Signal</th><th className="px-2 py-2 text-left">Signal strength</th><th className="px-2 py-2 text-left">Customer</th><th className="px-2 py-2 text-right">Action</th></tr></thead>
