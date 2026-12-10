@@ -92,6 +92,20 @@ async function main() {
   const sanitized = helpers.sanitizeOlt({ name: 'x', password: 'p', enable_password: 'e', snmp_community: 'c' });
   check('sanitizeOlt strips secrets', !('enable_password' in sanitized) && !('password' in sanitized) && sanitized.has_enable_password === true && sanitized.has_password === true);
 
+  // Discovery slot dedupe: renamed device must update the slot row, not duplicate it
+  const oltRoutes = require('../dist/routes/olt.js');
+  const dupRows = [
+    { serial_number: 'EPON01ONU7', status: 'ONLINE', subscriber_id: null, updated_at: '2026-11-14T09:08:44Z' },
+    { serial_number: 'EPON01ONU7_Milon', status: 'ONLINE', subscriber_id: null, updated_at: '2026-11-18T12:08:41Z' },
+  ];
+  check('pickSlotKeeper: exact live serial wins', oltRoutes.pickSlotKeeper(dupRows, 'EPON01ONU7_Milon')?.serial_number === 'EPON01ONU7_Milon');
+  check('pickSlotKeeper: linked row wins over unlinked newer', oltRoutes.pickSlotKeeper([
+    { serial_number: 'NEW', subscriber_id: 'sub-1', updated_at: '2026-11-14T00:00:00Z' },
+    { serial_number: 'OLD', subscriber_id: null, updated_at: '2026-11-19T00:00:00Z' },
+  ], 'OTHER')?.serial_number === 'NEW');
+  check('pickSlotKeeper: latest wins among unlinked', oltRoutes.pickSlotKeeper(dupRows, 'RENAMED_AGAIN')?.serial_number === 'EPON01ONU7_Milon');
+  check('pickSlotKeeper: empty -> null', oltRoutes.pickSlotKeeper([], 'X') === null);
+
   console.log(`audit-hardening: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }

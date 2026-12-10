@@ -9,6 +9,21 @@ import { getOnuOpticalHistory, recordOnuOpticalSamples } from '../integrations/t
 import { provisionOnu, rebootOnu, deauthorizeOnu, parsePonPort, type ProvisionTransport } from '../integrations/olt-provisioning';
 
 const router: Router = Router();
+
+/** Choose which existing row a discovered ONU updates when several rows
+ *  claim the same physical slot (olt + PON + onu_id). Exact serial match
+ *  wins (the slot's current device), then linked-to-subscriber, then the
+ *  most recently updated. Prevents rename-driven duplicate registrations. */
+export function pickSlotKeeper(rows: any[], liveSerial?: string | null): any | null {
+  if (!rows?.length) return null;
+  if (liveSerial) {
+    const exact = rows.find((r: any) => r.serial_number === liveSerial);
+    if (exact) return exact;
+  }
+  const linked = rows.filter((r: any) => r.subscriber_id);
+  const poolRows = linked.length ? linked : rows;
+  return [...poolRows].sort((a: any, b: any) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0] || null;
+}
 router.use(networkGuard);
 
 function opticalStatus(rx: number | null) {
@@ -152,7 +167,30 @@ router.post('/olts/:id/discover', asyncHandler(async (req, res) => {
     const dist = n.distance_m != null ? Math.round(Number(n.distance_m)) : null;
     const lastDown = n.last_down_cause ? String(n.last_down_cause) : null;
     const status = ['ONLINE','OFFLINE','DISCOVERED','AUTHORIZED','LOS','DYING_GASP'].includes(String(n.status||'').toUpperCase()) ? String(n.status).toUpperCase() : 'DISCOVERED';
-    const r = await pool.query(`INSERT INTO onus(olt_id,pon_port,onu_id,serial_number,name,status,rx_power_dbm,tx_power_dbm,temperature_c,voltage_v,tx_bias_ma,mac_address,distance_m,last_down_cause,last_seen_at)
+    const params = [olt.id, n.pon_port || '0/1/1', n.onu_id || null, n.serial_number, n.name || `ONU-${n.serial_number}`, status, rx, tx, temp, volt, bias, mac, dist, lastDown];
+    // Slot-aware dedupe: the same physical slot (olt + PON + onu_id) must
+    // keep ONE row even when the device was renamed on the OLT (which changes
+    // the synthetic serial). Re-discovering a renamed device updates the
+    // keeper row instead of inserting a duplicate registration.
+    const slotRows = n.onu_id ? (await pool.query(`SELECT * FROM onus WHERE olt_id=$1 AND pon_port=$2 AND onu_id=$3`, [olt.id, n.pon_port || '0/1/1', String(n.onu_id)])).rows : [];
+    const keeper = pickSlotKeeper(slotRows, n.serial_number);
+    const r = keeper ? await pool.query(`UPDATE onus SET
+        pon_port=$1::text, serial_number=$3::text,
+        name=COALESCE(NULLIF($4::text,''), onus.name),
+        onu_id=COALESCE($2::text, onus.onu_id),
+        rx_power_dbm=COALESCE($6::numeric,onus.rx_power_dbm),
+        tx_power_dbm=COALESCE($7::numeric,onus.tx_power_dbm),
+        temperature_c=COALESCE($8::numeric,onus.temperature_c),
+        voltage_v=COALESCE($9::numeric,onus.voltage_v),
+        tx_bias_ma=COALESCE($10::numeric,onus.tx_bias_ma),
+        mac_address=COALESCE($11::text,onus.mac_address),
+        distance_m=COALESCE($12::numeric,onus.distance_m),
+        last_down_cause=COALESCE($13::text,onus.last_down_cause),
+        last_seen_at=now(),
+        status=CASE WHEN onus.status='AUTHORIZED' THEN onus.status ELSE $5::text END,
+        updated_at=now()
+      WHERE id=$14 RETURNING *`, [...params.slice(1), keeper.id])
+    : await pool.query(`INSERT INTO onus(olt_id,pon_port,onu_id,serial_number,name,status,rx_power_dbm,tx_power_dbm,temperature_c,voltage_v,tx_bias_ma,mac_address,distance_m,last_down_cause,last_seen_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())
       ON CONFLICT (olt_id, pon_port, serial_number) DO UPDATE SET
         name=COALESCE(NULLIF($5,''), onus.name),
@@ -168,8 +206,7 @@ router.post('/olts/:id/discover', asyncHandler(async (req, res) => {
         last_seen_at=now(),
         status=CASE WHEN onus.status='AUTHORIZED' THEN onus.status ELSE $6 END,
         updated_at=now()
-      RETURNING *`,
-      [olt.id, n.pon_port || '0/1/1', n.onu_id || null, n.serial_number, n.name || `ONU-${n.serial_number}`, status, rx, tx, temp, volt, bias, mac, dist, lastDown]);
+      RETURNING *`, params);
     discovered.push({ ...r.rows[0], optical_status: opticalStatus(r.rows[0].rx_power_dbm != null ? Number(r.rows[0].rx_power_dbm) : null) });
   }
   if (discovered.length) {

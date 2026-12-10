@@ -95,12 +95,14 @@ export async function initQueues(): Promise<boolean> {
           if (!handler) throw new Error(`No handler registered for ${def.name}:${job.name}`);
           return await handler(job);
         },
-        // Paused at birth: BullMQ workers consume immediately, and repeatable
-        // jobs persisted from a previous boot become due at once — before
-        // registerQueueHandler() calls run in startSchedulers. Workers are
-        // resumed via resumeQueues() after every handler is registered.
-        { connection, concurrency: def.concurrency, paused: true },
+        { connection, concurrency: def.concurrency },
       );
+      // Pause immediately: BullMQ workers consume as soon as they connect,
+      // and repeatable jobs persisted from a previous boot become due at
+      // once — before registerQueueHandler() calls run in startSchedulers.
+      // Workers are resumed via resumeQueues() after registration; the
+      // processor's boot grace covers jobs fetched in this tiny window.
+      try { await w.pause(); } catch { /* ignore */ }
       w.on('failed', (job, err) => {
         logger.warn({ queue: def.name, job: job?.name, jobId: job?.id, err: err?.message }, '[Queues] job failed');
       });
