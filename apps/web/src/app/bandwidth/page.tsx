@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Plus, Pencil, Trash2, RefreshCw, Zap, Router, X, Download } from 'lucide-react';
+import { Plus, Pencil, Trash2, RefreshCw, Zap, Router, X, Download, Gauge } from 'lucide-react';
 
 export default function BandwidthPage() {
   const { token } = useAuth();
@@ -91,7 +91,7 @@ export default function BandwidthPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · QoS</span>
-          <h1 className="page-title">Bandwidth &amp; QoS Packages</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Gauge /></span>Bandwidth &amp; QoS Packages</h1>
           <p className="page-subtitle">Manage speed packages, burst limits, queue types and sync to MikroTik routers (Simple Queues / Queue Trees).</p>
         </div>
         <div className="page-actions">

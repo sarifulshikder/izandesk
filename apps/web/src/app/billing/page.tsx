@@ -172,7 +172,7 @@ export default function BillingPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Revenue operations · Billing core</span>
-          <h1 className="page-title">Billing &amp; Payments</h1>
+          <h1 className="page-title"><span className="page-title-icon"><CreditCard /></span>Billing &amp; Payments</h1>
           <p className="page-subtitle">Invoicing, collections, due enforcement and gateway settlement in one workspace.</p>
         </div>
         <div className="page-actions">

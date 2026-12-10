@@ -68,7 +68,7 @@ export default function ReportsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Business intelligence · Reporting</span>
-          <h1 className="page-title"><BarChart3 className="w-6 h-6 text-primary"/>Reports &amp; Analytics</h1>
+          <h1 className="page-title"><span className="page-title-icon"><BarChart3 /></span><BarChart3 className="w-6 h-6 text-primary"/>Reports &amp; Analytics</h1>
           <p className="page-subtitle">Operational and financial reports, exports and scheduled delivery.</p>
         </div>
         <div className="page-actions">

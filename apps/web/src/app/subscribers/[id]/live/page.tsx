@@ -192,7 +192,7 @@ export default function SubscriberLivePage() {
           <Link href="/subscribers" className="btn btn-outline btn-icon mt-0.5" title="Back to subscribers"><ArrowLeft className="w-4 h-4"/></Link>
           <div>
             <span className="page-eyebrow">Client operations · Live diagnostics</span>
-            <h1 className="page-title">Subscriber Live Dashboard</h1>
+            <h1 className="page-title"><span className="page-title-icon"><Activity /></span>Subscriber Live Dashboard</h1>
             <p className="page-subtitle">{sub.full_name || 'Subscriber'} {sub.client_code ? `• ${sub.client_code}` : ''} {sub.username ? `• ${sub.username}` : ''}</p>
           </div>
         </div>

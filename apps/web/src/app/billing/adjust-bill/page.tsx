@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Receipt } from 'lucide-react';
+import { RefreshCw, Receipt, SlidersHorizontal } from 'lucide-react';
 
 function money(v: any) { const n = Number(v || 0); return `৳${n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
 
@@ -72,7 +72,7 @@ export default function AdjustBillPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Revenue operations · Bill adjustments</span>
-          <h1 className="page-title">Adjust Bill</h1>
+          <h1 className="page-title"><span className="page-title-icon"><SlidersHorizontal /></span>Adjust Bill</h1>
           <p className="page-subtitle">Record bill adjustments/corrections against invoices (posted as finance adjustment transactions).</p>
         </div>
         <div className="page-actions">

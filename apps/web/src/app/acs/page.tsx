@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Wifi, Server, Power, RotateCcw, Link2, Search, AlertTriangle, CheckCircle2, XCircle, Activity, Settings2, ListChecks, Database, FileCode2, Bug, Play, Gauge, Users, Radio, Binary } from 'lucide-react';
+import { RefreshCw, Wifi, Server, Power, RotateCcw, Link2, Search, AlertTriangle, CheckCircle2, XCircle, Activity, Settings2, ListChecks, Database, FileCode2, Bug, Play, Gauge, Users, Radio, Binary, Network } from 'lucide-react';
 
 function fmtDate(v: any) { if (!v) return '-'; try { return new Date(v).toLocaleString(); } catch { return String(v); } }
 function bytesHuman(n: any) {
@@ -232,7 +232,7 @@ export default function AcsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · CPE Management</span>
-          <h1 className="page-title"><Wifi className="w-6 h-6 text-primary"/>ACS / TR-069 (GenieACS)</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Network /></span><Wifi className="w-6 h-6 text-primary"/>ACS / TR-069 (GenieACS)</h1>
           <p className="page-subtitle">Manage CPE devices via GenieACS: connected clients, live traffic/stats, Wi-Fi, diagnostics, and full parameter output.</p>
         </div>
         <div className="page-actions">

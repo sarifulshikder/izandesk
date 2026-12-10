@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ResellerPortal } from '@/components/resellers/reseller-portal';
-import { RefreshCw, Wallet, Users, Building2, Plus, ChevronRight, Pencil, X, Save } from 'lucide-react';
+import { RefreshCw, Wallet, Users, Building2, Plus, ChevronRight, Pencil, X, Save, Store } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -85,7 +85,7 @@ export default function ResellersOverviewPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Partner network · Reseller management</span>
-          <h1 className="page-title">Reseller Portal</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Store /></span>Reseller Portal</h1>
           <p className="page-subtitle">Open a reseller to access the full partner portal: dashboard, users, online sessions, balance/sharing reports, payments, and ONU list.</p>
         </div>
         <div className="page-actions">

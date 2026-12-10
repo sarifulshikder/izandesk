@@ -73,7 +73,7 @@ export default function TaxProfilesPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Billing · Tax configuration</span>
-          <h1 className="page-title">Tax &amp; VAT Profiles</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Percent /></span>Tax &amp; VAT Profiles</h1>
           <p className="page-subtitle">Reusable tax rates assigned per subscriber. A profile rate overrides the subscriber&apos;s own tax percentage on future invoices.</p>
         </div>
         <div className="page-actions">

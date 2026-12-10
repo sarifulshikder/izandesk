@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Plus, Pencil, Trash2, Shield, Server, KeyRound, Copy, Play, Network, Activity, X, Globe } from 'lucide-react';
+import { RefreshCw, Plus, Pencil, Trash2, Shield, Server, KeyRound, Copy, Play, Network, Activity, X, Globe, Cable } from 'lucide-react';
 
 function fmtBytes(n: number) {
   if (!n) return '0 B';
@@ -88,7 +88,7 @@ export default function WireGuardPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · Overlay VPN</span>
-          <h1 className="page-title"><Shield className="w-6 h-6 text-primary"/>WireGuard Overlay (NAT/CGNAT Sites)</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Cable /></span><Shield className="w-6 h-6 text-primary"/>WireGuard Overlay (NAT/CGNAT Sites)</h1>
           <p className="page-subtitle">Plug-and-play hub-and-spoke tunnels to reach MikroTik routers without public IPs and manage <b>OLTs behind them</b>.</p>
         </div>
         <div className="page-actions">

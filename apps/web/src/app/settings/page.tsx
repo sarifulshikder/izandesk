@@ -172,7 +172,7 @@ export default function SettingsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Workspace administration · Control plane</span>
-          <h1 className="page-title"><SettingsIcon className="w-6 h-6"/>Settings &amp; Security</h1>
+          <h1 className="page-title"><span className="page-title-icon"><SettingsIcon /></span>Settings &amp; Security</h1>
           <p className="page-subtitle">Company profile, security policy, notifications, branding, billing defaults and network parameters — every change audited.</p>
         </div>
         {!isAdmin && <span className="badge badge-warning">Read-only · SUPER_ADMIN can edit</span>}

@@ -39,7 +39,7 @@ export default function HotspotPage() {
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
-        <div><span className="page-eyebrow">Network · Hotspot</span><h1 className="page-title"><Wifi className="w-6 h-6 text-primary"/>Hotspot Vouchers</h1><p className="page-subtitle">Prepaid voucher generation, sales, activation/expiry and reconciliation (Phase 7). Live NAS/hotspot enforcement requires controller/RADIUS integration.</p></div>
+        <div><span className="page-eyebrow">Network · Hotspot</span><h1 className="page-title"><span className="page-title-icon"><Wifi /></span><Wifi className="w-6 h-6 text-primary"/>Hotspot Vouchers</h1><p className="page-subtitle">Prepaid voucher generation, sales, activation/expiry and reconciliation (Phase 7). Live NAS/hotspot enforcement requires controller/RADIUS integration.</p></div>
         <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button></div>
       </div>
       {err && <div className="alert alert-danger">{err}</div>}

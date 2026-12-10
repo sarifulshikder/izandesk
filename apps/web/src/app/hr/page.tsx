@@ -4,7 +4,7 @@ import { todayYmd } from '@/lib/timezone';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Plus, UsersRound } from 'lucide-react';
+import { RefreshCw, Plus, UsersRound, Users } from 'lucide-react';
 
 function money(v:any){ const n=Number(v||0); return `৳${n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
 
@@ -52,7 +52,7 @@ export default function HrPage() {
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
-        <div><span className="page-eyebrow">People operations · HR &amp; payroll</span><h1 className="page-title"><UsersRound className="w-6 h-6 text-primary"/>HR &amp; Payroll</h1><p className="page-subtitle">Employees, attendance, leave, commissions and payroll (Phase 7).</p></div>
+        <div><span className="page-eyebrow">People operations · HR &amp; payroll</span><h1 className="page-title"><span className="page-title-icon"><Users /></span><UsersRound className="w-6 h-6 text-primary"/>HR &amp; Payroll</h1><p className="page-subtitle">Employees, attendance, leave, commissions and payroll (Phase 7).</p></div>
         <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button></div>
       </div>
       {err && <div className="alert alert-danger">{err}</div>}

@@ -116,7 +116,7 @@ export default function MigrationPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Data · Migration</span>
-          <h1 className="page-title">Subscriber Migration</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Database /></span>Subscriber Migration</h1>
           <p className="page-subtitle">Import subscribers from another ISP platform with a dry-run first. Previews are stored so you commit exactly what you reviewed, and created records can be rolled back.</p>
         </div>
         <div className="page-actions">

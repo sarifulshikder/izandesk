@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Package, Plus, RefreshCw, Pencil, Trash2, Play, Search, Radio, X, Wifi, ExternalLink, Server, Activity, AlertTriangle } from 'lucide-react';
+import { Package, Plus, RefreshCw, Pencil, Trash2, Play, Search, Radio, X, Wifi, ExternalLink, Server, Activity, AlertTriangle, RadioTower } from 'lucide-react';
 
 
 
@@ -111,7 +111,7 @@ export default function OltsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Optical operations · Access network</span>
-          <h1 className="page-title"><Package className="w-6 h-6 text-primary" />FTTH &amp; OLTs Overview</h1>
+          <h1 className="page-title"><span className="page-title-icon"><RadioTower /></span><Package className="w-6 h-6 text-primary" />FTTH &amp; OLTs Overview</h1>
           <p className="page-subtitle">Monitor OLTs and ONUs, discover and authorize devices, refresh optical telemetry.</p>
         </div>
         <div className="flex gap-2 flex-wrap">

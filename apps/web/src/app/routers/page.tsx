@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network, Radio, Gauge } from 'lucide-react';
+import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network, Radio, Gauge, Router } from 'lucide-react';
 
 const modeBadge = (m: string) => m === 'RADIUS' ? 'badge badge-purple' : m === 'REST' ? 'badge badge-teal' : 'badge badge-info';
 const statusBadge = (s: string) => String(s || '').toUpperCase() === 'ONLINE' ? 'badge badge-success' : String(s || '').toUpperCase() === 'OFFLINE' ? 'badge badge-danger' : 'badge badge-secondary';
@@ -136,7 +136,7 @@ export default function RoutersPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network operations · Access layer</span>
-          <h1 className="page-title"><Network className="w-6 h-6 text-primary" />Network &amp; NAS Overview</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Router /></span><Network className="w-6 h-6 text-primary" />Network &amp; NAS Overview</h1>
           <p className="page-subtitle">Manage RouterOS (API/REST) and RADIUS NAS devices, sessions and live telemetry.</p>
         </div>
         <div className="flex gap-2 flex-wrap">

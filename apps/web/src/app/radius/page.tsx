@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, ShieldCheck, Unplug, Zap, Send, UserCheck } from 'lucide-react';
+import { RefreshCw, ShieldCheck, Unplug, Zap, Send, UserCheck, KeyRound } from 'lucide-react';
 
 export default function RadiusPage() {
   const { token } = useAuth();
@@ -59,7 +59,7 @@ export default function RadiusPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · AAA</span>
-          <h1 className="page-title">RADIUS &amp; AAA</h1>
+          <h1 className="page-title"><span className="page-title-icon"><KeyRound /></span>RADIUS &amp; AAA</h1>
           <p className="page-subtitle">FreeRADIUS user sync (radcheck/radreply) and RFC 3576 CoA/PoD actions</p>
         </div>
         <div className="page-actions">

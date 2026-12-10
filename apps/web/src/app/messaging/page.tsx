@@ -111,7 +111,7 @@ export default function MessagingPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Communications · Omnichannel delivery</span>
-          <h1 className="page-title">Omnichannel Messaging</h1>
+          <h1 className="page-title"><span className="page-title-icon"><MessageSquare /></span>Omnichannel Messaging</h1>
           <p className="page-subtitle">SMS (Local BD &amp; Twilio), WhatsApp Business API (invoice delivery), Telegram Bot (NOC alerts &amp; daily revenue summaries), templates, and gateway tester.</p>
         </div>
         <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button></div>

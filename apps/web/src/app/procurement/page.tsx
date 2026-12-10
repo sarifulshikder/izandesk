@@ -45,7 +45,7 @@ export default function ProcurementPage() {
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
-        <div><span className="page-eyebrow">Supply chain · Procurement &amp; assets</span><h1 className="page-title"><ShoppingCart className="w-6 h-6 text-primary"/>Procurement &amp; Assets</h1><p className="page-subtitle">Vendors, purchases/GRN stock-in, assets and depreciation (Phase 7).</p></div>
+        <div><span className="page-eyebrow">Supply chain · Procurement &amp; assets</span><h1 className="page-title"><span className="page-title-icon"><ShoppingCart /></span><ShoppingCart className="w-6 h-6 text-primary"/>Procurement &amp; Assets</h1><p className="page-subtitle">Vendors, purchases/GRN stock-in, assets and depreciation (Phase 7).</p></div>
         <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button></div>
       </div>
       {err && <div className="alert alert-danger">{err}</div>}

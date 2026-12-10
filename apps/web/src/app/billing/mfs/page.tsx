@@ -132,7 +132,7 @@ export default function MfsReconciliationPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">{t('Collections · MFS reconciliation')}</span>
-          <h1 className="page-title">{t('MFS Reconciliation Inbox')}</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Smartphone /></span>{t('MFS Reconciliation Inbox')}</h1>
           <p className="page-subtitle">Match bKash, Nagad and Rocket SMS receipts to open invoices, ignore non-customer transfers, and keep the ledger clean.</p>
         </div>
         <div className="page-actions">

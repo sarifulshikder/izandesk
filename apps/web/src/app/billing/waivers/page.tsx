@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Receipt } from 'lucide-react';
+import { RefreshCw, Receipt, BadgePercent } from 'lucide-react';
 
 function money(v: any) { const n = Number(v || 0); return `৳${n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
 
@@ -64,7 +64,7 @@ export default function WaiversPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Revenue operations · Concessions</span>
-          <h1 className="page-title">Waivers</h1>
+          <h1 className="page-title"><span className="page-title-icon"><BadgePercent /></span>Waivers</h1>
           <p className="page-subtitle">Record late-fee/due waivers or concessions as adjustment transactions linked to invoices.</p>
         </div>
         <div className="page-actions">

@@ -68,7 +68,7 @@ export default function PluginsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Platform · Extension registry</span>
-          <h1 className="page-title">Plugin Manager</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Puzzle /></span>Plugin Manager</h1>
           <p className="page-subtitle">Hot-reloadable drivers organized by category. Open a plugin to view details and configure it (e.g. Payment Gateways → bKash/Nagad/Rocket/Stripe/PayPal).</p>
         </div>
         <div className="page-actions">

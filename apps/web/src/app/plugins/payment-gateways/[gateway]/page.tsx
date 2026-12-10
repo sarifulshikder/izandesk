@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Save, RefreshCw, ArrowLeft, ShieldCheck, KeyRound, Globe } from 'lucide-react';
+import { Save, RefreshCw, ArrowLeft, ShieldCheck, KeyRound, Globe, CreditCard } from 'lucide-react';
 import Link from 'next/link';
 
 type AnyObj = Record<string, any>;
@@ -134,7 +134,7 @@ export default function GatewayConfigPage() {
         <div>
           <Link href="/plugins" className="text-[11px] text-muted-foreground hover:text-primary inline-flex items-center gap-1 mb-1"><ArrowLeft className="w-3 h-3"/>Back to Plugins</Link>
           <span className="page-eyebrow">Payments · Gateway configuration</span>
-          <h1 className="page-title">{meta.title}</h1>
+          <h1 className="page-title"><span className="page-title-icon"><CreditCard /></span>{meta.title}</h1>
           <p className="page-subtitle">Plugins → Payment Gateways → {gateway}</p>
         </div>
         <div className="page-actions">

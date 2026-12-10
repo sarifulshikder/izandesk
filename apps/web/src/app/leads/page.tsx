@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Search, Plus, Pencil, Trash2, X, MessageSquare, MapPin, User, ChevronLeft, ChevronRight, CheckCircle2, ArrowRight, Filter, Filter as FunnelIcon } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, X, MessageSquare, MapPin, User, ChevronLeft, ChevronRight, CheckCircle2, ArrowRight, Filter, Filter as FunnelIcon, UserPlus } from 'lucide-react';
 
 // Same MapLibre picker the subscriber wizard uses (free hybrid basemap, no key).
 const LocationPicker = dynamic(() => import('@/app/subscribers/location-picker'), {
@@ -217,7 +217,7 @@ export default function LeadsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Client operations · Lead pipeline</span>
-          <h1 className="page-title">Leads Pipeline</h1>
+          <h1 className="page-title"><span className="page-title-icon"><UserPlus /></span>Leads Pipeline</h1>
           <p className="page-subtitle">Track prospects from inquiry to subscriber — {total} total</p>
         </div>
         <div className="page-actions">

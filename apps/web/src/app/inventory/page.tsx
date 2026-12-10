@@ -85,7 +85,7 @@ export default function InventoryPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Asset management · Fulfilment</span>
-          <h1 className="page-title">Inventory &amp; Serial Tracking</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Package /></span>Inventory &amp; Serial Tracking</h1>
           <p className="page-subtitle">Warehouses, hardware items and serial-number lifecycle — stock, assigned, faulty and RMA.</p>
         </div>
         <div className="page-actions">

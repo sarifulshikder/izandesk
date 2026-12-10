@@ -5,8 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import {
   Activity, ArrowLeft, Building2, CheckCircle2, CreditCard, Gauge, Globe2,
-  Plus, Receipt, RefreshCw, Save, Server, Trash2, Wallet, X,
-} from 'lucide-react';
+  Plus, Receipt, RefreshCw, Save, Server, Trash2, Wallet, X, Globe } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -255,7 +254,7 @@ export default function BwPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Dedicated bandwidth · Corporate & upstream billing</span>
-          <h1 className="page-title">BW &amp; Upstream Billing</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Globe /></span>BW &amp; Upstream Billing</h1>
           <p className="page-subtitle">Bill corporate/dedicated bandwidth clients per Mbps and track IIG/NTTN transit costs for true gross margin.</p>
         </div>
         <div className="page-actions">

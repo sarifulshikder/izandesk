@@ -76,7 +76,7 @@ export default function LiveSubscribersPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network operations · Live sessions</span>
-          <h1 className="page-title">Live Subscribers (Online Sessions)</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Activity /></span>Live Subscribers (Online Sessions)</h1>
           <p className="page-subtitle">PPPoE/RADIUS subscriber sessions, router/NAS binding and provisioning mode from last known state (auto-refreshing, no router polling).</p>
         </div>
         <div className="page-actions">

@@ -132,7 +132,7 @@ export default function IpamPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · IP address management</span>
-          <h1 className="page-title">IPAM</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Network /></span>IPAM</h1>
           <p className="page-subtitle">Define pools, allocate addresses to subscribers and detect duplicates. Allocation syncs the subscriber&apos;s IP so RADIUS/PPP provisioning uses the same value.</p>
         </div>
         <div className="page-actions">

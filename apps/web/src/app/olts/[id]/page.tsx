@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { ArrowLeft, RefreshCw, Play, Search, Radio, Wifi, CheckCircle2, X, Server, Activity, Signal, Network, Gauge, AlertTriangle, Layers } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Play, Search, Radio, Wifi, CheckCircle2, X, Server, Activity, Signal, Network, Gauge, AlertTriangle, Layers, RadioTower } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 
 function opticalTone(status: string) {
@@ -166,7 +166,7 @@ export default function OltDetailPage() {
         <div className="space-y-1">
           <Link href="/olts" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="w-3.5 h-3.5" />Back to OLTs</Link>
           <span className="page-eyebrow">Access Network · OLT Detail</span>
-          <h1 className="page-title"><Server className="w-6 h-6 text-primary" />{olt.name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
+          <h1 className="page-title"><span className="page-title-icon"><RadioTower /></span><Server className="w-6 h-6 text-primary" />{olt.name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
           <div className="page-subtitle flex flex-wrap gap-x-3 gap-y-1">
             <span>{olt.vendor} {olt.model || ''}</span>
             <span>• Host: <span className="font-mono text-foreground">{olt.host}</span></span>

@@ -79,7 +79,7 @@ export default function Subscriber360Page() {
       <div className="flex items-start justify-between gap-3">
         <div>
           <Link href="/subscribers" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3"/>Back to subscribers</Link>
-          <h1 className="page-title mt-1"><User className="w-5 h-5 text-primary inline mr-2"/>{d.full_name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
+          <h1 className="page-title mt-1"><span className="page-title-icon"><User /></span>{d.full_name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
           <div className="flex flex-wrap gap-2 mt-2">
             <span className="badge badge-secondary font-mono">{d.client_code}</span>
             <span className={`badge ${badge(d.status)}`}>{d.status}</span>

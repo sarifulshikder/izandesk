@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { ArrowLeft, Download, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Download, MapPin, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 
 type Item = { id: string; name: string };
 type Level = 'districts' | 'upazilas' | 'thanas' | 'wards' | 'villages';
@@ -108,18 +108,18 @@ export default function GeoLocationsPage() {
 
   return (
     <div className="p-4 space-y-4">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <Link href="/settings" className="btn btn-ghost btn-sm"><ArrowLeft className="w-3.5 h-3.5" />Settings</Link>
-          <h1 className="text-lg font-semibold">Geo Locations (Admin)</h1>
+      <div className="page-header">
+        <div>
+          <Link href="/settings" className="btn btn-ghost btn-sm mb-1"><ArrowLeft className="w-3.5 h-3.5" />Settings</Link>
+          <h1 className="page-title"><span className="page-title-icon"><MapPin /></span>Geo Locations</h1>
+          <p className="page-subtitle">DB-backed administrative location master data used by subscriber wizard cascading dropdowns. API: <code>/api/geo/*</code>.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="page-actions">
           <button onClick={exportJson} disabled={busy} className="btn btn-outline btn-sm"><Download className="w-3.5 h-3.5" />Export</button>
           {canWrite && <label className="btn btn-outline btn-sm cursor-pointer"><Upload className="w-3.5 h-3.5" />Import<input type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importJson(f); e.currentTarget.value = ''; }} /></label>}
           <button onClick={() => { loadDistricts(); loadUpazilas(); loadThanas(); loadWards(); loadVillages(); }} className="btn btn-outline btn-sm"><RefreshCw className="w-3.5 h-3.5" />Refresh</button>
         </div>
       </div>
-      <div className="text-xs text-muted-foreground">DB-backed administrative location master data used by subscriber wizard cascading dropdowns. API: <code>/api/geo/*</code>.</div>
       {msg && <div className="alert alert-success text-sm">{msg}</div>}
       {err && <div className="alert alert-danger text-sm">{err}</div>}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">

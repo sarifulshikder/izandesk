@@ -147,7 +147,7 @@ export default function TicketsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Field operations · Service desk</span>
-          <h1 className="page-title">CRM &amp; Trouble Tickets</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Ticket /></span>CRM &amp; Trouble Tickets</h1>
           <p className="page-subtitle">SLA-driven ticketing, technician dispatch, GPS navigation and mobile-friendly resolution.</p>
         </div>
         <div className="page-actions">

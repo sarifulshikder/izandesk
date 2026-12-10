@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
-import { RefreshCw, ScrollText, MapPin, Plus, Download } from 'lucide-react';
+import { RefreshCw, ScrollText, MapPin, Plus, Download, ShieldCheck } from 'lucide-react';
 
 function money(v:any){ const n=Number(v||0); return `৳${n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
 
@@ -74,7 +74,7 @@ export default function AuditPage() {
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
-        <div><span className="page-eyebrow">Governance · Audit &amp; field operations</span><h1 className="page-title"><ScrollText className="w-6 h-6 text-primary"/>Audit &amp; Field Ops</h1><p className="page-subtitle">Audit trail, compliance visibility, and field/agent activity workflows (Phase 7).</p></div>
+        <div><span className="page-eyebrow">Governance · Audit &amp; field operations</span><h1 className="page-title"><span className="page-title-icon"><ShieldCheck /></span><ScrollText className="w-6 h-6 text-primary"/>Audit &amp; Field Ops</h1><p className="page-subtitle">Audit trail, compliance visibility, and field/agent activity workflows (Phase 7).</p></div>
         <div className="page-actions">
           <button onClick={() => void exportCsv()} disabled={!canManage} className="btn btn-outline" data-testid="audit-export"><Download className="w-4 h-4"/>Export CSV</button>
           <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button>

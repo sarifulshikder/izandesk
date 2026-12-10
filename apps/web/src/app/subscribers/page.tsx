@@ -537,7 +537,7 @@ export default function SubscribersPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Client operations · BSS Core</span>
-          <h1 className="page-title">Subscribers</h1>
+          <h1 className="page-title"><span className="page-title-icon"><Users /></span>Subscribers</h1>
           <p className="page-subtitle">Onboarding, PPPoE profiles, KYC, topology and billing in one client record · {total} total</p>
         </div>
         <div className="page-actions">

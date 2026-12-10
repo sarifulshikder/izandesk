@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Search, Plus, Pencil, Trash2, X, Calendar, Clock, Wrench, AlertTriangle, CheckCircle, Package, Truck, ArrowRight } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, X, Calendar, Clock, Wrench, AlertTriangle, CheckCircle, Package, Truck, ArrowRight, ClipboardList } from 'lucide-react';
 
 const ORDER_TYPES = ['INSTALLATION', 'REPAIR', 'RELOCATION', 'UPGRADE', 'DISCONNECTION', 'EQUIPMENT_SWAP'];
 const ORDER_STATUSES = ['PENDING', 'SCHEDULED', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'ON_HOLD'];
@@ -158,7 +158,7 @@ export default function InstallationOrdersPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Field operations · Work orders</span>
-          <h1 className="page-title">Installation Orders</h1>
+          <h1 className="page-title"><span className="page-title-icon"><ClipboardList /></span>Installation Orders</h1>
           <p className="page-subtitle">Schedule, dispatch, and track field work — {total} total</p>
         </div>
         <div className="page-actions">

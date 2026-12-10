@@ -50,12 +50,13 @@ export default function ZoneHealthPage() {
 
   return (
     <div className="p-4 space-y-4">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <Link href="/subscribers" className="btn btn-ghost btn-sm"><ArrowLeft className="w-3.5 h-3.5" />Subscribers</Link>
-          <h1 className="text-lg font-semibold flex items-center gap-2"><MapPin className="w-5 h-5" />Zone Health</h1>
+      <div className="page-header">
+        <div>
+          <Link href="/subscribers" className="btn btn-ghost btn-sm mb-1"><ArrowLeft className="w-3.5 h-3.5" />Subscribers</Link>
+          <h1 className="page-title"><span className="page-title-icon"><MapPin /></span>Zone Health</h1>
+          <p className="page-subtitle">Subscriber health by zone — online, offline, due and expiring at a glance.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="page-actions">
           <select value={areaFilter} onChange={e => setAreaFilter(e.target.value)} className="form-select !h-[34px] !w-auto">
             <option value="">All areas</option>
             {areas.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}

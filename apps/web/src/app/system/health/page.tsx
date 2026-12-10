@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
-import { RefreshCw, Database, Server, HardDrive, Activity, ShieldCheck, Clock, Gauge, Play } from 'lucide-react';
+import { RefreshCw, Database, Server, HardDrive, Activity, ShieldCheck, Clock, Gauge, Play, HeartPulse } from 'lucide-react';
 
 export default function SystemHealthPage() {
   const { token } = useAuth();
@@ -82,7 +82,7 @@ export default function SystemHealthPage() {
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
-        <div><span className="page-eyebrow">Operations · Diagnostics</span><h1 className="page-title">System Health &amp; Diagnostics</h1><p className="page-subtitle">Runtime health checks, diagnostics, backups, and FUP enforcement audit.</p></div>
+        <div><span className="page-eyebrow">Operations · Diagnostics</span><h1 className="page-title"><span className="page-title-icon"><HeartPulse /></span>System Health &amp; Diagnostics</h1><p className="page-subtitle">Runtime health checks, diagnostics, backups, and FUP enforcement audit.</p></div>
         <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button></div>
       </div>
       {err && <div className="alert alert-danger">{err}</div>}

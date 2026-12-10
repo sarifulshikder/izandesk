@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { ArrowLeft, RefreshCw, Play, Server, Activity, Wifi, ShieldCheck, Link2, Globe, Cpu, HardDrive, ArrowDown, ArrowUp, Network, Users, Signal, Search, Wrench, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Play, Server, Activity, Wifi, ShieldCheck, Link2, Globe, Cpu, HardDrive, ArrowDown, ArrowUp, Network, Users, Signal, Search, Wrench, AlertTriangle, CheckCircle2, Router } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 
 function modeBadge(m: string) {
@@ -164,7 +164,7 @@ export default function RouterDetailPage() {
         <div className="space-y-1">
           <Link href="/routers" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="w-3.5 h-3.5" />Back to Routers</Link>
           <span className="page-eyebrow">Network · Router Detail</span>
-          <h1 className="page-title"><Server className="w-6 h-6 text-primary" />{router.name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
+          <h1 className="page-title"><span className="page-title-icon"><Router /></span><Server className="w-6 h-6 text-primary" />{router.name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
           <div className="page-subtitle flex flex-wrap gap-x-3 gap-y-1 items-center">
             <span className={modeBadge(mode)}>{mode}</span>
             <span>{router.router_type || 'Router'} {router.ros_version || ''}</span>

@@ -7,8 +7,7 @@ import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import {
   AlertTriangle, BadgeCheck, Building2, CheckCircle2, ClipboardCheck, Clock3,
   Download, ExternalLink, FileText, Filter, Landmark, RefreshCw, ShieldCheck,
-  ShieldAlert,
-} from 'lucide-react';
+  ShieldAlert, IdCard } from 'lucide-react';
 
 const REVIEW_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'TECHNICIAN'];
 const DOC_TYPES = ['NID', 'PASSPORT', 'CONTRACT', 'PHOTO', 'UTILITY_BILL', 'TRADE_LICENSE', 'OTHER'];
@@ -192,7 +191,7 @@ export default function KycReviewPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Governance · BTRC / PDPA subscriber identity</span>
-          <h1 className="page-title"><ClipboardCheck className="w-6 h-6 text-primary"/>KYC Review Queue</h1>
+          <h1 className="page-title"><span className="page-title-icon"><IdCard /></span><ClipboardCheck className="w-6 h-6 text-primary"/>KYC Review Queue</h1>
           <p className="page-subtitle">Scoped review of ISP broadband identity documents, re-verification and filing evidence. Resellers never review identity.</p>
         </div>
         <div className="page-actions">

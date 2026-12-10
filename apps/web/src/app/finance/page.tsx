@@ -72,7 +72,7 @@ export default function FinancePage() {
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
-        <div><span className="page-eyebrow">Finance operations · Ledger &amp; controls</span><h1 className="page-title"><Landmark className="w-6 h-6 text-primary"/>Finance &amp; Accounts</h1><p className="page-subtitle">Income/expense, vouchers, journals/ledger, reconciliation and exports (Phase 7).</p></div>
+        <div><span className="page-eyebrow">Finance operations · Ledger &amp; controls</span><h1 className="page-title"><span className="page-title-icon"><Landmark /></span>Finance &amp; Accounts</h1><p className="page-subtitle">Income/expense, vouchers, journals/ledger, reconciliation and exports (Phase 7).</p></div>
         <div className="page-actions">
           <button onClick={()=>exportCsv('/api/finance/transactions/export.csv','finance-transactions.csv')} className="btn btn-outline"><Download className="w-4 h-4"/>Txns CSV</button>
           <button onClick={()=>exportCsv('/api/finance/ledger/export.csv','finance-ledger.csv')} className="btn btn-outline"><Download className="w-4 h-4"/>Ledger CSV</button>
