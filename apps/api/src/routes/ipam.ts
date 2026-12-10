@@ -3,7 +3,7 @@ import net = require('net');
 import { pool } from '../db';
 import { asyncHandler, hasNetworkRead, hasNetworkWrite } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
-import { mikrotikSyncPppSecret } from '../integrations/mikrotik';
+import { mikrotikSyncPppSecret, mikrotikListIpPools, mikrotikListPppProfiles } from '../integrations/mikrotik';
 
 /**
  * IP address management (IPAM).
@@ -91,6 +91,36 @@ function ipInCidr(ip: string, cidr: string): boolean {
   return n >= c.network && n <= c.broadcast;
 }
 
+/**
+ * Parse a pool definition as either CIDR (`10.0.0.0/24`) or an explicit
+ * start-end range (`10.0.0.2-10.0.0.254`, the MikroTik pool format) or a
+ * single address. Returns host bounds (first/last for generation),
+ * containment bounds (lo/hi), and the canonical stored text.
+ */
+export function parsePoolRange(v: string): { first: number; last: number; lo: number; hi: number; size: number; canonical: string } | null {
+  const t = String(v || '').trim();
+  const rm = t.match(/^(\d{1,3}(?:\.\d{1,3}){3})-(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (rm) {
+    const a = ipv4ToInt(rm[1]), b = ipv4ToInt(rm[2]);
+    if (a === null || b === null || b < a) return null;
+    return { first: a, last: b, lo: a, hi: b, size: b - a + 1, canonical: `${intToIpv4(a)}-${intToIpv4(b)}` };
+  }
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(t)) {
+    const a = ipv4ToInt(t);
+    if (a === null) return null;
+    return { first: a, last: a, lo: a, hi: a, size: 1, canonical: intToIpv4(a) };
+  }
+  const c = parseIpv4Cidr(t);
+  if (!c) return null;
+  return { first: c.first, last: c.last, lo: c.network, hi: c.broadcast, size: c.size, canonical: `${c.networkIp}/${c.prefix}` };
+}
+
+export function ipInPoolRange(ip: string, poolCidr: string): boolean {
+  const n = ipv4ToInt(ip);
+  const r = parsePoolRange(poolCidr);
+  return n !== null && !!r && n >= r.lo && n <= r.hi;
+}
+
 /* ------------------------------------------------------------------ */
 /* Pools                                                               */
 /* ------------------------------------------------------------------ */
@@ -119,12 +149,14 @@ router.post('/pools', asyncHandler(async (req, res) => {
   if (!name) return res.status(400).json({ message: 'name is required' });
   const family: 'IPv4' | 'IPv6' = String(b.family || (cidr.includes(':') ? 'IPv6' : 'IPv4')).toUpperCase() === 'IPV6' ? 'IPv6' : 'IPv4';
   const parsed4 = family === 'IPv4' ? parseIpv4Cidr(cidr) : null;
+  const parsedRange = family === 'IPv4' && !parsed4 ? parsePoolRange(cidr) : null;
   const parsed6 = family === 'IPv6' ? parseIpv6Cidr(cidr) : null;
-  if (family === 'IPv4' && !parsed4) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR (e.g. 10.10.0.0/24)' });
+  if (family === 'IPv4' && !parsed4 && !parsedRange) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR (e.g. 10.10.0.0/24) or range (e.g. 10.10.0.2-10.10.0.254)' });
   if (family === 'IPv6' && !parsed6) return res.status(400).json({ message: 'cidr must be a valid IPv6 CIDR (e.g. 2001:db8::/48)' });
   if (parsed4 && parsed4.size > 65536) return res.status(400).json({ message: 'Pool is too large (max /16 = 65,536 addresses)' });
+  if (parsedRange && parsedRange.size > 65536) return res.status(400).json({ message: 'Range is too large (max 65,536 addresses)' });
   if (parsed6 && parsed6.prefix < 32) return res.status(400).json({ message: 'IPv6 pool prefix must be /32 or longer' });
-  const canonicalCidr = family === 'IPv4' ? `${parsed4!.networkIp}/${parsed4!.prefix}` : `${parsed6!.address}/${parsed6!.prefix}`;
+  const canonicalCidr = family === 'IPv6' ? `${parsed6!.address}/${parsed6!.prefix}` : parsedRange ? parsedRange.canonical : `${parsed4!.networkIp}/${parsed4!.prefix}`;
   const delegatedPrefixLength = b.delegated_prefix_length === '' || b.delegated_prefix_length == null
     ? (family === 'IPv6' ? parsed6!.prefix : null) : Number(b.delegated_prefix_length);
   if (delegatedPrefixLength != null && (!Number.isInteger(delegatedPrefixLength) || delegatedPrefixLength < 0 || delegatedPrefixLength > 128)) {
@@ -160,10 +192,10 @@ router.put('/pools/:id', asyncHandler(async (req, res) => {
       if (!p6 || p6.prefix < 32) return res.status(400).json({ message: 'cidr must be a valid IPv6 CIDR (/32 or longer)' });
       canonical = `${p6.address}/${p6.prefix}`;
     } else {
-      const p4 = parseIpv4Cidr(raw);
-      if (!p4) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR' });
-      if (p4.size > 65536) return res.status(400).json({ message: 'Pool is too large (max /16)' });
-      canonical = `${p4.networkIp}/${p4.prefix}`;
+      const pr = parsePoolRange(raw);
+      if (!pr) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR or range (start-end)' });
+      if (pr.size > 65536) return res.status(400).json({ message: 'Pool is too large (max 65,536 addresses)' });
+      canonical = pr.canonical;
     }
     const used = (await pool.query(`SELECT COUNT(*)::int AS c FROM ip_addresses WHERE pool_id=$1`, [req.params.id])).rows[0].c;
     if (used > 0 && canonical !== cur.cidr) {
@@ -198,9 +230,9 @@ router.post('/pools/:id/generate', asyncHandler(async (req, res) => {
   const p = (await pool.query('SELECT * FROM ip_pools WHERE id=$1', [req.params.id])).rows[0];
   if (!p) return res.status(404).json({ message: 'Pool not found' });
   if (poolFamilyOf(p) === 'IPv6') return res.status(400).json({ message: 'IPv6 pools are not enumerated; add addresses or delegated prefixes via POST /pools/:id/addresses' });
-  const parsed = parseIpv4Cidr(p.cidr);
-  if (!parsed) return res.status(400).json({ message: 'Pool CIDR is not a valid IPv4 range' });
-  const gateway = p.gateway && ipInCidr(p.gateway, p.cidr) ? p.gateway : null;
+  const parsed = parsePoolRange(p.cidr);
+  if (!parsed) return res.status(400).json({ message: 'Pool CIDR/range is not valid' });
+  const gateway = p.gateway && ipInPoolRange(p.gateway, p.cidr) ? p.gateway : null;
   const ips: string[] = [];
   for (let n = parsed.first; n <= parsed.last; n++) {
     const ip = intToIpv4(n);
@@ -295,7 +327,8 @@ router.post('/addresses/allocate', asyncHandler(async (req, res) => {
     if (b.ip) {
       const poolRow = b.pool_id
         ? (await client.query('SELECT * FROM ip_pools WHERE id=$1', [b.pool_id])).rows[0]
-        : (await client.query('SELECT * FROM ip_pools WHERE $1::inet <<= cidr::inet ORDER BY created_at LIMIT 1', [b.ip])).rows[0];
+        : (await client.query(`SELECT * FROM ip_pools WHERE cidr NOT LIKE '%-%' AND $1::inet <<= cidr::inet ORDER BY created_at LIMIT 1`, [b.ip])).rows[0]
+          || (await client.query(`SELECT * FROM ip_pools WHERE cidr LIKE '%-%' AND family='IPv4'`)).rows.find((pp: any) => ipInPoolRange(String(b.ip), pp.cidr));
       if (!poolRow) { await client.query('ROLLBACK'); return res.status(400).json({ message: 'No pool contains this IP; create a pool first' }); }
       await client.query(`INSERT INTO ip_addresses(pool_id, ip, status) VALUES($1,$2,'FREE') ON CONFLICT (pool_id, ip) DO NOTHING`, [poolRow.id, b.ip]);
       addr = (await client.query(`SELECT * FROM ip_addresses WHERE pool_id=$1 AND ip=$2 FOR UPDATE`, [poolRow.id, b.ip])).rows[0];
@@ -400,6 +433,100 @@ router.get('/conflicts', asyncHandler(async (req, res) => {
       duplicate_ipv6_addresses: duplicateIpv6.rows.length,
     },
   });
+}));
+
+/* ------------------------------------------------------------------ */
+/* MikroTik pool matching                                              */
+/* ------------------------------------------------------------------ */
+
+async function loadDirectRouter(routerId: string) {
+  if (!routerId) return null;
+  const r = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [routerId])).rows[0];
+  if (!r) return null;
+  if (!['API', 'REST'].includes(String(r.integration_mode || '').toUpperCase())) return null;
+  return r;
+}
+
+router.get('/mikrotik-pools', asyncHandler(async (req, res) => {
+  if (!guardRead(req, res)) return;
+  const router = await loadDirectRouter(String(req.query.router_id || ''));
+  if (!router) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
+  const [{ pools, used }, profiles] = await Promise.all([
+    mikrotikListIpPools(router),
+    mikrotikListPppProfiles(router).catch(() => [] as any[]),
+  ]);
+  const existing = (await pool.query('SELECT name, cidr, family FROM ip_pools')).rows;
+  const allocByIp = new Map<string, string>();
+  for (const r of (await pool.query(`SELECT a.ip, s.client_code FROM ip_addresses a JOIN subscribers s ON s.id=a.subscriber_id WHERE a.status='ALLOCATED'`)).rows) {
+    allocByIp.set(String(r.ip), String(r.client_code || ''));
+  }
+  const enriched = pools.map((p) => {
+    const frags = p.ranges.map((r) => parsePoolRange(r)).filter(Boolean) as Array<NonNullable<ReturnType<typeof parsePoolRange>>>;
+    const matched = existing.find((e: any) => String(e.name).toLowerCase() === p.name.toLowerCase())
+      || existing.find((e: any) => {
+        const ef = parsePoolRange(e.cidr);
+        return !!ef && frags.some((f) => f.lo <= ef.hi && ef.lo <= f.hi);
+      });
+    const prof = (profiles as any[]).find((x: any) => x.remote_address === p.name);
+    const usedIn = used
+      .filter((u) => { const n = ipv4ToInt(u.address); return n !== null && frags.some((f) => n >= f.lo && n <= f.hi); })
+      .map((u) => ({ address: u.address, owner: u.owner, ipam_subscriber: allocByIp.get(u.address) || null }));
+    return { ...p, gateway_hint: prof?.local_address || null, matched_pool: matched ? matched.name : null, used: usedIn, used_count: usedIn.length };
+  });
+  res.json({ ok: true, router: { id: router.id, name: router.name }, pools: enriched });
+}));
+
+router.post('/mikrotik-pools/import', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const b = req.body || {};
+  const router = await loadDirectRouter(String(b.router_id || ''));
+  if (!router) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
+  const names = (Array.isArray(b.pool_names) ? b.pool_names : []).map((x: any) => String(x));
+  if (!names.length) return res.status(400).json({ message: 'pool_names array is required' });
+  const [{ pools }, profiles] = await Promise.all([
+    mikrotikListIpPools(router),
+    mikrotikListPppProfiles(router).catch(() => [] as any[]),
+  ]);
+  const selected = pools.filter((p) => names.includes(p.name));
+  if (!selected.length) return res.status(400).json({ message: 'No matching MikroTik pools found on that router' });
+  const created: Array<{ name: string; cidr: string }> = [];
+  const skipped: string[] = [];
+  let generated = 0;
+  for (const p of selected) {
+    const prof = (profiles as any[]).find((x: any) => x.remote_address === p.name);
+    const gatewayHint = prof?.local_address || null;
+    for (let i = 0; i < p.ranges.length; i++) {
+      const parsed = parsePoolRange(p.ranges[i]);
+      const poolName = p.ranges.length > 1 ? `${p.name}-${i + 1}` : p.name;
+      if (!parsed) { skipped.push(`${poolName} (unparseable range ${p.ranges[i]})`); continue; }
+      const exists = (await pool.query('SELECT id FROM ip_pools WHERE cidr=$1', [parsed.canonical])).rows[0];
+      if (exists) { skipped.push(`${poolName} (range already in IzanDesk)`); continue; }
+      const gwN = gatewayHint ? ipv4ToInt(gatewayHint) : null;
+      const gw = gwN !== null && gwN >= parsed.lo && gwN <= parsed.hi ? gatewayHint : null;
+      const ins = await pool.query(
+        `INSERT INTO ip_pools(name, cidr, gateway, router_id, description, is_active, family)
+         VALUES($1,$2,$3,$4,$5,$6,'IPv4') ON CONFLICT (name) DO NOTHING RETURNING *`,
+        [poolName, parsed.canonical, gw, router.id, `Matched from MikroTik pool ${p.name} on ${router.name}`, !p.disabled]);
+      if (!ins.rows[0]) { skipped.push(`${poolName} (pool name already exists)`); continue; }
+      created.push({ name: poolName, cidr: parsed.canonical });
+      if (b.generate && parsed.size <= 65536) {
+        const ips: string[] = [];
+        for (let n = parsed.first; n <= parsed.last; n++) {
+          const ip = intToIpv4(n);
+          if (gw && ip === gw) continue;
+          ips.push(ip);
+        }
+        for (let j = 0; j < ips.length; j += 500) {
+          const chunk = ips.slice(j, j + 500);
+          const chunkSql = chunk.map((_, k) => `($1,$${k + 2},'FREE')`).join(',');
+          const r = await pool.query(`INSERT INTO ip_addresses(pool_id, ip, status) VALUES ${chunkSql} ON CONFLICT (pool_id, ip) DO NOTHING`, [ins.rows[0].id, ...chunk]);
+          generated += r.rowCount || 0;
+        }
+      }
+    }
+  }
+  await auditLog({ ...reqActor(req), action: 'IPAM_MIKROTIK_IMPORT', entity_type: 'ip_pool', entity_id: String(router.id), details: { router: router.name, created: created.map((c) => c.name), skipped, generated } });
+  res.json({ ok: true, created, skipped, generated });
 }));
 
 export default router;

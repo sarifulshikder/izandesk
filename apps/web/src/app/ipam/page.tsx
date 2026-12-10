@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Search, Server, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Router, Search, Server, Trash2, UserPlus, XCircle } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 
@@ -30,6 +30,32 @@ export default function IpamPage() {
   const [editingPool, setEditingPool] = useState<string | null>(null);
   const [filter, setFilter] = useState({ pool_id: '', status: '', q: '' });
   const [alloc, setAlloc] = useState({ pool_id: '', subscriber_id: '', ip: '' });
+  const [mtRouterId, setMtRouterId] = useState('');
+  const [mtPools, setMtPools] = useState<AnyObj[]>([]);
+  const [mtSelected, setMtSelected] = useState<string[]>([]);
+  const [mtBusy, setMtBusy] = useState<string | null>(null);
+
+  const fetchMtPools = async () => {
+    if (!token || !mtRouterId) return;
+    setMtBusy('fetch'); setError(null);
+    try {
+      const r = await apiFetch<any>(`/api/ipam/mikrotik-pools?router_id=${encodeURIComponent(mtRouterId)}`, {}, token);
+      const list = r.pools || [];
+      setMtPools(list);
+      setMtSelected(list.filter((p: AnyObj) => !p.matched_pool).map((p: AnyObj) => p.name));
+    } catch (e: any) { setError(e.message); } finally { setMtBusy(null); }
+  };
+
+  const importMtPools = async () => {
+    if (!token || !mtRouterId || !mtSelected.length) return;
+    setMtBusy('import'); setError(null);
+    try {
+      const r = await apiFetch<any>('/api/ipam/mikrotik-pools/import', { method: 'POST', body: JSON.stringify({ router_id: mtRouterId, pool_names: mtSelected, generate: true }) }, token);
+      setMsg(`Matched ${r.created?.length || 0} pool(s) from MikroTik (${r.generated || 0} addresses created).${r.skipped?.length ? ` Skipped: ${r.skipped.join('; ')}` : ''}`);
+      await load();
+      await fetchMtPools();
+    } catch (e: any) { setError(e.message); } finally { setMtBusy(null); }
+  };
 
   const qs = (o: AnyObj) => {
     const p = new URLSearchParams();
@@ -154,7 +180,7 @@ export default function IpamPage() {
         <h2 className="font-bold flex items-center gap-2"><Globe2 className="w-4 h-4 text-primary" />{editingPool ? 'Edit pool' : 'New pool'}</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div><label className="form-label">Name</label><input className="form-control" value={poolDraft.name} onChange={e => setPoolDraft((d: any) => ({ ...d, name: e.target.value }))} placeholder="e.g. PPPoE Residential" /></div>
-          <div><label className="form-label">CIDR</label><input className="form-control" value={poolDraft.cidr} onChange={e => setPoolDraft((d: any) => ({ ...d, cidr: e.target.value }))} placeholder="10.10.0.0/24" /></div>
+          <div><label className="form-label">CIDR or range</label><input className="form-control" value={poolDraft.cidr} onChange={e => setPoolDraft((d: any) => ({ ...d, cidr: e.target.value }))} placeholder="10.10.0.0/24 or 10.10.0.2-10.10.0.254" /></div>
           <div><label className="form-label">Gateway</label><input className="form-control" value={poolDraft.gateway} onChange={e => setPoolDraft((d: any) => ({ ...d, gateway: e.target.value }))} placeholder="10.10.0.1" /></div>
           <div><label className="form-label">VLAN</label><input className="form-control" type="number" value={poolDraft.vlan} onChange={e => setPoolDraft((d: any) => ({ ...d, vlan: e.target.value }))} placeholder="100" /></div>
           <div><label className="form-label">DNS 1</label><input className="form-control" value={poolDraft.dns1} onChange={e => setPoolDraft((d: any) => ({ ...d, dns1: e.target.value }))} /></div>
@@ -178,7 +204,7 @@ export default function IpamPage() {
         <div className="p-4 flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />Pools</h2></div>
         <div className="table-wrap overflow-auto">
           <table className="table table-hover text-sm w-full min-w-[860px]">
-            <thead><tr><th>Pool</th><th>CIDR</th><th>Gateway</th><th>VLAN</th><th>Router</th><th>Used / Total</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Pool</th><th>CIDR / range</th><th>Gateway</th><th>VLAN</th><th>Router</th><th>Used / Total</th><th>Actions</th></tr></thead>
             <tbody>
               {pools.map(p => (
                 <tr key={p.id}>
@@ -201,6 +227,45 @@ export default function IpamPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <h2 className="font-bold flex items-center gap-2"><Router className="w-4 h-4 text-primary" />Match pools with MikroTik</h2>
+        <p className="text-xs text-muted-foreground">
+          See the address pools configured on a router and import the missing ones, so IzanDesk and the
+          MikroTik share one registry. Allocated addresses then stay in sync via each subscriber&apos;s record
+          (RADIUS Framed-IP, or PPP secret remote-address on direct routers).
+        </p>
+        <div className="flex flex-wrap gap-2 items-end">
+          <div className="min-w-[220px]">
+            <label className="form-label">Router (direct API/REST)</label>
+            <select className="form-control" value={mtRouterId} onChange={e => { setMtRouterId(e.target.value); setMtPools([]); setMtSelected([]); }}>
+              <option value="">Select router…</option>
+              {routers.filter((r: AnyObj) => ['API', 'REST'].includes(String(r.integration_mode || 'API').toUpperCase())).map((r: AnyObj) => <option key={r.id} value={r.id}>{r.name} ({r.integration_mode})</option>)}
+            </select>
+          </div>
+          <button onClick={fetchMtPools} disabled={!mtRouterId || mtBusy === 'fetch'} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${mtBusy === 'fetch' ? 'animate-spin' : ''}`} />{mtBusy === 'fetch' ? 'Fetching…' : 'Fetch MikroTik pools'}</button>
+          <button onClick={importMtPools} disabled={!mtPools.length || !mtSelected.length || mtBusy === 'import'} className="btn btn-primary"><Plus className="w-4 h-4" />{mtBusy === 'import' ? 'Importing…' : `Import selected (${mtSelected.length})`}</button>
+        </div>
+        {!!mtPools.length && (
+          <div className="table-wrap overflow-auto">
+            <table className="table table-hover text-sm w-full min-w-[720px]">
+              <thead><tr><th className="w-8"></th><th>MikroTik pool</th><th>Ranges</th><th>Gateway hint</th><th>In use there</th><th>Already in IzanDesk?</th></tr></thead>
+              <tbody>
+                {mtPools.map((p: AnyObj) => (
+                  <tr key={p.name}>
+                    <td><input type="checkbox" checked={mtSelected.includes(p.name)} disabled={!!p.matched_pool} onChange={e => setMtSelected(sel => e.target.checked ? [...sel, p.name] : sel.filter(x => x !== p.name))} aria-label={`Import ${p.name}`} /></td>
+                    <td className="font-medium">{p.name}{p.disabled && <span className="badge badge-secondary ml-2">Disabled</span>}<div className="text-[11px] text-muted-foreground">{p.comment || ''}</div></td>
+                    <td className="font-mono text-xs">{(p.ranges || []).join(', ')}</td>
+                    <td className="font-mono text-xs">{p.gateway_hint || '-'}</td>
+                    <td className="tabular-nums">{p.used_count} address(es)</td>
+                    <td>{p.matched_pool ? <span className="badge badge-success">Matched: {p.matched_pool}</span> : <span className="badge badge-warning">New — will import</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="card p-4 space-y-3">

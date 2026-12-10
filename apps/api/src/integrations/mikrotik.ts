@@ -450,6 +450,39 @@ export async function mikrotikListPppProfiles(r: RouterRow) {
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
 
+export interface MikrotikIpPool { name: string; ranges: string[]; comment: string; disabled: boolean }
+export interface MikrotikIpPoolUsed { address: string; owner: string }
+
+/** List /ip/pool ranges (start-end pairs as configured on the device) plus
+ *  currently used addresses. Used to match IzanDesk IPAM pools with the
+ *  router's own pools instead of maintaining two divergent registries. */
+export async function mikrotikListIpPools(r: RouterRow): Promise<{ pools: MikrotikIpPool[]; used: MikrotikIpPoolUsed[] }> {
+  const mode = String(r.integration_mode || 'API').toUpperCase();
+  const mapPool = (x: any): MikrotikIpPool => ({
+    name: String(x.name || ''),
+    ranges: String(x.ranges || '').split(',').map((s: string) => s.trim()).filter(Boolean),
+    comment: String(x.comment || ''),
+    disabled: toBool(x.disabled),
+  });
+  const mapUsed = (x: any): MikrotikIpPoolUsed => ({
+    address: String(x.address || ''),
+    owner: String(x.owner || x['owner-name'] || ''),
+  });
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const arr: any[] = await restFetch(o, '/ip/pool').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ip/pool'); throw e; }) as any;
+    const used: any[] = await restFetch(o, '/ip/pool/used').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ip/pool/used'); throw e; }).catch(() => []) as any;
+    return { pools: (Array.isArray(arr) ? arr : []).map(mapPool).filter((p) => p.name), used: (Array.isArray(used) ? used : []).map(mapUsed) };
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let __ok = true;
+  try {
+    const arr: any[] = await api.write('/ip/pool/print').catch(() => []) as any;
+    const used: any[] = await api.write('/ip/pool/used/print').catch(() => []) as any;
+    return { pools: (arr || []).map(mapPool).filter((p) => p.name), used: (used || []).map(mapUsed) };
+  } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+}
+
 export async function mikrotikListHotspotUsers(r: RouterRow) {
   const mode = String(r.integration_mode || 'API').toUpperCase();
   const mapItem = (x: any) => ({

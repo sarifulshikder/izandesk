@@ -106,6 +106,14 @@ async function main() {
   check('pickSlotKeeper: latest wins among unlinked', oltRoutes.pickSlotKeeper(dupRows, 'RENAMED_AGAIN')?.serial_number === 'EPON01ONU7_Milon');
   check('pickSlotKeeper: empty -> null', oltRoutes.pickSlotKeeper([], 'X') === null);
 
+  // IPAM range pools (MikroTik-style start-end ranges)
+  const pr = ipam.parsePoolRange('172.30.1.2-172.30.1.254');
+  check('parsePoolRange start-end', !!pr && pr.first === pr.lo && pr.last === pr.hi && pr.size === 253 && pr.canonical === '172.30.1.2-172.30.1.254');
+  const pc = ipam.parsePoolRange('10.5.6.0/24');
+  check('parsePoolRange CIDR delegates', !!pc && pc.lo < pc.first && pc.hi > pc.last && pc.canonical === '10.5.6.0/24');
+  check('ipInPoolRange bounds', ipam.ipInPoolRange('172.30.1.84', '172.30.1.2-172.30.1.254') === true && ipam.ipInPoolRange('172.30.1.1', '172.30.1.2-172.30.1.254') === false && ipam.ipInPoolRange('10.5.6.7', '10.5.6.0/24') === true);
+  check('parsePoolRange rejects inverted range', ipam.parsePoolRange('10.0.0.9-10.0.0.2') === null);
+
   console.log(`audit-hardening: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }
