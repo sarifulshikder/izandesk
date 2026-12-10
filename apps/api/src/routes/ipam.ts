@@ -3,6 +3,7 @@ import net = require('net');
 import { pool } from '../db';
 import { asyncHandler, hasNetworkRead, hasNetworkWrite } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
+import { mikrotikSyncPppSecret } from '../integrations/mikrotik';
 
 /**
  * IP address management (IPAM).
@@ -13,6 +14,20 @@ import { auditLog, reqActor } from '../integrations/audit';
  * MikroTik provisioning keeps using the same field it always did.
  */
 const router: Router = Router();
+
+/** After an IP allocation change, push the new remote-address to the
+ *  subscriber's directly-managed MikroTik (API/REST mode) so the next PPP
+ *  login uses it. Best-effort: the DB state is already committed and the
+ *  next provisioning sync (edit/renew/audit-fix) will retry. */
+async function resyncSubscriberIp(subscriberId: string) {
+  try {
+    const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+    if (!sub?.router_id || String(sub.provisioning_mode || '').toUpperCase() !== 'ROUTER') return;
+    const router = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0];
+    if (!router || !['API', 'REST'].includes(String(router.integration_mode || '').toUpperCase())) return;
+    await mikrotikSyncPppSecret(router, sub);
+  } catch { /* best-effort; DB state is authoritative */ }
+}
 
 function guardRead(req: any, res: any) {
   if (hasNetworkRead(req)) return true;
@@ -306,6 +321,7 @@ router.post('/addresses/allocate', asyncHandler(async (req, res) => {
       }
     }
     await client.query('COMMIT');
+    if (!b.reserve) await resyncSubscriberIp(subscriberId);
     await auditLog({ ...reqActor(req), action: 'IPAM_ALLOCATE', entity_type: 'ip_address', entity_id: upd.id, details: { ip: upd.ip, subscriber_id: subscriberId, status } });
     res.status(201).json({ ok: true, address: upd, subscriber: sub });
   } catch (e) {
@@ -333,6 +349,7 @@ router.post('/addresses/:id/release', asyncHandler(async (req, res) => {
       }
     }
     await client.query('COMMIT');
+    if (addr.subscriber_id) await resyncSubscriberIp(addr.subscriber_id);
     await auditLog({ ...reqActor(req), action: 'IPAM_RELEASE', entity_type: 'ip_address', entity_id: addr.id, details: { ip: addr.ip, subscriber_id: addr.subscriber_id } });
     res.json({ ok: true, address: upd });
   } catch (e) {

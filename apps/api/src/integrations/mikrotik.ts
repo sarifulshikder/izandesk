@@ -2,6 +2,7 @@ import { RouterOSAPI } from 'node-routeros';
 import { acquireMikrotikApi, releaseMikrotikApi, invalidateMikrotikApi } from './mikrotik-manager';
 import { isTransientMikrotikError, normalizeMikrotikError } from './mikrotik-errors';
 import * as https from 'https';
+import * as net from 'net';
 import { execFile } from 'child_process';
 import { decryptSecretValue } from '../security/secret-store';
 import { recordPollMetric } from '../infra/metrics';
@@ -597,11 +598,22 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
   const hardBlocked = (sub.status === 'SUSPENDED' || sub.status === 'TERMINATED' || sub.status === 'EXPIRED');
   const walled = !!(sub.walled_garden || sub.walled || String(sub.suspension_stage || '').toUpperCase() === 'WALLED_GARDEN');
   const disabled = (hardBlocked && !walled) ? 'yes' : 'no';
+  // Per-user static IP (from IPAM allocation, synced onto the subscriber
+  // record): pushed as the secret's remote-address so direct API/REST
+  // routers assign exactly the allocated address — mirroring the RADIUS
+  // Framed-IP-Address behavior. Callers passing a full subscriber row get
+  // '' (clear to profile pool) when no IP is allocated; partial objects
+  // without the field leave the device value untouched. Invalid values
+  // are dropped, never pushed.
+  const hasIpField = !!(sub && typeof sub === 'object' && 'ip_address' in sub);
+  const rawRemote = String(sub.ip_address || '').trim();
+  const remoteAddress = hasIpField && rawRemote && net.isIP(rawRemote) ? rawRemote : '';
 
   if (mode === 'REST') {
     const o = rosOpts(r, 'REST') as any;
     const existing: any[] = await restFetch(o, `/ppp/secret?name=${encodeURIComponent(username)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ppp/secret?name=${encodeURIComponent(username)}`); throw e; }) as any;
     const body: any = { name: username, password, profile, service, comment, disabled };
+    if (hasIpField) body['remote-address'] = remoteAddress;
     if (Array.isArray(existing) && existing.length) {
       const id = existing[0]['.id'] || existing[0].id;
       await restSend(o, 'PATCH', `/ppp/secret/${id}`, body).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PATCH',`/ppp/secret/${id}`,body); throw e; });
@@ -618,10 +630,10 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
     const all: any[] = await api.write('/ppp/secret/print').catch(()=>[]) as any;
     const existing = (all || []).find((x:any)=>String(x.name)===username);
     if (existing) {
-      await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`]);
+      await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
       return { ok: true, action: 'updated', mode: 'API' };
     } else {
-      await api.write('/ppp/secret/add', [`=name=${username}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`]);
+      await api.write('/ppp/secret/add', [`=name=${username}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
       return { ok: true, action: 'created', mode: 'API' };
     }
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
