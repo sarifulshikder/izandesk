@@ -3,7 +3,7 @@ import net = require('net');
 import { pool } from '../db';
 import { asyncHandler, hasNetworkRead, hasNetworkWrite } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
-import { mikrotikSyncPppSecret, mikrotikListIpPools, mikrotikListPppProfiles } from '../integrations/mikrotik';
+import { mikrotikSyncPppSecret, mikrotikListIpPools, mikrotikListPppProfiles, mikrotikActiveSessions } from '../integrations/mikrotik';
 
 /**
  * IP address management (IPAM).
@@ -527,6 +527,87 @@ router.post('/mikrotik-pools/import', asyncHandler(async (req, res) => {
   }
   await auditLog({ ...reqActor(req), action: 'IPAM_MIKROTIK_IMPORT', entity_type: 'ip_pool', entity_id: String(router.id), details: { router: router.name, created: created.map((c) => c.name), skipped, generated } });
   res.json({ ok: true, created, skipped, generated });
+}));
+
+
+/** Pure decision for one live session during pool reconciliation. */
+export function reconcileDecision(
+  existing: { status: string; subscriber_id?: string | null } | null,
+  subscriberId: string,
+  subscriberCurrentIp: string | null | undefined,
+  sessionIp: string,
+): 'allocate' | 'already' | 'conflict-other' | 'conflict-subscriber-ip' {
+  if (existing) {
+    if (existing.status === 'ALLOCATED' && existing.subscriber_id === subscriberId) return 'already';
+    if (existing.status === 'ALLOCATED' || existing.status === 'RESERVED') return 'conflict-other';
+  }
+  if (subscriberCurrentIp && subscriberCurrentIp !== sessionIp) return 'conflict-subscriber-ip';
+  return 'allocate';
+}
+
+
+router.post('/mikrotik-pools/reconcile', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const b = req.body || {};
+  const router = await loadDirectRouter(String(b.router_id || ''));
+  if (!router) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
+  const onlyPool = b.pool_name ? String(b.pool_name) : null;
+  const [{ pools: mtPools }, sessionsRaw] = await Promise.all([
+    mikrotikListIpPools(router),
+    mikrotikActiveSessions(router).catch(() => [] as any[]),
+  ]);
+  const sessions: any[] = Array.isArray(sessionsRaw) ? sessionsRaw : ((sessionsRaw as any)?.sessions || []);
+  const izPools = (await pool.query(`SELECT * FROM ip_pools WHERE family='IPv4'`)).rows;
+  const results: any[] = [];
+  for (const izPool of izPools) {
+    const mtPool = mtPools.find((x: any) => x.name.toLowerCase() === String(izPool.name).toLowerCase())
+      || null;
+    if (!mtPool) continue;
+    if (onlyPool && mtPool.name !== onlyPool && izPool.name !== onlyPool) continue;
+    const range = parsePoolRange(izPool.cidr);
+    if (!range) continue;
+    let matched = 0, already = 0;
+    const conflicts: any[] = [];
+    const unmatched: any[] = [];
+    for (const sess of sessions) {
+      const ip = String(sess.address || '').trim();
+      const n = ipv4ToInt(ip);
+      if (n === null || n < range.lo || n > range.hi) continue;
+      const username = String(sess.name || '').trim();
+      const sub = username
+        ? (await pool.query('SELECT id, username, ip_address FROM subscribers WHERE username=$1 LIMIT 1', [username])).rows[0]
+        : null;
+      if (!sub) { unmatched.push({ username, address: ip }); continue; }
+      const existing = (await pool.query('SELECT * FROM ip_addresses WHERE pool_id=$1 AND ip=$2', [izPool.id, ip])).rows[0] || null;
+      const decision = reconcileDecision(existing, String(sub.id), sub.ip_address || null, ip);
+      if (decision === 'already') { already++; continue; }
+      if (decision === 'conflict-other') {
+        const other = existing.subscriber_id
+          ? (await pool.query('SELECT client_code, username FROM subscribers WHERE id=$1', [existing.subscriber_id])).rows[0]
+          : null;
+        conflicts.push({ address: ip, username, reason: `already ${existing.status} to ${other?.client_code || other?.username || 'another subscriber'}` });
+        continue;
+      }
+      if (decision === 'conflict-subscriber-ip') {
+        conflicts.push({ address: ip, username, reason: `subscriber already has static IP ${sub.ip_address}` });
+        continue;
+      }
+      // allocate: registry row FREE/absent -> ALLOCATED to this subscriber
+      if (existing) {
+        await pool.query(`UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL, updated_at=now() WHERE id=$1`, [existing.id, sub.id]);
+      } else {
+        await pool.query(`INSERT INTO ip_addresses(pool_id, ip, status, subscriber_id, assigned_at) VALUES($1,$2,'ALLOCATED',$3,now())`, [izPool.id, ip, sub.id]);
+      }
+      if (!sub.ip_address) {
+        await pool.query('UPDATE subscribers SET ip_address=$2, updated_at=now() WHERE id=$1', [sub.id, ip]);
+      }
+      matched++;
+      await resyncSubscriberIp(String(sub.id));
+    }
+    results.push({ pool: izPool.name, cidr: izPool.cidr, matched, already, conflicts, unmatched });
+  }
+  await auditLog({ ...reqActor(req), action: 'IPAM_MIKROTIK_RECONCILE', entity_type: 'ip_pool', entity_id: String(router.id), details: { router: router.name, results: results.map((r) => ({ pool: r.pool, matched: r.matched, already: r.already, conflicts: r.conflicts.length, unmatched: r.unmatched.length })) } });
+  res.json({ ok: true, router: { id: router.id, name: router.name }, results });
 }));
 
 export default router;

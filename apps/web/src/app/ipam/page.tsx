@@ -246,6 +246,16 @@ export default function IpamPage() {
           </div>
           <button onClick={fetchMtPools} disabled={!mtRouterId || mtBusy === 'fetch'} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${mtBusy === 'fetch' ? 'animate-spin' : ''}`} />{mtBusy === 'fetch' ? 'Fetching…' : 'Fetch MikroTik pools'}</button>
           <button onClick={importMtPools} disabled={!mtPools.length || !mtSelected.length || mtBusy === 'import'} className="btn btn-primary"><Plus className="w-4 h-4" />{mtBusy === 'import' ? 'Importing…' : `Import selected (${mtSelected.length})`}</button>
+          <button onClick={async () => {
+            if (!token || !mtRouterId) return;
+            setMtBusy('reconcile'); setError(null);
+            try {
+              const r = await apiFetch<any>('/api/ipam/mikrotik-pools/reconcile', { method: 'POST', body: JSON.stringify({ router_id: mtRouterId }) }, token);
+              const parts = (r.results || []).map((x: AnyObj) => `${x.pool}: ${x.matched} newly allocated, ${x.already} already tracked, ${x.conflicts?.length || 0} conflicts, ${x.unmatched?.length || 0} unmatched sessions`);
+              setMsg(parts.length ? `Reconciled used addresses — ${parts.join(' · ')}` : 'No matched pools to reconcile yet — import a pool first.');
+              await load();
+            } catch (e: any) { setError(e.message); } finally { setMtBusy(null); }
+          }} disabled={!mtRouterId || mtBusy === 'reconcile'} className="btn btn-outline" title="Map addresses currently in use on the router to IzanDesk allocations">{mtBusy === 'reconcile' ? 'Reconciling…' : 'Sync used addresses'}</button>
         </div>
         {!!mtPools.length && (
           <div className="table-wrap overflow-auto">

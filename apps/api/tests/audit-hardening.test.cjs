@@ -114,6 +114,13 @@ async function main() {
   check('ipInPoolRange bounds', ipam.ipInPoolRange('172.30.1.84', '172.30.1.2-172.30.1.254') === true && ipam.ipInPoolRange('172.30.1.1', '172.30.1.2-172.30.1.254') === false && ipam.ipInPoolRange('10.5.6.7', '10.5.6.0/24') === true);
   check('parsePoolRange rejects inverted range', ipam.parsePoolRange('10.0.0.9-10.0.0.2') === null);
 
+  // Reconcile decisions (MikroTik used-address sync)
+  check('reconcile: free row allocates', ipam.reconcileDecision({ status: 'FREE', subscriber_id: null }, 'sub1', null, '172.30.1.50') === 'allocate');
+  check('reconcile: absent row allocates', ipam.reconcileDecision(null, 'sub1', null, '172.30.1.50') === 'allocate');
+  check('reconcile: same subscriber already allocated', ipam.reconcileDecision({ status: 'ALLOCATED', subscriber_id: 'sub1' }, 'sub1', '172.30.1.50', '172.30.1.50') === 'already');
+  check('reconcile: allocated to other conflicts', ipam.reconcileDecision({ status: 'ALLOCATED', subscriber_id: 'other' }, 'sub1', null, '172.30.1.50') === 'conflict-other');
+  check('reconcile: subscriber static IP elsewhere conflicts', ipam.reconcileDecision(null, 'sub1', '10.9.9.9', '172.30.1.50') === 'conflict-subscriber-ip');
+
   console.log(`audit-hardening: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }
