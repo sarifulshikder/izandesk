@@ -135,37 +135,15 @@ export default function DashboardPage() {
               </span>
               <h1 className="hero-title !text-[1.7rem] sm:!text-[2rem] !mb-1">{greeting}, <em>{firstName}</em>.</h1>
               <p className="hero-copy !max-w-none">{tr('One place for subscribers, revenue, network, and system health.')}</p>
-              <div className="hero-actions mt-4">
-                <Link href="/subscribers?new=1" className="hero-mini-btn solid"><UserPlus className="w-3.5 h-3.5" /> {tr('Add Client')}</Link>
-                <Link href="/subscribers/live" className="hero-mini-btn"><Activity className="w-3.5 h-3.5" /> {tr('Live Sessions')}</Link>
-                <Link href="/billing" className="hero-mini-btn"><CreditCard className="w-3.5 h-3.5" /> {tr('Billing')}</Link>
-                <Link href="/olts" className="hero-mini-btn"><Radio className="w-3.5 h-3.5" /> {tr('OLT / ONU')}</Link>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-5 max-w-3xl">
+                <Link href="/subscribers?new=1" className="quick-action-tile"><span className="quick-action-icon"><UserPlus className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Add Client')}</span><span className="quick-action-desc">{tr('Onboard a new subscriber')}</span></span></Link>
+                <Link href="/subscribers/live" className="quick-action-tile"><span className="quick-action-icon"><Activity className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Live Sessions')}</span><span className="quick-action-desc">{tr('Who is online now')}</span></span></Link>
+                <Link href="/billing" className="quick-action-tile"><span className="quick-action-icon"><CreditCard className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Billing')}</span><span className="quick-action-desc">{tr('Invoices and collections')}</span></span></Link>
+                <Link href="/olts" className="quick-action-tile"><span className="quick-action-icon"><Radio className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('OLT / ONU')}</span><span className="quick-action-desc">{tr('Fiber network health')}</span></span></Link>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 xl:w-[520px] shrink-0">
-              <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><Activity className="w-3 h-3" /> {tr('Online')}</div>
-                <div className="hero-stat-value !text-lg">{Number(s.online || 0)}</div>
-                <div className="hero-stat-hint">{tr('{pct}% of {total} clients', { pct: onlinePct, total: Number(sum.total || 0) })}</div>
-              </div>
-              <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><AlertTriangle className="w-3 h-3" /> {tr('With Due')}</div>
-                <div className="hero-stat-value !text-lg">{Number(sum.overdue || 0)}</div>
-                <div className="hero-stat-hint">{tr('Subscribers owing balance')}</div>
-              </div>
-              <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><BellRing className="w-3 h-3" /> {tr('Expiring 7d')}</div>
-                <div className="hero-stat-value !text-lg">{Number(sum.expiring_soon || 0)}</div>
-                <div className="hero-stat-hint">{tr('Renewal window')}</div>
-              </div>
-              <div className="hero-stat-card rounded-xl">
-                <div className="hero-stat-label"><Radio className="w-3 h-3" /> {tr('Critical ONUs')}</div>
-                <div className="hero-stat-value !text-lg">{onuCriticalCount}</div>
-                <div className="hero-stat-hint">{tr('{on}/{total} devices online', { on: routersOnline + oltsOnline, total: routers.length + olts.length })}</div>
-              </div>
             </div>
-          </div>
         </div>
       </section>
 
@@ -184,18 +162,23 @@ export default function DashboardPage() {
       {d && <AttentionBar alerts={alerts} />}
 
       {/* ── KPI board ─────────────────────────────────────────────────── */}
-      {d && <MetricsGrid summary={sum} billing={b} sessions={s} routers={routers} olts={olts} />}
+      {d && (<>
+        <div className="section-label">{tr('Key metrics')}</div>
+        <MetricsGrid summary={sum} billing={b} sessions={s} routers={routers} olts={olts} onus={d.onus} />
+      </>)}
 
       {/* ── Commercial & support pulse ────────────────────────────────── */}
-      {d && canBilling && (
+      {d && canBilling && (<>
+        <div className="section-label">{tr('Revenue and support')}</div>
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <CommercialPulseCard kpis={d.kpis} />
           <SupportPipelineCard kpis={d.kpis} />
         </div>
-      )}
+      </>)}
 
       {/* ── Operations grid ───────────────────────────────────────────── */}
-      {d && (
+      {d && (<>
+        <div className="section-label">{tr('Operations at a glance')}</div>
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
           <div className="card xl:col-span-1">
             <div className="card-header">
@@ -286,9 +269,10 @@ export default function DashboardPage() {
           <NetworkHealthCard routers={routers} olts={olts} onus={d.onus} />
           <SystemStatusCard health={d.health} apiHealth={d.apiHealth} diag={d.diag} />
         </div>
-      )}
+      </>)}
 
       {/* ── Actionable workload ────────────────────────────────────────── */}
+      {d && <div className="section-label">{tr('Subscriber workload')}</div>}
       {d && (
         <div className={`grid grid-cols-1 ${canBilling ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4`}>
           <AreaHealthCard areas={d.areaHealth || []} total={d.areaTotal} />

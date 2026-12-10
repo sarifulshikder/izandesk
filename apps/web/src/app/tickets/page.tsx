@@ -187,7 +187,7 @@ export default function TicketsPage() {
                     <td className="px-3 py-2.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
                   </tr>
                 ))}
-                {loading ? <tr><td colSpan={5} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> : !tickets.length && <tr><td colSpan={5} className="empty-state">No tickets found.</td></tr>}
+                {loading ? <tr><td colSpan={5} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> : !tickets.length && <tr><td colSpan={5} className="empty-state">No tickets found.<div className="mt-3"><button onClick={()=>setShowNew(true)} className="btn btn-primary btn-sm">New ticket</button></div></td></tr>}
               </tbody>
             </table>
           </div>
