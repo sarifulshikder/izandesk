@@ -32,7 +32,7 @@ All complete architectural blueprints, database schemas, and feature catalogs ar
 
 8. **[OpenAPI Endpoint Inventory](./docs/openapi.json)**
 
-   *Generated from the Express route declarations and served at `/api/docs` (searchable UI) and `/api/docs/openapi.json`. Regenerate with `pnpm docs:openapi`.*
+   *Generated from the Express route declarations and served at `/api/docs` (searchable UI; `openapi.json` requires a staff login). Regenerate with `pnpm docs:openapi`.*
 
 9. **[ISP Software Market Comparison](./docs/izandesk-market-comparison-2026-12.md)**
 
@@ -125,7 +125,7 @@ All complete architectural blueprints, database schemas, and feature catalogs ar
   - **PPPoE audit:** compares router `/ppp/secret` with subscriber records (missing, profile/status/MAC/password mismatch), walled-garden aware, with push/enable/disable/import fixes from the router 360° page (`/api/network/routers/:id/ppp-audit`).
   - **Data migration workbench:** upload a Splynx/UISP/SRZone/Sonar/Generic CSV-XLSX export, auto-map columns, dry-run into a persisted batch, then commit or roll back (`/api/migration`, `/migration`). Commit preserves source status/expiry and does not provision the network.
   - **Accounting export:** balanced double-entry vouchers from invoices, completed payments, journals and vouchers, rendered as CSV, Tally XML or QuickBooks IIF with a debit/credit preview (`/api/finance/accounting/export`, Finance page).
-  - **OpenAPI reference:** generated endpoint inventory served at `/api/docs` (searchable UI) and `/api/docs/openapi.json`; regenerate with `pnpm docs:openapi`.
+  - **OpenAPI reference:** generated endpoint inventory served at `/api/docs` (searchable UI; `openapi.json` requires a staff login) and `/api/docs/openapi.json`; regenerate with `pnpm docs:openapi`.
 - **Cross-cutting: Settings & Security** *(Implemented)*
   - Schema-driven settings store (`settings` table, key=`<category>.<field>` JSONB) with categories **General** (company profile, timezone/currency/date format/language, invoice prefix + sequence), **Security**, **Notifications**, **Branding**, **Billing**, **Network**, **ACS**, **AI Copilot**, **MCP Server**, **KYC & Compliance**; seeded defaults, per-category reset, secrets masked on read (`••••••••`, blank = keep on write)
   - APIs: `GET /api/settings` (+`/schema`, `/:category`), `PUT /api/settings/:category` (SUPER_ADMIN, validated + coerced + audited), `POST /api/settings/reset/:category`, `POST /api/settings/test-smtp` (live SMTP EHLO test), `GET /api/settings/audit/recent` (`/api/settings`, `/settings`). Aggregate settings, `/schema` and all categories other than `general` are SUPER_ADMIN-only; `general` is readable by any authenticated user.

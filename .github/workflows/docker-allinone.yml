@@ -46,8 +46,8 @@ jobs:
           file: docker/allinone/Dockerfile
           platforms: linux/arm/v7
           push: true
-          provenance: false
-          sbom: false
+          provenance: true
+          sbom: true
           tags: |
             ${{ env.IMAGE }}:${{ steps.tag.outputs.value }}
             ${{ env.IMAGE }}:latest
