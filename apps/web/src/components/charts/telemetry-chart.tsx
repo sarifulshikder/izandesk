@@ -64,11 +64,15 @@ export function TelemetryChart({
         const y = padT + plotH - ((v - stats.min) / stats.span) * plotH;
         pts.push({ x, y, v });
       }
-      if (!pts.length) return { ...s, d: '', latest: null as number | null, avg: null as number | null };
+      if (!pts.length) return { ...s, d: '', area: '', latest: null as number | null, avg: null as number | null };
       const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
       const latest = pts[pts.length - 1].v;
       const avg = pts.reduce((a, b) => a + b.v, 0) / pts.length;
-      return { ...s, d, latest, avg };
+      const baseline = padT + plotH;
+      const area = pts.length > 1
+        ? `${d}L${pts[pts.length - 1].x.toFixed(1)},${baseline.toFixed(1)}L${pts[0].x.toFixed(1)},${baseline.toFixed(1)}Z`
+        : '';
+      return { ...s, d, area, latest, avg };
     });
   }, [stats, labels.length, series, plotW, plotH]);
 
@@ -113,15 +117,17 @@ export function TelemetryChart({
             })}
             {paths.map((s) => (
               s.d ? (
-                <path
-                  key={s.label}
-                  d={s.d}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
+                <g key={s.label}>
+                  {s.area ? <path d={s.area} style={{ fill: s.color, fillOpacity: 0.09 }} stroke="none" /> : null}
+                  <path
+                    d={s.d}
+                    fill="none"
+                    style={{ stroke: s.color }}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
               ) : null
             ))}
             {labels.length > 0 && (

@@ -359,8 +359,8 @@ export default function OltDetailPage() {
                     subtitle="Last 7 days"
                     labels={histRows.map((p: any) => new Date(p.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit' }))}
                     series={[
-                      { label: 'Rx Power', color: '#14b8a6', values: histRows.map((p: any) => p.rx_power_dbm != null ? Number(p.rx_power_dbm) : null) },
-                      { label: 'Tx Power', color: '#6366f1', values: histRows.map((p: any) => p.tx_power_dbm != null ? Number(p.tx_power_dbm) : null) },
+                      { label: 'Rx Power', color: 'var(--glass-teal)', values: histRows.map((p: any) => p.rx_power_dbm != null ? Number(p.rx_power_dbm) : null) },
+                      { label: 'Tx Power', color: 'var(--glass-blue)', values: histRows.map((p: any) => p.tx_power_dbm != null ? Number(p.tx_power_dbm) : null) },
                     ]}
                     unit=" dBm"
                   />
@@ -368,7 +368,7 @@ export default function OltDetailPage() {
                     title="ONU Temperature (°C)"
                     labels={histRows.map((p: any) => new Date(p.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit' }))}
                     series={[
-                      { label: 'Temp', color: '#f59e0b', values: histRows.map((p: any) => p.temperature_c != null ? Number(p.temperature_c) : null) },
+                      { label: 'Temp', color: 'var(--warning)', values: histRows.map((p: any) => p.temperature_c != null ? Number(p.temperature_c) : null) },
                     ]}
                     unit=" °C"
                     height={140}

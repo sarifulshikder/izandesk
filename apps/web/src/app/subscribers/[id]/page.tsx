@@ -172,8 +172,8 @@ export default function Subscriber360Page() {
         subtitle="Collected from active MikroTik / RADIUS sessions"
         labels={telemetryHist.map((p: any) => new Date(p.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}
         series={[
-          { label: 'Download', color: '#14b8a6', values: telemetryHist.map((p: any) => +(Number(p.rx_bps || 0) / 1e6).toFixed(2)) },
-          { label: 'Upload', color: '#6366f1', values: telemetryHist.map((p: any) => +(Number(p.tx_bps || 0) / 1e6).toFixed(2)) },
+          { label: 'Download', color: 'var(--glass-teal)', values: telemetryHist.map((p: any) => +(Number(p.rx_bps || 0) / 1e6).toFixed(2)) },
+          { label: 'Upload', color: 'var(--glass-blue)', values: telemetryHist.map((p: any) => +(Number(p.tx_bps || 0) / 1e6).toFixed(2)) },
         ]}
         unit=" Mbps"
       />

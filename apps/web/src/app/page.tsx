@@ -169,6 +169,18 @@ export default function DashboardPage() {
         </div>
       </section>
 
+      {!d && (
+        <div aria-hidden="true" className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[0, 1, 2, 3].map((i) => (<div key={i} className="skeleton h-24" />))}
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            <div className="skeleton h-64 xl:col-span-2" />
+            <div className="skeleton h-64" />
+          </div>
+        </div>
+      )}
+
       {d && <AttentionBar alerts={alerts} />}
 
       {/* ── KPI board ─────────────────────────────────────────────────── */}

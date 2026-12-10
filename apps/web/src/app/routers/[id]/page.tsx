@@ -271,8 +271,8 @@ export default function RouterDetailPage() {
               subtitle={`Last ${histHours === 168 ? '7 days' : `${histHours} hours`}`}
               labels={history.map((p: any) => new Date(p.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}
               series={[
-                { label: 'RX', color: '#14b8a6', values: history.map((p: any) => +(Number(p.rx_bps || 0) / 1e6).toFixed(2)) },
-                { label: 'TX', color: '#6366f1', values: history.map((p: any) => +(Number(p.tx_bps || 0) / 1e6).toFixed(2)) },
+                { label: 'RX', color: 'var(--glass-teal)', values: history.map((p: any) => +(Number(p.rx_bps || 0) / 1e6).toFixed(2)) },
+                { label: 'TX', color: 'var(--glass-blue)', values: history.map((p: any) => +(Number(p.tx_bps || 0) / 1e6).toFixed(2)) },
               ]}
               unit=" Mbps"
             />
@@ -281,8 +281,8 @@ export default function RouterDetailPage() {
               subtitle={`Last ${histHours === 168 ? '7 days' : `${histHours} hours`}`}
               labels={history.map((p: any) => new Date(p.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}
               series={[
-                { label: 'CPU %', color: '#f59e0b', values: history.map((p: any) => p.cpu_load != null ? Number(p.cpu_load) : null) },
-                { label: 'Sessions', color: '#22c55e', values: history.map((p: any) => p.active_sessions != null ? Number(p.active_sessions) : null) },
+                { label: 'CPU %', color: 'var(--warning)', values: history.map((p: any) => p.cpu_load != null ? Number(p.cpu_load) : null) },
+                { label: 'Sessions', color: 'var(--success)', values: history.map((p: any) => p.active_sessions != null ? Number(p.active_sessions) : null) },
               ]}
             />
           </div>
