@@ -112,7 +112,8 @@ export const SETTINGS_SCHEMA: SettingDef[] = [
   { key: 'network.snmp_default_community', category: 'network', label: 'Default SNMP Community', type: 'password', default: 'public', secret: true },
   { key: 'network.default_ssh_port', category: 'network', label: 'Default SSH Port', type: 'number', min: 1, max: 65535, default: 22 },
   { key: 'network.olt_poll_interval_sec', category: 'network', label: 'OLT Poll Interval (seconds)', type: 'number', min: 10, max: 3600, default: 60 },
-  { key: 'network.telemetry_retention_days', category: 'network', label: 'Telemetry History Retention (days)', type: 'number', min: 1, max: 365, default: 30 },
+  { key: 'network.telemetry_retention_days', category: 'network', label: 'Telemetry History Retention (days)', type: 'number', min: 1, max: 730, default: 180, description: 'BTRC ISP Guideline cl. 25.4 requires user-history/SNMP/bandwidth daily logs for at least 6 months (newer guidance: 6 months live + 6 months archived). Keep >=180.' },
+  { key: 'network.nat_log_retention_days', category: 'network', label: 'NAT/CGNAT Log Retention (days)', type: 'number', min: 1, max: 730, default: 180, description: 'Retention for ingested NAT translation records (public IP+port -> private IP) used for BTRC/LEA IP lookups.' },
 
   // ---- acs / tr-069 ----
   { key: 'acs.genieacs_url', category: 'acs', label: 'GenieACS NBI URL', type: 'string', default: '', description: 'GenieACS Northbound Interface base URL (e.g. http://genieacs:7557 or http://<server>:7557). Env GENIEACS_URL is used as fallback if not set here.' },

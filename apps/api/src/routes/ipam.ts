@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import net = require('net');
 import { pool } from '../db';
 import { asyncHandler, hasNetworkRead, hasNetworkWrite } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
@@ -53,6 +54,21 @@ export function parseIpv4Cidr(cidr: string) {
   const last = prefix >= 31 ? broadcast : broadcast - 1;
   return { network, broadcast, first, last, prefix, size, networkIp: intToIpv4(network) };
 }
+/** Parse an IPv6 CIDR for pool definitions. Ranges are never enumerated
+ *  (a /48 is astronomically large); entries are added manually or as
+ *  delegated prefixes via POST /pools/:id/addresses. */
+export function parseIpv6Cidr(cidr: string) {
+  const m = String(cidr || '').trim().match(/^([0-9a-fA-F:]+)\/(\d{1,3})$/);
+  if (!m || !net.isIPv6(m[1])) return null;
+  const prefix = Number(m[2]);
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 128) return null;
+  return { address: m[1].toLowerCase(), prefix };
+}
+export function poolFamilyOf(pool: any): 'IPv4' | 'IPv6' {
+  const f = String(pool?.family || (String(pool?.cidr || '').includes(':') ? 'IPv6' : 'IPv4')).toUpperCase();
+  return f === 'IPV6' ? 'IPv6' : 'IPv4';
+}
+
 function ipInCidr(ip: string, cidr: string): boolean {
   const n = ipv4ToInt(ip);
   const c = parseIpv4Cidr(cidr);
@@ -86,18 +102,30 @@ router.post('/pools', asyncHandler(async (req, res) => {
   const name = String(b.name || '').trim();
   const cidr = String(b.cidr || '').trim();
   if (!name) return res.status(400).json({ message: 'name is required' });
-  const parsed = parseIpv4Cidr(cidr);
-  if (!parsed) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR (e.g. 10.10.0.0/24)' });
-  if (parsed.size > 65536) return res.status(400).json({ message: 'Pool is too large (max /16 = 65,536 addresses)' });
+  const family: 'IPv4' | 'IPv6' = String(b.family || (cidr.includes(':') ? 'IPv6' : 'IPv4')).toUpperCase() === 'IPV6' ? 'IPv6' : 'IPv4';
+  const parsed4 = family === 'IPv4' ? parseIpv4Cidr(cidr) : null;
+  const parsed6 = family === 'IPv6' ? parseIpv6Cidr(cidr) : null;
+  if (family === 'IPv4' && !parsed4) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR (e.g. 10.10.0.0/24)' });
+  if (family === 'IPv6' && !parsed6) return res.status(400).json({ message: 'cidr must be a valid IPv6 CIDR (e.g. 2001:db8::/48)' });
+  if (parsed4 && parsed4.size > 65536) return res.status(400).json({ message: 'Pool is too large (max /16 = 65,536 addresses)' });
+  if (parsed6 && parsed6.prefix < 32) return res.status(400).json({ message: 'IPv6 pool prefix must be /32 or longer' });
+  const canonicalCidr = family === 'IPv4' ? `${parsed4!.networkIp}/${parsed4!.prefix}` : `${parsed6!.address}/${parsed6!.prefix}`;
+  const delegatedPrefixLength = b.delegated_prefix_length === '' || b.delegated_prefix_length == null
+    ? (family === 'IPv6' ? parsed6!.prefix : null) : Number(b.delegated_prefix_length);
+  if (delegatedPrefixLength != null && (!Number.isInteger(delegatedPrefixLength) || delegatedPrefixLength < 0 || delegatedPrefixLength > 128)) {
+    return res.status(400).json({ message: 'delegated_prefix_length must be an integer 0-128' });
+  }
   const gw = b.gateway ? String(b.gateway).trim() : null;
-  if (gw && ipv4ToInt(gw) === null) return res.status(400).json({ message: 'gateway must be a valid IPv4 address' });
-  const r = await pool.query(`INSERT INTO ip_pools(name, cidr, gateway, dns1, dns2, vlan, router_id, description, is_active)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (name) DO UPDATE SET cidr=EXCLUDED.cidr,
+  if (gw && !(family === 'IPv6' ? net.isIPv6(gw) : ipv4ToInt(gw) !== null)) return res.status(400).json({ message: `gateway must be a valid ${family} address` });
+  const r = await pool.query(`INSERT INTO ip_pools(name, cidr, gateway, dns1, dns2, vlan, router_id, description, is_active, family, delegated_prefix_length)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (name) DO UPDATE SET cidr=EXCLUDED.cidr,
       gateway=EXCLUDED.gateway, dns1=EXCLUDED.dns1, dns2=EXCLUDED.dns2, vlan=EXCLUDED.vlan,
-      router_id=EXCLUDED.router_id, description=EXCLUDED.description, is_active=EXCLUDED.is_active, updated_at=now()
+      router_id=EXCLUDED.router_id, description=EXCLUDED.description, is_active=EXCLUDED.is_active,
+      family=EXCLUDED.family, delegated_prefix_length=EXCLUDED.delegated_prefix_length, updated_at=now()
     RETURNING *`,
-    [name, `${parsed.networkIp}/${parsed.prefix}`, gw, b.dns1 || null, b.dns2 || null,
-     b.vlan === '' || b.vlan == null ? null : Number(b.vlan), b.router_id || null, b.description || null, b.is_active !== false]);
+    [name, canonicalCidr, gw, b.dns1 || null, b.dns2 || null,
+     b.vlan === '' || b.vlan == null ? null : Number(b.vlan), b.router_id || null, b.description || null, b.is_active !== false,
+     family, delegatedPrefixLength]);
   await auditLog({ ...reqActor(req), action: 'IPAM_POOL_SAVE', entity_type: 'ip_pool', entity_id: r.rows[0].id, details: { name, cidr: r.rows[0].cidr } });
   res.status(201).json({ ok: true, pool: r.rows[0] });
 }));
@@ -109,14 +137,24 @@ router.put('/pools/:id', asyncHandler(async (req, res) => {
   if (!cur) return res.status(404).json({ message: 'Pool not found' });
   let cidr = cur.cidr;
   if (b.cidr !== undefined) {
-    const parsed = parseIpv4Cidr(String(b.cidr || ''));
-    if (!parsed) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR' });
-    if (parsed.size > 65536) return res.status(400).json({ message: 'Pool is too large (max /16)' });
+    const family = poolFamilyOf(cur);
+    const raw = String(b.cidr || '');
+    let canonical: string | null = null;
+    if (family === 'IPv6') {
+      const p6 = parseIpv6Cidr(raw);
+      if (!p6 || p6.prefix < 32) return res.status(400).json({ message: 'cidr must be a valid IPv6 CIDR (/32 or longer)' });
+      canonical = `${p6.address}/${p6.prefix}`;
+    } else {
+      const p4 = parseIpv4Cidr(raw);
+      if (!p4) return res.status(400).json({ message: 'cidr must be a valid IPv4 CIDR' });
+      if (p4.size > 65536) return res.status(400).json({ message: 'Pool is too large (max /16)' });
+      canonical = `${p4.networkIp}/${p4.prefix}`;
+    }
     const used = (await pool.query(`SELECT COUNT(*)::int AS c FROM ip_addresses WHERE pool_id=$1`, [req.params.id])).rows[0].c;
-    if (used > 0 && `${parsed.networkIp}/${parsed.prefix}` !== cur.cidr) {
+    if (used > 0 && canonical !== cur.cidr) {
       return res.status(409).json({ message: 'Cannot change CIDR while addresses exist in this pool' });
     }
-    cidr = `${parsed.networkIp}/${parsed.prefix}`;
+    cidr = canonical;
   }
   const r = await pool.query(`UPDATE ip_pools SET name=COALESCE($2,name), cidr=$3, gateway=$4, dns1=$5, dns2=$6,
       vlan=$7, router_id=$8, description=$9, is_active=COALESCE($10,is_active), updated_at=now()
@@ -144,6 +182,7 @@ router.post('/pools/:id/generate', asyncHandler(async (req, res) => {
   if (!guardWrite(req, res)) return;
   const p = (await pool.query('SELECT * FROM ip_pools WHERE id=$1', [req.params.id])).rows[0];
   if (!p) return res.status(404).json({ message: 'Pool not found' });
+  if (poolFamilyOf(p) === 'IPv6') return res.status(400).json({ message: 'IPv6 pools are not enumerated; add addresses or delegated prefixes via POST /pools/:id/addresses' });
   const parsed = parseIpv4Cidr(p.cidr);
   if (!parsed) return res.status(400).json({ message: 'Pool CIDR is not a valid IPv4 range' });
   const gateway = p.gateway && ipInCidr(p.gateway, p.cidr) ? p.gateway : null;
@@ -163,6 +202,38 @@ router.post('/pools/:id/generate', asyncHandler(async (req, res) => {
   }
   await auditLog({ ...reqActor(req), action: 'IPAM_POOL_GENERATE', entity_type: 'ip_pool', entity_id: p.id, details: { created, cidr: p.cidr } });
   res.json({ ok: true, created, pool: p });
+}));
+
+/**
+ * Add explicit entries to a pool (the IPv6 path, and manual IPv4 entries).
+ * Body: { addresses: string[], prefixes?: string[] } — prefixes are stored
+ * as delegation entries (e.g. a subscriber /56 inside a /48 pool).
+ */
+router.post('/pools/:id/addresses', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const p = (await pool.query('SELECT * FROM ip_pools WHERE id=$1', [req.params.id])).rows[0];
+  if (!p) return res.status(404).json({ message: 'Pool not found' });
+  const family = poolFamilyOf(p);
+  const b = req.body || {};
+  const rawList = [...(Array.isArray(b.addresses) ? b.addresses : []), ...(Array.isArray(b.prefixes) ? b.prefixes : [])]
+    .map((v: any) => String(v ?? '').trim()).filter(Boolean);
+  if (!rawList.length) return res.status(400).json({ message: 'addresses (or prefixes) array is required' });
+  const valid = (v: string) => family === 'IPv6'
+    ? (net.isIPv6(v) || !!parseIpv6Cidr(v))
+    : ipv4ToInt(v) !== null;
+  const entries = [...new Set(rawList)];
+  const invalid = entries.filter((v) => !valid(v));
+  if (invalid.length) return res.status(400).json({ message: `Invalid ${family} entr${invalid.length === 1 ? 'y' : 'ies'}: ${invalid.slice(0, 5).join(', ')}` });
+  if (entries.length > 5000) return res.status(400).json({ message: 'At most 5,000 entries per request' });
+  let created = 0;
+  for (let i = 0; i < entries.length; i += 500) {
+    const chunk = entries.slice(i, i + 500);
+    const chunkSql = chunk.map((_, j) => `($1,$${j + 2},'FREE')`).join(',');
+    const r = await pool.query(`INSERT INTO ip_addresses(pool_id, ip, status) VALUES ${chunkSql} ON CONFLICT (pool_id, ip) DO NOTHING`, [p.id, ...chunk]);
+    created += r.rowCount || 0;
+  }
+  await auditLog({ ...reqActor(req), action: 'IPAM_POOL_ADDRESSES', entity_type: 'ip_pool', entity_id: p.id, details: { created, family } });
+  res.json({ ok: true, created, requested: entries.length, pool: p });
 }));
 
 /* ------------------------------------------------------------------ */
@@ -228,7 +299,11 @@ router.post('/addresses/allocate', asyncHandler(async (req, res) => {
         released_at=NULL, note=$4, updated_at=now() WHERE id=$1 RETURNING *`,
       [addr.id, status, subscriberId, b.note || null])).rows[0];
     if (!b.reserve) {
-      await client.query('UPDATE subscribers SET ip_address=$2, updated_at=now() WHERE id=$1', [subscriberId, upd.ip]);
+      if (net.isIPv6(upd.ip)) {
+        await client.query('UPDATE subscribers SET ipv6_address=$2, updated_at=now() WHERE id=$1', [subscriberId, upd.ip]);
+      } else {
+        await client.query('UPDATE subscribers SET ip_address=$2, updated_at=now() WHERE id=$1', [subscriberId, upd.ip]);
+      }
     }
     await client.query('COMMIT');
     await auditLog({ ...reqActor(req), action: 'IPAM_ALLOCATE', entity_type: 'ip_address', entity_id: upd.id, details: { ip: upd.ip, subscriber_id: subscriberId, status } });
@@ -251,7 +326,11 @@ router.post('/addresses/:id/release', asyncHandler(async (req, res) => {
     const upd = (await client.query(`UPDATE ip_addresses SET status='FREE', subscriber_id=NULL, released_at=now(),
         updated_at=now() WHERE id=$1 RETURNING *`, [addr.id])).rows[0];
     if (addr.subscriber_id) {
-      await client.query(`UPDATE subscribers SET ip_address=NULL, updated_at=now() WHERE id=$1 AND ip_address=$2`, [addr.subscriber_id, addr.ip]);
+      if (net.isIPv6(addr.ip)) {
+        await client.query(`UPDATE subscribers SET ipv6_address=NULL, updated_at=now() WHERE id=$1 AND ipv6_address=$2`, [addr.subscriber_id, addr.ip]);
+      } else {
+        await client.query(`UPDATE subscribers SET ip_address=NULL, updated_at=now() WHERE id=$1 AND ip_address=$2`, [addr.subscriber_id, addr.ip]);
+      }
     }
     await client.query('COMMIT');
     await auditLog({ ...reqActor(req), action: 'IPAM_RELEASE', entity_type: 'ip_address', entity_id: addr.id, details: { ip: addr.ip, subscriber_id: addr.subscriber_id } });
@@ -278,7 +357,7 @@ router.post('/addresses/:id/reserve', asyncHandler(async (req, res) => {
 
 router.get('/conflicts', asyncHandler(async (req, res) => {
   if (!guardRead(req, res)) return;
-  const [duplicateSubscriberIps, duplicateAllocations, unmanaged] = await Promise.all([
+  const [duplicateSubscriberIps, duplicateAllocations, unmanaged, duplicateIpv6] = await Promise.all([
     pool.query(`SELECT ip_address, COUNT(*)::int AS count, array_agg(client_code || ' (' || full_name || ')') AS subscribers
       FROM subscribers WHERE COALESCE(ip_address,'') <> '' GROUP BY ip_address HAVING COUNT(*) > 1 ORDER BY count DESC`),
     pool.query(`SELECT ip, COUNT(*)::int AS count, array_agg(DISTINCT COALESCE(s.client_code, a.subscriber_id::text)) AS subscribers
@@ -288,16 +367,20 @@ router.get('/conflicts', asyncHandler(async (req, res) => {
       WHERE COALESCE(s.ip_address,'') <> '' AND NOT EXISTS (
         SELECT 1 FROM ip_addresses a WHERE a.ip=s.ip_address AND a.subscriber_id=s.id AND a.status='ALLOCATED')
       ORDER BY s.client_code LIMIT 500`),
+    pool.query(`SELECT ipv6_address, COUNT(*)::int AS count, array_agg(client_code || ' (' || full_name || ')') AS subscribers
+      FROM subscribers WHERE COALESCE(ipv6_address,'') <> '' GROUP BY ipv6_address HAVING COUNT(*) > 1 ORDER BY count DESC`).catch(()=>({rows:[]})),
   ]);
   res.json({
     ok: true,
     duplicate_subscriber_ips: duplicateSubscriberIps.rows,
     duplicate_allocations: duplicateAllocations.rows,
     unmanaged_subscriber_ips: unmanaged.rows,
+    duplicate_ipv6_addresses: duplicateIpv6.rows,
     summary: {
       duplicate_subscriber_ips: duplicateSubscriberIps.rows.length,
       duplicate_allocations: duplicateAllocations.rows.length,
       unmanaged_subscriber_ips: unmanaged.rows.length,
+      duplicate_ipv6_addresses: duplicateIpv6.rows.length,
     },
   });
 }));

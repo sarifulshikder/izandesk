@@ -199,3 +199,76 @@ export function buildMonthlyQuota(pkg: any, usage: MonthlyUsage, opts: { exempt?
   if (usage?.error) quota.error = usage.error;
   return quota;
 }
+
+/* ------------------------------------------------------------------ */
+/* Arbitrary-window usage (FUP daily/weekly caps, monthly rollover)    */
+/* ------------------------------------------------------------------ */
+
+export const DHAKA_DAY_START_SQL = `(date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'Asia/Dhaka')`;
+export const DHAKA_WEEK_START_SQL = `(date_trunc('week', now() AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'Asia/Dhaka')`;
+export const DHAKA_PREV_MONTH_START_SQL = `((date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka') - interval '1 month') AT TIME ZONE 'Asia/Dhaka')`;
+export const DHAKA_MONTH_START_SQL = dhakaMonthStartSql();
+
+export type WindowUsage = { used_bytes: number; download_bytes: number; upload_bytes: number; source: UsageSource; error?: string };
+
+/**
+ * Radacct usage overlapping [startExpr, endExpr), time-allocated like the
+ * monthly query. Radacct-only by design: FUP windows are enforcement inputs,
+ * and a query failure surfaces as `error` so callers keep the prior state.
+ */
+export async function getSubscriberWindowUsage(subscriberId: string, username: string, startExpr: string, endExpr: string = 'now()'): Promise<WindowUsage> {
+  const uname = String(username || '');
+  const sid = subscriberId || null;
+  try {
+    const r = await pool.query(
+      `WITH bounds AS (SELECT (${startExpr}) AS w_start, (${endExpr}) AS w_end),
+       sess AS (
+         SELECT a.*, ${radiusSessionEndSql('a')} AS session_end
+         FROM radacct a CROSS JOIN bounds b
+         WHERE (a.username=$1 OR a.username IN (SELECT username FROM subscribers WHERE id=$2 AND username IS NOT NULL))
+           AND a.acctstarttime < b.w_end
+           AND ${radiusSessionEndSql('a')} > b.w_start
+       ), alloc AS (
+         SELECT COALESCE(acctoutputoctets,0)::double precision AS download_bytes,
+                COALESCE(acctinputoctets,0)::double precision AS upload_bytes,
+                LEAST(1::double precision, GREATEST(0::double precision, COALESCE(
+                  EXTRACT(EPOCH FROM (LEAST(session_end, b.w_end) - GREATEST(acctstarttime, b.w_start)))
+                  / NULLIF(COALESCE(NULLIF(acctsessiontime,0)::double precision,
+                        EXTRACT(EPOCH FROM (session_end - acctstarttime))), 0), 1))) AS overlap_fraction
+         FROM sess CROSS JOIN bounds b
+         WHERE session_end > GREATEST(acctstarttime, b.w_start) AND LEAST(session_end, b.w_end) > GREATEST(acctstarttime, b.w_start)
+       )
+       SELECT COALESCE(SUM(download_bytes * overlap_fraction),0)::bigint AS download_bytes,
+              COALESCE(SUM(upload_bytes * overlap_fraction),0)::bigint AS upload_bytes
+       FROM alloc`,
+      [uname, sid],
+    );
+    const row = r.rows[0] || {};
+    const download = Math.max(0, Number(row.download_bytes || 0));
+    const upload = Math.max(0, Number(row.upload_bytes || 0));
+    return { used_bytes: download + upload, download_bytes: download, upload_bytes: upload, source: 'radacct' };
+  } catch (e: any) {
+    return { used_bytes: 0, download_bytes: 0, upload_bytes: 0, source: 'none', error: String(e?.message || e || 'window usage unavailable') };
+  }
+}
+
+export const getSubscriberDailyUsage = (sid: string, u: string) => getSubscriberWindowUsage(sid, u, DHAKA_DAY_START_SQL);
+export const getSubscriberWeeklyUsage = (sid: string, u: string) => getSubscriberWindowUsage(sid, u, DHAKA_WEEK_START_SQL);
+
+/** Pure rollover computation: unused allowance carried forward, capped at one month. */
+export function computeRolloverBytes(capGb: any, lastMonthUsedBytes: number): number {
+  const cap = monthlyCapBytes(capGb);
+  if (cap <= 0) return 0;
+  const used = Math.max(0, Number(lastMonthUsedBytes || 0));
+  return Math.min(cap, Math.max(0, cap - used));
+}
+
+/** Current Dhaka month key (YYYY-MM) — the rollover idempotency marker. */
+export async function dhakaMonthKey(): Promise<string> {
+  try {
+    const r = await pool.query(`SELECT to_char(date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka'), 'YYYY-MM') AS ym`);
+    return String(r.rows[0]?.ym || '');
+  } catch {
+    return new Date().toISOString().slice(0, 7);
+  }
+}

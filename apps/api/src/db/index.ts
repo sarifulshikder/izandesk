@@ -12,7 +12,10 @@ const pool = new Pool({
   port: Number(process.env.DB_PORT || 5432),
   database: process.env.DB_NAME || 'izandesk',
   user: process.env.DB_USER || 'izandesk_user',
-  password: process.env.DB_PASSWORD || 'izandesk_secret_password',
+  // No baked-in credential fallback: DB_PASSWORD must come from the
+  // environment (docker/.env). Production bootstrap already hard-fails on
+  // known-default passwords; a silent fallback only hides misconfiguration.
+  password: process.env.DB_PASSWORD || '',
 });
 
 // Postgres defaults to UTC, so CURRENT_DATE, created_at::date, date_trunc()
@@ -1040,6 +1043,38 @@ export async function initDb() {
   await pool.query(`ALTER TABLE bandwidth_packages ADD COLUMN IF NOT EXISTS fup_speed_mbps INTEGER`).catch(()=>{});
   await pool.query(`ALTER TABLE bandwidth_packages ADD COLUMN IF NOT EXISTS validity_value INTEGER`).catch(()=>{});
   await pool.query(`ALTER TABLE bandwidth_packages ADD COLUMN IF NOT EXISTS validity_unit TEXT`).catch(()=>{});
+  // Migration 013: multi-window FUP + IPv6 IPAM + NAT log records.
+  await pool.query(`ALTER TABLE bandwidth_packages ADD COLUMN IF NOT EXISTS fup_daily_cap_gb NUMERIC(12,2)`).catch(()=>{});
+  await pool.query(`ALTER TABLE bandwidth_packages ADD COLUMN IF NOT EXISTS fup_weekly_cap_gb NUMERIC(12,2)`).catch(()=>{});
+  await pool.query(`ALTER TABLE bandwidth_packages ADD COLUMN IF NOT EXISTS fup_block_after_gb NUMERIC(12,2)`).catch(()=>{});
+  await pool.query(`ALTER TABLE bandwidth_packages ADD COLUMN IF NOT EXISTS fup_rollover_enabled BOOLEAN NOT NULL DEFAULT false`).catch(()=>{});
+  await pool.query(`ALTER TABLE ip_pools ADD COLUMN IF NOT EXISTS family TEXT NOT NULL DEFAULT 'IPv4'`).catch(()=>{});
+  await pool.query(`ALTER TABLE ip_pools ADD COLUMN IF NOT EXISTS delegated_prefix_length INT`).catch(()=>{});
+  await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS fup_rollover_bytes BIGINT NOT NULL DEFAULT 0`).catch(()=>{});
+  await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS fup_rollover_month TEXT`).catch(()=>{});
+  await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS fup_blocked BOOLEAN NOT NULL DEFAULT false`).catch(()=>{});
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS nat_log_records (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      nas_id UUID REFERENCES network_routers(id) ON DELETE SET NULL,
+      nas_ip TEXT,
+      protocol TEXT NOT NULL DEFAULT 'TCP',
+      private_ip TEXT NOT NULL,
+      private_port INT,
+      public_ip TEXT NOT NULL,
+      public_port INT NOT NULL,
+      dest_ip TEXT,
+      dest_port INT,
+      subscriber_id UUID REFERENCES subscribers(id) ON DELETE SET NULL,
+      username TEXT,
+      raw JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_nat_public ON nat_log_records(public_ip, public_port, recorded_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_nat_private ON nat_log_records(private_ip, recorded_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_nat_recorded_at ON nat_log_records(recorded_at DESC);
+  `).catch((e:any)=>console.warn('[DB] nat_log_records skipped:', e.message));
   await pool.query(`ALTER TABLE bandwidth_packages ALTER COLUMN download_mbps DROP NOT NULL`).catch(()=>{});
   await pool.query(`ALTER TABLE bandwidth_packages ALTER COLUMN upload_mbps DROP NOT NULL`).catch(()=>{});
 

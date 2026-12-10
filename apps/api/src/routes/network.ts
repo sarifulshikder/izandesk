@@ -16,9 +16,16 @@ import { getRouterTelemetryHistory } from '../integrations/telemetry-history';
 import { emitSubscriberEvent } from '../integrations/billing';
 import { auditLog, reqActor } from '../integrations/audit';
 import { clearSnmpBaselines, snmpProbeRouter } from '../integrations/snmp-traffic';
+import { ingestNatRecords, lookupNatRecords, natIngestAuthorized } from '../integrations/nat-logs';
 
 const router: Router = Router();
-router.use(networkGuard);
+// CGNAT/BNG collectors push NAT records with a shared ingest token
+// (NAT_LOG_INGEST_TOKEN) instead of a staff JWT; everything else keeps the
+// normal staff network guard.
+router.use((req, res, next) => {
+  if (req.path === '/nat-logs' && req.method === 'POST' && natIngestAuthorized(req)) return next();
+  return networkGuard(req, res, next);
+});
 
 // Lite mode reuses the last RouterOS telemetry for a short window so simply
 // opening the Routers page doesn't open a new API session on every navigation.
@@ -869,6 +876,59 @@ router.get('/sessions/stream', asyncHandler(async (req, res) => {
       iv = setInterval(() => { void send().catch(() => stop()); }, 3000);
     }
   }
+}));
+
+/* ------------------------------------------------------------------ */
+/* NAT/CGNAT logs (BTRC/LEA lookups + collector ingest)               */
+/* ------------------------------------------------------------------ */
+
+router.post('/nat-logs', asyncHandler(async (req, res) => {
+  const tokenOk = natIngestAuthorized(req);
+  if (!tokenOk && !hasNetworkWrite(req)) {
+    return res.status(403).json({ message: 'NAT ingest requires a staff network-write account or the NAT_LOG_INGEST_TOKEN header' });
+  }
+  const body = req.body || {};
+  const records = Array.isArray(body.records) ? body.records : (Array.isArray(body) ? body : [body]);
+  if (!records.length) return res.status(400).json({ message: 'records array is required' });
+  const nasId = body.nas_id || body.nasId || null;
+  const prepared = records.map((r: any) => (r && !r.nas_id && nasId ? { ...r, nas_id: nasId } : r));
+  const result = await ingestNatRecords(prepared);
+  await auditLog({ ...reqActor(req), action: 'NAT_LOG_INGEST', entity_type: 'nat_log', entity_id: 'batch', details: { inserted: result.inserted, rejected: result.rejected.length, via_token: tokenOk } });
+  res.status(201).json({ ok: true, ...result });
+}));
+
+router.get('/nat-logs/lookup', asyncHandler(async (req, res) => {
+  const publicIp = String(req.query.public_ip || req.query.ip || '').trim();
+  if (!publicIp) return res.status(400).json({ message: 'public_ip query parameter is required' });
+  const portRaw = req.query.public_port != null && String(req.query.public_port) !== '' ? Number(req.query.public_port) : null;
+  if (portRaw != null && (!Number.isInteger(portRaw) || portRaw < 0 || portRaw > 65535)) {
+    return res.status(400).json({ message: 'public_port must be an integer 0-65535' });
+  }
+  try {
+    const result = await lookupNatRecords({
+      publicIp, publicPort: portRaw,
+      at: req.query.at ? String(req.query.at) : undefined,
+      windowMinutes: req.query.window_minutes ? Number(req.query.window_minutes) : undefined,
+    });
+    await auditLog({ ...reqActor(req), action: 'NAT_LOG_LOOKUP', entity_type: 'nat_log', entity_id: publicIp, details: { public_port: portRaw, at: result.at } });
+    res.json({ ok: true, ...result });
+  } catch (e: any) {
+    res.status(400).json({ message: String(e?.message || 'invalid lookup') });
+  }
+}));
+
+router.get('/nat-logs', asyncHandler(async (req, res) => {
+  const params: any[] = [];
+  const where: string[] = [];
+  if (req.query.public_ip) { params.push(String(req.query.public_ip)); where.push(`n.public_ip=$${params.length}`); }
+  if (req.query.private_ip) { params.push(String(req.query.private_ip)); where.push(`n.private_ip=$${params.length}`); }
+  const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit || '100'), 10) || 100));
+  const rows = (await pool.query(
+    `SELECT n.*, s.client_code, s.full_name FROM nat_log_records n LEFT JOIN subscribers s ON s.id=n.subscriber_id
+     ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY n.recorded_at DESC LIMIT ${limit}`,
+    params,
+  )).rows;
+  res.json({ ok: true, data: rows });
 }));
 
 export default router;

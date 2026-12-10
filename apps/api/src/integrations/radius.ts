@@ -68,6 +68,12 @@ export async function syncSubscriberToRadiusDb(sub: any, opts: { walledGarden?: 
   }
   if (profile) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Group',':=',$2)", [username, profile]);
   if (ip) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Framed-IP-Address',':=',$2)", [username, String(ip)]);
+  // IPv6: static subscriber address and/or delegated prefix (e.g. /56) when
+  // the subscriber record carries them (IPAM v6 pools / manual assignment).
+  const ipv6Addr = sub.ipv6_address ? String(sub.ipv6_address).trim() : '';
+  const ipv6Prefix = sub.ipv6_prefix ? String(sub.ipv6_prefix).trim() : '';
+  if (ipv6Prefix) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Delegated-IPv6-Prefix',':=',$2)", [username, ipv6Prefix]).catch(() => {});
+  if (ipv6Addr) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Framed-IPv6-Address',':=',$2)", [username, ipv6Addr]).catch(() => {});
   const fup = !suspended && !walled && (opts.fupExceeded || !!opts.fupRateLimit) && opts.fupRateLimit ? String(opts.fupRateLimit) : null;
   if (walled && !suspended) {
     const addrList = opts.addressList || 'izn-walled-garden';

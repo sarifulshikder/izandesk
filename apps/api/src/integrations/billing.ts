@@ -10,7 +10,7 @@ import { auditLog } from './audit';
 import { getCached, getBusinessTimezone, getBusinessDateYmd, getBusinessToday, ymdInTimezone, parseCalendarDate, calendarYmd, addCalendarDays, addValidity } from './settings';
 import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
 import { getJwtSecret } from '../security/token-secret';
-import { getSubscriberMonthlyUsage, monthlyCapBytes } from './usage';
+import { getSubscriberMonthlyUsage, monthlyCapBytes, getSubscriberDailyUsage, getSubscriberWeeklyUsage, getSubscriberWindowUsage, computeRolloverBytes, dhakaMonthKey, DHAKA_PREV_MONTH_START_SQL, DHAKA_MONTH_START_SQL } from './usage';
 import { scopeWhere as scopeWhereOrFalse, subscriberIdScope as subscriberIdScopeOrFalse, type ClientScope } from '../routes/subscriber-scope';
 
 type AnyObj = Record<string, any>;
@@ -1341,11 +1341,29 @@ type FupDecision = {
   fupMbps: number | null;
   usedBytes: number;
   capBytes: number;
+  /** Monthly cap plus any rolled-over allowance. */
+  effectiveCapBytes: number;
+  rolloverBytes: number;
+  dailyCapGb: number | null;
+  dailyCapBytes: number;
+  dailyUsedBytes: number | null;
+  overDaily: boolean;
+  weeklyCapGb: number | null;
+  weeklyCapBytes: number;
+  weeklyUsedBytes: number | null;
+  overWeekly: boolean;
+  blockAfterGb: number | null;
+  blockAfterBytes: number;
+  overBlock: boolean;
+  shouldBlock: boolean;
   over: boolean;
   billingRestricted: boolean;
   exempt: boolean;
   shouldFup: boolean;
 };
+
+/** Hard-restrict rate applied past the block tier (portal/payment only). */
+export const FUP_BLOCK_RATE = '256K/256K';
 
 /** Pure profile resolution shared by manual evaluation and the sweep: when a
  *  subscriber has parental control, the FUP-limited variant preserves filtering.
@@ -1357,39 +1375,57 @@ export function resolveFupProfile(sub: any, fupMbps: number | null, shouldFup: b
   return `izn-fup-${Math.max(1, Math.round(Number(fupMbps) || 1))}m`;
 }
 
-export function decideFupState(sub: any, usedBytes: number, opts: { forceAction?: 'APPLY'|'CLEAR' } = {}): FupDecision {
+export function decideFupState(sub: any, usedBytes: number, opts: { forceAction?: 'APPLY'|'CLEAR'; dailyUsedBytes?: number | null; weeklyUsedBytes?: number | null } = {}): FupDecision {
   const capGb = sub?.data_cap_gb != null ? Number(sub.data_cap_gb) : null;
   const fupMbps = sub?.fup_speed_mbps != null ? Number(sub.fup_speed_mbps) : null;
   const capBytes = monthlyCapBytes(capGb);
+  const rolloverBytes = sub?.fup_rollover_enabled ? Math.max(0, Number(sub?.fup_rollover_bytes || 0)) : 0;
+  const effectiveCapBytes = capBytes > 0 ? capBytes + rolloverBytes : 0;
   const used = Math.max(0, Number(usedBytes || 0));
-  const over = capBytes > 0 && !!fupMbps && fupMbps > 0 && used > capBytes;
+  const dailyCapGb = sub?.fup_daily_cap_gb != null ? Number(sub.fup_daily_cap_gb) : null;
+  const weeklyCapGb = sub?.fup_weekly_cap_gb != null ? Number(sub.fup_weekly_cap_gb) : null;
+  const blockAfterGb = sub?.fup_block_after_gb != null ? Number(sub.fup_block_after_gb) : null;
+  const dailyCapBytes = monthlyCapBytes(dailyCapGb);
+  const weeklyCapBytes = monthlyCapBytes(weeklyCapGb);
+  const blockAfterBytes = monthlyCapBytes(blockAfterGb);
+  const dailyUsedBytes = opts.dailyUsedBytes == null ? null : Math.max(0, Number(opts.dailyUsedBytes || 0));
+  const weeklyUsedBytes = opts.weeklyUsedBytes == null ? null : Math.max(0, Number(opts.weeklyUsedBytes || 0));
+  const hasThrottle = !!fupMbps && fupMbps > 0;
+  const overMonthly = effectiveCapBytes > 0 && hasThrottle && used > effectiveCapBytes;
+  const overDaily = dailyCapBytes > 0 && hasThrottle && dailyUsedBytes != null && dailyUsedBytes > dailyCapBytes;
+  const overWeekly = weeklyCapBytes > 0 && hasThrottle && weeklyUsedBytes != null && weeklyUsedBytes > weeklyCapBytes;
+  const overBlock = blockAfterBytes > 0 && used > blockAfterBytes;
+  const over = overMonthly || overDaily || overWeekly;
   const billingRestricted = String(sub?.status || '').toUpperCase() !== 'ACTIVE'
     || ['WALLED_GARDEN', 'ISOLATED', 'SUSPENDED'].includes(String(sub?.suspension_stage || '').toUpperCase())
     || !!sub?.walled_garden;
   const exempt = !!sub?.fup_exempt;
   let shouldFup = over && !billingRestricted && !exempt;
-  if (opts.forceAction === 'CLEAR') shouldFup = false;
+  let shouldBlock = overBlock && !billingRestricted && !exempt;
+  if (shouldBlock) shouldFup = true;
+  if (opts.forceAction === 'CLEAR') { shouldFup = false; shouldBlock = false; }
   // An explicit admin APPLY is allowed to bypass the data cap, but never a
   // billing restriction.
   if (opts.forceAction === 'APPLY') shouldFup = !!fupMbps && !billingRestricted;
-  return { capGb, fupMbps, usedBytes: used, capBytes, over, billingRestricted, exempt, shouldFup };
+  return { capGb, fupMbps, usedBytes: used, capBytes, effectiveCapBytes, rolloverBytes, dailyCapGb, dailyCapBytes, dailyUsedBytes, overDaily, weeklyCapGb, weeklyCapBytes, weeklyUsedBytes, overWeekly, blockAfterGb, blockAfterBytes, overBlock, shouldBlock, over, billingRestricted, exempt, shouldFup };
 }
 
 const FUP_SUB_SELECT = `
-  SELECT s.id, s.username, s.password, s.status, s.suspension_stage, s.walled_garden, s.ip_address, s.package_name, s.router_id, s.provisioning_mode, s.fup_exceeded, s.fup_exempt,
-         bp.profile_name, bp.data_cap_gb, bp.fup_speed_mbps
+  SELECT s.id, s.username, s.password, s.status, s.suspension_stage, s.walled_garden, s.ip_address, s.ipv6_address, s.ipv6_prefix, s.package_name, s.router_id, s.provisioning_mode, s.fup_exceeded, s.fup_exempt, s.fup_rollover_bytes, s.fup_rollover_month, s.fup_blocked,
+         bp.profile_name, bp.data_cap_gb, bp.fup_speed_mbps, bp.fup_daily_cap_gb, bp.fup_weekly_cap_gb, bp.fup_block_after_gb, bp.fup_rollover_enabled
   FROM subscribers s
   LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name`;
 
 /** One execution path for both the manual endpoint and the periodic sweep. */
 async function executeFupDecision(sub: any, d: FupDecision, opts: { forceAction?: 'APPLY'|'CLEAR'; reason?: string | null; usageSource?: string } = {}) {
   const was = !!sub.fup_exceeded;
-  if (d.shouldFup === was && !opts.forceAction) {
+  const wasBlocked = !!sub.fup_blocked;
+  if (d.shouldFup === was && d.shouldBlock === wasBlocked && !opts.forceAction) {
     return { ok: true, changed: false, fup_exceeded: was, over_cap: d.over, used_bytes: d.usedBytes };
   }
-  await pool.query('UPDATE subscribers SET fup_exceeded=$2, fup_applied_at=CASE WHEN $2 THEN now() ELSE NULL END, updated_at=now() WHERE id=$1', [sub.id, d.shouldFup]);
+  await pool.query('UPDATE subscribers SET fup_exceeded=$2, fup_blocked=$3, fup_applied_at=CASE WHEN $2 THEN now() ELSE NULL END, updated_at=now() WHERE id=$1', [sub.id, d.shouldFup, d.shouldBlock]);
   const effective: any = { ...sub, profile_name: sub.profile_name || sub.package_name || 'default' };
-  const rl = d.shouldFup && d.fupMbps ? fupRateString(d.fupMbps) : null;
+  const rl = d.shouldBlock ? FUP_BLOCK_RATE : (d.shouldFup && d.fupMbps ? fupRateString(d.fupMbps) : null);
   let radiusSyncOk = true, coaOk: any = null, routerOk: any = null;
   try { await syncSubscriberToRadiusDb(effective, { fupRateLimit: rl, fupExceeded: d.shouldFup }); } catch { radiusSyncOk = false; }
   try {
@@ -1428,9 +1464,47 @@ async function executeFupDecision(sub: any, d: FupDecision, opts: { forceAction?
     await pool.query(`INSERT INTO fup_enforcement_logs(subscriber_id, action, over_cap, used_bytes, cap_gb, fup_speed_mbps, details)
       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
       [sub.id, d.shouldFup ? 'APPLIED' : 'CLEARED', d.over, d.usedBytes, d.capGb, d.fupMbps,
-       JSON.stringify({ previous: was, rate_limit: rl, billing_restricted: d.billingRestricted, exempt: d.exempt, radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, router_mode: String(sub.provisioning_mode||'').toUpperCase()==='ROUTER', period: 'current_month', source: opts.usageSource || null, forced: opts.forceAction || null, reason: opts.reason || null })]);
+       JSON.stringify({ previous: was, rate_limit: rl, billing_restricted: d.billingRestricted, exempt: d.exempt, radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, router_mode: String(sub.provisioning_mode||'').toUpperCase()==='ROUTER', period: 'current_month', source: opts.usageSource || null, forced: opts.forceAction || null, reason: opts.reason || null, should_block: d.shouldBlock, over_block: d.overBlock, over_daily: d.overDaily, over_weekly: d.overWeekly, daily_used_bytes: d.dailyUsedBytes, weekly_used_bytes: d.weeklyUsedBytes, rollover_bytes: d.rolloverBytes })]);
   } catch {}
-  return { ok: true, changed: true, fup_exceeded: d.shouldFup, over_cap: d.over, used_bytes: d.usedBytes, cap_gb: d.capGb, fup_speed_mbps: d.fupMbps, enforcement: { radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null } };
+  return { ok: true, changed: true, fup_exceeded: d.shouldFup, should_block: d.shouldBlock, over_cap: d.over, over_daily: d.overDaily, over_weekly: d.overWeekly, over_block: d.overBlock, used_bytes: d.usedBytes, cap_gb: d.capGb, fup_speed_mbps: d.fupMbps, enforcement: { radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null } };
+}
+
+/** Fetch daily/weekly window usage only when the package defines those caps. */
+async function fupWindowUsage(sub: any): Promise<{ dailyUsedBytes?: number | null; weeklyUsedBytes?: number | null }> {
+  const out: { dailyUsedBytes?: number | null; weeklyUsedBytes?: number | null } = {};
+  try {
+    if (sub?.fup_daily_cap_gb != null) {
+      const d = await getSubscriberDailyUsage(String(sub.id), sub.username);
+      out.dailyUsedBytes = d.error ? null : d.used_bytes;
+    }
+    if (sub?.fup_weekly_cap_gb != null) {
+      const w = await getSubscriberWeeklyUsage(String(sub.id), sub.username);
+      out.weeklyUsedBytes = w.error ? null : w.used_bytes;
+    }
+  } catch {}
+  return out;
+}
+
+/**
+ * Monthly FUP rollover, idempotent per Dhaka month: unused allowance from
+ * last month (capped at one month) becomes this month's extra allowance.
+ */
+export async function applyFupRollover() {
+  const monthKey = await dhakaMonthKey();
+  if (!monthKey) return { ok: false, updated: 0 };
+  const rows = (await pool.query(`${FUP_SUB_SELECT}
+    WHERE s.username IS NOT NULL AND s.username <> '' AND s.status <> 'TERMINATED'
+      AND COALESCE(bp.fup_rollover_enabled,false)=true AND bp.data_cap_gb IS NOT NULL
+      AND COALESCE(s.fup_rollover_month,'') <> $1`, [monthKey]).catch(() => ({ rows: [] as any[] }))).rows;
+  let updated = 0;
+  for (const sub of rows) {
+    const prev = await getSubscriberWindowUsage(String(sub.id), sub.username, DHAKA_PREV_MONTH_START_SQL, DHAKA_MONTH_START_SQL);
+    if (prev.error) continue;
+    const roll = computeRolloverBytes(sub.data_cap_gb, prev.used_bytes);
+    await pool.query('UPDATE subscribers SET fup_rollover_bytes=$2, fup_rollover_month=$3, updated_at=now() WHERE id=$1', [sub.id, roll, monthKey]).catch(() => {});
+    updated++;
+  }
+  return { ok: true, month: monthKey, updated };
 }
 
 export async function evaluateFupForSubscriber(subscriberId: string, opts: { forceAction?: 'APPLY'|'CLEAR'; reason?: string | null } = {}) {
@@ -1443,10 +1517,13 @@ export async function evaluateFupForSubscriber(subscriberId: string, opts: { for
   if (!opts.forceAction && usage.error) {
     return { ok: false, changed: false, skipped: 'usage_unavailable', error: usage.error, fup_exceeded: !!sub.fup_exceeded, over_cap: false, used_bytes: 0 };
   }
-  return await executeFupDecision(sub, decideFupState(sub, usage.used_bytes, opts), { ...opts, usageSource: usage.source });
+  const windows = await fupWindowUsage(sub);
+  return await executeFupDecision(sub, decideFupState(sub, usage.used_bytes, { ...opts, ...windows }), { ...opts, usageSource: usage.source });
 }
 
 export async function runFupEnforcementSweep() {
+  // Monthly rollover first (idempotent per Dhaka month), then enforcement.
+  await applyFupRollover().catch(() => null);
   // Best-effort: apply/remove RADIUS rate-limit for subscribers over the Dhaka
   // monthly cap. Billing suspension/walled-garden states take precedence.
   const rows = (await pool.query(`${FUP_SUB_SELECT}
@@ -1456,7 +1533,8 @@ export async function runFupEnforcementSweep() {
     try {
       const usage = await getSubscriberMonthlyUsage(String(sub.id), sub.username);
       if (usage.error) { skipped++; continue; }
-      const decision = decideFupState(sub, usage.used_bytes);
+      const windows = await fupWindowUsage(sub);
+      const decision = decideFupState(sub, usage.used_bytes, windows);
       const result = await executeFupDecision(sub, decision, { usageSource: usage.source });
       if (!result.changed) skipped++;
       else if (result.fup_exceeded) applied++; else cleared++;

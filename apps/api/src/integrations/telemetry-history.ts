@@ -276,7 +276,7 @@ export async function getOnuOpticalHistory(onuId: string, hours = 168) {
 }
 
 export async function pruneTelemetryHistory(): Promise<{ router: number; sessions: number; onu: number }> {
-  const days = Math.max(1, Number(await getCached('network.telemetry_retention_days', 30)) || 30);
+  const days = Math.max(1, Number(await getCached('network.telemetry_retention_days', 180)) || 180);
   const [r1, r2, r3] = await Promise.all([
     pool.query(`DELETE FROM router_telemetry_history WHERE recorded_at < now() - ($1 || ' days')::interval`, [String(days)]).catch(() => ({ rowCount: 0 })),
     pool.query(`DELETE FROM subscriber_session_history WHERE recorded_at < now() - ($1 || ' days')::interval`, [String(days)]).catch(() => ({ rowCount: 0 })),
