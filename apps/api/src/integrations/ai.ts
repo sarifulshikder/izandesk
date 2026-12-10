@@ -689,7 +689,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
       const live = await intentExtras(pool, ctx, 'subscriber_live', entity);
       const onu = await intentExtras(pool, ctx, 'subscriber_onu', entity);
       rows = live.rows;
-      stats = { ...live.stats, ...onu.stats };
+      Object.assign(stats, live.stats, onu.stats);
       const o0: any = onu.rows?.[0] || {};
       const r0: any = rows[0] || {};
       stats.onu_rx_power_dbm = o0.rx_power_dbm ?? null;

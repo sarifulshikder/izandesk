@@ -12,6 +12,10 @@ overrides:
 allowBuilds:
   bcrypt: true
   msgpackr-extract: false
+  # ssh2's optional native accelerator: pure-JS fallback is fine without the
+  # build (and alpine images have no toolchain); explicit false keeps
+  # `pnpm install` from failing with ERR_PNPM_IGNORED_BUILDS.
+  cpu-features: false
 minimumReleaseAgeExclude:
   - lucide-react@1.73.0
   - postcss@8.5.33

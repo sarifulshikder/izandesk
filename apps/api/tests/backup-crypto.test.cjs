@@ -34,6 +34,8 @@ async function main() {
   check('sanitize strips transaction_timeout', !clean.includes('transaction_timeout'));
   check('sanitize keeps compatible SET lines', clean.includes("SET client_encoding"));
   check('sanitize keeps DDL', clean.includes('CREATE TABLE t(id int);'));
+  const restricted = cryptoMod.sanitizePgDump('\\restrict abc123\nCREATE TABLE t(id int);\n\\unrestrict abc123\n');
+  check('sanitize strips psql \\restrict meta-commands', !restricted.includes('\\restrict') && !restricted.includes('\\unrestrict') && restricted.includes('CREATE TABLE'));
 
   console.log(`backup-crypto: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

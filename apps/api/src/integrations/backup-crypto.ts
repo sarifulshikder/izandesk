@@ -41,7 +41,11 @@ export function encryptBuffer(plain: Buffer, passphrase: string): Buffer {
 export function sanitizePgDump(sql: string): string {
   return String(sql)
     .split('\n')
-    .filter((line) => !/^\s*SET\s+transaction_timeout\s*=/i.test(line))
+    .filter((line) =>
+      !/^\s*SET\s+transaction_timeout\s*=/i.test(line) &&
+      // PG17+ pg_dump emits \restrict / \unrestrict psql meta-commands that
+      // older psql builds reject as invalid commands.
+      !/^\s*\\(un)?restrict\b/i.test(line))
     .join('\n');
 }
 

@@ -92,6 +92,7 @@ services:
       GENIEACS_URL: ${GENIEACS_URL:-}
       GENIEACS_USER: ${GENIEACS_USER:-}
       GENIEACS_PASS: ${GENIEACS_PASS:-}
+      GENIEACS_UI_JWT_SECRET: ${GENIEACS_UI_JWT_SECRET:-}
       # bKash tokenized checkout. Credentials live in docker/.env and are never
       # committed. Sandbox is the default; LIVE is an explicit real-money opt-in
       # and must only be enabled for an authorized test.
