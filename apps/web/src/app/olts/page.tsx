@@ -10,7 +10,7 @@ import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/frie
 
 
 
-function Stat({ label, value, sub, tone = 'primary', icon: Icon = Radio, href }: { label: string; value: React.ReactNode; sub?: string; tone?: string; icon?: any; href?: string }) {
+function Stat({ label, value, sub, tone = 'primary', icon: Icon = Radio, href, onClick }: { label: string; value: React.ReactNode; sub?: string; tone?: string; icon?: any; href?: string; onClick?: () => void }) {
   const body = (
     <>
       <span className="dash-stat-icon"><Icon /></span>
@@ -22,7 +22,7 @@ function Stat({ label, value, sub, tone = 'primary', icon: Icon = Radio, href }:
     </>
   );
   return href
-    ? <Link href={href} className={`dash-stat dash-stat-${tone}`} title={label}>{body}</Link>
+    ? <Link href={href} onClick={onClick} className={`dash-stat dash-stat-${tone}`} title={label}>{body}</Link>
     : <div className={`dash-stat dash-stat-${tone}`}>{body}</div>;
 }
 
@@ -42,12 +42,15 @@ export default function OltsPage() {
   const [modal, setModal] = useState<any>(null);
   const [form, setForm] = useState<any>({});
 
+  // Mirror the URL exactly: absent params clear their filters, so hopping
+  // between stat tiles (WARNING -> linked) never leaves a stale filter
+  // silently overriding the newly clicked one.
   useEffect(() => {
     const onuStatus = String(searchParams?.get('onu_status') || '').toUpperCase();
     const oltStatus = String(searchParams?.get('olt_status') || '').toUpperCase();
-    if (onuStatus) setOnuStatusFilter(onuStatus);
-    if (oltStatus) setOltStatusFilter(oltStatus);
-    if (searchParams?.get('linked') === '1') setLinkedOnly(true);
+    setOnuStatusFilter(onuStatus);
+    setOltStatusFilter(oltStatus);
+    setLinkedOnly(!onuStatus && searchParams?.get('linked') === '1');
   }, [searchParams]);
 
   const load = useCallback(async () => {
@@ -100,7 +103,8 @@ export default function OltsPage() {
   }, [olts, oltStatusFilter]);
 
   const filteredOnus = useMemo(() => {
-    if (!onuStatusFilter) return linkedOnly ? onus.filter((o: any) => o.subscriber_id) : [] as any[];
+    if (linkedOnly && !onuStatusFilter) return onus.filter((o: any) => o.subscriber_id);
+    if (!onuStatusFilter) return [] as any[];
     return onus.filter(o => {
       const st = String(o.status || '').toUpperCase();
       const opt = String(o.optical_status || '').toUpperCase();
@@ -133,15 +137,15 @@ export default function OltsPage() {
       <div className="stat-grid-7">
         <Stat label="Fiber cabinets (OLT)" value={stats.olts} sub={`${stats.onlineOlts} working`} tone="primary" icon={Server} href="/olts" />
         <Stat label="Home devices (ONU)" value={stats.onus} sub={selected ? 'in selected cabinet' : 'all cabinets'} tone="teal" icon={Radio} href="/olts" />
-        <Stat label="New devices found" value={stats.discovered} sub="waiting to be activated" tone="warning" icon={Search} href="/olts?onu_status=DISCOVERED" />
-        <Stat label="Matched to customers" value={stats.linked} sub="have a customer account" tone="success" icon={Wifi} href="/olts?linked=1" />
-        <Stat label="Weak signal" value={stats.warning} sub="worth checking soon" tone="orange" icon={Activity} href="/olts?onu_status=WARNING" />
-        <Stat label="Signal problems" value={stats.critical} sub="needs a technician" tone="danger" icon={AlertTriangle} href="/olts?onu_status=CRITICAL_LOS" />
+        <Stat label="New devices found" value={stats.discovered} sub="waiting to be activated" tone="warning" icon={Search} href="/olts?onu_status=DISCOVERED" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
+        <Stat label="Matched to customers" value={stats.linked} sub="have a customer account" tone="success" icon={Wifi} href="/olts?linked=1" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
+        <Stat label="Weak signal" value={stats.warning} sub="worth checking soon" tone="orange" icon={Activity} href="/olts?onu_status=WARNING" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
+        <Stat label="Signal problems" value={stats.critical} sub="needs a technician" tone="danger" icon={AlertTriangle} href="/olts?onu_status=CRITICAL_LOS" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
         <Stat label="View" value={selected ? <span className="text-base">{selected.name}</span> : 'All OLTs'} sub={selected ? 'filtered' : 'no filter'} tone="purple" icon={Package} />
       </div>
 
       {(onuStatusFilter || oltStatusFilter || linkedOnly) && (
-        <div className="card p-4">
+        <div className="card p-4 scroll-mt-24" id="attention-card">
           <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
             <div>
               <h2 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning" />Devices needing attention</h2>
