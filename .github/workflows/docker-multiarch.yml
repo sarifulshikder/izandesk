@@ -32,7 +32,7 @@ jobs:
             arch: armv7
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up QEMU
         if: matrix.arch != 'amd64'
@@ -79,7 +79,7 @@ jobs:
             arch: armv7
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up QEMU
         if: matrix.arch != 'amd64'
