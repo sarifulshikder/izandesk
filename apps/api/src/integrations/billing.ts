@@ -191,7 +191,7 @@ export async function runBatchInvoicing(opts: { subscriber_ids?: string[]; cycle
   const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
   let q = `SELECT s.* FROM subscribers s WHERE COALESCE(s.monthly_bill,0) > 0
     AND COALESCE((SELECT sbs.billing_mode FROM subscriber_billing_settings sbs WHERE sbs.subscriber_id=s.id),'POSTPAID')='POSTPAID'
-    AND s.status <> 'TERMINATED' AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION')`;
+    AND s.status <> 'TERMINATED' AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION') AND COALESCE(s.auto_discovered,false)=false`;
   const params: any[] = [];
   if (opts.subscriber_ids && opts.subscriber_ids.length) { params.push(opts.subscriber_ids); q += ` AND s.id = ANY($1::uuid[])`; }
   q += ` ORDER BY s.created_at ASC`;
@@ -420,7 +420,7 @@ export async function evaluateDuePolicies() {
   const graceDays = Number(policy.grace_days ?? 7);
   const subs = (await pool.query(`SELECT s.*, sbs.grace_days AS client_grace_days
     FROM subscribers s LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id
-    WHERE s.auto_suspend_enabled=true AND s.status <> 'TERMINATED'`)).rows;
+    WHERE s.auto_suspend_enabled=true AND COALESCE(s.auto_discovered,false)=false AND s.status <> 'TERMINATED'`)).rows;
   const actions: any[] = [];
   for (const s of subs) {
     const effectiveGraceDays = Math.max(0, Number(s.client_grace_days ?? graceDays));

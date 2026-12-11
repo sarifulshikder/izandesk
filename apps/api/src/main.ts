@@ -68,6 +68,7 @@ import captiveRouter from './routes/captive';
 import systemRouter from './routes/system';
 import { registerProbeRoutes } from './routes/probes';
 import acsRouter, { handleAcsProvisionLookup, runAcsDeviceSyncJob } from './routes/acs';
+import { runMikrotikAutomationJob } from './integrations/mikrotik-automation';
 import financeRouter from './routes/finance';
 import hrRouter from './routes/hr';
 import procurementRouter from './routes/procurement';
@@ -783,6 +784,7 @@ async function bootstrap() {
     };
     registerQueueHandler('ops', 'compliance-maintenance', runMaintenance);
     registerQueueHandler('ops', 'acs-device-sync', async () => { await runAcsDeviceSyncJob(); });
+    registerQueueHandler('ops', 'mikrotik-automation', async () => { await runMikrotikAutomationJob(); });
 
     await initQueues();
     startBillingScheduler();
@@ -799,13 +801,17 @@ async function bootstrap() {
     if (isQueuesActive()) {
       void scheduleRecurringJob('ops', 'sched:compliance-maintenance', 'compliance-maintenance', 24 * 60 * 60 * 1000);
       void scheduleRecurringJob('ops', 'sched:acs-device-sync', 'acs-device-sync', 30 * 60 * 1000);
+      void scheduleRecurringJob('ops', 'sched:mikrotik-automation', 'mikrotik-automation', 30 * 60 * 1000);
       void runMaintenance();
       void runAcsDeviceSyncJob();
+      void runMikrotikAutomationJob();
     } else {
       void runMaintenance();
       setInterval(() => { void runMaintenance(); }, 24 * 60 * 60 * 1000).unref();
       setInterval(() => { void runAcsDeviceSyncJob(); }, 30 * 60 * 1000).unref();
+      setInterval(() => { void runMikrotikAutomationJob(); }, 30 * 60 * 1000).unref();
       void runAcsDeviceSyncJob();
+      void runMikrotikAutomationJob();
     }
   };
 

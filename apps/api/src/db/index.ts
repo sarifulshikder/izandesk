@@ -1054,6 +1054,8 @@ export async function initDb() {
   await pool.query(`ALTER TABLE ip_pools ADD COLUMN IF NOT EXISTS delegated_prefix_length INT`).catch(()=>{});
   await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS fup_rollover_bytes BIGINT NOT NULL DEFAULT 0`).catch(()=>{});
   await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS fup_rollover_month TEXT`).catch(()=>{});
+  await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS auto_discovered BOOLEAN NOT NULL DEFAULT false`).catch(()=>{});
+  await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS auto_discovered_at TIMESTAMPTZ`).catch(()=>{});
   await pool.query(`ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS fup_blocked BOOLEAN NOT NULL DEFAULT false`).catch(()=>{});
   await pool.query(`
     CREATE TABLE IF NOT EXISTS nat_log_records (

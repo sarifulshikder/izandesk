@@ -128,6 +128,12 @@ async function main() {
   check('mongo section append/extract roundtrip', split.sql === 'SQL;' && split.mongoJson === '{"data":{"devices":[1,2]}}');
   check('extract without marker returns sql only', mongoBackup.extractMongoSection('SQL;').mongoJson === null && mongoBackup.extractMongoSection('SQL;').sql === 'SQL;');
 
+  // MikroTik automation pure helpers
+  const mtAuto = require('../dist/integrations/mikrotik-automation.js');
+  check('deriveDisplayName strips phone prefix and domain', mtAuto.deriveDisplayName('01874220772@sajol') === 'Sajol' && mtAuto.deriveDisplayName('idc088@rabbi') === 'Rabbi');
+  check('deriveDisplayName bare username unchanged', mtAuto.deriveDisplayName('Ac007Sohag') === 'Ac007Sohag');
+  check('selectAutoImportPools referenced-only minus excluded', JSON.stringify(mtAuto.selectAutoImportPools([{name:'pool-v777'},{name:'6Mbps'},{name:'Hotspot'}], [{remote_address:'pool-v777'},{remote_address:'6Mbps'}], ['6Mbps'])) === JSON.stringify(['pool-v777']));
+
 console.log(`audit-hardening: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }

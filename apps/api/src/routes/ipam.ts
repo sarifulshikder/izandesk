@@ -476,19 +476,13 @@ router.get('/mikrotik-pools', asyncHandler(async (req, res) => {
   res.json({ ok: true, router: { id: router.id, name: router.name }, pools: enriched });
 }));
 
-router.post('/mikrotik-pools/import', asyncHandler(async (req, res) => {
-  if (!guardWrite(req, res)) return;
-  const b = req.body || {};
-  const router = await loadDirectRouter(String(b.router_id || ''));
-  if (!router) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
-  const names = (Array.isArray(b.pool_names) ? b.pool_names : []).map((x: any) => String(x));
-  if (!names.length) return res.status(400).json({ message: 'pool_names array is required' });
+export async function importMikrotikPoolsForRouter(router: any, poolNames: string[], generate: boolean) {
   const [{ pools }, profiles] = await Promise.all([
     mikrotikListIpPools(router),
     mikrotikListPppProfiles(router).catch(() => [] as any[]),
   ]);
-  const selected = pools.filter((p) => names.includes(p.name));
-  if (!selected.length) return res.status(400).json({ message: 'No matching MikroTik pools found on that router' });
+  const selected = pools.filter((p: any) => poolNames.includes(p.name));
+  if (!selected.length) return { created: [] as Array<{ name: string; cidr: string }>, skipped: [] as string[], generated: 0, notFound: true };
   const created: Array<{ name: string; cidr: string }> = [];
   const skipped: string[] = [];
   let generated = 0;
@@ -509,7 +503,7 @@ router.post('/mikrotik-pools/import', asyncHandler(async (req, res) => {
         [poolName, parsed.canonical, gw, router.id, `Matched from MikroTik pool ${p.name} on ${router.name}`, !p.disabled]);
       if (!ins.rows[0]) { skipped.push(`${poolName} (pool name already exists)`); continue; }
       created.push({ name: poolName, cidr: parsed.canonical });
-      if (b.generate && parsed.size <= 65536) {
+      if (generate && parsed.size <= 65536) {
         const ips: string[] = [];
         for (let n = parsed.first; n <= parsed.last; n++) {
           const ip = intToIpv4(n);
@@ -525,6 +519,19 @@ router.post('/mikrotik-pools/import', asyncHandler(async (req, res) => {
       }
     }
   }
+  return { created, skipped, generated, notFound: false };
+}
+
+router.post('/mikrotik-pools/import', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const b = req.body || {};
+  const router = await loadDirectRouter(String(b.router_id || ''));
+  if (!router) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
+  const names = (Array.isArray(b.pool_names) ? b.pool_names : []).map((x: any) => String(x));
+  if (!names.length) return res.status(400).json({ message: 'pool_names array is required' });
+  const r = await importMikrotikPoolsForRouter(router, names, !!b.generate);
+  if (r.notFound) return res.status(400).json({ message: 'No matching MikroTik pools found on that router' });
+  const { created, skipped, generated } = r;
   await auditLog({ ...reqActor(req), action: 'IPAM_MIKROTIK_IMPORT', entity_type: 'ip_pool', entity_id: String(router.id), details: { router: router.name, created: created.map((c) => c.name), skipped, generated } });
   res.json({ ok: true, created, skipped, generated });
 }));
@@ -546,12 +553,7 @@ export function reconcileDecision(
 }
 
 
-router.post('/mikrotik-pools/reconcile', asyncHandler(async (req, res) => {
-  if (!guardWrite(req, res)) return;
-  const b = req.body || {};
-  const router = await loadDirectRouter(String(b.router_id || ''));
-  if (!router) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
-  const onlyPool = b.pool_name ? String(b.pool_name) : null;
+export async function reconcileMikrotikPoolsForRouter(router: any, onlyPool: string | null = null) {
   const [{ pools: mtPools }, sessionsRaw] = await Promise.all([
     mikrotikListIpPools(router),
     mikrotikActiveSessions(router).catch(() => [] as any[]),
@@ -606,6 +608,16 @@ router.post('/mikrotik-pools/reconcile', asyncHandler(async (req, res) => {
     }
     results.push({ pool: izPool.name, cidr: izPool.cidr, matched, already, conflicts, unmatched });
   }
+  return results;
+}
+
+router.post('/mikrotik-pools/reconcile', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const b = req.body || {};
+  const router = await loadDirectRouter(String(b.router_id || ''));
+  if (!router) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
+  const onlyPool = b.pool_name ? String(b.pool_name) : null;
+  const results = await reconcileMikrotikPoolsForRouter(router, onlyPool);
   await auditLog({ ...reqActor(req), action: 'IPAM_MIKROTIK_RECONCILE', entity_type: 'ip_pool', entity_id: String(router.id), details: { router: router.name, results: results.map((r) => ({ pool: r.pool, matched: r.matched, already: r.already, conflicts: r.conflicts.length, unmatched: r.unmatched.length })) } });
   res.json({ ok: true, router: { id: router.id, name: router.name }, results });
 }));

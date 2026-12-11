@@ -1087,6 +1087,12 @@ router.put('/:id', asyncHandler(async (req, res) => {
 
   await saveBillingSettings(req.params.id, p.billing_settings);
 
+  // Confirm (or re-flag) an auto-discovered subscriber: clearing the flag
+  // subjects the account to normal invoicing/enforcement.
+  if ('auto_discovered' in b) {
+    await pool.query('UPDATE subscribers SET auto_discovered=$2, auto_discovered_at=CASE WHEN $2 THEN COALESCE(auto_discovered_at, now()) ELSE auto_discovered_at END, updated_at=now() WHERE id=$1', [req.params.id, !!b.auto_discovered]).catch(() => {});
+  }
+
   // Clean up stale network artifacts when the username or router binding changes.
   if (usernameChanged && existing.username) {
     try { await removeSubscriberFromRadiusDb(existing.username); } catch {}
