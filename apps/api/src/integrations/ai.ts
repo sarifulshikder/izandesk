@@ -450,7 +450,21 @@ async function baseStats(pool: any, ctx: Ctx): Promise<Record<string, any>> {
   };
 }
 
-async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string): Promise<{ stats: Record<string, any>; rows: Row[] }> {
+export type ExpiryWindow = { kind: 'day-offset' | 'range' | 'past'; days: number };
+
+/** Parse the time window a user actually asked about ("tomorrow", "in 3 days", Bengali equivalents). */
+export function parseExpiryWindow(text: string): ExpiryWindow {
+  const raw = String(text || '');
+  const t = raw.toLowerCase().replace(/[০-৯]/g, (c) => String('০১২৩৪৫৬৭৮৯'.indexOf(c)));
+  const inDays = t.match(/\bin\s+(\d{1,2})\s+days?\b/) || t.match(/(\d{1,2})\s+days?\s+(later|from\s+now)/);
+  if (inDays) return { kind: 'day-offset', days: Math.min(365, Math.max(0, Number(inDays[1]) || 0)) };
+  if (/আগামীকাল|আগামী\s*কাল/.test(raw) || /\btomorrow\b/.test(t)) return { kind: 'day-offset', days: 1 };
+  if (/আজ/.test(raw) || /\btoday\b/.test(t)) return { kind: 'day-offset', days: 0 };
+  if (/(already\s+expired|expired\s+already|মেয়াদ\s*(শেষ হয়ে গেছে|উত্তীর্ণ হয়েছে)|মেয়াদোত্তীর্ণ)/.test(raw)) return { kind: 'past', days: 0 };
+  return { kind: 'range', days: 7 };
+}
+
+async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string, message?: string): Promise<{ stats: Record<string, any>; rows: Row[] }> {
   const sc = subScope(ctx);
   const role = ctx.actor.role;
   const can = (roles: string[]) => roles.includes(role);
@@ -468,11 +482,20 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
       break;
     }
     case 'expiry': {
+      const win = parseExpiryWindow(message || '');
+      const whereWin = win.kind === 'past'
+        ? `s.expiry_date < CURRENT_DATE`
+        : win.kind === 'day-offset'
+          ? `s.expiry_date = (CURRENT_DATE + INTERVAL '${win.days} days')`
+          : `s.expiry_date >= CURRENT_DATE AND s.expiry_date <= (CURRENT_DATE + INTERVAL '7 days')`;
       const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.phone, s.package_name, s.expiry_date
-        FROM subscribers s WHERE s.expiry_date IS NOT NULL AND s.expiry_date <= (CURRENT_DATE + INTERVAL '7 days')${sc.sql}
+        FROM subscribers s WHERE s.expiry_date IS NOT NULL AND ${whereWin}${sc.sql}
         ORDER BY s.expiry_date ASC LIMIT 15`, sc.params);
       rows = await many(ctx, pool, sql, p);
-      stats.expiring_soon = rows.length;
+      const [csql, cp] = bind(`SELECT COUNT(*)::int n FROM subscribers s WHERE s.expiry_date IS NOT NULL AND ${whereWin}${sc.sql}`, sc.params);
+      stats.expiring_soon = num((await one(ctx, pool, csql, cp)).n);
+      stats.expiry_window_kind = win.kind;
+      stats.expiry_window_days = win.days;
       break;
     }
     case 'new_connections': {
@@ -870,7 +893,16 @@ export function render(intent: string, lang: 'bn' | 'en', s: Record<string, any>
       break;
     }
     case 'expiry': {
-      body = `### ${T.expiring}\n\n` + (bn ? `🔴 **${s.expiring_soon ?? rows.length}** জনের লাইনের মেয়াদ শীঘ্রই শেষ হবে।\n\n` : `🔴 **${s.expiring_soon ?? rows.length}** connections expiring soon.\n\n`) +
+      const wk = String(s.expiry_window_kind || 'range');
+      const wd = num(s.expiry_window_days);
+      const phrase = wk === 'past'
+        ? (bn ? 'ইতিমধ্যে মেয়াদ শেষ হয়ে গেছে' : 'have already expired')
+        : wk === 'day-offset'
+          ? wd === 0 ? (bn ? 'আজ মেয়াদ শেষ হবে' : 'expire today')
+            : wd === 1 ? (bn ? 'আগামীকাল মেয়াদ শেষ হবে' : 'expire tomorrow')
+            : (bn ? `${wd} দিন পর মেয়াদ শেষ হবে` : `expire in ${wd} days`)
+          : (bn ? 'মেয়াদ শীঘ্রই শেষ হবে' : 'expiring soon');
+      body = `### ${T.expiring}\n\n` + (bn ? `🔴 **${s.expiring_soon ?? rows.length}** জনের লাইনের ${phrase}।\n\n` : `🔴 **${s.expiring_soon ?? rows.length}** connections ${phrase}.\n\n`) +
         table(bn ? ['কাস্টমার আইডি', 'নাম', 'প্যাকেজ', 'মেয়াদ শেষ'] : ['Client ID', 'Name', 'Package', 'Expiry'],
           rows.map(r => [esc(r.client_code), esc(r.full_name), esc(r.package_name), esc(String(r.expiry_date).slice(0, 10))]));
       cards.push({ title: bn ? 'সক্রিয় গ্রাহক' : 'Active subscribers', url: '/clients' });
@@ -1498,7 +1530,7 @@ export async function askAI(pool: any, actorInput: AIActor, message: string, his
   const detected = detectIntent(message);
   const allowed = intentAllowed(detected.intent, actor.role);
   const s = await baseStats(pool, ctx);
-  const extras = allowed ? await intentExtras(pool, ctx, detected.intent, detected.entity) : { stats: {}, rows: [] };
+  const extras = allowed ? await intentExtras(pool, ctx, detected.intent, detected.entity, message) : { stats: {}, rows: [] };
   const merged = { ...s, ...extras.stats };
 
   let provider: AIResult['provider'] = 'local';

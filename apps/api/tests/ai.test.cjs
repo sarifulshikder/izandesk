@@ -93,6 +93,14 @@ check('render: reject_kyc mentions reject', ai.render('reject_kyc', 'en', {}, []
   const rScoped = await ai.askAI(fakePool, scopedActor, 'customer lookup rasel');
   check('askAI: area-scoped actor accepted (scope threaded, no crash)', !!rScoped.reply);
 
+  /* Expiry window parsing (tomorrow / in-N-days / today / past / default week) */
+  check('expiry window: tomorrow EN', ai.parseExpiryWindow('who will expire tomorrow?').kind === 'day-offset' && ai.parseExpiryWindow('who will expire tomorrow?').days === 1);
+  check('expiry window: tomorrow BN', ai.parseExpiryWindow('আগামীকাল কার মেয়াদ শেষ হবে?').days === 1);
+  check('expiry window: in 3 days', ai.parseExpiryWindow('who expires in 3 days').days === 3);
+  check('expiry window: today EN+BN', ai.parseExpiryWindow('who expires today').days === 0 && ai.parseExpiryWindow('আজ মেয়াদ শেষ হবে').days === 0);
+  check('expiry window: default range', ai.parseExpiryWindow('customers expiring soon').kind === 'range' && ai.parseExpiryWindow('customers expiring soon').days === 7);
+  check('expiry window: already expired is past', ai.parseExpiryWindow('who already expired?').kind === 'past');
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('askAI smoke error:', e); process.exit(1); });
