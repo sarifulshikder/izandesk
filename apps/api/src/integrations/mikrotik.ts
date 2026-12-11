@@ -624,6 +624,10 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
   const username = String(sub.username || '').trim();
   if (!username) return { ok: false, skipped: true, reason: 'no username' };
   const password = String(sub.password || '');
+  // SECURITY: never overwrite a device-side PPP secret password with an
+  // empty DB value. Subscribers migrated without a recorded password own
+  // a working CPE-side password; wiping the secret locks them out
+  // (Pritom/Jwel incident, 2026-12-11). Empty DB password => preserve.
   const profile = String(sub.profile_name || sub.package_name || 'default') || 'default';
   const service = 'pppoe';
   const comment = `IzanDesk:${sub.client_code || sub.full_name || ''}`;
@@ -647,10 +651,12 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
     const existing: any[] = await restFetch(o, `/ppp/secret?name=${encodeURIComponent(username)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ppp/secret?name=${encodeURIComponent(username)}`); throw e; }) as any;
     const body: any = { name: username, password, profile, service, comment, disabled };
     if (hasIpField) body['remote-address'] = remoteAddress;
+    const preservePassword = !password && Array.isArray(existing) && existing.length > 0;
+    if (preservePassword) delete body.password;
     if (Array.isArray(existing) && existing.length) {
       const id = existing[0]['.id'] || existing[0].id;
       await restSend(o, 'PATCH', `/ppp/secret/${id}`, body).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PATCH',`/ppp/secret/${id}`,body); throw e; });
-      return { ok: true, action: 'updated', mode: 'REST' };
+      return { ok: true, action: 'updated', mode: 'REST', ...(preservePassword ? { password_preserved: true } : {}) };
     } else {
       await restSend(o, 'PUT', `/ppp/secret`, body).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PUT',`/ppp/secret`,body); throw e; });
       return { ok: true, action: 'created', mode: 'REST' };
@@ -663,8 +669,9 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
     const all: any[] = await api.write('/ppp/secret/print').catch(()=>[]) as any;
     const existing = (all || []).find((x:any)=>String(x.name)===username);
     if (existing) {
-      await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
-      return { ok: true, action: 'updated', mode: 'API' };
+      const preservePassword = !password;
+      await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, ...(preservePassword ? [] : [`=password=${password}`]), `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
+      return { ok: true, action: 'updated', mode: 'API', ...(preservePassword ? { password_preserved: true } : {}) };
     } else {
       await api.write('/ppp/secret/add', [`=name=${username}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
       return { ok: true, action: 'created', mode: 'API' };

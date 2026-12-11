@@ -49,7 +49,17 @@ export const PARENTAL_CONTROL_ADDRESS_LIST = process.env.PARENTAL_CONTROL_ADDRES
 export async function syncSubscriberToRadiusDb(sub: any, opts: { walledGarden?: boolean; restrictedRateLimit?: string; addressList?: string; fupRateLimit?: string | null; fupExceeded?: boolean; parentalAddressList?: string } = {}) {
   const username = String(sub.username || '').trim();
   if (!username) return { skipped: true, reason: 'no username' };
-  const password = String(sub.password || 'changeme');
+  const dbPassword = String(sub.password || '');
+  // Preserve an existing radcheck password when the DB has none recorded;
+  // never replace a working CPE password with the 'changeme' fallback.
+  let password = dbPassword;
+  if (!password.trim()) {
+    try {
+      const ex = (await pool.query("SELECT value FROM radcheck WHERE username=$1 AND attribute='Cleartext-Password' LIMIT 1", [username])).rows[0];
+      password = String(ex?.value || '');
+    } catch {}
+  }
+  if (!password) password = 'changeme';
   const profile = String(sub.profile_name || sub.package_name || 'default');
   const ip = sub.ip_address || null;
   const suspended = sub.status === 'SUSPENDED' || sub.status === 'TERMINATED' || sub.status === 'EXPIRED';
