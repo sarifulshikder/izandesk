@@ -257,9 +257,15 @@ function setKycStatusCommand(text: string): AIAction | undefined {
     : { type: 'reject_kyc', payload: { identifier } };
 }
 
+export function normalizeBnText(s: string): string {
+  // Bengali য় is typed both as U+09DF and as য + nukta (U+09AF U+09BC);
+  // every intent regex here uses the single-codepoint form, so unify input.
+  return String(s || '').replace(/\u09AF\u09BC/g, '\u09DF');
+}
+
 export function detectIntent(message: string): Detection {
   const lang = detectLang(message);
-  const text = message.trim().toLowerCase();
+  const text = normalizeBnText(message.trim().toLowerCase());
   const theme = detectThemeCommand(text);
   if (theme) return { intent: 'ui_theme', lang, value: theme };
   if (/(daily briefing|morning briefing|shift handover|briefing|আজকের সারাংশ|ব্রিফিং)/i.test(text)) return { intent: 'daily_briefing', lang };
@@ -452,12 +458,22 @@ async function baseStats(pool: any, ctx: Ctx): Promise<Record<string, any>> {
 
 export type ExpiryWindow = { kind: 'day-offset' | 'range' | 'past'; days: number };
 
+export function expiryWhereClause(win: ExpiryWindow): string {
+  return win.kind === 'past'
+    ? 's.expiry_date < CURRENT_DATE'
+    : win.kind === 'day-offset'
+      ? `s.expiry_date = (CURRENT_DATE + INTERVAL '${win.days} days')`
+      : `s.expiry_date >= CURRENT_DATE AND s.expiry_date <= (CURRENT_DATE + INTERVAL '7 days')`;
+}
+
 /** Parse the time window a user actually asked about ("tomorrow", "in 3 days", Bengali equivalents). */
 export function parseExpiryWindow(text: string): ExpiryWindow {
-  const raw = String(text || '');
+  const raw = normalizeBnText(String(text || ''));
   const t = raw.toLowerCase().replace(/[০-৯]/g, (c) => String('০১২৩৪৫৬৭৮৯'.indexOf(c)));
   const inDays = t.match(/\bin\s+(\d{1,2})\s+days?\b/) || t.match(/(\d{1,2})\s+days?\s+(later|from\s+now)/);
   if (inDays) return { kind: 'day-offset', days: Math.min(365, Math.max(0, Number(inDays[1]) || 0)) };
+  const bnInDays = t.match(/(\d{1,2})\s*দিন/);
+  if (bnInDays) return { kind: 'day-offset', days: Math.min(365, Math.max(0, Number(bnInDays[1]) || 0)) };
   if (/আগামীকাল|আগামী\s*কাল/.test(raw) || /\btomorrow\b/.test(t)) return { kind: 'day-offset', days: 1 };
   if (/আজ/.test(raw) || /\btoday\b/.test(t)) return { kind: 'day-offset', days: 0 };
   if (/(already\s+expired|expired\s+already|মেয়াদ\s*(শেষ হয়ে গেছে|উত্তীর্ণ হয়েছে)|মেয়াদোত্তীর্ণ)/.test(raw)) return { kind: 'past', days: 0 };
@@ -483,11 +499,7 @@ async function intentExtras(pool: any, ctx: Ctx, intent: string, entity?: string
     }
     case 'expiry': {
       const win = parseExpiryWindow(message || '');
-      const whereWin = win.kind === 'past'
-        ? `s.expiry_date < CURRENT_DATE`
-        : win.kind === 'day-offset'
-          ? `s.expiry_date = (CURRENT_DATE + INTERVAL '${win.days} days')`
-          : `s.expiry_date >= CURRENT_DATE AND s.expiry_date <= (CURRENT_DATE + INTERVAL '7 days')`;
+      const whereWin = expiryWhereClause(win);
       const [sql, p] = bind(`SELECT s.client_code, s.full_name, s.phone, s.package_name, s.expiry_date
         FROM subscribers s WHERE s.expiry_date IS NOT NULL AND ${whereWin}${sc.sql}
         ORDER BY s.expiry_date ASC LIMIT 15`, sc.params);
@@ -1392,7 +1404,7 @@ function finishExternal(rawText: any, ctx: Ctx, message: string, ids: Set<string
     const ext = externalActionFromLLM(text, ctx, message, ids);
     if (ext) return { provider, intent: ext.intent, action: ext.action, reply: '' };
   }
-  const answer = (parsed && typeof parsed.text === 'string' && parsed.text.trim() ? parsed.text : text) || 'I could not process that.';
+  const answer = (parsed && typeof parsed.text === 'string' && parsed.text.trim() ? parsed.text : (salvageTextField(text) || text)) || 'I could not process that.';
   return { reply: String(answer).slice(0, 4000), provider };
 }
 
@@ -1445,13 +1457,68 @@ export async function testExternalProvider(providerRaw?: string, keyRaw?: string
   }
 }
 
-async function freeFormExternal(pool: any, ctx: Ctx, message: string, lang: 'bn' | 'en', s: Record<string, any>, history: Array<{ role: string; content: string }> = []): Promise<ExtReply | null> {
+type LLMMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+async function resolveExternalProvider(pool: any): Promise<{ provider: 'gemini' | 'openai' | 'nim'; key: string } | null> {
   const allow = await getCached('ai.allow_external', false);
   if (!allow) return null;
   const provider = String(await getCached('ai.provider', 'auto'));
   if (!['gemini', 'openai', 'nim'].includes(provider)) return null;
   const key = String(await getCached(`ai.${provider}_api_key`, ''));
   if (!key) return null;
+  return { provider: provider as 'gemini' | 'openai' | 'nim', key };
+}
+
+/** One chat-completion round-trip against the configured provider. Returns raw text or null. */
+async function callLLM(pool: any, provider: 'gemini' | 'openai' | 'nim', key: string, messages: LLMMessage[], maxTokens = 500): Promise<string | null> {
+  try {
+    if (provider === 'openai') {
+      const model = String(await getCached('ai.openai_model', 'gpt-4o-mini'));
+      const r = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0.2, stream: false, response_format: { type: 'json_object' } }),
+        signal: (AbortSignal as any).timeout(15000),
+      });
+      if (!r.ok) return null;
+      const j: any = await r.json();
+      return j?.choices?.[0]?.message?.content ?? null;
+    }
+    if (provider === 'nim') {
+      const base = safeNimBaseUrl(String(await getCached('ai.nim_base_url', 'https://integrate.api.nvidia.com/v1')));
+      if (!base) return null;
+      const model = String(await getCached('ai.nim_model', 'nvidia/nemotron-3-ultra-550b-a55b'));
+      const r = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0.2, stream: false, response_format: { type: 'json_object' } }),
+        signal: (AbortSignal as any).timeout(20000),
+      });
+      if (!r.ok) return null;
+      const j: any = await r.json();
+      return j?.choices?.[0]?.message?.content ?? null;
+    }
+    const model = String(await getCached('ai.gemini_model', 'gemini-3.8-flash'));
+    const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+    const contents = messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: maxTokens, responseMimeType: 'application/json' } }),
+      signal: (AbortSignal as any).timeout(15000),
+    });
+    if (!r.ok) return null;
+    const j: any = await r.json();
+    return j?.candidates?.[0]?.content?.parts?.map((part: any) => part.text).join('\n') ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function freeFormExternal(pool: any, ctx: Ctx, message: string, lang: 'bn' | 'en', s: Record<string, any>, history: Array<{ role: string; content: string }> = []): Promise<ExtReply | null> {
+  const resolved = await resolveExternalProvider(pool);
+  if (!resolved) return null;
+  const { provider, key } = resolved;
 
   const rows = await readOnlyRows(pool, ctx);
   const { context, samples } = buildExternalContext(ctx, s, rows);
@@ -1473,47 +1540,205 @@ async function freeFormExternal(pool: any, ctx: Ctx, message: string, lang: 'bn'
     `"approve_kyc" / "reject_kyc": {"intent":"approve_kyc","identifier":"<subscriber>"} / {"intent":"reject_kyc","identifier":"<subscriber>","reason":"<short reason>"} - only when the user explicitly asks to approve/reject a KYC document. ` +
     `Keep the answer text short. Identifiers must appear in the context or the user's message; never invent identifiers or numbers. Context: ${context}${histSection}`;
 
-  try {
-    if (provider === 'openai') {
-      const model = String(await getCached('ai.openai_model', 'gpt-4o-mini'));
-      const r = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: message }], max_tokens: 500, response_format: { type: 'json_object' } }),
-        signal: (AbortSignal as any).timeout(12000),
-      });
-      if (!r.ok) return null;
-      const j: any = await r.json();
-      return finishExternal(j?.choices?.[0]?.message?.content, ctx, message, ids, 'openai');
-    }
-    if (provider === 'nim') {
-      // NVIDIA NIM exposes an OpenAI-compatible Chat Completions API, both for
-      // NIM Cloud (integrate.api.nvidia.com) and self-hosted NIM containers.
-      const base = safeNimBaseUrl(String(await getCached('ai.nim_base_url', 'https://integrate.api.nvidia.com/v1')));
-      if (!base) return null;
-      const model = String(await getCached('ai.nim_model', 'nvidia/nemotron-3-ultra-550b-a55b'));
-      const r = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: message }], max_tokens: 500, temperature: 0.2, stream: false, response_format: { type: 'json_object' } }),
-        signal: (AbortSignal as any).timeout(20000),
-      });
-      if (!r.ok) return null;
-      const j: any = await r.json();
-      return finishExternal(j?.choices?.[0]?.message?.content, ctx, message, ids, 'nim');
-    }
-    const model = String(await getCached('ai.gemini_model', 'gemini-3.8-flash'));
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: message }] }], generationConfig: { maxOutputTokens: 500, responseMimeType: 'application/json' } }),
-      signal: (AbortSignal as any).timeout(12000),
-    });
-    if (!r.ok) return null;
-    const j: any = await r.json();
-    return finishExternal(j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('\n'), ctx, message, ids, 'gemini');
-  } catch {
-    return null;
+  const text = await callLLM(pool, provider, key, [{ role: 'system', content: system }, { role: 'user', content: message }]);
+  if (text == null) return null;
+  return finishExternal(text, ctx, message, ids, provider);
+}
+
+/* --------------------------- agent (tool-calling) ---------------------- */
+/*
+ * Compound / follow-up / advice questions are routed to an LLM agent loop:
+ * the model requests live-data tools (backed by the same intent-extras
+ * layer as the deterministic engine, with identical role gates and
+ * personal-data stripping), sees the results, then answers. Simple
+ * single-intent questions keep the instant deterministic path.
+ */
+
+export type AgentStep = { type: 'tool' | 'final' | 'action'; tool?: string; args?: any; text?: string; raw?: any };
+
+export function salvageTextField(text: string): string | null {
+  const m = String(text || '').match(/"text"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (!m) return null;
+  try { return JSON.parse(`"${m[1]}"`); } catch { return m[1].replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\"/g, '"').replace(/\\\\/g, '\\'); }
+}
+
+export function parseAgentStep(text: string): AgentStep | null {
+  const t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  if (!t) return null;
+  let obj: any = null;
+  try { obj = JSON.parse(t); } catch {
+    const sIdx = t.indexOf('{'); const eIdx = t.lastIndexOf('}');
+    if (sIdx >= 0 && eIdx > sIdx) { try { obj = JSON.parse(t.slice(sIdx, eIdx + 1)); } catch { obj = null; } }
   }
+  if (!obj || typeof obj !== 'object') {
+    const salvaged = salvageTextField(t);
+    return salvaged ? { type: 'final', text: salvaged, raw: obj } : null;
+  }
+  if (obj.type === 'tool' && typeof obj.tool === 'string') return { type: 'tool', tool: obj.tool, args: (obj.args && typeof obj.args === 'object') ? obj.args : {}, raw: obj };
+  if (obj.type === 'action') return { type: 'action', raw: obj };
+  if (typeof obj.text === 'string' && obj.text.trim()) return { type: 'final', text: obj.text, raw: obj };
+  return null;
+}
+
+export function countIntentMatches(message: string): number {
+  const t = normalizeBnText(String(message || ''));
+  let n = 0;
+  for (const [intent, re] of RULES) {
+    if (intent === 'greeting') continue;
+    if (re.test(t)) n++;
+  }
+  return n;
+}
+
+export function shouldUseAgent(message: string, intent: string, history: Array<{ role: string; content: string }> = []): boolean {
+  if (intent === 'greeting' || intent === 'ui_theme') return false;
+  if (countIntentMatches(message) >= 2) return true;
+  const t = String(message || '');
+  if (Array.isArray(history) && history.length && /^\s*(and|also|only|what about|how about|those|them|that one|এর|সেগুলো|ওগুলো|আরো|আর\b)/i.test(t)) return true;
+  if (/\b(why|how can|how should|should i|recommend|suggest|advice|what should|need to do)\b|কেন|কী করা উচিত|উপায়|করণীয়/i.test(t)) return true;
+  return false;
+}
+
+function clampLimit(v: any, def = 10, max = 25): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(1, Math.floor(n))) : def;
+}
+function clampDays(v: any): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(365, Math.max(0, Math.floor(n))) : 7;
+}
+function syntheticExpiryMessage(args: any): string {
+  const w = String(args?.window || 'week');
+  if (w === 'tomorrow') return 'who will expire tomorrow';
+  if (w === 'today') return 'who expires today';
+  if (w === 'past') return 'who already expired';
+  if (w === 'in_days') return `who expires in ${clampDays(args?.days)} days`;
+  return 'customers expiring soon';
+}
+
+type AgentTool = { intent: string; run: (ctx: Ctx, pool: any, args: any, stats: Record<string, any>) => Promise<any> };
+
+const AGENT_TOOLS: Record<string, AgentTool> = {
+  get_overview: {
+    intent: 'customer_stats',
+    run: async (ctx, _pool, _args, stats) => ({ metrics: filterStatsForRole(stats, ctx.actor.role) }),
+  },
+  list_expiring: {
+    intent: 'expiry',
+    run: async (ctx, pool, args) => {
+      const ex = await intentExtras(pool, ctx, 'expiry', undefined, syntheticExpiryMessage(args));
+      return { window: String(args?.window || 'week'), days: args?.window === 'in_days' ? clampDays(args?.days) : undefined, count: ex.stats.expiring_soon ?? ex.rows.length, rows: ex.rows.slice(0, clampLimit(args?.limit, 15)).map(sanitizeContextRow) };
+    },
+  },
+  summarize_expiring: {
+    intent: 'expiry',
+    run: async (ctx, pool, args) => {
+      const win = parseExpiryWindow(syntheticExpiryMessage(args));
+      const whereWin = expiryWhereClause(win);
+      const sc2 = subScope(ctx);
+      const [sql, pp] = bind(`SELECT COUNT(*)::int n, COALESCE(SUM(due),0)::numeric total_due FROM (SELECT s.id, COALESCE((SELECT SUM(i.due_amount) FROM invoices i WHERE i.subscriber_id=s.id AND i.due_amount>0),0) AS due FROM subscribers s WHERE s.expiry_date IS NOT NULL AND ${whereWin}${sc2.sql}) x`, sc2.params);
+      const agg = await one(ctx, pool, sql, pp);
+      const [sql2, pp2] = bind(`SELECT s.client_code, s.expiry_date, COALESCE((SELECT SUM(i.due_amount) FROM invoices i WHERE i.subscriber_id=s.id AND i.due_amount>0),0) AS due FROM subscribers s WHERE s.expiry_date IS NOT NULL AND ${whereWin}${sc2.sql} ORDER BY s.expiry_date ASC LIMIT ${clampLimit(args?.limit, 10)}`, sc2.params);
+      const rows = await many(ctx, pool, sql2, pp2);
+      return { window: String(args?.window || 'week'), count: num(agg.n), total_due_bdt: num(agg.total_due), rows: rows.map(sanitizeContextRow) };
+    },
+  },
+  list_dues: {
+    intent: 'dues',
+    run: async (ctx, pool, args) => { const ex = await intentExtras(pool, ctx, 'dues'); return { rows: ex.rows.slice(0, clampLimit(args?.limit)).map(sanitizeContextRow) }; },
+  },
+  list_tickets: {
+    intent: 'tickets',
+    run: async (ctx, pool, args) => { const ex = await intentExtras(pool, ctx, 'tickets'); return { rows: ex.rows.slice(0, clampLimit(args?.limit)).map(sanitizeContextRow) }; },
+  },
+  router_health: {
+    intent: 'router_health',
+    run: async (ctx, pool) => { const ex = await intentExtras(pool, ctx, 'router_health'); return { routers_total: ex.stats.routers_total, routers_online: ex.stats.routers_online, rows: ex.rows.map(sanitizeContextRow) }; },
+  },
+  olt_health: {
+    intent: 'olt_health',
+    run: async (ctx, pool) => { const ex = await intentExtras(pool, ctx, 'olt_health'); return { olts_total: ex.stats.olts_total, olts_online: ex.stats.olts_online, rows: ex.rows.map(sanitizeContextRow) }; },
+  },
+  subscriber_lookup: {
+    intent: 'customer_lookup',
+    run: async (ctx, pool, args) => {
+      const id = String(args?.identifier || '').trim();
+      if (!id) return { error: 'identifier is required' };
+      const ex = await intentExtras(pool, ctx, 'customer_lookup', id);
+      return { rows: ex.rows.map(sanitizeContextRow) };
+    },
+  },
+};
+
+const AGENT_SYSTEM = (lang: 'bn' | 'en') => [
+  `You are IzanDesk AI Copilot, a senior ISP operations analyst. Answer in ${lang === 'bn' ? 'Bengali' : 'English'}.`,
+  'You may request live data with tools. Reply with ONLY one JSON object, no other text:',
+  '{"type":"tool","tool":"<name>","args":{...}} to request data you do not have yet,',
+  '{"type":"final","text":"<markdown answer>"} when you have everything you need,',
+  '{"type":"action", ...} only for an explicit user command (formats below).',
+  'Rules: NEVER invent numbers, names or dates — every figure must come from a TOOL_RESULT in this conversation. If a tool errors or lacks the data, say so plainly. Do not combine sets unless a tool computed the combination. Customer names and phone numbers may be masked in tool results; refer to customers by client_code or username. Money is BDT. Keep answers short and practical; use a small table only when it helps.',
+  'Tools:',
+  '- get_overview {} — overall numbers (customers by status, online sessions, collections, dues, tickets, routers/OLTs)',
+  '- list_expiring {"window":"tomorrow"|"today"|"week"|"past"|"in_days","days":<int>,"limit":<1-25>} — subscribers expiring in that window',
+  '- summarize_expiring {"window":...,"days":...} — count + total due (BDT) + top rows for a window',
+  '- list_dues {"limit":<1-25>} — biggest unpaid dues',
+  '- list_tickets {"limit":<1-25>} — recent tickets',
+  '- router_health {} — MikroTik routers and status',
+  '- olt_health {} — OLT/ONU status',
+  '- subscriber_lookup {"identifier":"<client code, username, name or phone>"} — one subscriber profile',
+  'Actions (only on explicit command, reply {"type":"action",...}): set_subscriber_status {identifier,status:"ACTIVE"|"SUSPENDED"}; topup_reseller_wallet {identifier,amount}; create_ticket {subject,priority:"LOW|MEDIUM|HIGH|CRITICAL",identifier?}; create_subscriber {}; record_payment {identifier,amount,gateway:"bkash|nagad|rocket|cash"}; assign_package {identifier,package_name}; close_ticket {ticket_no,status:"CLOSED"|"RESOLVED"}; approve_kyc {identifier}; reject_kyc {identifier,reason}. Identifiers must come from tool results or the user message — never invent them.',
+].join('\n');
+
+async function agentExternal(pool: any, ctx: Ctx, message: string, lang: 'bn' | 'en', stats: Record<string, any>, history: Array<{ role: string; content: string }> = []): Promise<ExtReply | null> {
+  const resolved = await resolveExternalProvider(pool);
+  if (!resolved) return null;
+  const { provider, key } = resolved;
+  const ids = externalEntityIds([], message);
+  const harvest = (rows: any[]) => {
+    for (const r of rows || []) for (const v of Object.values(r || {})) {
+      const sv = String(v ?? '').trim().toLowerCase();
+      if (sv.length >= 3 && sv.length <= 64 && /^[a-z0-9@._-]+$/i.test(sv)) ids.add(sv);
+    }
+  };
+  const msgs: LLMMessage[] = [{ role: 'system', content: AGENT_SYSTEM(lang) }];
+  for (const h of (history || []).slice(-6)) {
+    if (h && typeof h.content === 'string' && h.content) msgs.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content).slice(0, 2000) });
+  }
+  msgs.push({ role: 'user', content: message });
+  const deadline = Date.now() + 45000;
+  let toolsUsed = 0;
+  for (let round = 0; round < 5; round++) {
+    if (Date.now() > deadline) return null;
+    const text = await callLLM(pool, provider, key, msgs, 800);
+    if (text == null) return null;
+    const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const step = parseAgentStep(text);
+    if (!step) {
+      if (!trimmed) return null;
+      // Malformed JSON must never leak to the user as raw markup — bail to
+      // the deterministic/free-form fallbacks instead.
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) return null;
+      return { reply: trimmed.slice(0, 4000), provider };
+    }
+    if (step.type === 'action') return finishExternal(JSON.stringify(step.raw), ctx, message, ids, provider);
+    if (step.type === 'final') return { reply: String(step.text || '').slice(0, 4000), provider };
+    if (toolsUsed >= 3) return null;
+    const toolName = String(step.tool || '');
+    const tool = AGENT_TOOLS[toolName];
+    let result: any;
+    if (!tool) {
+      result = { error: `unknown tool ${toolName}. Available: ${Object.keys(AGENT_TOOLS).join(', ')}` };
+    } else if (!intentAllowed(tool.intent, ctx.actor.role)) {
+      result = { error: 'This data is not available for your role.' };
+    } else {
+      try { result = await tool.run(ctx, pool, step.args || {}, stats); }
+      catch (e: any) { result = { error: String(e?.message || e).slice(0, 200) }; }
+    }
+    toolsUsed++;
+    if (result && Array.isArray(result.rows)) harvest(result.rows);
+    msgs.push({ role: 'user', content: `TOOL_RESULT ${toolName} ${JSON.stringify(result).slice(0, 6000)}` });
+  }
+  return null;
 }
 
 /* ------------------------------- public -------------------------------- */
@@ -1547,12 +1772,13 @@ export async function askAI(pool: any, actorInput: AIActor, message: string, his
     // Only the deterministic local engine may emit an action — never the LLM.
     if (detected.action) action = detected.action;
     else if (detected.intent === 'ui_theme' && detected.value) action = { type: 'set_theme', value: detected.value };
-    if (detected.intent === 'free_form' || (mode === 'llm' && detected.intent === 'greeting')) {
+    if (detected.intent === 'free_form' || (mode === 'llm' && detected.intent === 'greeting') || (mode !== 'local' && shouldUseAgent(message, detected.intent, history))) {
       // In 'local' mode the built-in engine answers directly; in 'llm' mode the
       // provider is always tried, falling back to the local answer above when
       // it isn't configured/allowed. Greeting is routed through the provider in
       // 'llm' mode — a user who toggled it expects chat replies from the LLM.
-      const external = mode === 'local' ? null : await freeFormExternal(pool, ctx, message, detected.lang, merged, history);
+      const useAgent = mode !== 'local' && detected.intent !== 'greeting' && shouldUseAgent(message, detected.intent, history);
+      const external = mode === 'local' ? null : useAgent ? (await agentExternal(pool, ctx, message, detected.lang, merged, history) ?? await freeFormExternal(pool, ctx, message, detected.lang, merged, history)) : await freeFormExternal(pool, ctx, message, detected.lang, merged, history);
       if (external) {
         reply = external.reply;
         provider = external.provider;

@@ -101,6 +101,23 @@ check('render: reject_kyc mentions reject', ai.render('reject_kyc', 'en', {}, []
   check('expiry window: default range', ai.parseExpiryWindow('customers expiring soon').kind === 'range' && ai.parseExpiryWindow('customers expiring soon').days === 7);
   check('expiry window: already expired is past', ai.parseExpiryWindow('who already expired?').kind === 'past');
 
+  /* Agent routing + step parsing */
+  check('agent step: tool JSON', ai.parseAgentStep('{"type":"tool","tool":"list_dues","args":{"limit":5}}')?.tool === 'list_dues');
+  check('agent step: fenced final', ai.parseAgentStep('```json\n{"type":"final","text":"hello"}\n```')?.text === 'hello');
+  check('agent step: garbage is null', ai.parseAgentStep('not json at all') === null);
+  check('agent routing: compound expiry+due', ai.shouldUseAgent('who will expire tomorrow and how much do they owe?', 'expiry', []) === true);
+  check('agent routing: simple expiry stays deterministic', ai.shouldUseAgent('who will expire tomorrow?', 'expiry', []) === false);
+  check('agent routing: follow-up with history', ai.shouldUseAgent('and how many are online?', 'online_users', [{ role: 'user', content: 'who expires in 6 days' }]) === true);
+  check('agent routing: advice question', ai.shouldUseAgent('why are so many customers expiring this week?', 'expiry', []) === true);
+  check('agent routing: greeting never agent', ai.shouldUseAgent('hello', 'greeting', []) === false);
+
+  /* Bengali normalization + window + JSON salvage */
+  check('normalizeBn unifies decomposed sequence', ai.normalizeBnText('মে\u09af\u09bcাদ') === 'মে\u09dfাদ');
+  check('bn expiry window: আগামী ৬ দিনে = in 6 days', ai.parseExpiryWindow('আগামী ৬ দিনে কার মেয়াদ শেষ হবে').days === 6);
+  check('bn compound routes to agent', ai.shouldUseAgent('আগামী ৬ দিনে কার মে\u09af\u09bcাদ শেষ হবে এবং তাদের মোট বকে\u09af\u09bcা কত?', 'expiry', []) === true);
+  check('salvageTextField extracts text from broken JSON', ai.salvageTextField('{"type":"answer","text":"hello \\"world\\" ok"}') === 'hello "world" ok');
+  check('agent step: broken JSON salvages final text', (ai.parseAgentStep('{"type":"answer","text":"I don\'t have that data."} trailing')?.text || '').includes("don't have"));
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('askAI smoke error:', e); process.exit(1); });
