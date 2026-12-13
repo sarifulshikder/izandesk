@@ -30,7 +30,8 @@ import { auditLog } from './integrations/audit';
 import { logger, requestLogger } from './infra/logger';
 import { adjustStreamClients } from './infra/metrics';
 import { closeRedis, initRedis, isRedisReady, redisDel, redisGetCounter, redisIncrWindow, redisSetNxEx } from './infra/redis';
-import { closeQueues, initQueues, isQueuesActive, registerQueueHandler, resumeQueues, scheduleRecurringJob } from './infra/queues';
+import { closeQueues, initQueues, isQueuesActive, registerQueueHandler, registerQueueHealthCallback, resumeQueues, scheduleRecurringJob } from './infra/queues';
+import { emitNocAlert } from './integrations/noc-alerts';
 import { getJwtSecret } from './security/token-secret';
 import { encryptCredentialsObject, encryptSecretValue, decryptSecretValue } from './security/secret-store';
 import { getChannel, logMessage } from './integrations/messaging';
@@ -785,6 +786,36 @@ async function bootstrap() {
     registerQueueHandler('ops', 'compliance-maintenance', runMaintenance);
     registerQueueHandler('ops', 'acs-device-sync', async () => { await runAcsDeviceSyncJob(); });
     registerQueueHandler('ops', 'mikrotik-automation', async () => { await runMikrotikAutomationJob(); });
+
+    // Redis/BullMQ loss after boot: the queue monitor closes the workers and
+    // fires 'degraded'. Install the DB-locked interval fallbacks exactly once
+    // (re-running the starters with queues inactive takes their interval
+    // branches) and alert NOC. On 'recovered', resume workers and re-arm the
+    // ops repeatables; interval fallbacks keep running meanwhile and the
+    // scheduler locks dedupe execution.
+    let fallbackInstalled = false;
+    registerQueueHealthCallback(async (event) => {
+      if (event === 'degraded') {
+        await emitNocAlert({ severity: 'CRITICAL', source: 'QUEUES', title: 'Redis/BullMQ unreachable', message: 'Job queues degraded: schedules fell back to DB-locked in-process intervals. Billing/enforcement jobs continue on intervals; check Redis.', details: {} }).catch(() => {});
+        if (!fallbackInstalled) {
+          fallbackInstalled = true;
+          startBillingScheduler();
+          startBillingHealthMonitor();
+          startBackupScheduler();
+          startReportScheduler();
+          startNetworkCollector();
+          setInterval(() => { void runMaintenance(); }, 24 * 60 * 60 * 1000).unref();
+          setInterval(() => { void runAcsDeviceSyncJob(); }, 30 * 60 * 1000).unref();
+          setInterval(() => { void runMikrotikAutomationJob(); }, 30 * 60 * 1000).unref();
+        }
+      } else if (event === 'recovered') {
+        await resumeQueues();
+        void scheduleRecurringJob('ops', 'sched:compliance-maintenance', 'compliance-maintenance', 24 * 60 * 60 * 1000);
+        void scheduleRecurringJob('ops', 'sched:acs-device-sync', 'acs-device-sync', 30 * 60 * 1000);
+        void scheduleRecurringJob('ops', 'sched:mikrotik-automation', 'mikrotik-automation', 30 * 60 * 1000);
+        logger.info('[Queues] recovered; workers resumed and ops schedules re-armed');
+      }
+    });
 
     await initQueues();
     startBillingScheduler();

@@ -477,3 +477,35 @@ Still deferred from the integrations recall: BullMQ Redis-loss fallback,
 ACS task reconciler, persisted scheduler backoff/log templating,
 live-DB restore swap, backup argv/Mongo streaming, OLT host-key/Telnet
 trust, MikroTik TLS verify-by-default, Docker socket/built images.
+
+## Job truthfulness (integrations Phase 3C, 13 Dec 2026)
+
+- **BullMQ Redis-loss fallback.** A 20s health monitor pings Redis via our
+  own client with a hard timeout (BullMQ v5 exposes no usable queue client,
+  and TCP-level readiness flags miss a frozen Redis). Two consecutive
+  failures close the workers and fire a `degraded` event: main installs the
+  DB-locked interval fallbacks once (re-running the starters in their
+  interval branches) and raises a CRITICAL NOC alert. When Redis returns,
+  queues re-init without a restart, workers resume, and ops repeatables are
+  re-armed; interval fallbacks keep running meanwhile and scheduler locks
+  dedupe execution. Verified live with a real `docker pause` drill:
+  degraded at ~40s, CRITICAL alert recorded, recovered on unpause.
+- **ACS task reconciler.** The 30-minute ACS job now reconciles QUEUED
+  `acs_device_actions`: task gone from GenieACS + device informed since
+  queueing → COMPLETED; still listed → still QUEUED; older than 24h → STALE
+  (checked first — a fresh inform proves nothing about a day-old task).
+  Device-sync/reconcile/stale-alert failures return a failure-shaped result
+  recorded as ERROR with backoff instead of false-green OK.
+- **Durable scheduler backoff.** Backoff state moved from per-process memory
+  to a `scheduler_backoff` table (survives restarts), and marking now happens
+  in exactly one place (`recordSchedulerRun`) — the old double-marking
+  incremented the failure count twice per failed run. Request logs no
+  longer include query strings (share/callback tokens).
+
+Verified: `tsc` clean, all suites + integration pass; live reconciler
+(COMPLETED/STALE transitions), backoff persist/skip/increment/clear, and
+the Redis pause→degrade→recover drill with NOC alert. Test rows removed.
+
+Still deferred: live-DB restore swap, backup argv/Mongo streaming, OLT
+host-key/Telnet trust, MikroTik TLS verify-by-default, Docker
+socket/built images, `console.*` → pino conversion.

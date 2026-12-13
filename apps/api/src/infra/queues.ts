@@ -3,7 +3,7 @@
  * fallback when running in LITE_MODE or when Redis is unavailable.
  */
 import { Queue, Worker, type Job, type ConnectionOptions } from 'bullmq';
-import { getRedisConfig, isRedisEnabled, isRedisReady } from './redis';
+import { getRedisConfig, isRedisEnabled, isRedisReady, redisPing } from './redis';
 import { logger } from './logger';
 
 export type QueueName = 'billing' | 'network' | 'messaging' | 'ops';
@@ -51,6 +51,7 @@ export function registerQueueHandler(queue: QueueName, jobName: string, handler:
 export async function initQueues(): Promise<boolean> {
   if (!isRedisEnabled() || !isRedisReady()) {
     logger.info('[Queues] BullMQ skipped (Redis unavailable or lite mode); using in-process scheduler fallback');
+    startQueueHealthMonitor();
     return false;
   }
   if (active) return true;
@@ -118,6 +119,7 @@ export async function initQueues(): Promise<boolean> {
     }
     active = true;
     logger.info({ queues: defs.map((d) => d.name) }, '[Queues] BullMQ queues & workers started');
+    startQueueHealthMonitor();
     return true;
   } catch (e: any) {
     logger.warn({ err: e?.message || String(e) }, '[Queues] BullMQ initialization failed; falling back to in-process execution');
@@ -211,6 +213,75 @@ export async function retryFailedJobs(queue: QueueName): Promise<{ ok: boolean; 
     } catch { /* ignore */ }
   }
   return { ok: true, retried };
+}
+
+export type QueueHealthEvent = 'degraded' | 'recovered';
+
+const healthCallbacks = new Set<(event: QueueHealthEvent) => void | Promise<void>>();
+let healthTimer: any = null;
+let healthFailures = 0;
+let degraded = false;
+let healthChecking = false;
+
+/** Register a degradation/recovery listener (main.ts installs DB-locked
+ *  interval fallbacks on degradation and resumes workers on recovery). */
+export function registerQueueHealthCallback(cb: (event: QueueHealthEvent) => void | Promise<void>): void {
+  healthCallbacks.add(cb);
+}
+
+async function notifyHealth(event: QueueHealthEvent): Promise<void> {
+  for (const cb of healthCallbacks) {
+    try { await cb(event); } catch (e: any) { logger.warn({ err: e?.message }, `[Queues] health callback (${event}) failed`); }
+  }
+}
+
+async function queuePingOk(): Promise<boolean> {
+  // Probe via our own Redis client with a hard timeout. (BullMQ's Queue has
+  // no public `.client` in v5, and a frozen Redis can leave TCP sockets
+  // half-open while never replying — readiness flags alone miss both.)
+  return await redisPing(2000);
+}
+
+async function healthCheck(): Promise<void> {
+  if (healthChecking) return;
+  healthChecking = true;
+  try {
+    if (active) {
+      if (await queuePingOk()) { healthFailures = 0; return; }
+      healthFailures++;
+      if (healthFailures >= 2 && !degraded) {
+        degraded = true;
+        logger.warn('[Queues] Redis/BullMQ unreachable — degrading to DB-locked interval schedulers');
+        // Bound the close: with Redis down, worker close can hang.
+        // Await the close fully: abandoning it with a timeout race could let a
+        // late closeQueues() clear the registry of a later recovery re-init.
+        await closeQueues().catch(() => {});
+        await notifyHealth('degraded');
+      }
+      return;
+    }
+    // Not active (degraded, or Redis was down at boot): retry init once Redis
+    // reports ready again so queues recover without a process restart.
+    if (isRedisReady()) {
+      const ok = await initQueues().catch(() => false);
+      if (ok) {
+        degraded = false;
+        healthFailures = 0;
+        logger.info('[Queues] BullMQ recovered after Redis outage');
+        await notifyHealth('recovered');
+      }
+    }
+  } finally { healthChecking = false; }
+}
+
+/** Periodic Redis/BullMQ health monitor. Without it, a Redis loss after boot
+ *  silently stopped every BullMQ-scheduled job until restart, because the
+ *  in-process interval fallbacks are only installed at boot when queues are
+ *  inactive. */
+export function startQueueHealthMonitor(): void {
+  if (healthTimer || !isRedisEnabled()) return;
+  healthTimer = setInterval(() => { void healthCheck(); }, 20_000);
+  healthTimer.unref?.();
 }
 
 export async function closeQueues(): Promise<void> {

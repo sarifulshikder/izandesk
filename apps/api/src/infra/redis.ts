@@ -36,6 +36,20 @@ export function isRedisReady(): boolean {
   return !!(ready && client?.isOpen);
 }
 
+/** Liveness probe with a hard timeout: a frozen/unreachable Redis can leave
+ *  the socket 'open' at TCP level while never replying, so isReady alone is
+ *  not proof of liveness. */
+export async function redisPing(timeoutMs = 2000): Promise<boolean> {
+  if (!ready || !client?.isOpen) return false;
+  try {
+    const r = await Promise.race([
+      client.ping(),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('redis ping timeout')), timeoutMs)),
+    ]);
+    return r === 'PONG' || r === 'OK' || typeof r === 'string';
+  } catch { return false; }
+}
+
 function makeClient(): RedisClient {
   const cfg = getRedisConfig();
   if (cfg.url) {

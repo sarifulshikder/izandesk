@@ -2,21 +2,38 @@ import { pool } from '../db';
 
 type JobStatus = 'OK' | 'ERROR' | 'SKIPPED' | 'RUNNING';
 
-const backoffState = new Map<string, { failures: number; nextAt: number }>();
+type BackoffRow = { failures: number; nextAt: number };
 
-export function shouldSkipForBackoff(jobName: string): { skip: boolean; retryInMs?: number } {
-  const s = backoffState.get(jobName);
+async function loadBackoff(jobName: string): Promise<BackoffRow | null> {
+  try {
+    const r = await pool.query('SELECT failures, next_at FROM scheduler_backoff WHERE job_name=$1', [jobName]);
+    const row = r.rows?.[0];
+    if (!row) return null;
+    return { failures: Number(row.failures || 0), nextAt: new Date(row.next_at).getTime() };
+  } catch { return null; }
+}
+
+export async function shouldSkipForBackoff(jobName: string): Promise<{ skip: boolean; retryInMs?: number }> {
+  const s = await loadBackoff(jobName);
   if (!s) return { skip: false };
   if (Date.now() < s.nextAt) return { skip: true, retryInMs: s.nextAt - Date.now() };
   return { skip: false };
 }
 
-function markBackoff(jobName: string, ok: boolean, baseMs = 30_000, maxMs = 15 * 60_000) {
-  if (ok) { backoffState.delete(jobName); return; }
-  const prev = backoffState.get(jobName)?.failures || 0;
-  const failures = prev + 1;
-  const delay = Math.min(maxMs, baseMs * Math.pow(2, Math.max(0, failures - 1)));
-  backoffState.set(jobName, { failures, nextAt: Date.now() + delay });
+async function markBackoff(jobName: string, ok: boolean, baseMs = 30_000, maxMs = 15 * 60_000) {
+  try {
+    if (ok) {
+      await pool.query('DELETE FROM scheduler_backoff WHERE job_name=$1', [jobName]);
+      return;
+    }
+    const prev = (await loadBackoff(jobName))?.failures || 0;
+    const failures = prev + 1;
+    const delay = Math.min(maxMs, baseMs * Math.pow(2, Math.max(0, failures - 1)));
+    const nextAt = new Date(Date.now() + delay);
+    await pool.query(`INSERT INTO scheduler_backoff(job_name, failures, next_at, updated_at) VALUES($1,$2,$3,now())
+      ON CONFLICT (job_name) DO UPDATE SET failures=EXCLUDED.failures, next_at=EXCLUDED.next_at, updated_at=now()`,
+      [jobName, failures, nextAt.toISOString()]);
+  } catch { /* backoff persistence is best-effort; run recording still applies */ }
 }
 
 export async function recordSchedulerRun(jobName: string, status: JobStatus, details: any = {}, error?: string | null, startedAt = Date.now()) {
@@ -26,11 +43,11 @@ export async function recordSchedulerRun(jobName: string, status: JobStatus, det
      VALUES($1,$2,to_timestamp($3/1000.0),now(),$4,$5::jsonb,$6)`,
     [jobName, status, startedAt, durationMs, JSON.stringify(details || {}), error ? String(error).slice(0, 1000) : null]
   ).catch(() => {});
-  if (status === 'OK' || status === 'ERROR') markBackoff(jobName, status === 'OK');
+  if (status === 'OK' || status === 'ERROR') await markBackoff(jobName, status === 'OK');
 }
 
 export async function withSchedulerRun<T>(jobName: string, fn: () => Promise<T>, opts: { backoffBaseMs?: number; backoffMaxMs?: number } = {}): Promise<T | null> {
-  const backoff = shouldSkipForBackoff(jobName);
+  const backoff = await shouldSkipForBackoff(jobName);
   if (backoff.skip) {
     await recordSchedulerRun(jobName, 'SKIPPED', { reason: 'backoff', retryInMs: backoff.retryInMs }, null);
     return null;
@@ -45,17 +62,16 @@ export async function withSchedulerRun<T>(jobName: string, fn: () => Promise<T>,
     // retry pacing reflect reality. The result is still returned to callers.
     const r: any = result as any;
     const failure = !!r && typeof r === 'object' && (r.ok === false || (Array.isArray(r.errors) && r.errors.length > 0) || (typeof r.error === 'string' && r.error.length > 0));
+    // recordSchedulerRun is the single place that marks backoff (on OK/ERROR);
+    // marking here too double-incremented the failure count per run.
     if (failure) {
       await recordSchedulerRun(jobName, 'ERROR', details, String(r.error || (Array.isArray(r.errors) ? r.errors.slice(0, 3).join('; ') : 'job returned failure result')), startedAt);
-      markBackoff(jobName, false, opts.backoffBaseMs, opts.backoffMaxMs);
       return result;
     }
     await recordSchedulerRun(jobName, 'OK', details, null, startedAt);
-    markBackoff(jobName, true, opts.backoffBaseMs, opts.backoffMaxMs);
     return result;
   } catch (e: any) {
     await recordSchedulerRun(jobName, 'ERROR', {}, e?.message || String(e), startedAt);
-    markBackoff(jobName, false, opts.backoffBaseMs, opts.backoffMaxMs);
     throw e;
   }
 }
@@ -67,7 +83,8 @@ export async function getSchedulerStatus(limitPerJob = 1) {
     FROM scheduler_job_runs
     ORDER BY job_name, started_at DESC
   `).catch(() => ({ rows: [] as any[] }));
-  const backoff = Array.from(backoffState.entries()).map(([job_name, s]) => ({ job_name, failures: s.failures, next_retry_at: new Date(s.nextAt).toISOString() }));
+  const backoffRows = (await pool.query('SELECT job_name, failures, next_at FROM scheduler_backoff ORDER BY job_name').catch(() => ({ rows: [] as any[] }))).rows;
+  const backoff = backoffRows.map((r: any) => ({ job_name: r.job_name, failures: Number(r.failures || 0), next_retry_at: new Date(r.next_at).toISOString() }));
   return { jobs: r.rows, backoff };
 }
 

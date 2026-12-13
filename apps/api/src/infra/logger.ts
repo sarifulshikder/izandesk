@@ -59,7 +59,9 @@ export function requestLogger() {
     const reqId = String(req.headers['x-request-id'] || '') || crypto.randomUUID();
     res.setHeader('x-request-id', reqId);
     const start = process.hrtime.bigint();
-    const child = logger.child({ reqId, method: req.method, path: req.originalUrl || req.url });
+    // Never log the query string: share links and callbacks carry tokens
+    // there (?token=… invoice/captive links). Path only.
+    const child = logger.child({ reqId, method: req.method, path: String(req.originalUrl || req.url || '').split('?')[0] });
     (req as any).id = reqId;
     (req as any).log = child;
 

@@ -980,6 +980,54 @@ router.get('/actions', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: (r.rows || []).map((a: any) => scrubDeviceSecrets(a)) });
 }));
 
+/**
+ * Reconcile QUEUED acs_device_actions against GenieACS. GenieACS removes a
+ * task from the queue once the CPE executes it, so: task still listed ->
+ * still queued; task gone + device informed after queueing -> COMPLETED;
+ * task gone with no inform since -> inconclusive (leave queued until 24h);
+ * still QUEUED after 24h -> STALE (expired in the queue or completion can
+ * no longer be evidenced). Bulk rows without a task_id only get the 24h rule.
+ */
+export async function reconcileAcsTasks(): Promise<{ checked: number; completed: number; stale: number; stillQueued: number }> {
+  const summary = { checked: 0, completed: 0, stale: 0, stillQueued: 0 };
+  const rows = (await pool.query(`
+    SELECT a.id, a.device_id, a.task_id, a.created_at, d.last_inform_at
+    FROM acs_device_actions a
+    LEFT JOIN acs_devices d ON d.id = a.acs_device_id
+    WHERE a.status = 'QUEUED' AND a.created_at < now() - interval '1 minute'
+    ORDER BY a.created_at ASC LIMIT 200`)).rows;
+  if (!rows.length) return summary;
+  const byDevice = new Map<string, any[]>();
+  for (const r of rows) {
+    if (!byDevice.has(r.device_id)) byDevice.set(r.device_id, []);
+    byDevice.get(r.device_id)!.push(r);
+  }
+  for (const [deviceId, acts] of byDevice) {
+    let liveTaskIds: Set<string> | null = null;
+    try {
+      const data = await acsFetch(`/tasks/${qs({ query: { device: deviceId } })}`);
+      liveTaskIds = new Set((Array.isArray(data) ? data : []).map((t: any) => String(t._id || t.id || '')));
+    } catch { liveTaskIds = null; }
+    for (const a of acts) {
+      summary.checked++;
+      const ageMs = Date.now() - new Date(a.created_at).getTime();
+      const informedSince = a.last_inform_at && new Date(a.last_inform_at).getTime() >= new Date(a.created_at).getTime();
+      if (ageMs > 24 * 3600 * 1000) {
+        // Checked first: a device informing today proves nothing about a
+        // task queued yesterday — it almost certainly expired unexecuted.
+        await pool.query(`UPDATE acs_device_actions SET status='STALE', error_message=COALESCE(error_message, 'No completion evidence 24h after queueing; task expired in GenieACS or device never informed'), updated_at=now() WHERE id=$1 AND status='QUEUED'`, [a.id]);
+        summary.stale++;
+      } else if (a.task_id && liveTaskIds && !liveTaskIds.has(String(a.task_id)) && informedSince) {
+        await pool.query(`UPDATE acs_device_actions SET status='COMPLETED', updated_at=now() WHERE id=$1 AND status='QUEUED'`, [a.id]);
+        summary.completed++;
+      } else {
+        summary.stillQueued++;
+      }
+    }
+  }
+  return summary;
+}
+
 export async function syncAcsDevices(): Promise<number> {
   const data = await acsFetch(`/devices/${qs({ limit: 500, projection: '_id,_deviceId,_lastInform,InternetGatewayDevice.DeviceInfo,Device.DeviceInfo,InternetGatewayDevice.ManagementServer,Device.ManagementServer,_tags' })}`);
   const arr = Array.isArray(data) ? data : [];
@@ -989,13 +1037,16 @@ export async function syncAcsDevices(): Promise<number> {
 }
 
 /** Periodic job: sync device summaries + alert NOC about linked CPEs silent >36h. */
-export async function runAcsDeviceSyncJob(): Promise<{ synced: number; staleAlerts: number }> {
+export async function runAcsDeviceSyncJob(): Promise<{ synced: number; staleAlerts: number; reconciled?: any; errors?: string[] }> {
   const fallback = { synced: 0, staleAlerts: 0 };
   const out = await withSchedulerRun('acs-device-sync', async () => {
     const cfg = await getAcsConfig();
     if (!cfg.configured) return fallback;
+    const errors: string[] = [];
     let synced = 0;
-    try { synced = await syncAcsDevices(); } catch { return fallback; }
+    try { synced = await syncAcsDevices(); } catch (e: any) { errors.push(`device sync: ${e?.message || e}`); }
+    let reconciled: any = null;
+    try { reconciled = await reconcileAcsTasks(); } catch (e: any) { errors.push(`task reconcile: ${e?.message || e}`); }
     let staleAlerts = 0;
     try {
       const stale = (await pool.query(`
@@ -1009,8 +1060,10 @@ export async function runAcsDeviceSyncJob(): Promise<{ synced: number; staleAler
         const row = await emitNocAlert({ severity: 'WARNING', source: 'ACS', title: `CPE silent >36h: ${who}`, message: `Linked home router ${r.model_name || ''} (serial ${r.serial_number || '-'}) for ${who} has not informed GenieACS since ${r.last_inform_at || 'ever'}. Check the customer router/ONT is powered and online.`, details: { device_id: r.genieacs_id, serial_number: r.serial_number, model_name: r.model_name, subscriber_id: r.subscriber_id, client_code: r.client_code }, dedupeMinutes: 1440 }).catch(() => null);
         if (row) staleAlerts++;
       }
-    } catch {}
-    return { synced, staleAlerts };
+    } catch (e: any) { errors.push(`stale alerts: ${e?.message || e}`); }
+    // Failure-shaped result: withSchedulerRun records ERROR + backoff instead
+    // of a false-green OK when the GenieACS sync actually failed.
+    return { synced, staleAlerts, reconciled, ...(errors.length ? { errors } : {}) };
   });
   return out ?? fallback;
 }

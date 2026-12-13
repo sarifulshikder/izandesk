@@ -991,6 +991,15 @@ export async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_scheduler_job_runs_name_started ON scheduler_job_runs(job_name, started_at DESC);
 
+    -- Durable per-job backoff (was per-process memory: restarts reset the
+    -- failure count and hammered a failing job immediately).
+    CREATE TABLE IF NOT EXISTS scheduler_backoff (
+      job_name TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL DEFAULT 0,
+      next_at TIMESTAMPTZ NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     CREATE TABLE IF NOT EXISTS billing_suspension_logs (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       subscriber_id UUID REFERENCES subscribers(id) ON DELETE SET NULL,
