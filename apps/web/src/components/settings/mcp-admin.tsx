@@ -35,11 +35,13 @@ const KEY_ROLES = ['SUPER_ADMIN', 'NOC_ENGINEER', 'BILLING_OPERATOR', 'TECHNICIA
 
 const blankForm = {
   name: '',
-  role: 'SUPER_ADMIN',
+  user_id: '',
   read_only: true,
   allowAll: false,
   allowedTools: [] as string[],
 };
+
+type StaffOption = { id: string; name?: string; email?: string; role: string; is_active?: boolean };
 
 function formatDate(value: string | null) {
   if (!value) return 'Never';
@@ -81,6 +83,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 
 export default function McpAdmin({ token, isAdmin }: { token: string | null; isAdmin: boolean }) {
   const [keys, setKeys] = useState<McpKey[]>([]);
+  const [staffUsers, setStaffUsers] = useState<StaffOption[]>([]);
   const [tools, setTools] = useState<McpTool[]>([]);
   const [form, setForm] = useState(blankForm);
   const [loading, setLoading] = useState(false);
@@ -94,12 +97,14 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
     if (!token || !isAdmin) return;
     setLoading(true); setErr(null);
     try {
-      const [k, t] = await Promise.all([
+      const [k, t, staff] = await Promise.all([
         apiFetch<{ data: McpKey[] }>('/api/mcp/keys', {}, token),
         apiFetch<{ data: McpTool[] }>('/api/mcp/tools', {}, token),
+        apiFetch<{ data: StaffOption[] }>('/api/staff', {}, token).catch(() => ({ data: [] as StaffOption[] })),
       ]);
       setKeys(k.data || []);
       setTools(t.data || []);
+      setStaffUsers((staff.data || []).filter((u) => u.is_active !== false && KEY_ROLES.includes(String(u.role))));
     } catch (e: any) { setErr(e.message); } finally { setLoading(false); }
   }, [token, isAdmin]);
 
@@ -143,6 +148,7 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
     if (!token || !isAdmin) return;
     setErr(null); setMsg(null);
     if (!form.name.trim()) { setErr('Give the key a name so you can identify it later.'); return; }
+    if (!form.user_id) { setErr('Choose which staff user this key acts as. The key gets exactly that user’s role — it cannot be upgraded.'); return; }
     if (!form.allowAll && form.allowedTools.length === 0) {
       setErr('Select at least one tool, or choose access to all visible tools.');
       return;
@@ -154,7 +160,7 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
         headers: stepUpHeaders(),
         body: JSON.stringify({
           name: form.name.trim(),
-          role: form.role,
+          user_id: form.user_id,
           read_only: form.read_only,
           allowed_tools: form.allowAll ? ['*'] : form.allowedTools,
         }),
@@ -245,10 +251,12 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
                   <input className="form-control" placeholder="Claude Desktop — read only" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
                 </label>
                 <label className="block">
-                  <span className="form-label">Role</span>
-                  <select className="form-select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                    {KEY_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                  <span className="form-label">Key acts as user</span>
+                  <select className="form-select" value={form.user_id} onChange={(e) => setForm({ ...form, user_id: e.target.value })} aria-label="Staff user this key acts as">
+                    <option value="">Select a user…</option>
+                    {staffUsers.map((u) => <option key={u.id} value={u.id}>{u.name || u.email || u.id} — {u.role}</option>)}
                   </select>
+                  <span className="text-[11px] text-muted-foreground">The key gets exactly this user’s role and audit identity.</span>
                 </label>
                 <label className="form-check mt-6">
                   <input type="checkbox" checked={form.read_only} onChange={(e) => setForm({ ...form, read_only: e.target.checked })} />

@@ -161,7 +161,7 @@ export default function SubscribersPage() {
           if (String(s.status || '').toUpperCase() === 'ONLINE' && s.subscriber_id) ids.add(String(s.subscriber_id));
         }
         setOnlineIds(ids);
-      } catch { /* keep prior session info */ }
+      } catch { setOnlineIds(new Set()); /* stale Online badges must not survive a failed fetch */ }
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
   }, [token, q, status, type, areaFilter, zoneFilter, dueOnly, validityExpired, expiringDays, expiringTomorrow, needsConfirmation]);
@@ -206,7 +206,9 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
   const openDetail = async (id: string) => {
     if (!token) return;
-    const d = await apiFetch<any>(`/api/subscribers/${id}`, {}, token);
+    let d: any;
+    try { d = await apiFetch<any>(`/api/subscribers/${id}`, {}, token); }
+    catch (e: any) { setError(e.message || 'Could not load subscriber details'); return; }
     setDetail(d);
     try {
       const [fl, hist, eq, comm, kyc] = await Promise.all([
@@ -1302,7 +1304,8 @@ This account was found automatically on a router (it is not billed yet). Confirm
 }
 
 function Info({ label, value }: { label: string; value: any }) {
-  return <div><div className="text-muted-foreground">{label}</div><div className="font-medium text-foreground break-words">{value}</div></div>;
+  const shown = value == null || value === '' ? '-' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return <div><div className="text-muted-foreground">{label}</div><div className="font-medium text-foreground break-words">{shown}</div></div>;
 }
 function Input({ label, value, onChange, type='text', placeholder='' }: { label: string; value: any; onChange: (v: string) => void; type?: string; placeholder?: string }) {
   return (

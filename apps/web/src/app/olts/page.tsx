@@ -75,12 +75,19 @@ export default function OltsPage() {
   const saveOlt = async () => {
     if (!token) return; setError(null);
     try {
-      if (modal === 'new') await apiFetch('/api/olt/olts', { method: 'POST', body: JSON.stringify(form) }, token);
-      else await apiFetch(`/api/olt/olts/${modal.id}`, { method: 'PUT', body: JSON.stringify(form) }, token);
+      const payload = { ...form };
+      // Saved secrets are never returned by the API; blank means keep current.
+      if (modal !== 'new') {
+        if (!payload.password) delete payload.password;
+        if (!payload.enable_password) delete payload.enable_password;
+        if (!payload.snmp_community) delete payload.snmp_community;
+      }
+      if (modal === 'new') await apiFetch('/api/olt/olts', { method: 'POST', body: JSON.stringify(payload) }, token);
+      else await apiFetch(`/api/olt/olts/${modal.id}`, { method: 'PUT', body: JSON.stringify(payload) }, token);
       setModal(null); await load();
     } catch (e: any) { setError(e.message); }
   };
-  const delOlt = async (id: string) => { if (!token || !confirm('Delete OLT?')) return; await apiFetch(`/api/olt/olts/${id}`, { method: 'DELETE' }, token); load(); };
+  const delOlt = async (id: string) => { if (!token || !confirm('Delete OLT?')) return; try { await apiFetch(`/api/olt/olts/${id}`, { method: 'DELETE' }, token); load(); } catch (e: any) { setError(e.message); } };
   const testOlt = async (id: string) => { if (!token) return; try { const r = await apiFetch<any>(`/api/olt/olts/${id}/test`, { method: 'POST' }, token); setMsg(r.message); load(); } catch(e:any){ setError(e.message);} };
   const discover = async (id: string) => { if (!token) return; try { const r = await apiFetch<any>(`/api/olt/olts/${id}/discover`, { method: 'POST' }, token); setMsg(`Discovered ${r.discovered} ONU(s).`); await load(); } catch(e:any){ setError(e.message);} };
   const refreshTelemetry = async () => { if (!token) return; try { const r = await apiFetch<any>('/api/olt/onus/refresh-telemetry', { method: 'POST', body: JSON.stringify({ olt_id: selectedOlt || undefined }) }, token); setMsg(`Refreshed optical telemetry for ${r.updated} ONU(s).`); setOnus(r.data || []); } catch(e:any){ setError(e.message);} };
@@ -219,7 +226,7 @@ export default function OltsPage() {
                     </div>
                     <div className="flex flex-col gap-1 shrink-0" onClick={e=>e.stopPropagation()}>
                       <button onClick={()=>testOlt(o.id)} className="p-1.5 rounded-lg hover:bg-muted" title="Check connection" aria-label="Check connection"><Play className="w-4 h-4" /></button>
-                      <button onClick={()=>{setForm({...o, wg_peer_id:o.wg_peer_id||''}); setModal(o);}} className="p-1.5 rounded-lg hover:bg-muted" title="Edit" aria-label="Edit"><Pencil className="w-4 h-4" /></button>
+                      <button onClick={()=>{setForm({...o, password: '', enable_password: '', snmp_community: '', wg_peer_id:o.wg_peer_id||''}); setModal(o);}} className="p-1.5 rounded-lg hover:bg-muted" title="Edit" aria-label="Edit"><Pencil className="w-4 h-4" /></button>
                       <button onClick={()=>delOlt(o.id)} className="p-1.5 rounded-lg hover:bg-danger/10 text-danger" title="Delete"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   </div>
@@ -266,8 +273,8 @@ export default function OltsPage() {
             <F label="SSH port (device login)"><input className="form-control" type="number" value={form.ssh_port||23} onChange={e=>setForm({...form,ssh_port:Number(e.target.value)})} /></F>
             <F label="Monitoring port (SNMP)"><input className="form-control" type="number" value={form.snmp_port||161} onChange={e=>setForm({...form,snmp_port:Number(e.target.value)})} /></F>
             <F label="Username"><input className="form-control" value={form.username||''} onChange={e=>setForm({...form,username:e.target.value})} /></F>
-            <F label="Password"><input className="form-control" type="password" value={form.password||''} onChange={e=>setForm({...form,password:e.target.value})} /></F>
-            <F label="Monitoring key (SNMP community)"><input className="form-control" value={form.snmp_community||''} onChange={e=>setForm({...form,snmp_community:e.target.value})} /></F>
+            <F label="Password"><input className="form-control" type="password" value={form.password||''} onChange={e=>setForm({...form,password:e.target.value})} placeholder={modal!=='new' && (form as any).has_password ? 'Saved — leave blank to keep current' : ''} autoComplete="new-password"/></F>
+            <F label="Monitoring key (SNMP community)"><input className="form-control" value={form.snmp_community||''} onChange={e=>setForm({...form,snmp_community:e.target.value})} placeholder={modal!=='new' && (form as any).has_snmp_community ? 'Saved — leave blank to keep current' : 'public'} /></F>
             <F label="Site"><input className="form-control" value={form.site||''} onChange={e=>setForm({...form,site:e.target.value})} /></F>
             <F label="Private tunnel (WireGuard) — empty if directly reachable"><select className="form-select" value={form.wg_peer_id||''} onChange={e=>setForm({...form,wg_peer_id:e.target.value||''})}><option value="">None (direct/host-routed)</option>{wgPeers.map((p:any)=>(<option key={p.id} value={p.id}>{p.name} {p.site_name?`— ${p.site_name}`:''} ({p.tunnel_ip||'-'})</option>))}</select></F>
           </div>

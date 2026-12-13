@@ -3,6 +3,7 @@ import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { dispatchMessage } from '../integrations/messaging';
 import { nextTicketNo } from '../utils/ticket-no';
+import { clientScope, scopeWhere } from './subscriber-scope';
 
 const router: Router = Router();
 function user(req:any){ return req.user || {}; }
@@ -20,12 +21,26 @@ async function resolveResellerIdForUser(req:any){
 }
 async function canAccessTicket(req:any, ticketId:string){
   const u = user(req);
-  if (['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'].includes(String(u.role))) return true;
   const t = (await pool.query('SELECT * FROM tickets WHERE id=$1', [ticketId])).rows[0];
+  if (['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'].includes(String(u.role))) {
+    // Scoped staff (AREA/ZONE/RESELLER) only reach tickets for subscribers in
+    // their scope; previously any billing/NOC login could open or close any
+    // ticket (and read the linked subscriber's phone/address).
+    const scope = await clientScope(req);
+    if (!scope.restricted) return true;
+    if (!t?.subscriber_id || scope.empty || !scope.scopeId) return false;
+    const params: any[] = [t.subscriber_id];
+    const predicate = scopeWhere(scope, 's', params);
+    if (!predicate || predicate === 'FALSE') return false;
+    const r = await pool.query(`SELECT s.id FROM subscribers s WHERE s.id=$1 AND ${predicate}`, params);
+    return !!r.rows[0];
+  }
   if (!t) return false;
   if (u.role === 'TECHNICIAN') {
-    const name = String(u.name||'').toLowerCase(); const id = String(u.id||'');
-    const byName = !!name && String(t.assigned_technician_name||'').toLowerCase().includes(name);
+    const name = String(u.name||'').trim().toLowerCase(); const id = String(u.id||'');
+    // Exact name match only: substring matching let any technician whose name
+    // is a fragment of the assignee's name (or vice versa) open the ticket.
+    const byName = !!name && String(t.assigned_technician_name||'').trim().toLowerCase() === name;
     return (!!id && String(t.assigned_technician_id||'') === id) || byName || !t.assigned_technician_id;
   }
   if (u.role === 'RESELLER') {
@@ -45,9 +60,18 @@ router.get('/', asyncHandler(async (req, res) => {
   const where: string[] = [];
   const params: any[] = [];
   if (u.role === 'TECHNICIAN') {
-    // An empty name must never turn ILIKE '%%' into "all assigned tickets".
-    params.push(u.name ? String(u.name) : '__no_technician_name__', u.id || '');
-    where.push(`(t.assigned_technician_id = $${params.length} OR t.assigned_technician_name ILIKE '%' || $${params.length-1} || '%')`);
+    // An empty name must never match everything; name matching is exact
+    // (case-insensitive), not substring.
+    params.push(u.name ? String(u.name).trim() : '__no_technician_name__', u.id || '');
+    where.push(`(t.assigned_technician_id = $${params.length} OR lower(COALESCE(t.assigned_technician_name,'')) = lower($${params.length-1}))`);
+  }
+  // Area/zone/reseller-scoped staff only list tickets inside their scope.
+  {
+    const scope = await clientScope(req);
+    if (scope.restricted) {
+      const predicate = scopeWhere(scope, 's', params);
+      if (predicate) where.push(predicate);
+    }
   }
   if (u.role === 'RESELLER') {
     const rid = await resolveResellerIdForUser(req);

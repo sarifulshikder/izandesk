@@ -18,6 +18,10 @@ services:
     image: redis:7-alpine
     container_name: izandesk-redis
     restart: always
+    # Authenticated Redis: the API holds the password via REDIS_PASSWORD.
+    # Without it, any process/container reaching 6379 could flush or inject
+    # BullMQ billing/enforcement jobs. The published port stays loopback-only.
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required (set a long random value in docker/.env)}"]
     environment:
       TZ: ${TZ:-Asia/Dhaka}
     ports:
@@ -92,6 +96,7 @@ services:
       DB_USER: ${POSTGRES_USER:-izandesk_user}
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (set a long random value in docker/.env)}
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required (set a long random value in docker/.env)}
       # OLT plug-and-play: fall back to SNMP inside the WireGuard hub + auto-route.
       OLT_ALLOW_DOCKER_EXEC: ${OLT_ALLOW_DOCKER_EXEC:-true}
       OLT_AUTO_WG_ROUTE: ${OLT_AUTO_WG_ROUTE:-true}

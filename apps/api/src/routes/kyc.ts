@@ -123,6 +123,7 @@ router.get('/documents/:docId', viewGuard, asyncHandler(async (req, res) => {
 router.patch('/documents/:docId', reviewGuard, asyncHandler(async (req, res) => {
   const found = await pool.query('SELECT * FROM kyc_documents WHERE id=$1', [req.params.docId]);
   if (!found.rows[0]) return res.status(404).json({ message: 'KYC document not found' });
+  if (!(await assertSubscriberOwnership(req, res, String(found.rows[0].subscriber_id || '')))) return;
   const b = req.body || {};
   const sets: string[] = [];
   const params: any[] = [];
@@ -158,6 +159,12 @@ router.post('/documents/:docId/decision', reviewGuard, asyncHandler(async (req, 
   const b = req.body || {};
   const decision = String(b.decision || '').toUpperCase();
   if (!(KYC_DECISIONS as readonly string[]).includes(decision)) throw new ValidationError(`decision must be one of ${KYC_DECISIONS.join(', ')}`);
+  // Scope check before the decision is applied: reviewer roles alone must not
+  // approve/reject KYC for a subscriber outside the reviewer's scope (the
+  // document GET already asserts ownership; the decision path did not).
+  const existingDoc = (await pool.query('SELECT subscriber_id FROM kyc_documents WHERE id=$1', [req.params.docId])).rows[0];
+  if (!existingDoc) return res.status(404).json({ message: 'KYC document not found' });
+  if (!(await assertSubscriberOwnership(req, res, String(existingDoc.subscriber_id || '')))) return;
   const doc = await applyKycDecision({
     documentId: req.params.docId,
     decision,

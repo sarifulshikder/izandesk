@@ -8,8 +8,10 @@
  *    execute it through IzanDesk's own REST API (`ai-actions.ts`).
  *  - Least privilege: tool lists are filtered by the resolved actor's role and
  *    by API-key scope; read-only keys never see a mutating tool.
- *  - Human in the loop: every mutating tool requires `confirm: true` and is
- *    annotated `destructiveHint` where appropriate.
+ *  - Human in the loop: every mutating tool requires `confirm: true` AND a
+ *    server-issued confirmation token (POST /api/mcp/confirm-token) bound to
+ *    the actor, tool and exact arguments. `confirm:true` alone is supplied
+ *    by the agent itself and proves nothing.
  *  - Everything is audited with action `MCP_TOOL_CALL`.
  *
  * Protocol: supports both the stateless 2026-07-28 revision (`server/discover`,
@@ -19,6 +21,7 @@
 import { runAIIntent, capabilitiesFor, INTENT_ROLES, type AIActor, type AIResult } from './ai';
 import type { AIAction } from './ai';
 import { executeAiAction, type AiActionExecutorConfig } from './ai-actions';
+import { verifyMcpConfirmToken } from './mcp-confirm';
 import { auditLog } from './audit';
 
 export const MCP_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
@@ -68,7 +71,11 @@ const identifierProp = {
 const confirmProp = {
   type: 'boolean',
   const: true,
-  description: 'Omit on the first call to receive a confirmation prompt. Set to true only after the user approves. This tool changes live ISP data and is audited.',
+  description: 'Set to true only together with confirm_token after a human approves. This tool changes live ISP data and is audited.',
+};
+const confirmTokenProp = {
+  type: 'string',
+  description: 'Short-lived token minted for a human-approved call via POST /api/mcp/confirm-token, bound to this actor, tool and exact arguments. Required for every mutating call.',
 };
 
 /** Closed tool catalog. Names are stable; descriptions are written for LLMs. */
@@ -448,6 +455,14 @@ export const MCP_TOOLS: McpTool[] = [
   },
 ];
 
+// Every mutating tool also accepts (and requires) a server-issued
+// confirmation token; advertised here so clients send it on the approved call.
+for (const t of MCP_TOOLS) {
+  if (t.annotations?.readOnlyHint !== true) {
+    t.inputSchema.properties = { ...(t.inputSchema.properties || {}), confirm_token: confirmTokenProp };
+  }
+}
+
 const TOOL_BY_NAME = new Map(MCP_TOOLS.map((t) => [t.name, t]));
 
 
@@ -693,17 +708,30 @@ async function callTool(ctx: McpContext, name: string, args: any): Promise<any> 
     }
 
     // Mutating tools: build a closed AIAction from validated arguments.
+    // `confirm: true` alone is agent-supplied and proves nothing; a valid
+    // server-issued token bound to this actor + tool + exact arguments is
+    // required. Tokens are minted by a human presenting the exact call at
+    // POST /api/mcp/confirm-token (interactive session, step-up enforced).
     if (args.confirm !== true) {
       outcome = 'needs_confirm';
       return structuredResult(
-        `This tool changes live data. Review the arguments and call again with "confirm": true.`,
+        `This tool changes live data. A human must approve these exact arguments (POST /api/mcp/confirm-token with an interactive admin session), then call again with "confirm": true and the issued "confirm_token".`,
         { requires_confirmation: true, tool: name, arguments: args },
+        true,
+      );
+    }
+    if (!verifyMcpConfirmToken(typeof args.confirm_token === 'string' ? args.confirm_token : undefined, { actorId: String(ctx.actor.id || ''), tool: name, args })) {
+      outcome = 'needs_confirm';
+      return structuredResult(
+        `Missing or invalid confirmation token for these exact arguments. A human must mint one via POST /api/mcp/confirm-token for this tool and arguments, then retry with "confirm": true and "confirm_token".`,
+        { requires_confirmation: true, code: 'confirm_token_required', tool: name },
         true,
       );
     }
 
     const payload: Record<string, any> = { ...args };
     delete payload.confirm;
+    delete payload.confirm_token;
     const action = { type: tool.actionType, payload } as AIAction;
     const executed = await executeAiAction(action, ctx.actor, ctx.executor);
     resultOk = executed.ok;

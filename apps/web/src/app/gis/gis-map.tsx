@@ -130,9 +130,14 @@ export default function GisMap(props: GisMapProps) {
 
   const fitPoints = useMemo<[number, number][]>(() => {
     const pts: [number, number][] = [];
-    for (const f of data?.boxes?.features || []) pts.push([f.geometry.coordinates[1], f.geometry.coordinates[0]]);
-    for (const f of data?.subscribers?.features || []) pts.push([f.geometry.coordinates[1], f.geometry.coordinates[0]]);
-    for (const f of data?.fiberRoutes?.features || []) for (const c of (f.geometry?.coordinates || [])) pts.push([c[1], c[0]]);
+    // Malformed features (missing/non-numeric geometry) must not crash the map.
+    const coord = (g: any): [number, number] | null => {
+      const c = g?.coordinates;
+      return Array.isArray(c) && c.length >= 2 && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1])) ? [Number(c[1]), Number(c[0])] : null;
+    };
+    for (const f of data?.boxes?.features || []) { const pt = coord(f.geometry); if (pt) pts.push(pt); }
+    for (const f of data?.subscribers?.features || []) { const pt = coord(f.geometry); if (pt) pts.push(pt); }
+    for (const f of data?.fiberRoutes?.features || []) for (const c of (f.geometry?.coordinates || [])) { if (Array.isArray(c) && c.length >= 2 && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))) pts.push([Number(c[1]), Number(c[0])]); }
     return pts;
   }, [data]);
   const fitPointsRef = useRef(fitPoints);

@@ -221,7 +221,7 @@ export default function RouterDetailPage() {
             </> : <>
               <KV k="NAS Identifier" v={router.nas_identifier || '-'} />
               <KV k="CoA / PoD Port" v={router.coa_port ?? 3799} />
-              <KV k="RADIUS Secret" v={router.radius_secret ? 'Configured' : 'Missing'} />
+              <KV k="RADIUS Secret" v={(router as any).has_radius_secret || router.radius_secret ? 'Configured' : 'Missing'} />
             </>}
             <KV k="Site" v={router.site || '-'} />
             <KV k="Last Seen" v={router.last_seen_at ? new Date(router.last_seen_at).toLocaleString() : '-'} />

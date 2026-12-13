@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { useT } from '@/lib/use-translation';
 import {
   LayoutDashboard, MapPin, Boxes, Users, UserPlus, Activity, UsersRound, Truck,
@@ -57,6 +57,21 @@ export function Sidebar() {
     'Payment Gateways': true, 'All Resellers': true, 'FTTH & OLTs': true, 'Network & Routers': true,
   });
   const isReseller = user?.role === 'RESELLER';
+  const [apiStatus, setApiStatus] = useState<'checking' | 'ok' | 'down'>('checking');
+
+  useEffect(() => {
+    let alive = true;
+    const probe = async () => {
+      try {
+        const r = await fetch(`${getApiBaseUrl()}/api/health`);
+        const j = r.ok ? await r.json().catch(() => null) : null;
+        if (alive) setApiStatus(j?.ok ? 'ok' : 'down');
+      } catch { if (alive) setApiStatus('down'); }
+    };
+    void probe();
+    const t = setInterval(probe, 30000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
 
   const loadResellers = useCallback(async () => {
     if (!token) return;
@@ -360,13 +375,13 @@ export function Sidebar() {
         <div className="sidebar-footer">
           <div className="rail-status">
             <span className="flex items-center gap-1.5 text-[var(--rail-muted)]">
-              <span className="status-dot online" /> {t('System status')}
+              <span className={`status-dot ${apiStatus === 'ok' ? 'online' : apiStatus === 'down' ? 'danger' : ''}`} /> {t('System status')}
             </span>
-            <span className="font-semibold text-[var(--rail-active-text)]">{t('Operational')}</span>
+            <span className="font-semibold text-[var(--rail-active-text)]">{apiStatus === 'ok' ? t('Operational') : apiStatus === 'down' ? t('API unreachable') : t('Checking…')}</span>
           </div>
           <div className="flex items-center gap-2 mt-2.5 px-0.5">
             <span className="w-6 h-6 rounded-full bg-[var(--rail-chip-bg)] border border-[var(--rail-chip-border)] text-[var(--rail-text)] text-[10px] font-bold flex items-center justify-center shrink-0">
-              {user.name.charAt(0)}
+              {(user.name || user.email || '?').charAt(0).toUpperCase()}
             </span>
             <div className="min-w-0 leading-tight">
               <div className="text-[10px] text-[var(--rail-muted)]">Signed in as</div>

@@ -45,6 +45,7 @@ export default function AcsPage() {
   const [autoPolling, setAutoPolling] = useState(false);
   const prevStatsRef = useRef<Record<string, { t: number; rx: number; tx: number }>>({});
   const pollStopRef = useRef(false);
+  const selectedIdRef = useRef<string | null>(null);
 
   const loadStatus = useCallback(async () => {
     if (!token) return;
@@ -63,7 +64,7 @@ export default function AcsPage() {
 
   const loadSubscribers = useCallback(async () => {
     if (!token) return;
-    try { const r = await apiFetch<any>('/api/subscribers?limit=500', {}, token).catch(()=>({data:[]})); setSubscribers(r.data || []); } catch {}
+    try { const r = await apiFetch<any>('/api/subscribers?limit=500', {}, token); setSubscribers(r.data || []); } catch (e: any) { setErr(e.message); }
   }, [token]);
 
   const loadDetail = useCallback(async (id: string, opts: { keepMsg?: boolean } = {}) => {
@@ -96,7 +97,7 @@ export default function AcsPage() {
         apiFetch<any>('/api/acs/files', {}, token).catch(()=>({data:[]})),
       ]);
       setCatalog({ presets: p.data || [], provisions: pr.data || [], files: fi.data || [] });
-    } catch {}
+    } catch (e: any) { setErr(e.message); }
   }, [token]);
 
   const loadParams = useCallback(async (id: string, search = '') => {
@@ -119,6 +120,11 @@ export default function AcsPage() {
       loadDetail(selected.id);
     }
   }, [selected?.id, token, loadDetail]);
+
+  // Track the currently shown device for async loops, and stop any running
+  // auto-diagnose polling when the page unmounts.
+  useEffect(() => { selectedIdRef.current = selected?.id || null; }, [selected?.id]);
+  useEffect(() => () => { pollStopRef.current = true; }, []);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -180,10 +186,11 @@ export default function AcsPage() {
 
   const autoDiagnose = async () => {
     if (!selected?.id || !token) return;
+    const deviceId = String(selected.id);
     setErr(null); setMsg(null); setBusy('Auto diagnose'); pollStopRef.current = false;
     try {
-      await apiFetch<any>(`/api/acs/devices/${encodeURIComponent(selected.id)}/discover-parameters`, { method:'POST', body: JSON.stringify({ parameterPaths: ['InternetGatewayDevice.', 'Device.'] }) }, token);
-      const r = await apiFetch<any>(`/api/acs/devices/${encodeURIComponent(selected.id)}/diagnostic-refresh`, { method:'POST', body: JSON.stringify({ profile: 'auto' }) }, token);
+      await apiFetch<any>(`/api/acs/devices/${encodeURIComponent(deviceId)}/discover-parameters`, { method:'POST', body: JSON.stringify({ parameterPaths: ['InternetGatewayDevice.', 'Device.'] }) }, token);
+      const r = await apiFetch<any>(`/api/acs/devices/${encodeURIComponent(deviceId)}/diagnostic-refresh`, { method:'POST', body: JSON.stringify({ profile: 'auto' }) }, token);
       setMsg(`Auto-diagnose started: queued discovery + ${r.queued || 0} refresh task(s). Waiting for CPE response and auto-reloading...`);
       setAutoPolling(true);
       const started = Date.now();
@@ -192,12 +199,14 @@ export default function AcsPage() {
         if (pollStopRef.current) break;
         try {
           const [d, t] = await Promise.all([
-            apiFetch<any>(`/api/acs/devices/${encodeURIComponent(selected.id)}`, {}, token),
-            apiFetch<any>(`/api/acs/devices/${encodeURIComponent(selected.id)}/tasks`, {}, token).catch(()=>({data:[]})),
+            apiFetch<any>(`/api/acs/devices/${encodeURIComponent(deviceId)}`, {}, token),
+            apiFetch<any>(`/api/acs/devices/${encodeURIComponent(deviceId)}/tasks`, {}, token).catch(()=>({data:[]})),
           ]);
+          // Never land one CPE's results on a newly selected device.
+          if (selectedIdRef.current !== deviceId) break;
           setDetail(d);
           setTasks(t.data || []);
-          if (tab === 'raw') await loadParams(selected.id, paramSearch).catch(()=>{});
+          if (tab === 'raw') await loadParams(deviceId, paramSearch).catch(()=>{});
           if (!Array.isArray(t.data) || t.data.length === 0) {
             setMsg('Auto-diagnose: CPE responded and tasks completed. Latest diagnostics/parameters loaded.');
             break;

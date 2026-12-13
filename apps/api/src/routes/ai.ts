@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createRateLimiter } from '../security/rate-limit';
 import { pool } from '../db';
 import { asyncHandler, ValidationError } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
@@ -107,8 +108,17 @@ router.post('/chat', rateLimit, asyncHandler(async (req, res) => {
   res.json(result);
 }));
 
+const providerTestLimiter = createRateLimiter('ai-provider-test', 10, 60_000);
+
 router.post('/test-provider', asyncHandler(async (req, res) => {
   if (!requireAdmin(req, res)) return;
+  // Provider tests make outbound calls with a caller-supplied key; rate-limit
+  // them like other credential-probing surfaces.
+  const gate = await providerTestLimiter.checkDistributed(String((req as any).user?.id || req.ip || 'admin'));
+  if (!gate.allowed) {
+    res.setHeader('Retry-After', String(gate.retryAfterSec));
+    return res.status(429).json({ ok: false, message: 'Too many provider tests. Try again shortly.' });
+  }
   const b = req.body || {};
   const result = await testExternalProvider(String(b.provider || ''), b.api_key);
   res.json(result);

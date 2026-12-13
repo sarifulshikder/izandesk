@@ -48,13 +48,21 @@ export default function RoutersPage() {
     if (!token) return;
     try {
       const payload = { ...form };
+      // Secrets are never returned by the API (only has_* flags). On edit, an
+      // empty secret means "keep the saved one" — omit it entirely instead of
+      // relying only on the server's preserve-on-empty handling.
+      if (modal !== 'new') {
+        if (!payload.password) delete payload.password;
+        if (!payload.radius_secret) delete payload.radius_secret;
+        if (!payload.snmp_community) delete payload.snmp_community;
+      }
       if (payload.integration_mode === 'RADIUS') { payload.api_port = null; payload.rest_port = null; }
       if (modal === 'new') await apiFetch('/api/network/routers', { method: 'POST', body: JSON.stringify(payload) }, token);
       else await apiFetch(`/api/network/routers/${modal.id}`, { method: 'PUT', body: JSON.stringify(payload) }, token);
       setModal(null); await load();
     } catch (e: any) { setError(e.message); }
   };
-  const del = async (id: string) => { if (!token || !confirm('Delete router?')) return; await apiFetch(`/api/network/routers/${id}`, { method: 'DELETE' }, token); load(); };
+  const del = async (id: string) => { if (!token || !confirm('Delete router?')) return; try { await apiFetch(`/api/network/routers/${id}`, { method: 'DELETE' }, token); load(); } catch (e: any) { setError(e.message); } };
   const testConn = async (id: string) => { if (!token) return; try { const r = await apiFetch<any>(`/api/network/routers/${id}/test`, { method: 'POST' }, token); setError(null); alert(r.message); load(); } catch(e:any){ setError(e.message); } };
   const testSnmp = async (rtr: any) => {
     if (!token) return;
@@ -187,7 +195,7 @@ export default function RoutersPage() {
                     <button onClick={()=>syncPlanSpeeds(r)} className="p-2 rounded-lg hover:bg-info/10 text-info" title="Sync plan speeds from router"><Gauge className="w-4 h-4"/></button>
                     {m !== 'RADIUS' && <button onClick={()=>openImport(r)} className="p-2 rounded-lg hover:bg-teal/10 text-teal" title="Import from MikroTik"><Download className="w-4 h-4"/></button>}
                     {m !== 'RADIUS' && <button onClick={()=>provisionWalledGarden(r)} className="p-2 rounded-lg hover:bg-warning/10 text-warning" title="Provision walled-garden"><Globe className="w-4 h-4"/></button>}
-                    <button onClick={()=>{setForm({...r, integration_mode: m, radius_secret: r.radius_secret||'', coa_port: r.coa_port||3799, nas_identifier: r.nas_identifier||'', snmp_community: '', snmp_port: r.snmp_port||161}); setModal(r);}} className="p-2 rounded-lg hover:bg-muted" title="Edit"><Pencil className="w-4 h-4"/></button>
+                    <button onClick={()=>{setForm({...r, integration_mode: m, password: '', radius_secret: '', coa_port: r.coa_port||3799, nas_identifier: r.nas_identifier||'', snmp_community: '', snmp_port: r.snmp_port||161}); setModal(r);}} className="p-2 rounded-lg hover:bg-muted" title="Edit"><Pencil className="w-4 h-4"/></button>
                     <button onClick={()=>del(r.id)} className="p-2 rounded-lg hover:bg-danger/10 text-danger" title="Delete"><Trash2 className="w-4 h-4"/></button>
                   </div>
                 </div>
@@ -300,7 +308,7 @@ export default function RoutersPage() {
               <F label="API Port"><input className="form-control" type="number" value={form.api_port ?? (mode==='REST'?'':8728)} onChange={e=>setForm({...form,api_port:e.target.value===''?null:Number(e.target.value)})}/></F>
               <F label="REST Port"><input className="form-control" type="number" value={form.rest_port ?? (mode==='REST'?443:'')} onChange={e=>setForm({...form,rest_port:e.target.value===''?null:Number(e.target.value)})}/></F>
               <F label="Username"><input className="form-control" value={form.username||''} onChange={e=>setForm({...form,username:e.target.value})}/></F>
-              <F label="Password"><input className="form-control" type="password" value={form.password||''} onChange={e=>setForm({...form,password:e.target.value})}/></F>
+              <F label="Password"><input className="form-control" type="password" value={form.password||''} onChange={e=>setForm({...form,password:e.target.value})} placeholder={modal!=='new' && (form as any).has_password ? 'Saved — leave blank to keep current' : ''} autoComplete="new-password"/></F>
               <F label="RouterOS Version"><select className="form-select" value={form.ros_version||'v7'} onChange={e=>setForm({...form,ros_version:e.target.value})}><option value="v7">v7</option><option value="v6">v6</option></select></F>
               <F label="Use SSL"><select className="form-select" value={form.use_ssl?'yes':'no'} onChange={e=>setForm({...form,use_ssl:e.target.value==='yes'})}><option value="no">No</option><option value="yes">Yes</option></select></F>
               {form.use_ssl && <>
@@ -310,7 +318,7 @@ export default function RoutersPage() {
               <div className="md:col-span-2 text-xs text-muted-foreground p-3 rounded-xl bg-muted/30 border border-border flex items-start gap-2"><Link2 className="w-4 h-4 mt-0.5 text-primary"/>Direct provisioning for subscribers assigned to this router (API/REST).</div>
             </>}
             {mode === 'RADIUS' && <>
-              <F label="RADIUS Shared Secret"><input className="form-control" type="password" value={form.radius_secret||''} onChange={e=>setForm({...form,radius_secret:e.target.value})} placeholder="Per-NAS secret"/></F>
+              <F label="RADIUS Shared Secret"><input className="form-control" type="password" value={form.radius_secret||''} onChange={e=>setForm({...form,radius_secret:e.target.value})} placeholder={modal!=='new' && (form as any).has_radius_secret ? 'Saved — leave blank to keep current' : 'Per-NAS secret'} autoComplete="new-password"/></F>
               <F label="CoA / PoD Port"><input className="form-control" type="number" value={form.coa_port ?? 3799} onChange={e=>setForm({...form,coa_port:Number(e.target.value||3799)})}/></F>
               <F label="NAS Identifier"><input className="form-control" value={form.nas_identifier||''} onChange={e=>setForm({...form,nas_identifier:e.target.value})} placeholder="e.g. nas-mirpur-01"/></F>
               <F label="Router Type"><input className="form-control" value={form.router_type||'MIKROTIK'} onChange={e=>setForm({...form,router_type:e.target.value})}/></F>

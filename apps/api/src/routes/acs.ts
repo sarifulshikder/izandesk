@@ -728,9 +728,12 @@ export async function handleAcsProvisionLookup(req: any, res: any) {
   if (!safeTokenEqual(provided, token)) return res.status(401).json({ ok: false, message: 'invalid token' });
   const serial = String(req.query?.serial || '').trim();
   if (!serial) return res.status(400).json({ ok: false, message: 'serial query parameter is required' });
+  // Exact match only: the previous `genieacs_id LIKE %serial%` let the
+  // provision-token holder probe substrings and harvest an arbitrary linked
+  // subscriber's PPPoE password. A substring is not a device identity.
   const dev = (await pool.query(
-    `SELECT subscriber_id FROM acs_devices WHERE serial_number = $1 OR genieacs_id LIKE $2 LIMIT 1`,
-    [serial, `%${serial.replace(/[%_]/g, '')}%`],
+    `SELECT subscriber_id FROM acs_devices WHERE serial_number = $1 OR genieacs_id = $1 LIMIT 1`,
+    [serial],
   )).rows[0];
   if (!dev?.subscriber_id) return res.status(404).json({ ok: false, message: 'device not linked to a subscriber' });
   const sub = (await pool.query('SELECT username, password, client_code FROM subscribers WHERE id=$1 LIMIT 1', [dev.subscriber_id])).rows[0];

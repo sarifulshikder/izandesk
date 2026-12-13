@@ -317,3 +317,114 @@ throwaway rows (removed afterwards).
   (second acquire blocked, wrong-holder renew fails, re-acquire after
   release); auto-discovered filter + confirm endpoint round-trip. All test
   rows removed afterwards.
+
+## Phase 3 — identity, infra credentials, scope gaps, external-data minimization (13 Dec 2026)
+
+From the integrations/frontend/AI-MCP audit recalls. Implemented and verified
+below; items deliberately **not** claimed done are listed at the end.
+
+### Identity & MCP authority (AI/MCP Phase 3)
+
+- **MCP keys fail closed on binding.** A key must name an existing staff user
+  whose role matches the key's recorded role; the old role-derived fallback
+  (oldest user of a role, defaulting to SUPER_ADMIN) is removed from auth.
+  Key creation binds to an explicit `user_id` (default: the creating admin)
+  and derives the role from that user. The settings UI now picks the acting
+  user instead of a free-choice role. All 23 legacy dev keys were already
+  revoked, so nothing live broke.
+- **Server-issued MCP confirmation tokens.** Mutating MCP calls now require
+  `confirm:true` **and** a 5-minute token (`POST /api/mcp/confirm-token`,
+  interactive JWT only, step-up enforced where configured) bound to actor +
+  tool + argument hash (`integrations/mcp-confirm.ts`). API keys can never
+  self-mint. Verified live: no-token and tampered-args calls are blocked
+  with no mutation; the exact token executes.
+- MCP rate limiting moved to the shared Redis-backed limiter; the
+  `mcp.enabled` check now fails closed.
+
+### Credential/infra (integrations Phase 3A)
+
+- **Redis requires auth** (`--requirepass`, `REDIS_PASSWORD` in `docker/.env`;
+  published port was already loopback-only). Unauthenticated `PING` is
+  rejected; API/BullMQ reconnect with the password (verified live).
+- **ACS provision lookup is exact-match only** (`serial_number=$1 OR
+  genieacs_id=$1`). The old `LIKE %serial%` let a token holder probe
+  substrings for arbitrary subscribers' PPPoE passwords. Verified live:
+  substring → 404, exact serial → credentials.
+- **November plaintext DB dump untracked** (`git rm --cached`, file kept
+  locally, now gitignored and mode 0600). Its contents predate credential
+  rotation; treat the old dump as sensitive if the repo is ever shared.
+
+### Scope gaps (AI/MCP Phase 5, partially)
+
+- `canAccessTicket` now applies `clientScope` for scoped staff roles (list
+  endpoint filtered the same way), and technician access uses exact
+  id/name matching instead of substring name matching.
+- KYC document PATCH and decision endpoints assert subscriber ownership
+  before applying (the GET already did).
+
+### External-data minimization (AI/MCP Phase 4)
+
+- `sanitizeContextRow` drops subject/host/username/wallet/balance/IP/GPS
+  fields and redacts phone/email/ID patterns inside retained values.
+- Free-form external context no longer includes reseller-wallet or
+  live-session rows.
+- Identifier harvesting (free-form + agent) uses typed ID fields only
+  (`client_code`, `ticket_no`, reseller `code`, …) instead of any
+  single-token value in tool output.
+- Agent `TOOL_RESULT` blocks are delimited as untrusted data, with a system
+  rule to ignore instruction-like text inside them.
+
+### Execution integrity (AI/MCP Phase 6/7 items)
+
+- **Dropped LLM actions fixed:** `askAI` now assigns the validated external
+  action to the result (previously only its cards were kept, so confirm
+  cards showed actions that never executed). Response `meta` carries
+  `llm_provider`, and an explicit-LLM-mode fallback is marked degraded.
+- Intents are deny-by-default (`intentAllowed`); universal intents are
+  listed explicitly. `subscriber_live` no longer includes BILLING_OPERATOR.
+- `/test-provider` is rate-limited (distributed limiter).
+- Scheduler runs returning failure-shaped results (`ok:false`, non-empty
+  `errors[]`, `error`) are recorded as ERROR with backoff instead of false
+  green OK.
+
+### Frontend correctness (frontend Phase 3)
+
+- Route `error.tsx` boundary; GIS geometry guards; avatar-name null guards;
+  subscriber Info values coerced to strings.
+- Failed subscriber detail loads surface the error banner; failed session
+  fetches clear stale Online badges; router/OLT deletes and silent
+  reseller-portal/ACS loads now report errors.
+- ACS auto-diagnose captures the device id, stops on unmount/device switch,
+  and never applies one CPE's results to another.
+- Router/OLT edit forms omit empty secrets on save and show
+  "Saved — leave blank to keep current" placeholders (server already
+  preserves on empty); router detail page shows the real
+  `has_radius_secret` state instead of always "Missing".
+- Role switcher restricted to SUPER_ADMIN and labelled preview-only (it
+  never changed real permissions); sidebar status is bound to a live
+  `/api/health` probe instead of a static "Operational" claim, and the
+  header's static "Live" label was removed.
+
+### Verification
+
+- `tsc` clean, web lint 0 errors. All 20 API suites pass (ai 80 incl. 9 new
+  MCP-token/minimization checks, acs 47, billing 54, …) and
+  `integration-money-path` 14/14.
+- Live: MCP mint → no-token blocked → tampered blocked → exact token
+  executes; ACS substring vs exact serial; Redis NOAUTH without password
+  and PONG with it, API + BullMQ healthy. Test rows removed.
+
+### Deliberately deferred (not done above)
+
+- Docker socket + writable source mount in the API container and built-image
+  deployment (dev-mode stack; OLT/WG features use `docker exec` today).
+- MikroTik connection-manager races, password-preservation error
+  propagation, RADIUS sync transactionalization, IPAM pool-name matching.
+- BullMQ Redis-loss scheduler fallback, ACS task-status reconciler,
+  persisted scheduler backoff, log-route templating.
+- Live-DB restore safety snapshot/swap, backup argv password, Mongo
+  streaming budget, OLT SSH host-key pinning/Telnet fallback, MikroTik TLS
+  verify-by-default.
+- AI: aggregate-only external context (agent rows remain field-stripped but
+  granular), server-persisted chat history, LLM-call budget accounting,
+  confirm-card target resolution display.

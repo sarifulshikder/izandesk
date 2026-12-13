@@ -39,6 +39,17 @@ export async function withSchedulerRun<T>(jobName: string, fn: () => Promise<T>,
   try {
     const result = await fn();
     const details = result && typeof result === 'object' ? result : { result };
+    // False-green guard: a job that returns a failure-shaped result
+    // ({ok:false} / non-empty errors[] / error) did not succeed, even though
+    // it did not throw. Record ERROR and count backoff so health views and
+    // retry pacing reflect reality. The result is still returned to callers.
+    const r: any = result as any;
+    const failure = !!r && typeof r === 'object' && (r.ok === false || (Array.isArray(r.errors) && r.errors.length > 0) || (typeof r.error === 'string' && r.error.length > 0));
+    if (failure) {
+      await recordSchedulerRun(jobName, 'ERROR', details, String(r.error || (Array.isArray(r.errors) ? r.errors.slice(0, 3).join('; ') : 'job returned failure result')), startedAt);
+      markBackoff(jobName, false, opts.backoffBaseMs, opts.backoffMaxMs);
+      return result;
+    }
     await recordSchedulerRun(jobName, 'OK', details, null, startedAt);
     markBackoff(jobName, true, opts.backoffBaseMs, opts.backoffMaxMs);
     return result;

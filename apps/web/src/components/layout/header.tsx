@@ -106,12 +106,11 @@ export function Header() {
 
       <div className="flex-1" />
 
-      <span className="hidden 2xl:inline-flex items-center gap-2 text-[9.5px] font-bold uppercase tracking-[0.13em] text-muted-foreground shrink-0">
-        <span className="status-dot online" /> {t('Live')}
-      </span>
 
-      {/* Role switcher (RBAC preview) — admins only; resellers must not see admin role options */}
-      {user?.role !== 'RESELLER' && <div className="relative shrink-0">
+      {/* Role switcher (RBAC preview) — SUPER_ADMIN only. It changes only the
+          cosmetic preview role; it never grants the switched-to role's API
+          permissions, and other staff must not be led to think it does. */}
+      {user?.role === 'SUPER_ADMIN' && <div className="relative shrink-0">
         <button onClick={() => { setRoleOpen(!roleOpen); setNotifOpen(false); setUserOpen(false); }} className="topbar-chip" title={t('Switch user role (RBAC)')}>
           <ShieldCheck className="w-3.5 h-3.5 text-primary" />
           <span className="hidden sm:inline">{roles.find((r) => r.role === activeRole)?.label}</span>
@@ -119,7 +118,7 @@ export function Header() {
         </button>
         {roleOpen && (
           <div className="dropdown-menu right-0 w-64">
-            <div className="px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground border-b border-border mb-1.5">{t('Switch perspective (RBAC)')}</div>
+            <div className="px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground border-b border-border mb-1.5">{t('Preview perspective only — permissions unchanged')}</div>
             {roles.map((r) => (
               <button
                 key={r.role}
@@ -160,7 +159,7 @@ export function Header() {
 
       <div className="relative pl-2.5 border-l border-border shrink-0">
         <button onClick={() => { setUserOpen(!userOpen); setRoleOpen(false); setNotifOpen(false); }} className="flex items-center gap-2.5 group">
-          <span className="avatar avatar-primary avatar-sm">{user.name.charAt(0)}</span>
+          <span className="avatar avatar-primary avatar-sm">{(user.name || user.email || '?').charAt(0).toUpperCase()}</span>
           <span className="hidden xl:flex flex-col text-left leading-tight">
             <span className="text-[11.5px] font-bold">{user.name}</span>
             <span className="text-[9.5px] text-muted-foreground">{user.email}</span>

@@ -9,23 +9,18 @@ import { randomBytes } from 'crypto';
 import { Router, type Request, type Response } from 'express';
 import { getAllSettings, getCached, invalidateCache } from '../integrations/settings';
 import { auditLog } from '../integrations/audit';
-import { handleMcpRpc, validateModernRequest, MCP_TOOLS, type McpContext, MCP_SERVER_VERSION } from '../integrations/mcp';
+import { handleMcpRpc, validateModernRequest, MCP_TOOLS, toolAllowed, type McpContext, MCP_SERVER_VERSION } from '../integrations/mcp';
+import { issueMcpConfirmToken, MCP_CONFIRM_TTL_SEC } from '../integrations/mcp-confirm';
 import { hashMcpSecret, type McpKeyRecord } from '../integrations/mcp-auth';
 import { stepUpSatisfied } from '../security/step-up';
+import { findStaffById } from '../integrations/staff-users';
+import { createRateLimiter } from '../security/rate-limit';
 import { getJwtSecret } from '../security/token-secret';
 
-// In-process sliding-window limiter, keyed by actor + credential. Protects
-// against runaway agents without punishing other users behind the same NAT.
-const buckets = new Map<string, { count: number; reset: number }>();
-function rateLimited(key: string, limit: number): { blocked: boolean; retryAfter: number } {
-  const now = Date.now();
-  let b = buckets.get(key);
-  if (!b || now >= b.reset) { b = { count: 0, reset: now + 60_000 }; buckets.set(key, b); }
-  if (b.count >= limit) return { blocked: true, retryAfter: Math.max(1, Math.ceil((b.reset - now) / 1000)) };
-  b.count += 1;
-  if (buckets.size > 2000) for (const [k, v] of buckets) if (now >= v.reset) buckets.delete(k);
-  return { blocked: false, retryAfter: 0 };
-}
+// Shared (Redis-backed) limiter, keyed by actor + credential. The previous
+// in-process Map was per-instance: with multiple API workers the effective
+// limit multiplied by the worker count and reset on every restart.
+const mcpLimiter = createRateLimiter('mcp', 90, 60_000);
 
 function originAllowed(req: Request, allowed: string[]): boolean {
   const origin = String(req.headers.origin || '').trim();
@@ -77,8 +72,12 @@ export function createMcpRouter(pool: any): Router {
         });
       }
     } catch {
-      // Fail open here only for settings cache outages; the POST handler below
-      // repeats the check with the same fallback.
+      // Fail closed: if the enabled flag cannot be read, the MCP surface
+      // stays off rather than silently usable.
+      return res.status(503).json({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'MCP server availability could not be verified' },
+      });
     }
     return next();
   });
@@ -159,9 +158,18 @@ export function createMcpRouter(pool: any): Router {
     }
     const b = req.body || {};
     const name = String(b.name || '').trim();
-    const role = String(b.role || 'SUPER_ADMIN');
     if (!name || name.length > 120) return res.status(400).json({ message: 'name is required (max 120 chars)' });
-    if (!KEY_ROLES.includes(role)) return res.status(400).json({ message: `role must be one of: ${KEY_ROLES.join(', ')}` });
+    // A key is an identity: it must be bound to a specific existing user.
+    // Default to the creating admin; an explicit user_id must resolve, and
+    // the key's role is always that user's real role (never a free choice).
+    const boundUserId = String(b.user_id || admin.id || '');
+    const boundUser = boundUserId ? await findStaffById(boundUserId).catch(() => null) : null;
+    if (!boundUser) return res.status(400).json({ message: 'user_id must belong to an existing staff user' });
+    const role = String(boundUser.role || '');
+    if (!KEY_ROLES.includes(role)) return res.status(400).json({ message: `Bound user role ${role} cannot hold MCP keys` });
+    if (b.role && String(b.role) !== role) {
+      return res.status(400).json({ message: `role ${String(b.role)} does not match the bound user's role ${role}` });
+    }
 
     let allowedTools: string[] | null = null;
     if (b.allowed_tools !== undefined && b.allowed_tools !== null && b.allowed_tools !== '') {
@@ -177,7 +185,7 @@ export function createMcpRouter(pool: any): Router {
     keys[keyId] = {
       name,
       role,
-      user_id: b.user_id ? String(b.user_id) : undefined,
+      user_id: String(boundUser.id),
       secret_hash: hashMcpSecret(secret),
       read_only: b.read_only === true || b.read_only === 'true',
       allowed_tools: allowedTools,
@@ -189,7 +197,7 @@ export function createMcpRouter(pool: any): Router {
     await auditLog({
       actor_id: admin.id, actor_name: admin.name, actor_role: admin.role,
       action: 'MCP_KEY_CREATED', entity_type: 'mcp', entity_id: keyId,
-      details: { name, role, read_only: keys[keyId].read_only, allowed_tools: allowedTools },
+      details: { name, role, user_id: String(boundUser.id), read_only: keys[keyId].read_only, allowed_tools: allowedTools },
       ip_address: req.ip || null,
     });
     res.status(201).json({
@@ -219,6 +227,42 @@ export function createMcpRouter(pool: any): Router {
       details: { name: key.name || null }, ip_address: req.ip || null,
     });
     res.json({ ok: true });
+  });
+
+  // Mint a confirmation token for one exact mutating MCP call. Interactive
+  // JWT sessions only (API keys can never self-mint), step-up enforced where
+  // configured, and the actor must be allowed to call the tool. The token is
+  // bound to actor + tool + argument hash and expires in 5 minutes.
+  router.post('/confirm-token', async (req: Request, res: Response) => {
+    const auth = (req as any).mcpAuth || {};
+    if (auth.source === 'api_key') {
+      return res.status(403).json({ message: 'Confirmation tokens must be minted from an interactive admin session, not an API key' });
+    }
+    const user = (req as any).user || {};
+    if (!user.id) return res.status(401).json({ message: 'Interactive session required' });
+    if (!await stepUpSatisfied(req, user)) {
+      await auditLog({ actor_id: user.id, actor_role: user.role, action: 'auth.step_up_required', entity_type: 'mcp_confirm', ip_address: req.ip || null });
+      return res.status(403).json({ message: 'MFA step-up required to approve MCP actions', step_up_required: true });
+    }
+    const b = req.body || {};
+    const toolName = String(b.tool || '');
+    const args = (b.arguments && typeof b.arguments === 'object') ? b.arguments : {};
+    const tool = MCP_TOOLS.find((t) => t.name === toolName);
+    if (!tool) return res.status(404).json({ message: `Unknown tool ${toolName}` });
+    if (tool.annotations?.readOnlyHint === true) {
+      return res.status(400).json({ message: 'Read-only tools do not need confirmation tokens' });
+    }
+    const ctx = contextFor(req, pool);
+    if (!toolAllowed(tool, ctx)) {
+      return res.status(403).json({ message: `Your role (${String(user.role || '')}) cannot call ${toolName}` });
+    }
+    const token = issueMcpConfirmToken({ actorId: String(user.id), tool: toolName, args });
+    await auditLog({
+      actor_id: user.id, actor_name: user.name, actor_role: user.role,
+      action: 'MCP_CONFIRM_TOKEN_ISSUED', entity_type: 'mcp', entity_id: toolName,
+      details: { tool: toolName }, ip_address: req.ip || null,
+    }).catch(() => {});
+    res.json({ ok: true, confirm_token: token, expires_in_sec: MCP_CONFIRM_TTL_SEC, tool: toolName });
   });
 
   router.post('/', async (req: Request, res: Response) => {
@@ -261,12 +305,12 @@ export function createMcpRouter(pool: any): Router {
 
       const ctx = contextFor(req, pool);
       const limit = Number(await getCached('mcp.rate_limit_per_min', 90)) || 90;
-      const gate = rateLimited(`${ctx.actor.id}:${ctx.keyId || 'jwt'}`, limit);
-      if (gate.blocked) {
-        res.setHeader('Retry-After', String(gate.retryAfter));
+      const gate = await mcpLimiter.checkDistributed(`${ctx.actor.id}:${ctx.keyId || 'jwt'}`, limit);
+      if (!gate.allowed) {
+        res.setHeader('Retry-After', String(gate.retryAfterSec));
         return res.status(429).json({
           jsonrpc: '2.0',
-          error: { code: -32000, message: 'MCP rate limit reached', retry_after_sec: gate.retryAfter },
+          error: { code: -32000, message: 'MCP rate limit reached', retry_after_sec: gate.retryAfterSec },
         });
       }
 

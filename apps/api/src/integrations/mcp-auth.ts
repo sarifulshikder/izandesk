@@ -42,8 +42,12 @@ export type McpAuthOptions = {
   jwtSecret: string;
   /** Resolve a session-like user by id. */
   findUser: (id: string) => any | Promise<any | undefined>;
-  /** Fallback user for keys that omit user_id (role-derived). */
-  findUserByRole: (role: string) => any | Promise<any | undefined>;
+  /**
+   * @deprecated Role-derived fallback binding was removed: keys must be bound
+   * to an explicit user_id. Kept in the options type for caller compatibility
+   * but never used for authentication decisions.
+   */
+  findUserByRole?: (role: string) => any | Promise<any | undefined>;
   /** Called after a JWT has been verified; reuses the app's auth middleware. */
   jwtMiddleware: (req: Request, res: Response, next: NextFunction) => void;
 };
@@ -114,8 +118,17 @@ export function createMcpAuth(opts: McpAuthOptions) {
       if (!record || record.revoked) throw new Error('Unknown or revoked MCP key');
       if (!record.secret_hash || !safeEqual(record.secret_hash, hashMcpSecret(secret))) throw new Error('Invalid MCP key secret');
 
-      const user = (record.user_id && await opts.findUser(record.user_id)) || await opts.findUserByRole(String(record.role || 'SUPER_ADMIN'));
+      // Fail closed: a key must be bound to an explicit, existing user whose
+      // role matches the role recorded at creation. The old fallback silently
+      // bound keys with a missing/typo'd user_id (or role mismatch) to the
+      // oldest user of that role — potentially a full SUPER_ADMIN identity
+      // with wrong audit attribution.
+      if (!record.user_id) throw new Error('MCP key is not bound to a user; recreate the key');
+      const user = await opts.findUser(record.user_id);
       if (!user) throw new Error('MCP key is bound to an unknown user');
+      if (record.role && String(user.role || '') !== String(record.role)) {
+        throw new Error('MCP key role does not match its bound user');
+      }
       const adminAllowlist = await getCached('security.admin_ip_allowlist', []);
       if (user.role === 'SUPER_ADMIN' && !ipAllowed(req.ip || String(req.headers['x-forwarded-for'] || ''), adminAllowlist)) {
         throw new Error('Admin access from this IP is not allowed');
