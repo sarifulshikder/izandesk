@@ -163,3 +163,83 @@ Runtime notes verified during implementation:
   build`, or files collide.
 - Migration `013_nat_ipv6_fup.sql` applies on next API boot
   (`MIGRATE_ON_START=true` in compose) and is mirrored in `db/index.ts`.
+
+## Phase 0 + Phase 1 (13 Dec 2026)
+
+Follow-up hardening after the five-part deep audit. Every item below was
+compiled, exercised by the listed regression suite, and (where the dev stack
+allows) verified against the running API/DB.
+
+### Phase 0 — security & tenant isolation
+
+- **Captive portal enumeration closed.** `/api/captive/resolve` and the
+  identifier-based `/ticket` path now require the portal password (or the
+  PPPoE secret when no portal password is set). IP-based `/session` stays
+  passwordless for router-redirected customers, but only a *unique live*
+  session may bind an IP; `X-Forwarded-For` is read from the right-most hop
+  behind a local proxy. The captive view exposes no phone/email/address/GPS.
+- **Subscriber PUT cannot restore service.** EXPIRED/SUSPENDED/TERMINATED →
+  ACTIVE is refused; activation must go through renew or audited billing
+  reactivation. `excess_amount` is no longer writable, and the batch activate
+  action skips blocked accounts.
+- **Billing/reseller/installation scopes.** FUP, suspend/expire/reactivate,
+  invoice generate/cancel, SMS matching, checkout/confirm, recent payments,
+  share/email, payment record, installation-order CRUD/checklists and reseller
+  finance now assert subscriber ownership or filter by `clientScope`.
+  Client-scoped staff cannot administer reseller accounts or credit wallets.
+- **AI/MCP leak paths.** AI queries fail closed for RESELLER tokens without a
+  partner and for RESELLER-scoped staff; external-model history has phone,
+  email and national-ID patterns redacted. MCP mutations are hidden from
+  long-lived API keys unless `MCP_ALLOW_API_KEY_WRITES=true`.
+- **ACS scrubbing/roles.** Task/preset payloads, stored actions and
+  `setParameterValues` credentials are masked; task/preset/provision listings
+  are restricted to SUPER_ADMIN/NOC_ENGINEER. `ManagementServer.*` remains
+  unsettable through generic set-params.
+- **OLT CLI interpolation.** ONU serials/profiles are validated against a
+  strict allowlist; newlines/semicolons are rejected instead of stripped, so a
+  malformed serial cannot append vendor commands.
+- **Due sweep safety.** `suspension_source='CREATION'` and `'MANUAL'` rows are
+  excluded, so the automation cannot wall a created-expired account or undo a
+  deliberate staff suspension.
+- **Automation lock.** The 30-minute MikroTik automation job takes the shared
+  scheduler lock, preventing overlapping queue/interval runs from
+  double-discovering the same PPP secret.
+- **DB exposure.** Postgres/Redis published ports are bound to `127.0.0.1`.
+
+### Phase 1 — money integrity
+
+- **Crash-safe payments.** Invoice allocation, advance credit and
+  `payments.applied_at` commit in one transaction; provider retries of an
+  applied payment are duplicates, while an unapplied row is repaired. A
+  per-payment `advance_credit_applied` marker prevents double-crediting an
+  overpayment. Finance posting is also transactional and idempotent per
+  `payment_ref`. An advisory lock serializes concurrent deliveries of the same
+  trx/ref.
+- **Invoice numbering/uniqueness.** `invoice_number_seq` replaces
+  `COUNT(*)+1` (atomic under concurrency); a partial unique index enforces one
+  live invoice per subscriber per bill month. Forced reissue refuses invoices
+  that already have payments.
+- **Invoicing no longer moves validity.** Monthly invoice generation updates
+  `last_billed_at`/`next_bill_date` only; `expiry_date`/`due_date` stay owned by
+  the package/renewal (phpnuxbill-aligned) dates.
+- **Exact wallet recharge.** Reseller gateway recharges require the verified
+  provider amount to equal the checkout amount; a partial transfer cannot
+  credit the full stored amount.
+- **Renewal remainder.** Payment allocation treats `due_amount` as
+  authoritative (waivers are not recreated), and unallocated renewal money is
+  added to `excess_amount` instead of being zeroed on activation.
+
+### Verification
+
+- `tsc --noEmit` clean; `pnpm --filter web lint` 0 errors (18 pre-existing
+  warnings).
+- All 20 API regression suites pass, including billing 43, package-purchase
+  23, created-expired 38, captive 26, ACS 47, audit-hardening 54, AI 71.
+- Live API checks: identifier-only captive lookup returns 401; an MCP API key
+  calling a mutating tool is denied (key revoked after the test); Postgres and
+  Redis listen on `127.0.0.1` only; OLT serial validator rejects
+  newline/semicolon payloads.
+- Live money round-trip on a throwaway subscriber: 40 BDT partial payment,
+  duplicate retry detected, second 100 BDT payment cleared 60 due and credited
+  exactly 40 advance, both rows `applied_at` set, one finance row per payment.
+  The subscriber, invoice and ledger rows were removed afterwards.

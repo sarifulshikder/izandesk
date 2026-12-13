@@ -136,6 +136,9 @@ export function scrubDeviceSecrets(node: any, depth = 0): any {
   if (typeof node === 'object') {
     const out: any = {};
     for (const [k, v] of Object.entries(node)) {
+      // GenieACS stores setParameterValues as [[path, value, type], ...] where
+      // the credential is in the value, not the key. Mask by path too.
+      if (k === 'parameterValues' && Array.isArray(v)) { out[k] = maskParameterValues(v); continue; }
       if (SENSITIVE_PARAM_RE.test(k)) {
         if (v && typeof v === 'object' && !Array.isArray(v) && '_value' in (v as any)) out[k] = { ...(v as any), _value: '***' };
         else if (typeof v === 'string') out[k] = '***';
@@ -894,13 +897,15 @@ router.post('/devices/:id/restore-config', requireRole(['SUPER_ADMIN', 'NOC_ENGI
   res.json({ ok: true, subscriber: { username: pppUser, client_code: sub.client_code || null }, applied: applied.map((pth: string) => isSensitiveParamPath(pth) ? `${pth} = ***` : pth), task, reboot_task: rebootTask, note: 'Config queued in GenieACS and delivered when the CPE next informs (a connection request was sent now). If this was a factory-reset router that also lost its ACS URL, the device must inform once before tasks can be delivered — ask the customer to power-cycle it.' });
 }));
 
-router.get('/devices/:id/tasks', asyncHandler(async (req, res) => {
+router.get('/devices/:id/tasks', requireRole(['SUPER_ADMIN','NOC_ENGINEER']), asyncHandler(async (req, res) => {
   const id = String(req.params.id);
   const cfg = await getAcsConfig();
   if (!cfg.configured) return res.status(501).json({ ok: false, configured: false, message: 'GenieACS not configured' });
   try {
     const data = await acsFetch(`/tasks/${qs({ query: { device: id } })}`);
-    res.json({ ok: true, data: Array.isArray(data) ? data : [] });
+    const arr = Array.isArray(data) ? data : [];
+    // Tasks carry queued setParameterValues payloads (Wi-Fi/PPPoE passwords).
+    res.json({ ok: true, data: arr.map((t: any) => scrubDeviceSecrets(t)) });
   } catch (e: any) { res.status(e.status || 502).json({ ok: false, message: e.message }); }
 }));
 
@@ -934,14 +939,16 @@ router.delete('/faults/:id', requireRole(['SUPER_ADMIN','NOC_ENGINEER']), asyncH
   catch (e:any) { res.status(e.status || 502).json({ ok: false, message: e.message }); }
 }));
 
-router.get('/presets', asyncHandler(async (_req, res) => {
+router.get('/presets', requireRole(['SUPER_ADMIN','NOC_ENGINEER']), asyncHandler(async (_req, res) => {
   const cfg = await getAcsConfig();
   if (!cfg.configured) return res.json({ ok: true, configured: false, data: [] });
-  try { const data = await acsFetch('/presets/'); res.json({ ok: true, data: Array.isArray(data) ? data : [] }); }
-  catch (e:any) { res.status(e.status || 502).json({ ok: false, message: e.message }); }
+  try {
+    const data = await acsFetch('/presets/');
+    res.json({ ok: true, data: (Array.isArray(data) ? data : []).map((p: any) => scrubDeviceSecrets(p)) });
+  } catch (e:any) { res.status(e.status || 502).json({ ok: false, message: e.message }); }
 }));
 
-router.get('/provisions', asyncHandler(async (_req, res) => {
+router.get('/provisions', requireRole(['SUPER_ADMIN','NOC_ENGINEER']), asyncHandler(async (_req, res) => {
   const cfg = await getAcsConfig();
   if (!cfg.configured) return res.json({ ok: true, configured: false, data: [] });
   try { const data = await acsFetch('/provisions/'); res.json({ ok: true, data: Array.isArray(data) ? data : [] }); }
@@ -959,7 +966,7 @@ router.get('/devices/:id/local', asyncHandler(async (req, res) => {
   const id = String(req.params.id);
   const actions = await pool.query('SELECT * FROM acs_device_actions WHERE device_id=$1 ORDER BY created_at DESC LIMIT 100', [id]).catch(()=>({rows:[] as any[]}));
   const local = await pool.query(`SELECT d.*, s.full_name AS subscriber_name, s.client_code FROM acs_devices d LEFT JOIN subscribers s ON s.id=d.subscriber_id WHERE d.genieacs_id=$1`, [id]).catch(()=>({rows:[] as any[]}));
-  res.json({ ok: true, local: local.rows[0] || null, actions: actions.rows || [] });
+  res.json({ ok: true, local: local.rows[0] || null, actions: (actions.rows || []).map((a: any) => scrubDeviceSecrets(a)) });
 }));
 
 router.get('/actions', asyncHandler(async (req, res) => {
@@ -967,7 +974,7 @@ router.get('/actions', asyncHandler(async (req, res) => {
   const r = deviceId
     ? await pool.query('SELECT * FROM acs_device_actions WHERE device_id=$1 ORDER BY created_at DESC LIMIT 200', [deviceId]).catch(()=>({rows:[] as any[]}))
     : await pool.query('SELECT * FROM acs_device_actions ORDER BY created_at DESC LIMIT 200').catch(()=>({rows:[] as any[]}));
-  res.json({ ok: true, data: r.rows || [] });
+  res.json({ ok: true, data: (r.rows || []).map((a: any) => scrubDeviceSecrets(a)) });
 }));
 
 export async function syncAcsDevices(): Promise<number> {

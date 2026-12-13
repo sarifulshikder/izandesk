@@ -54,7 +54,30 @@ const num = (v: any, d = 0) => { const n = Number(v); return Number.isFinite(n) 
 const boardOf = (r: OnuAuthRequest) => num(r.board, 0);
 const portOf = (r: OnuAuthRequest) => num(r.port, 0);
 const onuOf = (r: OnuAuthRequest) => num(r.onuId, 1);
-const serialOf = (r: OnuAuthRequest) => String(r.serial || '').trim();
+
+/**
+ * OLT CLIs are line-oriented shells. A serial or profile containing a newline,
+ * semicolon or shell metacharacter can append arbitrary vendor commands
+ * (`reboot`, VLAN changes) to the batch. Validate to a strict allowlist and
+ * throw instead of silently stripping (a stripped serial would target the
+ * wrong ONU). Empty serial is allowed — callers use AUTO for discovery auth.
+ */
+export function sanitizeOltSerial(v: any): string {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  if (!/^[A-Za-z0-9._:@-]{4,64}$/.test(s)) throw new Error('Invalid ONU serial number');
+  return s;
+}
+export function sanitizeOltProfile(v: any, fallback = 'default'): string {
+  const s = String(v ?? '').trim();
+  if (!s) return fallback;
+  if (!/^[A-Za-z0-9._:/-]{1,64}$/.test(s)) throw new Error('Invalid OLT profile name');
+  return s;
+}
+const serialOf = (r: OnuAuthRequest) => sanitizeOltSerial(r.serial);
+const profileOf = (r: OnuAuthRequest) => sanitizeOltProfile(r.profile);
+const lineProfileOf = (r: OnuAuthRequest) => sanitizeOltProfile(r.lineProfile, 'default');
+const serviceProfileOf = (r: OnuAuthRequest) => sanitizeOltProfile(r.serviceProfile, 'default');
 const nameOf = (r: OnuAuthRequest) => (String(r.name || '').replace(/[^\w.-]/g, '_').slice(0, 32) || serialOf(r) || `onu${onuOf(r)}`);
 
 /** Format a MAC for BDCOM CLI: 4c:ae:1c:a8:c8:10 -> 4cae.1ca8.c810 */
@@ -78,7 +101,8 @@ const huaweiDriver: OltVendorDriver = {
   buildAuthorizeOnu(r) {
     const b = boardOf(r); const p = portOf(r); const o = onuOf(r);
     const serial = serialOf(r) || 'AUTO';
-    const line = r.lineProfile ?? 1; const service = r.serviceProfile ?? 1;
+    const line = r.lineProfile == null || r.lineProfile === '' ? 1 : sanitizeOltProfile(r.lineProfile, '1');
+    const service = r.serviceProfile == null || r.serviceProfile === '' ? 1 : sanitizeOltProfile(r.serviceProfile, '1');
     return [
       'enable',
       'config',
@@ -98,14 +122,14 @@ const zteDriver: OltVendorDriver = {
   buildAuthorizeOnu(r) {
     const b = boardOf(r); const p = portOf(r); const o = onuOf(r);
     const serial = serialOf(r);
-    const profile = r.profile || 'default';
+    const profile = profileOf(r);
     return [
       'enable',
       'configure terminal',
       `interface gpon-olt_${b}/${p}`,
       `onu ${o} type ${profile} sn ${serial || 'AUTO'}`,
-      `onu ${o} profile line ${r.lineProfile ?? 'default'}`,
-      `onu ${o} profile remote ${r.serviceProfile ?? 'default'}`,
+      `onu ${o} profile line ${lineProfileOf(r)}`,
+      `onu ${o} profile remote ${serviceProfileOf(r)}`,
       `name ${nameOf(r)}`,
       'exit',
       `interface gpon-onu_${b}/${p}:${o}`,
@@ -125,7 +149,7 @@ const vsolDriver: OltVendorDriver = {
       'enable',
       'configure terminal',
       `interface gpon 0/${p}`,
-      `onu add ${o} sn ${serial || 'AUTO'} type ${r.profile || 'default'}`,
+      `onu add ${o} sn ${serial || 'AUTO'} type ${profileOf(r)}`,
       `onu ${o} name ${nameOf(r)}`,
       `onu ${o} service-port 1 eth 1 vlan ${num(r.vlan, 1)}`,
       'end',
@@ -143,7 +167,7 @@ const cdataDriver: OltVendorDriver = {
       'enable',
       'config',
       `interface gpon 0/${p}`,
-      `onu ${o} sn ${serial || 'AUTO'} type ${r.profile || 'default'}`,
+      `onu ${o} sn ${serial || 'AUTO'} type ${profileOf(r)}`,
       `onu ${o} name ${nameOf(r)}`,
       `onu ${o} vlan ${num(r.vlan, 1)} eth 1`,
       'exit',
@@ -194,7 +218,7 @@ const genericDriver: OltVendorDriver = {
   vendor: 'GENERIC',
   buildAuthorizeOnu(r) {
     return [
-      `# Generic OLT authorize ONU serial=${serialOf(r) || 'AUTO'} board=${boardOf(r)} port=${portOf(r)} onu=${onuOf(r)} profile=${r.profile || 'default'}`,
+      `# Generic OLT authorize ONU serial=${serialOf(r) || 'AUTO'} board=${boardOf(r)} port=${portOf(r)} onu=${onuOf(r)} profile=${profileOf(r)}`,
       '# Vendor-specific CLI not mapped; review before applying.',
     ];
   },

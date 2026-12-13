@@ -8,6 +8,7 @@ import { getKernel } from '../kernel/kernel-instance';
 import { renderSimpleInvoicePdf } from '../integrations/pdf';
 import { nextTicketNo } from '../utils/ticket-no';
 import { dhakaMonthStartSql, radiusSessionEndSql } from '../integrations/usage';
+import { clientScope, isScopedStaffUser, assertSubscriberOwnership } from './subscriber-scope';
 
 const router: Router = Router();
 
@@ -76,6 +77,7 @@ router.get('/', asyncHandler(async (req, res) => {
 router.post('/', asyncHandler(async (req, res) => {
   const user = getUser(req);
   if (!['SUPER_ADMIN','BILLING_OPERATOR'].includes(user.role)) return res.status(403).json({ message: 'Insufficient permissions' });
+  if (isScopedStaffUser(req)) return res.status(403).json({ message: 'Client-scoped staff cannot create reseller accounts' });
   const b = req.body || {};
   if (!b.name) return res.status(400).json({ message: 'name is required' });
   if (!validPercent(b.commission_percent) || !validPercent(b.buying_margin_percent)) {
@@ -94,6 +96,7 @@ router.post('/', asyncHandler(async (req, res) => {
 router.put('/:id', asyncHandler(async (req, res) => {
   const user = getUser(req);
   if (!['SUPER_ADMIN','BILLING_OPERATOR'].includes(user.role)) return res.status(403).json({ message: 'Insufficient permissions' });
+  if (isScopedStaffUser(req)) return res.status(403).json({ message: 'Client-scoped staff cannot edit reseller accounts' });
   const b = req.body || {};
   if (!validPercent(b.commission_percent) || !validPercent(b.buying_margin_percent)) {
     return res.status(400).json({ message: 'commission_percent and buying_margin_percent must be between 0 and 100' });
@@ -163,11 +166,7 @@ router.delete('/:id/package-prices/:packageId', asyncHandler(async (req, res) =>
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
-  const user = getUser(req);
-  if (user.role === 'RESELLER') {
-    const rid = await resolveResellerIdForUser(req);
-    if (rid !== req.params.id) return res.status(403).json({ message: 'Forbidden' });
-  }
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
   const r = await pool.query(`SELECT r.*, p.name as parent_name,
       (SELECT COUNT(*)::int FROM subscribers s WHERE s.reseller_id=r.id) as subscriber_count,
       (SELECT COALESCE(SUM(amount),0)::numeric(12,2) FROM reseller_wallet_transactions t WHERE t.reseller_id=r.id AND t.direction='CREDIT') as total_credits,
@@ -196,11 +195,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.get('/:id/wallet', asyncHandler(async (req, res) => {
-  const user = getUser(req);
-  if (user.role === 'RESELLER') {
-    const rid = await resolveResellerIdForUser(req);
-    if (rid !== req.params.id) return res.status(403).json({ message: 'Forbidden' });
-  }
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
   const reseller = await getResellerById(req.params.id);
   if (!reseller) return res.status(404).json({ message: 'Reseller not found' });
   const tx = await pool.query(`SELECT t.*, s.full_name as subscriber_name, s.client_code FROM reseller_wallet_transactions t LEFT JOIN subscribers s ON s.id=t.subscriber_id WHERE t.reseller_id=$1 ORDER BY t.created_at DESC LIMIT 200`, [req.params.id]);
@@ -212,13 +207,7 @@ router.get('/:id/wallet', asyncHandler(async (req, res) => {
    never directly by the reseller. Admin direct credit remains POST /:id/wallet/recharge. */
 /* Reseller-safe list of enabled payment gateways for self-service wallet recharge (no staff-only /api/billing). */
 router.get('/:id/wallet/gateways', asyncHandler(async (req, res) => {
-  const user = getUser(req);
-  if (user.role === 'RESELLER') {
-    const rid = await resolveResellerIdForUser(req);
-    if (rid !== req.params.id) return res.status(403).json({ message: 'Forbidden' });
-  } else if (!isAdminLike(user.role)) {
-    return res.status(403).json({ message: 'Insufficient permissions' });
-  }
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
   const cfg = (await pool.query('SELECT gateway, enabled, mode, (credentials IS NOT NULL AND credentials <> \'{}\'::jsonb) as has_credentials FROM payment_gateway_configs WHERE enabled=true ORDER BY gateway')).rows;
   const kernel = getKernel();
   const plugins = (kernel?.listPlugins().filter(p => p.type === 'PAYMENT_GATEWAY') || []).map(p => ({ id: p.id, name: p.name, gateway: p.id.replace(/^payment-/, '') }));
@@ -226,13 +215,7 @@ router.get('/:id/wallet/gateways', asyncHandler(async (req, res) => {
 }));
 
 router.post('/:id/wallet/recharge-gateway', asyncHandler(async (req, res) => {
-  const user = getUser(req);
-  if (user.role === 'RESELLER') {
-    const rid = await resolveResellerIdForUser(req);
-    if (rid !== req.params.id) return res.status(403).json({ message: 'Forbidden' });
-  } else if (!isAdminLike(user.role)) {
-    return res.status(403).json({ message: 'Insufficient permissions' });
-  }
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
   const amount = Number(req.body?.amount || 0);
   if (!(amount > 0)) return res.status(400).json({ message: 'amount must be > 0' });
   const gateway = String(req.body?.gateway || '').toLowerCase();
@@ -272,6 +255,8 @@ router.post('/:id/wallet/recharge', asyncHandler(async (req, res) => {
   // Recharging a prepaid wallet grants real money — only admin roles may do it.
   // Reseller self-recharge must go through a payment gateway flow, not a direct credit.
   if (!['SUPER_ADMIN','BILLING_OPERATOR'].includes(user.role)) return res.status(403).json({ message: 'Insufficient permissions' });
+  if (isScopedStaffUser(req)) return res.status(403).json({ message: 'Client-scoped staff cannot credit reseller wallets directly' });
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
   const amount = Number(req.body?.amount || 0);
   if (!(amount > 0)) return res.status(400).json({ message: 'amount must be > 0' });
   const client = await pool.connect();
@@ -297,12 +282,11 @@ router.post('/:id/wallet/recharge', asyncHandler(async (req, res) => {
 router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
   const user = getUser(req);
   if (!['SUPER_ADMIN','BILLING_OPERATOR','RESELLER'].includes(user.role)) return res.status(403).json({ message: 'Insufficient permissions' });
-  if (user.role === 'RESELLER') {
-    const rid = await resolveResellerIdForUser(req);
-    if (rid !== req.params.id) return res.status(403).json({ message: 'Forbidden' });
-  }
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
   const { subscriber_id } = req.body || {};
   if (!subscriber_id) return res.status(400).json({ message: 'subscriber_id is required' });
+  // Area/zone-scoped staff may only renew subscribers they already serve.
+  if (!(await assertSubscriberOwnership(req, res, String(subscriber_id)))) return;
 
   const client = await pool.connect();
   let charge = 0, retail = 0, marginPct = 0, wholesale = 0, newBal = 0, newSubDue = 0;
@@ -430,8 +414,21 @@ async function ensureResellerAccess(req: any, res: any, resellerId: string) {
   if (user.role === 'RESELLER') {
     const rid = await resolveResellerIdForUser(req);
     if (rid !== resellerId) { res.status(403).json({ message: 'Forbidden' }); return false; }
-  } else if (!isAdminLike(user.role)) {
+    return true;
+  }
+  if (!isAdminLike(user.role)) {
     res.status(403).json({ message: 'Insufficient permissions' }); return false;
+  }
+  // Staff with an AREA/ZONE client scope must not read or move partner money:
+  // these endpoints are org-wide and have no area column to filter by. A
+  // RESELLER-scoped staff account is limited to that one partner.
+  const scope = await clientScope(req);
+  if (scope.restricted) {
+    if (scope.empty || !scope.scopeId) { res.status(403).json({ message: 'No client scope is linked to this login' }); return false; }
+    if (scope.scopeType !== 'RESELLER' || String(scope.scopeId) !== String(resellerId)) {
+      res.status(403).json({ message: 'Reseller finance is outside your client scope' });
+      return false;
+    }
   }
   return true;
 }

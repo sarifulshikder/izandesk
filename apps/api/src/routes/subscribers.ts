@@ -48,7 +48,7 @@ const EXTRA_SUBSCRIBER_TEXT = [
   'onu_owner', 'connection_established_by', 'ipv6_address', 'ipv6_prefix', 'branch_id',
 ];
 const EXTRA_SUBSCRIBER_BOOL = ['static_ip', 'mac_lock', 'multi_session', 'bill_cycle_enabled', 'parental_control_enabled'];
-const EXTRA_SUBSCRIBER_OTHER = ['old_expiry_date', 'excess_amount'];
+const EXTRA_SUBSCRIBER_OTHER = ['old_expiry_date'];
 const EXTRA_SUBSCRIBER_FIELDS = [...EXTRA_SUBSCRIBER_TEXT, ...EXTRA_SUBSCRIBER_BOOL, ...EXTRA_SUBSCRIBER_OTHER];
 const EXTRA_FIELD_COUNT = EXTRA_SUBSCRIBER_FIELDS.length;
 
@@ -382,7 +382,8 @@ async function buildPayload(b: any, cur: any) {
   for (const key of EXTRA_SUBSCRIBER_TEXT) p[key] = nullableStr(get(key));
   for (const key of EXTRA_SUBSCRIBER_BOOL) p[key] = boolVal(get(key), cur?.[key] ?? false);
   p.old_expiry_date = dateField('old_expiry_date');
-  p.excess_amount = moneyVal(get('excess_amount') ?? 0, 'excess_amount') ?? 0;
+  // Wallet credit (excess_amount) is intentionally not writable here: only
+  // payment/renewal/refund flows may change it.
 
   await validateReferences(p);
   const prov = await normalizeProvisioning(b, cur);
@@ -1025,14 +1026,21 @@ router.put('/:id', asyncHandler(async (req, res) => {
   } else if (staffScope.restricted && staffScope.scopeType === 'RESELLER') {
     p.reseller_id = staffScope.scopeId;
   }
-  // Payment-gated activation: EXPIRED subscribers cannot be re-activated by a raw field update.
-  if (String(p.status).toUpperCase() === 'ACTIVE' && String(existing.status).toUpperCase() === 'EXPIRED') {
+  // Payment-gated activation: a raw field update must never restore service
+  // for an EXPIRED/SUSPENDED/TERMINATED account. The old gate only blocked
+  // EXPIRED→ACTIVE (and only for resellers/created-expired rows), so a PUT
+  // could clear an unpaid suspension. Activation goes through renew or the
+  // billing reactivation endpoint, both of which record who did it and why.
+  const oldStatus = String(existing.status || '').toUpperCase();
+  const newStatus = String(p.status || '').toUpperCase();
+  if (newStatus === 'ACTIVE' && ['EXPIRED', 'SUSPENDED', 'TERMINATED'].includes(oldStatus)) {
     if (scope.restricted) {
-      return res.status(403).json({ message: 'Resellers must pay from wallet balance via POST /api/resellers/:id/renew-subscriber to activate an expired subscriber' });
+      return res.status(403).json({ message: 'Resellers must pay from wallet balance via POST /api/resellers/:id/renew-subscriber to activate a blocked subscriber' });
     }
-    if (String(existing.suspension_source || '').toUpperCase() === 'CREATION') {
+    if (oldStatus === 'EXPIRED' && String(existing.suspension_source || '').toUpperCase() === 'CREATION') {
       return res.status(400).json({ message: 'Created-expired subscriber must be recharged: use POST /api/subscribers/:id/renew (recorded payment >= package price)' });
     }
+    return res.status(409).json({ message: `${oldStatus} → ACTIVE requires a payment or an audited reactivation: use POST /api/subscribers/:id/renew or POST /api/billing/subscribers/:id/reactivate` });
   }
   let pkgForExpiry: any = null;
   if (p.package_name) {
@@ -1143,11 +1151,12 @@ router.put('/:id', asyncHandler(async (req, res) => {
   const label = `${updated.client_code} (${updated.full_name || updated.username || 'unnamed'})`;
   const alertBase = { subscriber_id: updated.id, by: reqActor(req).actor_name || reqActor(req).actor_id || 'system' };
   const nextStatus = String(updated.status || '').toUpperCase();
-  const oldStatus = String(existing.status || '').toUpperCase();
-  if (nextStatus === 'EXPIRED' && oldStatus !== 'EXPIRED') {
-    await emitEventAlert('SUBSCRIBER_EXPIRED', label, { ...alertBase, from_status: oldStatus, reason: updated.suspension_reason || null }).catch(() => null);
-  } else if (nextStatus === 'ACTIVE' && ['EXPIRED', 'SUSPENDED', 'PENDING'].includes(oldStatus)) {
-    await emitEventAlert('SUBSCRIBER_REACTIVATED', label, { ...alertBase, from_status: oldStatus }).catch(() => null);
+  // `oldStatus` is already declared above for the activation gate; reuse it.
+  const prevStatus = String(existing.status || '').toUpperCase();
+  if (nextStatus === 'EXPIRED' && prevStatus !== 'EXPIRED') {
+    await emitEventAlert('SUBSCRIBER_EXPIRED', label, { ...alertBase, from_status: prevStatus, reason: updated.suspension_reason || null }).catch(() => null);
+  } else if (nextStatus === 'ACTIVE' && ['EXPIRED', 'SUSPENDED', 'PENDING'].includes(prevStatus)) {
+    await emitEventAlert('SUBSCRIBER_REACTIVATED', label, { ...alertBase, from_status: prevStatus }).catch(() => null);
   } else if (changes.package_name) {
     await emitEventAlert('SUBSCRIBER_PACKAGE_CHANGED', label, { ...alertBase, ...changes.package_name }).catch(() => null);
   } else if (Object.keys(changes).length) {
@@ -1782,6 +1791,15 @@ router.post('/batch', asyncHandler(async (req, res) => {
   for (const id of targetIds) {
     try {
       let result: any = { id, ok: false };
+      // Batch activate is not a money path: EXPIRED/SUSPENDED/TERMINATED
+      // accounts must be renewed or reactivated with an audited payment.
+      if (action === 'activate') {
+        const cur = (await pool.query('SELECT status FROM subscribers WHERE id=$1', [id])).rows[0];
+        if (cur && ['EXPIRED', 'SUSPENDED', 'TERMINATED'].includes(String(cur.status || '').toUpperCase())) {
+          results.push({ id, ok: false, skipped: true, message: 'Payment or audited reactivation required' });
+          continue;
+        }
+      }
       switch (action) {
         case 'suspend':
           result = await applyProvisioningState(id, { status: 'SUSPENDED', stage: 'SUSPENDED', walled_garden: false, reason: params?.reason || 'Batch suspend', sendCoa: true });

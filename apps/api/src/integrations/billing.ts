@@ -88,9 +88,19 @@ async function nextInvoiceNumber(cycleDate: Date) {
   // prefix + base sequence come from Settings & Security (general.*)
   const prefix = String(await getCached('general.invoice_prefix', 'INV')).replace(/[^A-Za-z0-9-]/g, '') || 'INV';
   const base = Math.max(1, Number(await getCached('general.invoice_next_number', 1)) || 1);
-  const r = await pool.query(`SELECT COUNT(*)::int as c FROM invoices WHERE invoice_number LIKE $1`, [`${prefix}-${ym}-%`]);
-  const n = Math.max(base, (r.rows[0]?.c || 0) + 1);
-  return `${prefix}-${ym}-${String(n).padStart(5, '0')}`;
+  let n = 0;
+  // A real sequence is atomic: two concurrent batch workers can never receive
+  // the same value. COUNT(*)+1 (the old scheme) handed both the same number and
+  // relied on a UNIQUE retry, which lost invoices when the retry budget ran out.
+  try {
+    const seq = await pool.query(`SELECT nextval('invoice_number_seq')::bigint AS n`);
+    n = Number(seq.rows?.[0]?.n || 0);
+  } catch { /* migration not applied (tests / very old DB): fall back below */ }
+  if (!(n > 0)) {
+    const r = await pool.query(`SELECT COUNT(*)::int as c FROM invoices WHERE invoice_number LIKE $1`, [`${prefix}-${ym}-%`]);
+    n = (r.rows[0]?.c || 0) + 1;
+  }
+  return `${prefix}-${ym}-${String(Math.max(base, n)).padStart(5, '0')}`;
 }
 
 export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDate?: Date; force?: boolean } = {}) {
@@ -107,8 +117,15 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
   const periodStart = startOfMonth(cycleDate);
   const periodEnd = endOfMonth(cycleDate);
   const billMonth = `${periodStart.getUTCFullYear()}-${String(periodStart.getUTCMonth() + 1).padStart(2, '0')}`;
-  const existing = await pool.query(`SELECT id, invoice_number FROM invoices WHERE subscriber_id=$1 AND bill_month=$2 AND status <> 'CANCELLED' LIMIT 1`, [sub.id, billMonth]);
-  if (existing.rows[0] && !opts.force) return { skipped: true, reason: 'already invoiced', subscriber_id: sub.id, invoice: existing.rows[0] };
+  const existing = await pool.query(`SELECT id, invoice_number, paid_amount FROM invoices WHERE subscriber_id=$1 AND bill_month=$2 AND status <> 'CANCELLED' LIMIT 1`, [sub.id, billMonth]);
+  if (existing.rows[0]) {
+    if (!opts.force) return { skipped: true, reason: 'already invoiced', subscriber_id: sub.id, invoice: existing.rows[0] };
+    // Reissue is only safe while no money has been recorded against the row.
+    if (Number(existing.rows[0].paid_amount || 0) > 0) {
+      return { skipped: true, reason: 'cannot reissue an invoice that already has payments', subscriber_id: sub.id, invoice: existing.rows[0] };
+    }
+    await pool.query('DELETE FROM invoices WHERE id=$1', [existing.rows[0].id]);
+  }
 
   let amount = monthly;
   let prorated = false;
@@ -181,8 +198,12 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
   await pool.query(`INSERT INTO invoice_items (invoice_id, description, item_type, quantity, unit_price, amount, metadata)
     VALUES ($1,$2,'SUBSCRIPTION',1,$3,$3,$4::jsonb)`,
     [inv.id, note, amount, JSON.stringify({ package_name: sub.package_name, prorated, prorate_ratio })]);
-  await pool.query(`UPDATE subscribers SET last_billed_at=now(), next_bill_date=$2, expiry_date=$3, due_date=$4, updated_at=now() WHERE id=$1`,
-    [sub.id, ymd(addDays(endOfMonth(cycleDate), 1)), ymd(due), ymd(due)]);
+  // Invoicing records a bill; it does not grant or extend service validity.
+  // The old update copied the invoice due date into expiry_date/due_date, so a
+  // monthly bill silently moved the customer's paid-through date. Validity is
+  // owned by the package/renewal date and the phpnuxbill-aligned expiry_date.
+  await pool.query(`UPDATE subscribers SET last_billed_at=now(), next_bill_date=$2, updated_at=now() WHERE id=$1`,
+    [sub.id, ymd(addDays(endOfMonth(cycleDate), 1))]);
   await recalcSubscriberDue(sub.id);
   return { ok: true, invoice: inv, prorated, amount };
 }
@@ -420,7 +441,14 @@ export async function evaluateDuePolicies() {
   const graceDays = Number(policy.grace_days ?? 7);
   const subs = (await pool.query(`SELECT s.*, sbs.grace_days AS client_grace_days
     FROM subscribers s LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id
-    WHERE s.auto_suspend_enabled=true AND COALESCE(s.auto_discovered,false)=false AND s.status <> 'TERMINATED'`)).rows;
+    WHERE s.auto_suspend_enabled=true AND COALESCE(s.auto_discovered,false)=false AND s.status <> 'TERMINATED'
+      -- Created-expired rows are activated only by a recorded recharge; the
+      -- due sweep must not wall them or clear their CREATION guard.
+      AND COALESCE(s.suspension_source,'') <> 'CREATION'
+      -- Manual suspensions belong to a human decision. The sweep used to be
+      -- able to clear them (stale stage, paid invoice), silently restoring a
+      -- customer an operator had deliberately blocked.
+      AND COALESCE(s.suspension_source,'') <> 'MANUAL'`)).rows;
   const actions: any[] = [];
   for (const s of subs) {
     const effectiveGraceDays = Math.max(0, Number(s.client_grace_days ?? graceDays));
@@ -576,7 +604,7 @@ export async function evaluateDuePolicies() {
 /** Credit a reseller wallet from a VERIFIED gateway payment (reseller self-service recharge).
  *  Binds to a PENDING payment created by POST /api/resellers/:id/wallet/recharge-gateway;
  *  idempotent; enforces credit_limit; never trusts caller-supplied amount. */
-export async function creditResellerWalletFromGatewayPayment(opts: { paymentRef: string; trxId?: string | null; raw?: any }): Promise<any> {
+export async function creditResellerWalletFromGatewayPayment(opts: { paymentRef: string; trxId?: string | null; raw?: any; verifiedAmount?: number }): Promise<any> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -602,6 +630,15 @@ export async function creditResellerWalletFromGatewayPayment(opts: { paymentRef:
     if (!rr) { await client.query('ROLLBACK'); return { ok: false, reason: 'reseller not found' }; }
     const amount = Number(pr.amount || 0);
     if (!(amount > 0)) { await client.query('ROLLBACK'); return { ok: false, reason: 'invalid amount' }; }
+    // The provider-verified amount must equal the checkout amount; otherwise a
+    // partial transfer would credit the full stored balance.
+    if (opts.verifiedAmount != null) {
+      const verified = Number(opts.verifiedAmount);
+      if (!Number.isFinite(verified) || Math.abs(verified - amount) > 0.01) {
+        await client.query('ROLLBACK');
+        return { ok: false, reason: `verified amount ${verified} does not match checkout amount ${amount}` };
+      }
+    }
     const newBal = +(Number(rr.wallet_balance || 0) + amount).toFixed(2);
     const limit = Number(rr.credit_limit || 0);
     if (limit > 0 && newBal > limit) { await client.query('ROLLBACK'); return { ok: false, reason: `credit limit exceeded (${limit})` }; }
@@ -654,10 +691,49 @@ export function webhookAmountMatchesPayment(pending: any, amt: number) {
   if (amt > expected + 0.01) return false;
   const purpose = String(pending.purpose || pending.gateway_response?.purpose || 'INVOICE_PAYMENT').toUpperCase();
   if (purpose === 'PACKAGE_PURCHASE' && amt < expected - 0.01) return false;
+  // Wallet recharges are exact: the stored row is the amount the reseller
+  // agreed to pay. Accepting a smaller webhook amount while crediting the full
+  // stored amount minted wallet balance.
+  if (purpose === 'RESELLER_WALLET_RECHARGE' && Math.abs(amt - expected) > 0.01) return false;
   return true;
 }
 
-export async function recordPaymentAndReactivate(input: { gateway: string; amount: number; invoice_id?: string; subscriber_id?: string; trx_id?: string; method?: string; payer_number?: string; raw?: any; payment_ref?: string; currency?: string; status?: string; dedupe_key?: string; renew?: boolean; purpose?: string; package_id?: string }) {
+/** Idempotent finance posting for a completed payment. Split out so a provider
+ *  retry of an already-applied payment can still repair a missing ledger row. */
+async function ensureFinanceForCompletedPayment(opts: { payment: any; gateway: string; trx?: string | null; subscriberId?: string | null; amount: number; currency?: string }) {
+  const { payment, gateway, trx, subscriberId, amount } = opts;
+  const ref = payment.payment_ref;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const exists = await client.query(`SELECT 1 FROM finance_transactions WHERE reference_id=$1 LIMIT 1`, [ref]);
+    if (!exists.rows?.length) {
+      const method = String(gateway || 'CASH').toUpperCase();
+      const accCode = method.includes('BANK') ? '1010' : (method.match(/BKASH|NAGAD|ROCKET|MFS/) ? '1020' : '1000');
+      const cashAccR = await client.query('SELECT id FROM finance_accounts WHERE code=$1 LIMIT 1', [accCode]);
+      const revAccR = await client.query("SELECT id FROM finance_accounts WHERE code='4000' LIMIT 1");
+      await client.query(`INSERT INTO finance_transactions(txn_date,txn_type,method,amount,currency,reference_type,reference_id,subscriber_id,description,created_by)
+        VALUES(COALESCE($1::date,CURRENT_DATE),'COLLECTION',$2,$3,$4,'PAYMENT',$5,$6,$7,'system')`,
+        [payment.verified_at || payment.created_at, gateway || 'CASH', amount, opts.currency || 'BDT', ref, subscriberId, `Payment ${ref} (${gateway || ''}${trx ? ` ${trx}` : ''})`]);
+      const cashAcc = cashAccR.rows[0]?.id, revAcc = revAccR.rows[0]?.id;
+      if (cashAcc && revAcc) {
+        const je = await client.query(`INSERT INTO finance_journal_entries(entry_no,entry_date,description,source_type,source_id,posted,created_by) VALUES($1,COALESCE($2::date,CURRENT_DATE),$3,'PAYMENT',$4,true,'system') RETURNING id`,
+          [`JE-PAY-${Date.now()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`, payment.verified_at || payment.created_at, `Payment ${ref}`, String(ref)]);
+        const jid = je.rows[0]?.id;
+        if (jid) await client.query(`INSERT INTO finance_journal_lines(entry_id,account_id,debit,credit,memo) VALUES($1,$2,$3,0,'cash/mfs'),($1,$4,0,$3,'revenue')`, [jid, cashAcc, amount, revAcc]);
+      }
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  await auditLog({ action: 'PAYMENT_COMPLETED', entity_type: 'payment', entity_id: payment.id || ref, details: { gateway, amount, trx_id: trx, subscriber_id: subscriberId, invoice_id: payment.invoice_id || null } }).catch(() => {});
+}
+
+async function recordPaymentAndReactivateUnlocked(input: { gateway: string; amount: number; invoice_id?: string; subscriber_id?: string; trx_id?: string; method?: string; payer_number?: string; raw?: any; payment_ref?: string; currency?: string; status?: string; dedupe_key?: string; renew?: boolean; purpose?: string; package_id?: string }) {
   const amount = Number(input.amount || 0);
   if (!(amount > 0)) throw new Error('Invalid payment amount');
   const status = String(input.status || 'COMPLETED').toUpperCase();
@@ -707,25 +783,29 @@ export async function recordPaymentAndReactivate(input: { gateway: string; amoun
   // idempotency: if this transaction/payment already completed, return existing result without double-applying
   if (trx) {
     const existingByTrx = await pool.query(`SELECT * FROM payments WHERE gateway=$1 AND trx_id=$2 AND status='COMPLETED' ORDER BY verified_at DESC NULLS LAST, created_at DESC LIMIT 1`, [input.gateway, trx]);
-    if (existingByTrx.rows[0]) {
+    if (existingByTrx.rows[0]?.applied_at) {
       const p = existingByTrx.rows[0];
       const inv = p.invoice_id ? (await pool.query('SELECT * FROM invoices WHERE id=$1', [p.invoice_id])).rows[0] : null;
+      // Repair a ledger row that was lost after the money was applied.
+      await ensureFinanceForCompletedPayment({ payment: p, gateway: input.gateway, trx, subscriberId: p.subscriber_id, amount: Number(p.amount || 0), currency: p.currency }).catch(() => {});
       return { ok: true, duplicate: true, payment: p, invoice: inv, subscriber_id: p.subscriber_id, reactivation: null };
     }
   }
   if (input.payment_ref) {
     const existingByRef = await pool.query('SELECT * FROM payments WHERE payment_ref=$1', [input.payment_ref]);
-    if (existingByRef.rows[0] && String(existingByRef.rows[0].status).toUpperCase() === 'COMPLETED' && status === 'COMPLETED') {
+    if (existingByRef.rows[0] && String(existingByRef.rows[0].status).toUpperCase() === 'COMPLETED' && status === 'COMPLETED' && existingByRef.rows[0].applied_at) {
       const p = existingByRef.rows[0];
       const inv = p.invoice_id ? (await pool.query('SELECT * FROM invoices WHERE id=$1', [p.invoice_id])).rows[0] : null;
+      await ensureFinanceForCompletedPayment({ payment: p, gateway: input.gateway, trx, subscriberId: p.subscriber_id, amount: Number(p.amount || 0), currency: p.currency }).catch(() => {});
       return { ok: true, duplicate: true, payment: p, invoice: inv, subscriber_id: p.subscriber_id, reactivation: null };
     }
   }
   if (input.dedupe_key) {
     const existingByKey = await pool.query(`SELECT * FROM payments WHERE idempotency_key=$1 ORDER BY created_at DESC LIMIT 1`, [input.dedupe_key]);
-    if (existingByKey.rows[0] && String(existingByKey.rows[0].status).toUpperCase() === 'COMPLETED') {
+    if (existingByKey.rows[0] && String(existingByKey.rows[0].status).toUpperCase() === 'COMPLETED' && existingByKey.rows[0].applied_at) {
       const p = existingByKey.rows[0];
       const inv = p.invoice_id ? (await pool.query('SELECT * FROM invoices WHERE id=$1', [p.invoice_id])).rows[0] : null;
+      await ensureFinanceForCompletedPayment({ payment: p, gateway: input.gateway, trx, subscriberId: p.subscriber_id, amount: Number(p.amount || 0), currency: p.currency }).catch(() => {});
       return { ok: true, duplicate: true, payment: p, invoice: inv, subscriber_id: p.subscriber_id, reactivation: null };
     }
   }
@@ -787,47 +867,82 @@ export async function recordPaymentAndReactivate(input: { gateway: string; amoun
   const payment = payRes.rows[0];
 
   let updatedInvoice = invoice;
-  const applyToInvoice = async (inv: any, applyAmount: number) => {
-    const total = Number(inv.total_amount || inv.amount || 0);
-    const paidBefore = Number(inv.paid_amount || 0);
-    // due_amount is authoritative: waivers/credits may make it differ from
-    // total_amount - paid_amount. Never recreate a waived due balance.
-    const dueBefore = Number.isFinite(Number(inv.due_amount))
-      ? Math.max(0, Number(inv.due_amount))
-      : Math.max(0, total - paidBefore);
-    const take = Math.min(Math.max(0, applyAmount), dueBefore);
-    const paid = +Math.min(total, paidBefore + take).toFixed(2);
-    const dueAmt = +Math.max(0, dueBefore - take).toFixed(2);
-    const invStatus = dueAmt <= 0 ? 'PAID' : (paid > 0 ? 'PARTIAL' : inv.status);
-    return (await pool.query(`UPDATE invoices SET paid_amount=$2, due_amount=$3, status=$4, paid_at=CASE WHEN $4='PAID' THEN COALESCE(paid_at, now()) ELSE paid_at END, updated_at=now() WHERE id=$1 RETURNING *`,
-      [inv.id, paid, dueAmt, invStatus])).rows[0];
-  };
-
   let overpayment = 0;
-  // PACKAGE_PURCHASE buys validity, not collections: never let it settle an
-  // unrelated invoice or become advance credit. Invoice payments keep the
-  // existing allocation behaviour.
-  if (!packagePurchase && invoice && status === 'COMPLETED') {
-    overpayment = +Math.max(0, amount - Math.max(0, Number(invoice.due_amount || 0))).toFixed(2);
-    updatedInvoice = await applyToInvoice(invoice, amount);
-  } else if (!packagePurchase && !invoice && subscriberId && status === 'COMPLETED') {
-    // Advance/unallocated payment: apply to open invoices (oldest first)
-    let remaining = amount;
-    const openInvs = (await pool.query(`SELECT * FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE') AND GREATEST(due_amount,0) > 0 ORDER BY COALESCE(due_date, issue_date, created_at) ASC, created_at ASC`, [subscriberId])).rows;
-    for (const inv of openInvs) {
-      if (remaining <= 0) break;
-      const dueAmt = Number(inv.due_amount || 0);
-      const take = Math.min(remaining, dueAmt);
-      const upd = await applyToInvoice(inv, take);
-      if (!updatedInvoice) updatedInvoice = upd;
-      remaining = +(remaining - take).toFixed(2);
+  if (status === 'COMPLETED') {
+    // Payment row, invoice allocation, advance credit and applied_at commit as
+    // one unit. Without this transaction a crash between "invoice paid" and
+    // "applied_at" made a provider retry allocate/credit the money again.
+    const moneyClient = await pool.connect();
+    try {
+      await moneyClient.query('BEGIN');
+      const locked = (await moneyClient.query('SELECT applied_at FROM payments WHERE id=$1 FOR UPDATE', [payment.id])).rows[0];
+      if (locked?.applied_at) {
+        await moneyClient.query('ROLLBACK');
+        const inv = payment.invoice_id ? (await pool.query('SELECT * FROM invoices WHERE id=$1', [payment.invoice_id])).rows[0] : null;
+        return { ok: true, duplicate: true, payment, invoice: inv, subscriber_id: subscriberId, reactivation: null };
+      }
+      const q = (text: string, params?: any[]) => moneyClient.query(text, params);
+      const applyToInvoice = async (inv: any, applyAmount: number) => {
+        const total = Number(inv.total_amount || inv.amount || 0);
+        const paidBefore = Number(inv.paid_amount || 0);
+        // due_amount is authoritative: waivers/credits may make it differ from
+        // total_amount - paid_amount. Never recreate a waived due balance.
+        const dueBefore = Number.isFinite(Number(inv.due_amount))
+          ? Math.max(0, Number(inv.due_amount))
+          : Math.max(0, total - paidBefore);
+        const take = Math.min(Math.max(0, applyAmount), dueBefore);
+        const paid = +Math.min(total, paidBefore + take).toFixed(2);
+        const dueAmt = +Math.max(0, dueBefore - take).toFixed(2);
+        const invStatus = dueAmt <= 0 ? 'PAID' : (paid > 0 ? 'PARTIAL' : inv.status);
+        return (await q(`UPDATE invoices SET paid_amount=$2, due_amount=$3, status=$4, paid_at=CASE WHEN $4='PAID' THEN COALESCE(paid_at, now()) ELSE paid_at END, updated_at=now() WHERE id=$1 RETURNING *`,
+          [inv.id, paid, dueAmt, invStatus])).rows[0];
+      };
+
+      // PACKAGE_PURCHASE buys validity, not collections: never let it settle an
+      // unrelated invoice or become advance credit. Invoice payments keep the
+      // existing allocation behaviour.
+      if (!packagePurchase && invoice?.id) {
+        const txInvoice = (await q('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [invoice.id])).rows[0] || invoice;
+        overpayment = +Math.max(0, amount - Math.max(0, Number(txInvoice.due_amount || 0))).toFixed(2);
+        updatedInvoice = await applyToInvoice(txInvoice, amount);
+      } else if (!packagePurchase && !invoice && subscriberId) {
+        // Advance/unallocated payment: apply to open invoices (oldest first).
+        // Locking the rows keeps two different payments from both spending the
+        // same stale due_amount.
+        let remaining = amount;
+        const openInvs = (await q(`SELECT * FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE') AND GREATEST(due_amount,0) > 0 ORDER BY COALESCE(due_date, issue_date, created_at) ASC, created_at ASC FOR UPDATE`, [subscriberId])).rows;
+        for (const inv of openInvs) {
+          if (remaining <= 0) break;
+          const dueAmt = Number(inv.due_amount || 0);
+          const take = Math.min(remaining, dueAmt);
+          const upd = await applyToInvoice(inv, take);
+          if (!updatedInvoice) updatedInvoice = upd;
+          remaining = +(remaining - take).toFixed(2);
+        }
+        overpayment = +Math.max(0, remaining).toFixed(2);
+      }
+      // Money beyond what was invoiced is subscriber advance credit. The
+      // per-payment marker makes this idempotent even if a legacy retry path
+      // bypasses the applied_at guard.
+      if (overpayment > 0 && subscriberId) {
+        await q(`WITH prev AS MATERIALIZED (
+            SELECT COALESCE(advance_credit_applied,0) AS old_credit FROM payments WHERE id=$1
+          ), upd AS (
+            UPDATE payments SET advance_credit_applied=$2::numeric, updated_at=now()
+             WHERE id=$1 AND COALESCE(advance_credit_applied,0) < $2::numeric
+            RETURNING 1
+          )
+          UPDATE subscribers SET excess_amount=COALESCE(excess_amount,0)+($2::numeric-(SELECT old_credit FROM prev)), updated_at=now()
+           WHERE id=$3 AND EXISTS (SELECT 1 FROM upd)`, [payment.id, overpayment, subscriberId]);
+      }
+      await q(`UPDATE payments SET applied_at=now(), updated_at=now() WHERE id=$1 AND applied_at IS NULL`, [payment.id]);
+      await moneyClient.query('COMMIT');
+    } catch (e) {
+      await moneyClient.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      moneyClient.release();
     }
-    overpayment = +Math.max(0, remaining).toFixed(2);
-  }
-  // Money received beyond what was invoiced is retained as an advance credit
-  // instead of silently disappearing. It is deducted from the next invoice.
-  if (overpayment > 0 && subscriberId) {
-    await pool.query(`UPDATE subscribers SET excess_amount=COALESCE(excess_amount,0)+$2, updated_at=now() WHERE id=$1`, [subscriberId, overpayment]).catch(()=>{});
   }
 
   let reactivation: any = null;
@@ -886,25 +1001,7 @@ export async function recordPaymentAndReactivate(input: { gateway: string; amoun
   // effect. If any required write fails, throw so the webhook stays
   // unprocessed and the provider retry can repair the ledger.
   if (status === 'COMPLETED') {
-    const ref = payment.payment_ref || payment_ref;
-    const exists = await pool.query(`SELECT 1 FROM finance_transactions WHERE reference_id=$1 LIMIT 1`, [ref]);
-    if (!exists.rows?.length) {
-      const method = String(input.gateway||input.method||'CASH').toUpperCase();
-      const accCode = method.includes('BANK')?'1010':(method.match(/BKASH|NAGAD|ROCKET|MFS/)?'1020':'1000');
-      const cashAccR = await pool.query('SELECT id FROM finance_accounts WHERE code=$1 LIMIT 1',[accCode]);
-      const revAccR = await pool.query("SELECT id FROM finance_accounts WHERE code='4000' LIMIT 1");
-      await pool.query(`INSERT INTO finance_transactions(txn_date,txn_type,method,amount,currency,reference_type,reference_id,subscriber_id,description,created_by)
-        VALUES(COALESCE($1::date,CURRENT_DATE),'COLLECTION',$2,$3,$4,'PAYMENT',$5,$6,$7,'system')`,
-        [payment.verified_at||payment.created_at, input.gateway||input.method||'CASH', amount, input.currency||'BDT', ref, subscriberId, `Payment ${ref} (${input.gateway||''}${trx?` ${trx}`:''})`]);
-      const cashAcc=cashAccR.rows[0]?.id, revAcc=revAccR.rows[0]?.id;
-      if(cashAcc && revAcc){
-        const je=await pool.query(`INSERT INTO finance_journal_entries(entry_no,entry_date,description,source_type,source_id,posted,created_by) VALUES($1,COALESCE($2::date,CURRENT_DATE),$3,'PAYMENT',$4,true,'system') RETURNING id`,
-          [`JE-PAY-${Date.now()}-${Math.random().toString(36).slice(2,5).toUpperCase()}`, payment.verified_at||payment.created_at, `Payment ${ref}`, String(ref)]);
-        const jid=je.rows[0]?.id;
-        if(jid) await pool.query(`INSERT INTO finance_journal_lines(entry_id,account_id,debit,credit,memo) VALUES($1,$2,$3,0,'cash/mfs'),($1,$4,0,$3,'revenue')`, [jid,cashAcc,amount,revAcc]);
-      }
-    }
-    await auditLog({ action:'PAYMENT_COMPLETED', entity_type:'payment', entity_id: payment.id||ref, details:{ gateway: input.gateway, amount, trx_id: trx, subscriber_id: subscriberId, invoice_id: updatedInvoice?.id || invoice?.id || null, duplicate:false } }).catch(()=>{});
+    await ensureFinanceForCompletedPayment({ payment, gateway: input.gateway, trx, subscriberId, amount, currency: input.currency || 'BDT' });
   }
 
   // Best-effort receipt notification
@@ -917,6 +1014,30 @@ export async function recordPaymentAndReactivate(input: { gateway: string; amoun
     }
   } catch {}
   return { ok: true, duplicate: false, payment, invoice: updatedInvoice, subscriber_id: subscriberId, reactivation };
+}
+
+/** Serialize deliveries of the same payment across workers and API instances.
+ *  Two provider retries that arrive together would otherwise both read
+ *  "not applied" and allocate the money twice. The DB advisory lock is
+ *  best-effort: if no connection can be acquired the payment still proceeds
+ *  (the unique constraints + applied_at checks remain the final guard). */
+export async function recordPaymentAndReactivate(input: Parameters<typeof recordPaymentAndReactivateUnlocked>[0]) {
+  const lockKey = input.trx_id ? `trx:${input.gateway}:${input.trx_id}` : (input.payment_ref || input.dedupe_key ? `ref:${input.payment_ref || input.dedupe_key}` : '');
+  if (!lockKey) return recordPaymentAndReactivateUnlocked(input);
+  let client: any = null;
+  try {
+    client = await pool.connect();
+    await client.query('SELECT pg_advisory_lock(hashtext($1), hashtext($2))', ['izandesk-payment', lockKey]);
+    return await recordPaymentAndReactivateUnlocked(input);
+  } catch (e: any) {
+    // A lock/connection failure must not block a legitimate payment; the
+    // idempotency keys and applied_at still prevent double application.
+    if (client) { try { await client.query('SELECT pg_advisory_unlock(hashtext($1), hashtext($2))', ['izandesk-payment', lockKey]); } catch {} }
+    if (e?.code === 'ECONNREFUSED' || e?.code === '57P01' || !client) return recordPaymentAndReactivateUnlocked(input);
+    throw e;
+  } finally {
+    if (client) { try { await client.query('SELECT pg_advisory_unlock(hashtext($1), hashtext($2))', ['izandesk-payment', lockKey]); } catch {} client.release(); }
+  }
 }
 
 /** Unified validity rule (shared by admin recharge + reseller wallet renewal):
@@ -1073,10 +1194,15 @@ async function allocatePaymentToOpenInvoicesTx(client: any, subscriberId: string
     if (remaining <= 0) break;
     const total = Number(inv.total_amount || inv.amount || 0);
     const paidBefore = Number(inv.paid_amount || 0);
-    const take = +Math.min(remaining, Math.max(0, total - paidBefore)).toFixed(2);
+    // due_amount is authoritative: a waived invoice must not be resurrected by
+    // recomputing total - paid. Same rule as applyToInvoice().
+    const dueBefore = Number.isFinite(Number(inv.due_amount))
+      ? Math.max(0, Number(inv.due_amount))
+      : Math.max(0, total - paidBefore);
+    const take = +Math.min(remaining, dueBefore).toFixed(2);
     if (!(take > 0)) continue;
-    const paid = +(paidBefore + take).toFixed(2);
-    const dueAfter = +Math.max(0, total - paid).toFixed(2);
+    const paid = +Math.min(total, paidBefore + take).toFixed(2);
+    const dueAfter = +Math.max(0, dueBefore - take).toFixed(2);
     await client.query(`UPDATE invoices SET paid_amount=$2, due_amount=$3, status=$4, paid_at=CASE WHEN $4='PAID' THEN COALESCE(paid_at, now()) ELSE paid_at END, updated_at=now() WHERE id=$1`,
       [inv.id, paid, dueAfter, dueAfter <= 0 ? 'PAID' : 'PARTIAL']);
     remaining = +(remaining - take).toFixed(2);
@@ -1143,6 +1269,10 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
   let due = 0;
   let activated = false;
   let raceCreatedExpired = false;
+  // Overpayment after clearing open invoices. It belongs to the subscriber as
+  // advance credit; the old code zeroed excess_amount on activation, so the
+  // remainder silently disappeared.
+  let creditRemainder = 0;
   try {
     await client.query('BEGIN');
     const locked = (await client.query('SELECT * FROM subscribers WHERE id=$1 FOR UPDATE', [subscriberId])).rows[0];
@@ -1168,6 +1298,7 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
         } else {
           const alloc = await allocatePaymentToOpenInvoicesTx(client, subscriberId, amount);
           due = alloc.due;
+          creditRemainder = alloc.remaining;
         }
       } else {
         const dueRes = await client.query(`SELECT COALESCE(SUM(GREATEST(due_amount,0)),0)::numeric(12,2) AS due FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE')`, [subscriberId]);
@@ -1192,9 +1323,9 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
            suspension_source=CASE WHEN $5::boolean THEN 'NONE' ELSE suspension_source END,
            suspension_reason=CASE WHEN $5::boolean THEN NULL ELSE suspension_reason END,
            grace_until=CASE WHEN $5::boolean THEN NULL ELSE grace_until END,
-           excess_amount=CASE WHEN $5::boolean AND NOT $6::boolean THEN 0 ELSE excess_amount END,
+           excess_amount=CASE WHEN $7::numeric > 0 THEN COALESCE(excess_amount,0)+$7::numeric ELSE COALESCE(excess_amount,0) END,
            updated_at=now() WHERE id=$1`,
-        [subscriberId, newExpiry, oldExpiry, due, activated, packagePurchase],
+        [subscriberId, newExpiry, oldExpiry, due, activated, packagePurchase, creditRemainder],
       );
       if (activated) await enqueueEnforcement(subscriberId, provisioning, client);
       await client.query('COMMIT');
@@ -1249,7 +1380,7 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
   await emitSubscriberEvent('SUBSCRIBER_RENEWED', subscriberId, {
     old_expiry_date: oldExpiry, new_expiry_date: newExpiry, amount, method, payment_ref: payment?.payment_ref || null,
   });
-  return { ok: true, payment, reactivation, due, extend: extendLabel, old_expiry_date: oldExpiry, expiry_date: newExpiry, amount, method, subscriber: fresh };
+  return { ok: true, payment, reactivation, due, excess_credit: creditRemainder, extend: extendLabel, old_expiry_date: oldExpiry, expiry_date: newExpiry, amount, method, subscriber: fresh };
 }
 
 export async function getBillingMetrics(scope?: ClientScope) {

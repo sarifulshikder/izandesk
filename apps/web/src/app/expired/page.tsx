@@ -138,23 +138,17 @@ export default function ExpiredNoticePage() {
     return () => { done = true; if (timer) clearInterval(timer); window.removeEventListener('focus', onFocus); };
   }, [checkoutRef, token, refreshView, t]);
 
-  const signIn = async () => {
-    setBusy(true); setErr(null); setMsg(null);
-    try {
-      await cfetch<any>('/api/portal/login', { method: 'POST', body: JSON.stringify({ client_code: identifier, username: identifier, phone: identifier, password }) });
-      const r = await cfetch<any>('/api/captive/resolve', { method: 'POST', body: JSON.stringify({ identifier }) });
-      setView(r);
-      if (r.brand) setBrand(r.brand);
-      if (r.gateways) setGateways(r.gateways || []);
-      if (r.token) { setToken(r.token); sessionStorage.setItem('captive_token', r.token); }
-      setMsg(`${t('portal.captive.accountLabel')}: ${r.subscriber?.full_name || r.subscriber?.client_code || identifier}`);
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
-  };
-
+  // Identifier lookup now requires the portal password (or the PPPoE secret).
+  // Without it, anyone who knew a phone number could read name/address/dues
+  // and mint a payment token.
   const resolve = async () => {
+    if (!identifier.trim() || !password) {
+      setErr(password ? t('portal.captive.identifierRequired') : t('portal.captive.passwordRequired'));
+      return;
+    }
     setBusy(true); setErr(null); setMsg(null);
     try {
-      const r = await cfetch<any>('/api/captive/resolve', { method: 'POST', body: JSON.stringify({ identifier }) });
+      const r = await cfetch<any>('/api/captive/resolve', { method: 'POST', body: JSON.stringify({ identifier, password }) });
       setView(r); setBrand(r.brand); setGateways(r.gateways || []);
       if (r.token) { setToken(r.token); sessionStorage.setItem('captive_token', r.token); }
       setMsg(`${t('portal.captive.accountLabel')}: ${r.subscriber?.full_name || r.subscriber?.client_code}`);
@@ -317,7 +311,7 @@ export default function ExpiredNoticePage() {
                   placeholder={t('portal.captive.usernamePlaceholder')}
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') void (password ? signIn() : resolve()); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void resolve(); }}
                 />
               </label>
               <label className="block">
@@ -328,14 +322,14 @@ export default function ExpiredNoticePage() {
                   placeholder={t('portal.captive.passwordPlaceholder')}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') void (password ? signIn() : resolve()); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void resolve(); }}
                 />
               </label>
               <div className="flex gap-2">
                 <button
                   type="button"
                   className="btn btn-primary flex-1"
-                  onClick={() => void (password ? signIn() : resolve())}
+                  onClick={() => void resolve()}
                   disabled={busy || !identifier.trim()}
                 >
                   <Search className="w-4 h-4" />

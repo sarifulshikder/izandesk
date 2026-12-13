@@ -86,7 +86,9 @@ router.post('/invoices/generate', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   const b = req.body || {};
   const base = `${req.protocol}://${req.get('host')}`;
+  const scope = await clientScope(req);
   if (b.subscriber_id) {
+    if (!(await assertSubscriberOwnership(req, res, String(b.subscriber_id)))) return;
     const s = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [b.subscriber_id])).rows[0];
     if (!s) return res.status(404).json({ message: 'Subscriber not found' });
     const result = await generateInvoiceForSubscriber(s, { cycleDate: b.cycle_date ? new Date(b.cycle_date) : undefined, force: !!b.force });
@@ -98,14 +100,28 @@ router.post('/invoices/generate', asyncHandler(async (req, res) => {
     }
     return res.json({ ok: true, ...result });
   }
+  // Scoped staff must never trigger org-wide invoicing: resolve the allowed
+  // subscriber list and pass it explicitly (empty scope bills nobody).
+  if (scope.restricted) {
+    if (scope.empty || !scope.scopeId) return res.status(403).json({ message: 'No client scope is linked to this login' });
+    const params: any[] = [];
+    const pred = subscriberIdScope(scope, 's.id', params);
+    const ids = (await pool.query(`SELECT s.id FROM subscribers s WHERE ${pred}`, params)).rows.map((r: any) => String(r.id));
+    const requested: string[] = Array.isArray(b.subscriber_ids) ? b.subscriber_ids.map(String) : ids;
+    const allowed = requested.filter((id) => ids.includes(id));
+    if (!allowed.length) return res.json({ ok: true, generated: 0, skipped: 0, total: 0, scoped: true });
+    return res.json(await runBatchInvoicing({ subscriber_ids: allowed, cycleDate: b.cycle_date }));
+  }
   const result = await runBatchInvoicing({ subscriber_ids: b.subscriber_ids, cycleDate: b.cycle_date });
   res.json(result);
 }));
 
 router.post('/invoices/:id/cancel', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  const existing = (await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [req.params.id])).rows[0];
+  if (!existing) return res.status(404).json({ message: 'Invoice not found' });
+  if (!(await assertSubscriberOwnership(req, res, String(existing.subscriber_id || '')))) return;
   const inv = (await pool.query("UPDATE invoices SET status='CANCELLED', updated_at=now() WHERE id=$1 RETURNING *", [req.params.id])).rows[0];
-  if (!inv) return res.status(404).json({ message: 'Invoice not found' });
   if (inv.subscriber_id) await recalcSubscriberDue(inv.subscriber_id);
   res.json({ ok: true, invoice: inv });
 }));
@@ -197,24 +213,28 @@ router.post('/fup/evaluate', asyncHandler(async (req, res) => {
 
 router.post('/fup/subscribers/:id/evaluate', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const result = await evaluateFupForSubscriber(req.params.id, { reason: req.body?.reason || null });
   res.json(result);
 }));
 
 router.post('/fup/subscribers/:id/clear', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const result = await evaluateFupForSubscriber(req.params.id, { forceAction: 'CLEAR', reason: req.body?.reason || null });
   res.json(result);
 }));
 
 router.post('/fup/subscribers/:id/apply', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const result = await evaluateFupForSubscriber(req.params.id, { forceAction: 'APPLY', reason: req.body?.reason || null });
   res.json(result);
 }));
 
 router.post('/fup/subscribers/:id/exempt', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const exempt = req.body?.exempt !== false; // default true
   const reason = req.body?.reason || null;
   const sub = (await pool.query('UPDATE subscribers SET fup_exempt=$2, updated_at=now() WHERE id=$1 RETURNING id,fup_exempt', [req.params.id, exempt])).rows[0];
@@ -226,9 +246,13 @@ router.post('/fup/subscribers/:id/exempt', asyncHandler(async (req, res) => {
 router.get('/fup/logs', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   const subId = req.query.subscriber_id ? String(req.query.subscriber_id) : null;
+  const scope = await clientScope(req);
   const params: any[] = [];
-  let where = '';
-  if (subId) { params.push(subId); where = 'WHERE l.subscriber_id=$1'; }
+  const clauses: string[] = [];
+  if (subId) { params.push(subId); clauses.push(`l.subscriber_id=$${params.length}`); }
+  const scoped = subscriberIdScope(scope, 'l.subscriber_id', params);
+  if (scoped) clauses.push(scoped);
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const r = await pool.query(`SELECT l.*, s.client_code, s.full_name, s.username, s.package_name
     FROM fup_enforcement_logs l LEFT JOIN subscribers s ON s.id=l.subscriber_id
     ${where} ORDER BY l.created_at DESC LIMIT 200`, params);
@@ -237,6 +261,7 @@ router.get('/fup/logs', asyncHandler(async (req, res) => {
 
 router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const b = req.body || {};
   const walled = !!b.walled_garden;
   const stage = walled ? 'WALLED_GARDEN' : 'ISOLATED';
@@ -254,6 +279,7 @@ router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
 // PoD (DISCONNECT) is sent to the NAS.
 router.post('/subscribers/:id/expire', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const b = req.body || {};
   const reason = b.reason || 'Manual expiry';
   // Source POLICY (not MANUAL): expiry must be reversible by payment/renewal —
@@ -332,6 +358,9 @@ router.get('/payments/sms/candidates', asyncHandler(async (req, res) => {
     // larger dues; amount is only used for ordering, never for exclusion.
     where.push(`i.due_amount > 0`);
   }
+  const scope = await clientScope(req);
+  const scopePred = subscriberIdScope(scope, 's.id', params);
+  if (scopePred) where.push(scopePred);
   const r = await pool.query(
     `SELECT i.id, i.invoice_number AS invoice_no, i.subscriber_id, i.total_amount, i.paid_amount, i.due_amount,
             i.due_date, i.status, s.full_name, s.client_code, s.username, s.phone
@@ -370,6 +399,7 @@ router.post('/payments/sms/:id/match', asyncHandler(async (req, res) => {
   } else {
     return res.status(400).json({ message: 'invoice_id or subscriber_id is required' });
   }
+  if (!(await assertSubscriberOwnership(req, res, String(invoice.subscriber_id || '')))) return;
   if (!['UNPAID', 'PARTIAL', 'OVERDUE'].includes(String(invoice.status))) {
     return res.status(400).json({ message: 'Invoice is not open for payment' });
   }
@@ -404,6 +434,12 @@ router.post('/payments/sms/:id/match', asyncHandler(async (req, res) => {
 /** Ignore an SMS event (spam, personal transfer, duplicate, …). */
 router.post('/payments/sms/:id/ignore', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  const ev = (await pool.query('SELECT matched_invoice_id FROM payment_sms_events WHERE id=$1', [req.params.id])).rows[0];
+  if (!ev) return res.status(404).json({ message: 'SMS event not found' });
+  if (ev.matched_invoice_id) {
+    const sub = (await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [ev.matched_invoice_id])).rows[0];
+    if (sub && !(await assertSubscriberOwnership(req, res, String(sub.subscriber_id || '')))) return;
+  }
   const note = String(req.body?.note || '').trim() || 'Ignored during reconciliation';
   const r = await pool.query(
     `UPDATE payment_sms_events SET status='IGNORED', matched_by=$2, matched_at=now(), match_note=$3, processed_at=COALESCE(processed_at, now()) WHERE id=$1 RETURNING *`,
@@ -420,6 +456,10 @@ router.post('/payments/sms/:id/rematch', asyncHandler(async (req, res) => {
   const ev = (await pool.query('SELECT * FROM payment_sms_events WHERE id=$1', [req.params.id])).rows[0];
   if (!ev) return res.status(404).json({ message: 'SMS event not found' });
   if (String(ev.status) === 'MATCHED') return res.status(409).json({ message: 'SMS event is already matched' });
+  if (ev.matched_invoice_id) {
+    const sub = (await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [ev.matched_invoice_id])).rows[0];
+    if (sub && !(await assertSubscriberOwnership(req, res, String(sub.subscriber_id || '')))) return;
+  }
   const result = await ingestMfsSmsEvent({
     gateway: ev.gateway,
     sender: ev.sender,
@@ -444,9 +484,12 @@ router.post('/payments/record', asyncHandler(async (req, res) => {
   if (!(amount > 0) || amount > 100000) return res.status(400).json({ message: 'amount must be a positive number ≤ 100000' });
   const identifier = String(b.identifier || '').trim();
   if (!identifier) return res.status(400).json({ message: 'subscriber identifier is required' });
+  const scope = await clientScope(req);
+  const matchParams: any[] = [`%${identifier}%`];
+  const matchScope = subscriberIdScope(scope, 'subscribers.id', matchParams);
   const matches = (await pool.query(
-    `SELECT id, full_name, client_code FROM subscribers WHERE (client_code ILIKE $1 OR username ILIKE $1 OR full_name ILIKE $1 OR phone ILIKE $1) LIMIT 5`,
-    [`%${identifier}%`]
+    `SELECT id, full_name, client_code FROM subscribers WHERE (client_code ILIKE $1 OR username ILIKE $1 OR full_name ILIKE $1 OR phone ILIKE $1)${matchScope ? ` AND ${matchScope}` : ''} LIMIT 5`,
+    matchParams
   )).rows;
   if (!matches.length) return res.status(404).json({ message: 'No subscriber matched that identifier' });
   if (matches.length > 1) return res.status(400).json({ message: `${matches.length} subscribers matched — be more specific` });
@@ -470,6 +513,7 @@ router.post('/payments/record', asyncHandler(async (req, res) => {
 
 router.post('/subscribers/:id/reactivate', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   // created-EXPIRED subscribers require recorded payment == package price via POST /api/subscribers/:id/renew
   const s = (await pool.query("SELECT status, suspension_source FROM subscribers WHERE id=$1", [req.params.id])).rows[0];
   if (s && String(s.status).toUpperCase() === 'EXPIRED' && String(s.suspension_source || '').toUpperCase() === 'CREATION') {
@@ -683,6 +727,9 @@ router.post('/payments/bkash/execute', asyncHandler(async (req, res) => {
 
 router.get('/payments/recent', asyncHandler(async (req, res) => {
   const limit = Math.max(1, Math.min(20, parseInt(String(req.query.limit || '6'), 10) || 6));
+  const scope = await clientScope(req);
+  const params: any[] = [limit];
+  const scoped = subscriberIdScope(scope, 'COALESCE(p.subscriber_id, i.subscriber_id)', params);
   const r = await pool.query(`
     SELECT p.id, p.payment_ref, p.amount, p.currency, p.gateway, p.method,
       p.verified_at, p.created_at, s.id AS subscriber_id, s.full_name,
@@ -690,9 +737,9 @@ router.get('/payments/recent', asyncHandler(async (req, res) => {
     FROM payments p
     LEFT JOIN invoices i ON i.id=p.invoice_id
     LEFT JOIN subscribers s ON s.id=COALESCE(p.subscriber_id, i.subscriber_id)
-    WHERE p.status='COMPLETED'
+    WHERE p.status='COMPLETED'${scoped ? ` AND ${scoped}` : ''}
     ORDER BY COALESCE(p.verified_at, p.created_at) DESC
-    LIMIT $1`, [limit]);
+    LIMIT $1`, params);
   res.json({ ok: true, data: r.rows });
 }));
 
@@ -715,6 +762,8 @@ router.post('/payments/checkout', asyncHandler(async (req, res) => {
   if (!gateway) return res.status(400).json({ message: 'gateway is required' });
   const invoice = b.invoice_id ? (await pool.query('SELECT * FROM invoices WHERE id=$1', [b.invoice_id])).rows[0] : null;
   if (b.invoice_id && !invoice) return res.status(404).json({ message: 'Invoice not found' });
+  const checkoutSubId = String(invoice?.subscriber_id || b.subscriber_id || '');
+  if (!(await assertSubscriberOwnership(req, res, checkoutSubId))) return;
   const subscriber = invoice?.subscriber_id ? (await pool.query('SELECT * FROM subscribers WHERE id=$1', [invoice.subscriber_id])).rows[0] : (b.subscriber_id ? (await pool.query('SELECT * FROM subscribers WHERE id=$1', [b.subscriber_id])).rows[0] : null);
   // Invoice checkouts are always for the outstanding amount — an explicit
   // amount must never let a small payment settle a large invoice.
@@ -758,6 +807,11 @@ router.post('/payments/:paymentRef/confirm', asyncHandler(async (req, res) => {
   const b = req.body || {};
   const pr = (await pool.query('SELECT * FROM payments WHERE payment_ref=$1', [req.params.paymentRef])).rows[0];
   if (!pr) return res.status(404).json({ message: 'Payment not found' });
+  let confirmSubId = String(pr.subscriber_id || '');
+  if (!confirmSubId && pr.invoice_id) {
+    confirmSubId = String((await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [pr.invoice_id])).rows[0]?.subscriber_id || '');
+  }
+  if (!(await assertSubscriberOwnership(req, res, confirmSubId))) return;
   // The amount comes from the stored pending payment, never from the request.
   // A client-supplied amount here used to be a money-minting primitive.
   const amount = Number(pr.amount || 0);
@@ -916,7 +970,7 @@ router.post('/webhooks/:gateway', asyncHandler(async (req, res) => {
       // Reseller self-service wallet recharge: credit reseller, NOT subscriber billing.
       if (trustedPurpose === 'RESELLER_WALLET_RECHARGE') {
         result = amount > 0
-          ? await creditResellerWalletFromGatewayPayment({ paymentRef: pendingPayment.payment_ref, trxId: trxId || undefined, raw: payload })
+          ? await creditResellerWalletFromGatewayPayment({ paymentRef: pendingPayment.payment_ref, trxId: trxId || undefined, raw: payload, verifiedAmount: amount })
           : { ok: false, message: 'No amount in webhook' };
       } else {
         const invoiceId = verification.invoiceId || payload.invoiceId || payload.invoice_id;
@@ -1035,6 +1089,7 @@ router.get('/invoices/:id/share', asyncHandler(async (req, res) => {
   }
   const inv = await getInvoiceWithItems(req.params.id);
   if (!inv) return res.status(404).json({ message: 'Invoice not found' });
+  if ((req as any).user?.role && !(await assertSubscriberOwnership(req, res, String(inv.subscriber_id || '')))) return;
   const base = `${req.protocol}://${req.get('host')}`;
   const pdfUrl = `${base}/api/billing/invoices/${inv.id}/pdf?token=${encodeURIComponent(signInvoiceToken(inv.id))}`;
   const htmlUrl = `${base}/api/billing/invoices/${inv.id}/html?token=${encodeURIComponent(signInvoiceToken(inv.id))}`;
@@ -1046,6 +1101,7 @@ router.post('/invoices/:id/send-email', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   const inv = await getInvoiceWithItems(req.params.id);
   if (!inv) return res.status(404).json({ message: 'Invoice not found' });
+  if (!(await assertSubscriberOwnership(req, res, String(inv.subscriber_id || '')))) return;
   const to = String((req.body as any)?.to || inv.subscriber_email || inv.email || '').trim();
   if (!to) return res.status(400).json({ message: 'Recipient email address is required (subscriber has no email on file)' });
   const base = `${req.protocol}://${req.get('host')}`;

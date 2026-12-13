@@ -6,6 +6,7 @@ import { auditLog } from './audit';
 import { createCheckoutForSubscriber, describePortalState, getPaymentStatusForSubscriber, listActivePackages, listEnabledGateways, resolvePortalBrand } from './portal-payments';
 import { ValidationError } from '../routes/helpers';
 import { getJwtSecret } from '../security/token-secret';
+import { isHashed, verifyPassword } from '../utils/password';
 
 /**
  * Captive expiry portal ("your subscription has expired — please recharge").
@@ -49,7 +50,16 @@ export function verifyCaptiveToken(token: string): { sub: string } | null {
  *  is a local proxy (Caddy) — otherwise a direct caller could spoof it. */
 export function callerIp(req: any): string {
   const socket = String(req?.ip || '').replace(/^::ffff:/, '');
-  const fwd = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim().replace(/^::ffff:/, '');
+  // X-Forwarded-For is append-only: proxies add the peer they saw at the END
+  // of the list. Taking the FIRST entry trusted whatever a client sent, which
+  // let an attacker spoof any subscriber IP and receive their captive token.
+  // Only trust the header when the direct peer is a local/private proxy, and
+  // use the right-most address (the one our own Caddy appended).
+  const chain = String(req?.headers?.['x-forwarded-for'] || '')
+    .split(',')
+    .map((x) => x.trim().replace(/^::ffff:/, ''))
+    .filter(Boolean);
+  const fwd = chain.length ? chain[chain.length - 1] : '';
   const isPrivate = (ip: string) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|::1|localhost)/.test(ip);
   if (socket && isPrivate(socket) && fwd) return fwd;
   return socket || fwd;
@@ -58,40 +68,63 @@ export function callerIp(req: any): string {
 const PUBLIC_SUB = `id, client_code, full_name, username, phone, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, due_date, grace_until, status, suspension_stage, suspension_reason, walled_garden, address, provisioning_mode, reseller_id`;
 
 /** Find the subscriber whose live session carries this IP (framed IP as seen
- *  by the router after masquerade, or the LAN/session IP we recorded). */
+ *  by the router after masquerade, or the LAN/session IP we recorded).
+ *
+ *  Only a unique LIVE session may bind an IP. The old fallback to a static
+ *  `subscribers.ip_address` was removed: a reassigned/duplicate static IP
+ *  could issue a payment token for the wrong customer. */
 export async function findSubscriberByIp(ip: string) {
   if (!ip) return null;
   try {
-    let r = await pool.query(
-      `SELECT s.${PUBLIC_SUB.split(', ').join(', s.')} FROM subscribers s
-       JOIN subscriber_sessions ss ON ss.subscriber_id = s.id
-       WHERE ss.ip_address::text = $1 AND upper(ss.status) = 'ONLINE'
-       ORDER BY ss.updated_at DESC LIMIT 1`, [ip]);
-    if (r.rows[0]) return r.rows[0];
-    r = await pool.query(
-      `SELECT s.${PUBLIC_SUB.split(', ').join(', s.')} FROM subscribers s
-       JOIN radacct ra ON ra.username = s.username
-       WHERE ra.framedipaddress::text = $1 AND ra.acctstoptime IS NULL
-       ORDER BY ra.acctstarttime DESC LIMIT 1`, [ip]);
-    if (r.rows[0]) return r.rows[0];
-    r = await pool.query(`SELECT ${PUBLIC_SUB} FROM subscribers s WHERE s.ip_address::text = $1 LIMIT 1`, [ip]);
-    return r.rows[0] || null;
+    const r = await pool.query(
+      `WITH live AS (
+         SELECT ss.subscriber_id, ss.updated_at AS seen
+           FROM subscriber_sessions ss
+          WHERE ss.ip_address::text = $1 AND upper(ss.status) = 'ONLINE'
+         UNION
+         SELECT s2.id, ra.acctstarttime
+           FROM radacct ra JOIN subscribers s2 ON s2.username = ra.username
+          WHERE ra.framedipaddress::text = $1 AND ra.acctstoptime IS NULL
+       )
+       SELECT ${PUBLIC_SUB.split(', ').join(', s.')}
+         FROM subscribers s JOIN live ON live.subscriber_id = s.id
+        ORDER BY live.seen DESC NULLS LAST LIMIT 2`, [ip]);
+    // Ambiguous IP ownership (e.g. stale accounting row + a new session):
+    // refuse to identify rather than risk issuing a token for the wrong account.
+    return r.rows.length === 1 ? r.rows[0] : null;
   } catch { return null; }
 }
 
-/** Find a subscriber by client code / username / phone (identifiers only —
- *  never a password). */
-export async function findSubscriberByIdentifier(identifier: string) {
+/**
+ * Password check for the captive fallback path. Resolving by an identifier
+ * alone used to hand out a payment token and the customer's name/address/
+ * dues to anyone who knew a phone number. A portal password (or the PPPoE
+ * secret when no portal password is set) is now required.
+ */
+export async function verifyCaptiveCredentials(identifier: string, password: string): Promise<any | null> {
   const id = String(identifier || '').trim();
-  if (!id) return null;
+  const pass = String(password || '');
+  if (!id || !pass) return null;
   const r = await pool.query(
-    `SELECT ${PUBLIC_SUB} FROM subscribers s
+    `SELECT ${PUBLIC_SUB}, s.portal_password, s.password FROM subscribers s
      WHERE lower(s.client_code) = lower($1) OR lower(s.username) = lower($1) OR s.phone = $1
-     LIMIT 1`, [id]);
-  return r.rows[0] || null;
+     LIMIT 2`, [id]);
+  if (r.rows.length !== 1) return null;
+  const row = r.rows[0];
+  const hash = String(row.portal_password || '');
+  const legacy = String(row.password || '');
+  let ok = false;
+  if (hash) ok = isHashed(hash) ? await verifyPassword(pass, hash) : hash === pass;
+  else if (legacy) ok = isHashed(legacy) ? await verifyPassword(pass, legacy) : legacy === pass;
+  if (!ok) return null;
+  const { portal_password, password: _legacyPassword, ...safe } = row;
+  return safe;
 }
 
-/** Public-safe view of the account for the captive notice page. */
+/** Public-safe view of the account for the captive notice page.
+ *  Deliberately excludes phone/email/address/GPS and credentials — a captive
+ *  page needs the account name, package, validity and amount due, nothing
+ *  more. */
 export async function buildCaptiveView(sub: any) {
   let pkg: any = null;
   if (sub.package_name) {
@@ -103,8 +136,30 @@ export async function buildCaptiveView(sub: any) {
      ORDER BY due_date ASC NULLS LAST, issue_date ASC LIMIT 1`, [sub.id])).rows[0] || null;
   const state = await describePortalState(sub);
   const expired = state.normalized_state === 'EXPIRED' || state.normalized_state === 'GRACE' || state.normalized_state === 'SUSPENDED';
+  // Strict allowlist: never spread the DB row (it carries phone, address,
+  // GPS, email, NID and credentials). The notice page only needs these.
+  const publicSubscriber = {
+    id: sub.id,
+    client_code: sub.client_code,
+    full_name: sub.full_name,
+    username: sub.username,
+    package_name: sub.package_name,
+    bandwidth_mbps: sub.bandwidth_mbps,
+    monthly_bill: sub.monthly_bill,
+    current_due: sub.current_due,
+    excess_amount: sub.excess_amount,
+    expiry_date: sub.expiry_date,
+    due_date: sub.due_date,
+    grace_until: sub.grace_until,
+    status: sub.status,
+    suspension_stage: sub.suspension_stage,
+    suspension_reason: sub.suspension_reason,
+    walled_garden: sub.walled_garden,
+    provisioning_mode: sub.provisioning_mode,
+    ...state,
+  };
   return {
-    subscriber: { ...sub, ...state, password: undefined, portal_password: undefined },
+    subscriber: publicSubscriber,
     package: pkg,
     due_invoice: inv,
     expired: !!expired,

@@ -35,6 +35,8 @@ export type McpContext = {
   keyName?: string;
   readOnly?: boolean;
   allowedTools?: string[] | null;
+  /** Long-lived API keys cannot mutate unless explicitly enabled (default off). */
+  allowApiKeyWrites?: boolean;
   executor: AiActionExecutorConfig;
   ip?: string | null;
   clientInfo?: { name?: string; version?: string };
@@ -452,6 +454,11 @@ const TOOL_BY_NAME = new Map(MCP_TOOLS.map((t) => [t.name, t]));
 export function toolAllowed(tool: McpTool, ctx: McpContext): boolean {
   if (ctx.allowedTools && !ctx.allowedTools.includes('*') && !ctx.allowedTools.includes(tool.name)) return false;
   if (ctx.readOnly && tool.annotations?.readOnlyHint !== true) return false;
+  // Human-in-the-loop: an API key is unattended and the model supplies its own
+  // `confirm:true`, so that flag is not human approval. Mutations therefore
+  // require an interactive JWT session unless the operator explicitly opts in
+  // (MCP_ALLOW_API_KEY_WRITES=true) after accepting the risk.
+  if (ctx.actorSource === 'api_key' && tool.annotations?.readOnlyHint !== true && !ctx.allowApiKeyWrites) return false;
   if (!tool.intent) return true;
   const roles = INTENT_ROLES[tool.intent];
   return !roles || roles.includes(String(ctx.actor.role || ''));

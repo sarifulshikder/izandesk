@@ -937,6 +937,24 @@ export async function initDb() {
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'INVOICE_PAYMENT';
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS package_id UUID REFERENCES bandwidth_packages(id) ON DELETE SET NULL;
+    -- applied_at marks that a COMPLETED payment's allocation/credit work
+    -- finished. A provider retry for an unapplied payment repairs the ledger;
+    -- a retry for an applied one is a true duplicate.
+    -- Backfill MUST only happen when the column is first created: on a later
+    -- restart it would mark a genuinely half-finished COMPLETED row as applied
+    -- and skip its allocation forever.
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='payments' AND column_name='applied_at') THEN
+        ALTER TABLE payments ADD COLUMN applied_at TIMESTAMPTZ;
+        UPDATE payments SET applied_at=COALESCE(verified_at, created_at) WHERE status='COMPLETED';
+      END IF;
+      -- How much of this payment was posted to subscribers.excess_amount.
+      -- Kept per payment so a retry cannot credit the same overpayment twice.
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='payments' AND column_name='advance_credit_applied') THEN
+        ALTER TABLE payments ADD COLUMN advance_credit_applied NUMERIC(12,2) NOT NULL DEFAULT 0;
+      END IF;
+    END $$;
 
     CREATE TABLE IF NOT EXISTS payment_sms_events (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1021,6 +1039,20 @@ export async function initDb() {
   ]) {
     await pool.query(statement).catch((e: any) => console.warn('[DB] payment idempotency index skipped:', e.message));
   }
+
+  // Atomic invoice numbering. The old COUNT(*)+1 scheme handed concurrent
+  // batch workers the same number; a real sequence makes collisions impossible.
+  try {
+    await pool.query(`CREATE SEQUENCE IF NOT EXISTS invoice_number_seq`);
+    await pool.query(`SELECT setval('invoice_number_seq',
+      GREATEST(COALESCE((SELECT MAX((regexp_replace(invoice_number, '^.*-', ''))::bigint) FROM invoices WHERE invoice_number ~ '^.*-[0-9]+$'), 0), 1),
+      COALESCE((SELECT MAX((regexp_replace(invoice_number, '^.*-', ''))::bigint) FROM invoices WHERE invoice_number ~ '^.*-[0-9]+$'), 0) > 0)`);
+  } catch (e: any) { console.warn('[DB] invoice sequence init skipped:', e.message); }
+  // One live invoice per subscriber per bill month. Legacy duplicates (if any)
+  // leave the old non-unique state and only produce a warning.
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_invoices_subscriber_month
+    ON invoices(subscriber_id, bill_month) WHERE status <> 'CANCELLED'`)
+    .catch((e: any) => console.warn('[DB] invoice month unique index skipped:', e.message));
 
   // Durable enforcement outbox: entitlement changes and the work required to
   // project them to RADIUS/MikroTik commit together. A worker retries failures

@@ -53,6 +53,7 @@ function contextFor(req: Request, pool: any): McpContext {
     keyName: auth.keyName,
     readOnly: !!auth.readOnly,
     allowedTools: auth.allowedTools || null,
+    allowApiKeyWrites: String(process.env.MCP_ALLOW_API_KEY_WRITES || 'false').toLowerCase() === 'true',
     executor: {
       apiBaseUrl: process.env.MCP_API_BASE_URL || `http://127.0.0.1:${process.env.API_PORT || 4000}`,
       jwtSecret: getJwtSecret(),

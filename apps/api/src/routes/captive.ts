@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { asyncHandler } from './helpers';
 import { createRateLimiter } from '../security/rate-limit';
 import {
-  callerIp, findSubscriberByIp, findSubscriberByIdentifier, buildCaptiveView,
+  callerIp, findSubscriberByIp, verifyCaptiveCredentials, buildCaptiveView,
   getPublicBrand, getGateways, issueCaptiveToken, verifyCaptiveToken,
   createCaptiveTicket, captiveCheckout, captivePackageCheckout, captivePaymentStatus, listPackages,
 } from '../integrations/captive';
@@ -81,16 +81,19 @@ router.get('/session', asyncHandler(async (req, res) => {
   res.json({ ok: true, found: true, ip, ...view, token: issueCaptiveToken(sub.id), token_expires_in: 900, brand: await getPublicBrand({ host, resellerId: sub.reseller_id }), gateways: await getGateways() });
 }));
 
-/** Resolve by client code / username / phone. Issues a short-lived captive
- *  token (pay + ticket only) so the notice page can offer one-tap recharge
- *  without the portal password. */
+/** Resolve by client code / username / phone. Identifier lookup alone is an
+ *  account-enumeration surface, so a portal password is required. The
+ *  IP-based /session path stays passwordless for router-redirected customers.
+ *  Issues a short-lived captive token (pay + ticket only). */
 router.post('/resolve', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, resolveLimiter))) return;
   const b = req.body || {};
   const identifier = String(b.identifier || b.client_code || b.username || b.phone || '').trim();
+  const password = String(b.password || '');
   if (!identifier) return res.status(400).json({ message: 'identifier (client code / username / phone) is required' });
-  const sub = await findSubscriberByIdentifier(identifier);
-  if (!sub) return res.status(404).json({ message: 'No account found for that client code / username / phone' });
+  if (!password) return res.status(401).json({ message: 'Password is required to look up an account from this page' });
+  const sub = await verifyCaptiveCredentials(identifier, password);
+  if (!sub) return res.status(401).json({ message: 'Invalid account identifier or password' });
   const view = await buildCaptiveView(sub);
   res.json({ ok: true, ...view, token: issueCaptiveToken(sub.id), token_expires_in: 900, brand: await getPublicBrand({ host: reqHost(req), resellerId: sub.reseller_id }), gateways: await getGateways() });
 }));
@@ -148,8 +151,8 @@ router.get('/payments/:ref', asyncHandler(async (req, res) => {
   res.json(status);
 }));
 
-/** Create a support ticket from the notice page — with a captive token, or by
- *  identifier (client code / username / phone). */
+/** Create a support ticket from the notice page — with a captive token, or
+ *  with a verified account identifier + password. */
 router.post('/ticket', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, ticketLimiter))) return;
   const b = req.body || {};
@@ -159,9 +162,11 @@ router.post('/ticket', asyncHandler(async (req, res) => {
   if (p) subId = p.sub;
   else {
     const identifier = String(b.identifier || b.client_code || b.username || b.phone || '').trim();
+    const password = String(b.password || '');
     if (!identifier) return res.status(400).json({ message: 'identifier or captive token is required' });
-    const sub = await findSubscriberByIdentifier(identifier);
-    if (!sub) return res.status(404).json({ message: 'No account found for that client code / username / phone' });
+    if (!password) return res.status(401).json({ message: 'Password is required to open a ticket from this page' });
+    const sub = await verifyCaptiveCredentials(identifier, password);
+    if (!sub) return res.status(401).json({ message: 'Invalid account identifier or password' });
     subId = sub.id;
   }
   const ticket = await createCaptiveTicket({ subscriberId: subId, subject: b.subject, description: b.description, priority: b.priority, category: b.category, phone: b.phone, ip: callerIp(req) });

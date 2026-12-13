@@ -22,6 +22,7 @@ import { pool } from '../db';
 import { getCached } from './settings';
 import { emitNocAlert } from './noc-alerts';
 import { withSchedulerRun } from './scheduler-observability';
+import { tryAcquireSchedulerLock } from './billing';
 import { auditLog } from './audit';
 import { mikrotikListIpPools, mikrotikListPppProfiles, mikrotikListPppSecrets, mikrotikActiveSessions } from './mikrotik';
 import { importMikrotikPoolsForRouter, reconcileMikrotikPoolsForRouter, ipInPoolRange } from '../routes/ipam';
@@ -144,6 +145,12 @@ async function discoverOrphanSubscribers(router: any) {
 
 export async function runMikrotikAutomationJob() {
   const fallback = { imported: [] as any[], reconciled: [] as any[], discovered: [] as any[], errors: [] as any[] };
+  // Queue workers and the interval fallback can both fire, and a slow router
+  // run can overlap the next tick. The lock makes discovery idempotent across
+  // API instances (without it, two runs could each create the same subscriber
+  // before either commits its auto_discovered flag).
+  const locked = await tryAcquireSchedulerLock('mikrotik-automation', 25 * 60 * 1000).catch(() => false);
+  if (!locked) return { ...fallback, skipped: 'lock' } as any;
   const out = await withSchedulerRun('mikrotik-automation', async () => {
     const autoImport = await settingFlag('mikrotik.auto_import_pools', true);
     const autoReconcile = await settingFlag('mikrotik.auto_reconcile_addresses', true);

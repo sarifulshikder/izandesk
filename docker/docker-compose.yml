@@ -8,7 +8,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-izandesk_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (set a long random value in docker/.env)}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Development DB is not a public service: bind to loopback only.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ../backups:/backups
@@ -20,7 +21,8 @@ services:
     environment:
       TZ: ${TZ:-Asia/Dhaka}
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      # Redis has no auth in this stack; never expose it on the LAN.
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
 

@@ -9,6 +9,34 @@ import { ArrowLeft, Download, MapPin, Plus, RefreshCw, Trash2, Upload } from 'lu
 type Item = { id: string; name: string };
 type Level = 'districts' | 'upazilas' | 'thanas' | 'wards' | 'villages';
 
+function GeoColumn({ title, level, items, selected, onSelect, canAdd, canWrite, busy, nameValue, onNameChange, onAdd, onRemove }: any) {
+  return (
+    <div className="card p-3 space-y-2">
+      <div className="font-semibold text-sm">{title}</div>
+      {canAdd && (
+        <div className="flex gap-2">
+          <input
+            className="form-control flex-1"
+            value={nameValue || ''}
+            onChange={(e) => onNameChange(e.target.value)}
+            placeholder={`New ${title.toLowerCase()}`}
+          />
+          <button disabled={busy || !canWrite} onClick={() => onAdd(level)} className="btn btn-primary btn-sm"><Plus className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
+      <div className="max-h-64 overflow-auto space-y-1">
+        {items.map((it: Item) => (
+          <div key={it.id} className={`flex items-center justify-between gap-2 p-2 rounded-lg text-sm ${selected === it.id ? 'bg-primary/10 border border-primary/30' : 'bg-muted/30'}`}>
+            <button onClick={() => onSelect(it.id)} className="text-left flex-1 truncate">{it.name}</button>
+            {canWrite && <button onClick={() => onRemove(level, it.id)} className="text-muted-foreground hover:text-danger"><Trash2 className="w-3.5 h-3.5" /></button>}
+          </div>
+        ))}
+        {!items.length && <div className="text-xs text-muted-foreground p-2">No items</div>}
+      </div>
+    </div>
+  );
+}
+
 export default function GeoLocationsPage() {
   const { token, user } = useAuth();
   const canWrite = ['SUPER_ADMIN', 'NOC_ENGINEER'].includes(String(user?.role || ''));
@@ -90,22 +118,6 @@ export default function GeoLocationsPage() {
     finally { setBusy(false); }
   };
 
-  const Col = ({ title, level, items, selected, onSelect, canAdd }: any) => (
-    <div className="card p-3 space-y-2">
-      <div className="font-semibold text-sm">{title}</div>
-      {canAdd && <div className="flex gap-2"><input className="form-control flex-1" value={name[level === 'districts' ? 'district' : level === 'upazilas' ? 'upazila' : level === 'thanas' ? 'thana' : level === 'wards' ? 'ward' : 'village']} onChange={e => setName(n => ({ ...n, [level === 'districts' ? 'district' : level === 'upazilas' ? 'upazila' : level === 'thanas' ? 'thana' : level === 'wards' ? 'ward' : 'village']: e.target.value }))} placeholder={`New ${title.toLowerCase()}`} /><button disabled={busy || !canWrite} onClick={() => add(level)} className="btn btn-primary btn-sm"><Plus className="w-3.5 h-3.5" /></button></div>}
-      <div className="max-h-64 overflow-auto space-y-1">
-        {items.map((it: Item) => (
-          <div key={it.id} className={`flex items-center justify-between gap-2 p-2 rounded-lg text-sm ${selected === it.id ? 'bg-primary/10 border border-primary/30' : 'bg-muted/30'}`}>
-            <button onClick={() => onSelect(it.id)} className="text-left flex-1 truncate">{it.name}</button>
-            {canWrite && <button onClick={() => remove(level, it.id)} className="text-muted-foreground hover:text-danger"><Trash2 className="w-3.5 h-3.5" /></button>}
-          </div>
-        ))}
-        {!items.length && <div className="text-xs text-muted-foreground p-2">No items</div>}
-      </div>
-    </div>
-  );
-
   return (
     <div className="p-4 space-y-4">
       <div className="page-header">
@@ -123,11 +135,11 @@ export default function GeoLocationsPage() {
       {msg && <div className="alert alert-success text-sm">{msg}</div>}
       {err && <div className="alert alert-danger text-sm">{err}</div>}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
-        <Col title="District" level="districts" items={districts} selected={sel.district} onSelect={(id:string)=>setSel({ district:id, upazila:'', thana:'', ward:'' })} canAdd={true} />
-        <Col title="Upazila" level="upazilas" items={upazilas} selected={sel.upazila} onSelect={(id:string)=>setSel(s=>({ ...s, upazila:id, thana:'', ward:'' }))} canAdd={!!sel.district} />
-        <Col title="Thana" level="thanas" items={thanas} selected={sel.thana} onSelect={(id:string)=>setSel(s=>({ ...s, thana:id, ward:'' }))} canAdd={!!sel.upazila} />
-        <Col title="Ward" level="wards" items={wards} selected={sel.ward} onSelect={(id:string)=>setSel(s=>({ ...s, ward:id }))} canAdd={!!sel.thana} />
-        <Col title="Village" level="villages" items={villages} selected="" onSelect={()=>{}} canAdd={!!sel.ward} />
+        <GeoColumn title="District" level="districts" items={districts} selected={sel.district} onSelect={(id:string)=>setSel({ district:id, upazila:'', thana:'', ward:'' })} canAdd={true} canWrite={canWrite} busy={busy} nameValue={name.district} onNameChange={(v:string)=>setName(n=>({ ...n, district:v }))} onAdd={add} onRemove={remove} />
+        <GeoColumn title="Upazila" level="upazilas" items={upazilas} selected={sel.upazila} onSelect={(id:string)=>setSel(s=>({ ...s, upazila:id, thana:'', ward:'' }))} canAdd={!!sel.district} canWrite={canWrite} busy={busy} nameValue={name.upazila} onNameChange={(v:string)=>setName(n=>({ ...n, upazila:v }))} onAdd={add} onRemove={remove} />
+        <GeoColumn title="Thana" level="thanas" items={thanas} selected={sel.thana} onSelect={(id:string)=>setSel(s=>({ ...s, thana:id, ward:'' }))} canAdd={!!sel.upazila} canWrite={canWrite} busy={busy} nameValue={name.thana} onNameChange={(v:string)=>setName(n=>({ ...n, thana:v }))} onAdd={add} onRemove={remove} />
+        <GeoColumn title="Ward" level="wards" items={wards} selected={sel.ward} onSelect={(id:string)=>setSel(s=>({ ...s, ward:id }))} canAdd={!!sel.thana} canWrite={canWrite} busy={busy} nameValue={name.ward} onNameChange={(v:string)=>setName(n=>({ ...n, ward:v }))} onAdd={add} onRemove={remove} />
+        <GeoColumn title="Village" level="villages" items={villages} selected="" onSelect={()=>{}} canAdd={!!sel.ward} canWrite={canWrite} busy={busy} nameValue={name.village} onNameChange={(v:string)=>setName(n=>({ ...n, village:v }))} onAdd={add} onRemove={remove} />
       </div>
     </div>
   );

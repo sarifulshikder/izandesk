@@ -112,13 +112,12 @@ async function packagePurchaseIgnoresUnrelatedDues() {
     });
     const stateUpdate = fake.calls.find((c) => has(c, 'UPDATE subscribers SET expiry_date'));
     const invoiceUpdates = fake.calls.filter((c) => has(c, 'UPDATE invoices'));
-    const creditUpdates = fake.calls.filter((c) => has(c, 'excess_amount=COALESCE(excess_amount,0)+'));
     const dueDateChange = stateUpdate && /due_date=CASE WHEN \$5::boolean AND NOT \$6::boolean/.test(stateUpdate.sql);
     check('package purchase with unrelated dues still renews', result.ok === true && !!result.reactivation);
     check('package purchase does not settle invoices', invoiceUpdates.length === 0);
-    check('package purchase does not create advance credit', creditUpdates.length === 0);
+    check('package purchase adds no advance credit of its own', !!stateUpdate && Number(stateUpdate.params[6]) === 0);
     check('package purchase leaves collections due_date untouched', !!dueDateChange && stateUpdate.params[5] === true);
-    check('package purchase preserves existing advance credit', stateUpdate.sql.includes('NOT $6::boolean THEN 0 ELSE excess_amount END'));
+    check('package purchase preserves existing advance credit', !!stateUpdate && /excess_amount=CASE WHEN \$7::numeric > 0 THEN COALESCE\(excess_amount,0\)\+\$7::numeric ELSE COALESCE\(excess_amount,0\) END/.test(stateUpdate.sql));
   } finally { fake.restore(); }
 }
 

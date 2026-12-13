@@ -362,10 +362,22 @@ const money = (v: any, symbol = '৳') => `${symbol}${num(v).toLocaleString('en-
  *  (subscriber-scope.ts) so AI/MCP cannot bypass staff scoping. */
 function subScope(ctx: Ctx, alias = 's'): { sql: string; params: any[] } {
   const actor: any = ctx.actor;
-  if (actor.role === 'RESELLER' && actor.resellerId) {
+  // Fail closed for a reseller token with no resolvable partner: the old code
+  // fell through to the staff branch, where an empty scopeType (ALL) returned
+  // an unrestricted query. That turned a partial reseller login into an
+  // org-wide AI/MCP read.
+  if (actor.role === 'RESELLER') {
+    if (!actor.resellerId) return { sql: ' AND FALSE', params: [] };
     return { sql: ` AND ${alias}.reseller_id = $R`, params: [actor.resellerId] };
   }
   const st = String(actor.scopeType || 'ALL').toUpperCase();
+  // Staff can be scoped to a partner too (scope_type='RESELLER'). This branch
+  // was missing, so those accounts saw every customer through the AI.
+  if (st === 'RESELLER') {
+    const rid = actor.scopeId || actor.resellerId;
+    if (!rid) return { sql: ' AND FALSE', params: [] };
+    return { sql: ` AND ${alias}.reseller_id = $R`, params: [rid] };
+  }
   if (st === 'AREA' || st === 'ZONE') {
     if (!actor.scopeId) return { sql: ' AND FALSE', params: [] }; // scoped but unresolvable: fail closed
     if (st === 'AREA') {
@@ -1283,6 +1295,17 @@ export function sanitizeContextRow(r: Row): Row {
   }
   return s;
 }
+/** Chat history is client-supplied. Before it leaves the server for an external
+ *  model, strip the identifiers that must never be forwarded: phone numbers,
+ *  emails and long national-ID-like digit runs. (Tool results are already
+ *  field-whitelisted; this covers user/assistant turns and pasted text.) */
+export function redactHistoryPii(text: string): string {
+  return String(text || '')
+    .replace(/\b(?:\+?880|0)1[3-9]\d{8}\b/g, '[phone]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email]')
+    .replace(/\b\d{13,17}\b/g, '[id]');
+}
+
 function buildExternalContext(ctx: Ctx, stats: Record<string, any>, rows: Row[]): { context: string; samples: Row[] } {
   const samples: Row[] = [];
   for (const r of rows) {
@@ -1524,7 +1547,7 @@ async function freeFormExternal(pool: any, ctx: Ctx, message: string, lang: 'bn'
   const { context, samples } = buildExternalContext(ctx, s, rows);
   const ids = externalEntityIds(samples, message);
   const hist = (Array.isArray(history) ? history.slice(-6).filter((h: any) => h && typeof h.content === 'string' && h.content) : [])
-    .map((h: any) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${String(h.content).slice(0, 4000)}`);
+    .map((h: any) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${redactHistoryPii(String(h.content)).slice(0, 4000)}`);
   const histSection = hist.length ? `\n\nHistory (previous turns):\n${hist.join('\n')}` : '';
   const system = `You are IzanDesk AI Copilot, an ISP operations assistant. Reply in ${lang === 'bn' ? 'Bengali' : 'English'}. ` +
     `Reply ONLY with valid JSON in ${lang === 'bn' ? 'Bengali' : 'English'}. Rules: ` +
@@ -1702,7 +1725,7 @@ async function agentExternal(pool: any, ctx: Ctx, message: string, lang: 'bn' | 
   };
   const msgs: LLMMessage[] = [{ role: 'system', content: AGENT_SYSTEM(lang) }];
   for (const h of (history || []).slice(-6)) {
-    if (h && typeof h.content === 'string' && h.content) msgs.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content).slice(0, 2000) });
+    if (h && typeof h.content === 'string' && h.content) msgs.push({ role: h.role === 'assistant' ? 'assistant' : 'user', content: redactHistoryPii(String(h.content)).slice(0, 2000) });
   }
   msgs.push({ role: 'user', content: message });
   const deadline = Date.now() + 45000;

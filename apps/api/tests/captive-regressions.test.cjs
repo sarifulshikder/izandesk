@@ -59,39 +59,49 @@ function callerIpTests() {
   const pub = captive.callerIp({ ip: '203.0.113.9', headers: { 'x-forwarded-for': '10.9.9.9' } });
   check('captive: public peer — socket IP wins over XFF (anti-spoof)', pub === '203.0.113.9');
   const priv = captive.callerIp({ ip: '172.18.0.5', headers: { 'x-forwarded-for': '172.30.1.80, 10.0.0.1' } });
-  check('captive: local proxy — first XFF entry used', priv === '172.30.1.80');
+  // XFF is append-only; only the right-most hop (added by our proxy) is
+  // trustworthy. Trusting the first entry let a caller spoof a subscriber IP.
+  check('captive: local proxy — right-most XFF entry used', priv === '10.0.0.1');
   const v6 = captive.callerIp({ ip: '::ffff:203.0.113.9', headers: {} });
   check('captive: ::ffff: prefix stripped', v6 === '203.0.113.9');
 }
 
 async function lookupTests() {
   const fake = makeDb([
-    { when: (c) => has(c, 'JOIN subscriber_sessions'), return: { rows: [SUB_ROW] } },
+    { when: (c) => has(c, 'FROM subscriber_sessions'), return: { rows: [SUB_ROW] } },
   ]);
   try {
     const sub = await captive.findSubscriberByIp('172.30.1.80');
     check('captive: findSubscriberByIp matches live session IP', sub && sub.id === 'sub-1');
-    const call = fake.calls.find((c) => has(c, 'JOIN subscriber_sessions'));
+    const call = fake.calls.find((c) => has(c, 'FROM subscriber_sessions'));
     check('captive: session lookup filters ONLINE + ip param', call && call.params[0] === '172.30.1.80' && /upper\(ss\.status\) = 'ONLINE'/.test(call.sql));
+    check('captive: session lookup also considers live radacct rows', !!call && has(call, 'FROM radacct') && has(call, 'acctstoptime IS NULL'));
   } finally { fake.restore(); }
 
-  const fake2 = makeDb([
-    { when: (c) => has(c, 'JOIN radacct'), return: { rows: [SUB_ROW] } },
+  // Two live sessions claiming the same IP must not bind an identity.
+  const fakeAmbig = makeDb([
+    { when: (c) => has(c, 'FROM subscriber_sessions'), return: { rows: [SUB_ROW, { ...SUB_ROW, id: 'sub-2' }] } },
   ]);
   try {
-    const sub = await captive.findSubscriberByIp('10.10.10.5');
-    check('captive: findSubscriberByIp falls back to radacct framed IP', sub && sub.username === 'test@isp');
-  } finally { fake2.restore(); }
+    check('captive: ambiguous IP ownership is refused', (await captive.findSubscriberByIp('172.30.1.81')) === null);
+  } finally { fakeAmbig.restore(); }
 
-  const fake3 = makeDb([
-    { when: (c) => has(c, 'lower(s.client_code)'), return: { rows: [SUB_ROW] } },
+  // Identifier-only resolution was removed (it leaked dues/name/address to
+  // anyone knowing a phone number). The password-checked helper replaces it.
+  check('captive: identifier-only lookup no longer exists', typeof captive.findSubscriberByIdentifier === 'undefined');
+
+  const fake4 = makeDb([
+    { when: (c) => has(c, 'lower(s.client_code)'), return: { rows: [{ ...SUB_ROW, portal_password: 'correct-horse' }] } },
   ]);
   try {
-    const sub = await captive.findSubscriberByIdentifier('izn-00001');
-    check('captive: findSubscriberByIdentifier matches client code case-insensitively', sub && sub.client_code === 'IZN-00001');
-    const call = fake3.calls.find((c) => has(c, 'lower(s.client_code)'));
+    const bad = await captive.verifyCaptiveCredentials('izn-00001', 'wrong');
+    check('captive: identifier lookup rejects a wrong password', bad === null);
+    const good = await captive.verifyCaptiveCredentials('izn-00001', 'correct-horse');
+    check('captive: identifier lookup accepts the portal password', good && good.client_code === 'IZN-00001');
+    check('captive: identifier lookup strips credentials from the result', good && good.portal_password === undefined && good.password === undefined);
+    const call = fake4.calls.find((c) => has(c, 'lower(s.client_code)'));
     check('captive: identifier lookup covers code/username/phone', call && has(call, 'lower(s.username)') && has(call, 's.phone = $1'));
-  } finally { fake3.restore(); }
+  } finally { fake4.restore(); }
 }
 
 async function viewTests() {

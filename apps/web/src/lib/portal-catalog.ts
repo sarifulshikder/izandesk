@@ -351,6 +351,8 @@ portal.captive.walledHint|Your connection has been placed in walled-garden mode 
 portal.captive.signInTitle|Sign in to restore access|সংযোগ ফিরিয়ে আনতে সাইন ইন করুন
 portal.captive.usernamePlaceholder|Username or Client Code|ইউজারনেম বা ক্লায়েন্ট কোড
 portal.captive.passwordPlaceholder|Portal Password|পোর্টাল পাসওয়ার্ড
+portal.captive.passwordRequired|Enter your portal password to check this account.|এই অ্যাকাউন্ট দেখতে পোর্টাল পাসওয়ার্ড দিন।
+portal.captive.identifierRequired|Enter your username or client code.|আপনার ইউজারনেম বা ক্লায়েন্ট কোড দিন।
 portal.captive.checking|Checking…|যাচাই হচ্ছে…
 portal.captive.checkBalance|Check Balance & Packages|ব্যালেন্স ও প্যাকেজ দেখুন
 portal.captive.accountLabel|Account|অ্যাকাউন্ট

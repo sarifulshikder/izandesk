@@ -18,7 +18,8 @@ const duplicateError = () => Object.assign(new Error('duplicate key value'), { c
 function makeDb(handlers) {
   const calls = [];
   const original = db.pool.query;
-  db.pool.query = async function (text, params) {
+  const originalConnect = db.pool.connect;
+  const runner = async function (text, params) {
     const call = { sql: String(text).replace(/\s+/g, ' ').trim(), params: params || [] };
     calls.push(call);
     for (const h of handlers) {
@@ -29,7 +30,9 @@ function makeDb(handlers) {
     }
     return { rows: [] };
   };
-  return { calls, restore: () => { db.pool.query = original; } };
+  db.pool.query = runner;
+  db.pool.connect = async () => ({ query: runner, release: () => {} });
+  return { calls, restore: () => { db.pool.query = original; db.pool.connect = originalConnect; } };
 }
 
 const settingsHandlers = [
@@ -128,10 +131,14 @@ async function invoiceTaxTest() {
 }
 
 async function duplicatePaymentTest() {
-  const existing = { id: 'p1', payment_ref: 'PAY-1', invoice_id: 'i1', subscriber_id: 's1', status: 'COMPLETED', amount: 100 };
+  // applied_at marks the point where allocation/credit work finished. Only an
+  // applied payment is a terminal duplicate; a COMPLETED row without it is a
+  // half-finished delivery that a provider retry must be able to repair.
+  const existing = { id: 'p1', payment_ref: 'PAY-1', invoice_id: 'i1', subscriber_id: 's1', status: 'COMPLETED', amount: 100, applied_at: new Date().toISOString() };
   const fake = makeDb([
     { when: (c) => has(c, "SELECT * FROM payments WHERE gateway=$1 AND trx_id=$2 AND status='COMPLETED'"), return: { rows: [existing] } },
     { when: (c) => has(c, 'SELECT * FROM invoices WHERE id=$1'), return: { rows: [{ id: 'i1' }] } },
+    { when: (c) => has(c, 'SELECT 1 FROM finance_transactions'), return: { rows: [1] } },
   ]);
   try {
     const result = await billing.recordPaymentAndReactivate({
@@ -176,7 +183,7 @@ async function overpaymentTest() {
     { when: (c) => has(c, 'SELECT * FROM invoices WHERE id=$1'), return: { rows: [{ id: 'i2', subscriber_id: 's3', total_amount: 100, paid_amount: 20, due_amount: 50, status: 'PARTIAL' }] } },
     { when: (c) => has(c, 'INSERT INTO payments'), return: { rows: [{ id: 'p2', payment_ref: 'PAY-2', invoice_id: 'i2', subscriber_id: 's3', status: 'COMPLETED' }] } },
     { when: (c) => has(c, 'UPDATE invoices SET paid_amount'), return: { rows: [{ id: 'i2', paid_amount: 70, due_amount: 0, status: 'PAID' }] } },
-    { when: (c) => has(c, 'UPDATE subscribers SET excess_amount=COALESCE(excess_amount,0)+$2'), return: { rows: [] } },
+    { when: (c) => has(c, 'advance_credit_applied'), return: { rows: [] } },
     { when: (c) => has(c, 'SELECT COALESCE(SUM(GREATEST(due_amount,0))'), return: { rows: [{ due: 0 }] } },
     { when: (c) => has(c, 'UPDATE subscribers SET current_due'), return: { rows: [] } },
     { when: (c) => has(c, 'SELECT status, suspension_stage, walled_garden FROM subscribers'), return: { rows: [{ status: 'ACTIVE', suspension_stage: 'NONE', walled_garden: false }] } },
@@ -186,10 +193,11 @@ async function overpaymentTest() {
       gateway: 'bkash', amount: 100, invoice_id: 'i2', trx_id: 'TRX-OVER', status: 'COMPLETED',
     });
     const invoiceUpdate = fake.calls.find((c) => has(c, 'UPDATE invoices SET paid_amount'));
-    const creditUpdate = fake.calls.find((c) => has(c, 'UPDATE subscribers SET excess_amount=COALESCE(excess_amount,0)+$2'));
+    const creditUpdate = fake.calls.find((c) => has(c, 'advance_credit_applied'));
     check('payment: overpayment result is not a duplicate', result.ok === true && result.duplicate === false);
     check('payment: authoritative due_amount capped invoice payment', Number(invoiceUpdate?.params[1]) === 70 && Number(invoiceUpdate?.params[2]) === 0);
-    check('payment: excess amount credited to subscriber', Number(creditUpdate?.params[1]) === 50);
+    check('payment: excess amount credited to subscriber', Number(creditUpdate?.params[1]) === 50 && has(creditUpdate, 'UPDATE subscribers SET excess_amount'));
+    check('payment: excess credit is idempotent per payment', has(creditUpdate, 'advance_credit_applied,0) < $2::numeric'));
     check('payment: waiver not recreated as due', Number(invoiceUpdate?.params[2]) === 0);
   } finally {
     fake.restore();
