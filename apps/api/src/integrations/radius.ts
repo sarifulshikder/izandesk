@@ -49,63 +49,82 @@ export const PARENTAL_CONTROL_ADDRESS_LIST = process.env.PARENTAL_CONTROL_ADDRES
 export async function syncSubscriberToRadiusDb(sub: any, opts: { walledGarden?: boolean; restrictedRateLimit?: string; addressList?: string; fupRateLimit?: string | null; fupExceeded?: boolean; parentalAddressList?: string } = {}) {
   const username = String(sub.username || '').trim();
   if (!username) return { skipped: true, reason: 'no username' };
-  const dbPassword = String(sub.password || '');
-  // Preserve an existing radcheck password when the DB has none recorded;
-  // never replace a working CPE password with the 'changeme' fallback.
-  let password = dbPassword;
-  if (!password.trim()) {
-    try {
-      const ex = (await pool.query("SELECT value FROM radcheck WHERE username=$1 AND attribute='Cleartext-Password' LIMIT 1", [username])).rows[0];
-      password = String(ex?.value || '');
-    } catch {}
-  }
-  if (!password) password = 'changeme';
   const profile = String(sub.profile_name || sub.package_name || 'default');
   const ip = sub.ip_address || null;
   const suspended = sub.status === 'SUSPENDED' || sub.status === 'TERMINATED' || sub.status === 'EXPIRED';
   // Walled-garden restriction is NOT hard suspension. ISOLATED + suspended must reject,
   // not fall back to cleartext (created-EXPIRED / expired-isolated users must not authenticate).
   const walled = !!(opts.walledGarden || sub.walled_garden || sub.suspension_stage === 'WALLED_GARDEN');
+  const needsPassword = !(suspended && !walled);
 
-  await pool.query('DELETE FROM radcheck WHERE username=$1', [username]);
-  await pool.query('DELETE FROM radreply WHERE username=$1', [username]);
-  await pool.query('DELETE FROM radusergroup WHERE username=$1', [username]);
+  // All radcheck/radreply/radusergroup writes commit atomically under a
+  // per-username advisory lock. The old sequence (delete all, then insert)
+  // left auth-outage windows and could interleave two concurrent syncs into
+  // a mixed suspended/active state. The preserved-password lookup also runs
+  // inside the transaction, before any delete.
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`izandesk-radius:${username}`]);
+    let password = String(sub.password || '');
+    if (needsPassword && !password.trim()) {
+      const ex = (await client.query("SELECT value FROM radcheck WHERE username=$1 AND attribute='Cleartext-Password' LIMIT 1", [username])).rows[0];
+      password = String(ex?.value || '');
+    }
+    if (needsPassword && !password.trim()) {
+      // Never sync a shared fallback password ('changeme' made every such
+      // subscriber authenticate with the same known secret). Fail loudly so
+      // callers record radius_sync ok:false and retry once a real password
+      // is recorded.
+      throw new Error(`Refusing to sync RADIUS user ${username}: no recorded password`);
+    }
 
-  if (suspended && !walled) {
-    await pool.query("INSERT INTO radcheck(username,attribute,op,value) VALUES($1,'Auth-Type',':=','Reject')", [username]);
-  } else {
-    await pool.query("INSERT INTO radcheck(username,attribute,op,value) VALUES($1,'Cleartext-Password',':=',$2)", [username, password]);
+    await client.query('DELETE FROM radcheck WHERE username=$1', [username]);
+    await client.query('DELETE FROM radreply WHERE username=$1', [username]);
+    await client.query('DELETE FROM radusergroup WHERE username=$1', [username]);
+
+    if (suspended && !walled) {
+      await client.query("INSERT INTO radcheck(username,attribute,op,value) VALUES($1,'Auth-Type',':=','Reject')", [username]);
+    } else {
+      await client.query("INSERT INTO radcheck(username,attribute,op,value) VALUES($1,'Cleartext-Password',':=',$2)", [username, password]);
+    }
+    if (profile) await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Group',':=',$2)", [username, profile]);
+    if (ip) await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Framed-IP-Address',':=',$2)", [username, String(ip)]);
+    // IPv6: static subscriber address and/or delegated prefix (e.g. /56) when
+    // the subscriber record carries them (IPAM v6 pools / manual assignment).
+    const ipv6Addr = sub.ipv6_address ? String(sub.ipv6_address).trim() : '';
+    const ipv6Prefix = sub.ipv6_prefix ? String(sub.ipv6_prefix).trim() : '';
+    if (ipv6Prefix) await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Delegated-IPv6-Prefix',':=',$2)", [username, ipv6Prefix]);
+    if (ipv6Addr) await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Framed-IPv6-Address',':=',$2)", [username, ipv6Addr]);
+    const fup = !suspended && !walled && (opts.fupExceeded || !!opts.fupRateLimit) && opts.fupRateLimit ? String(opts.fupRateLimit) : null;
+    if (walled && !suspended) {
+      const addrList = opts.addressList || 'izn-walled-garden';
+      const rl = opts.restrictedRateLimit || '2M/2M';
+      await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Address-List',':=',$2)", [username, addrList]);
+      await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Rate-Limit',':=',$2)", [username, rl]);
+      await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Reply-Message',':=',$2)", [username, 'Account restricted: please pay outstanding dues to restore service']);
+    } else if (fup) {
+      await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Rate-Limit',':=',$2)", [username, fup]);
+      await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Reply-Message',':=',$2)", [username, 'FUP/data cap reached: speed reduced until next billing cycle']);
+    }
+    // Parental control: a dedicated address list the router uses for filtered
+    // access. Billing restrictions (walled garden / suspension) take precedence,
+    // so the two never compete for the same Mikrotik-Address-List attribute.
+    const parental = !suspended && !walled && !!(opts.parentalAddressList || sub.parental_control_enabled);
+    const parentalList = parental ? (opts.parentalAddressList || PARENTAL_CONTROL_ADDRESS_LIST) : null;
+    if (parentalList) {
+      await client.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Address-List',':=',$2)", [username, parentalList]);
+    }
+    await client.query("INSERT INTO radusergroup(username,groupname,priority) VALUES($1,$2,1)", [username, profile || 'default']);
+    await client.query('COMMIT');
+    return { ok: true, username, profile, walled_garden: walled && !suspended, suspended: suspended && !walled, fup_applied: !!fup, fup_rate_limit: fup,
+      parental_control: parental, parental_address_list: parentalList };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
   }
-  if (profile) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Group',':=',$2)", [username, profile]);
-  if (ip) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Framed-IP-Address',':=',$2)", [username, String(ip)]);
-  // IPv6: static subscriber address and/or delegated prefix (e.g. /56) when
-  // the subscriber record carries them (IPAM v6 pools / manual assignment).
-  const ipv6Addr = sub.ipv6_address ? String(sub.ipv6_address).trim() : '';
-  const ipv6Prefix = sub.ipv6_prefix ? String(sub.ipv6_prefix).trim() : '';
-  if (ipv6Prefix) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Delegated-IPv6-Prefix',':=',$2)", [username, ipv6Prefix]).catch(() => {});
-  if (ipv6Addr) await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Framed-IPv6-Address',':=',$2)", [username, ipv6Addr]).catch(() => {});
-  const fup = !suspended && !walled && (opts.fupExceeded || !!opts.fupRateLimit) && opts.fupRateLimit ? String(opts.fupRateLimit) : null;
-  if (walled && !suspended) {
-    const addrList = opts.addressList || 'izn-walled-garden';
-    const rl = opts.restrictedRateLimit || '2M/2M';
-    await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Address-List',':=',$2)", [username, addrList]);
-    await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Rate-Limit',':=',$2)", [username, rl]);
-    await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Reply-Message',':=',$2)", [username, 'Account restricted: please pay outstanding dues to restore service']);
-  } else if (fup) {
-    await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Rate-Limit',':=',$2)", [username, fup]);
-    await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Reply-Message',':=',$2)", [username, 'FUP/data cap reached: speed reduced until next billing cycle']);
-  }
-  // Parental control: a dedicated address list the router uses for filtered
-  // access. Billing restrictions (walled garden / suspension) take precedence,
-  // so the two never compete for the same Mikrotik-Address-List attribute.
-  const parental = !suspended && !walled && !!(opts.parentalAddressList || sub.parental_control_enabled);
-  const parentalList = parental ? (opts.parentalAddressList || PARENTAL_CONTROL_ADDRESS_LIST) : null;
-  if (parentalList) {
-    await pool.query("INSERT INTO radreply(username,attribute,op,value) VALUES($1,'Mikrotik-Address-List',':=',$2)", [username, parentalList]);
-  }
-  await pool.query("INSERT INTO radusergroup(username,groupname,priority) VALUES($1,$2,1)", [username, profile || 'default']);
-  return { ok: true, username, profile, walled_garden: walled && !suspended, suspended: suspended && !walled, fup_applied: !!fup, fup_rate_limit: fup,
-    parental_control: parental, parental_address_list: parentalList };
 }
 
 /** Remove all RADIUS artifacts for a username (used when a subscriber is deleted or renamed). */

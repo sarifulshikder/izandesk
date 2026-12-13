@@ -428,3 +428,52 @@ below; items deliberately **not** claimed done are listed at the end.
 - AI: aggregate-only external context (agent rows remain field-stripped but
   granular), server-persisted chat history, LLM-call budget accounting,
   confirm-card target resolution display.
+
+## Provisioning correctness (integrations Phase 3B, 13 Dec 2026)
+
+- **MikroTik prints are truthful now.** `rosPrint` propagates transport
+  failures (only a genuine RouterOS `!empty` becomes an empty list). Every
+  API-mode print that previously swallowed errors into `[]` (secret/profile/
+  pool/active/firewall listings and the existence checks inside
+  sync/remove/purge/package/walled-garden flows) uses it, and REST
+  existence probes no longer swallow transport failures either. A transient
+  read failure can no longer masquerade as "secret does not exist".
+- **Empty-password secrets are refused.** `mikrotikSyncPppSecret` returns
+  `ok:false` instead of creating an empty-password secret when the DB has no
+  password and the router has no existing secret (update-preserve behaviour
+  for existing secrets is unchanged — the Pritom/Jwel guard).
+- **Walled-garden provisioning reports step failures.** Swallowed writes in
+  the REST/API ensure flows now surface into their per-step results, and any
+  failed step flips the function's top-level `ok` to false (with
+  `failed_steps`), so the enforcement outbox retries instead of marking the
+  projection done.
+- **Connection manager queueing fixed.** Acquisition is loop-claimed (busy
+  state re-read after every await, so no double-handout), busy connections
+  are never force-closed by an acquirer (the old 30s eviction corrupted
+  in-flight writes), config changes no longer close a busy socket, and
+  waiters whose connection drops reconnect instead of failing.
+- **RADIUS sync is atomic.** `syncSubscriberToRadiusDb` runs deletes+inserts
+  in one transaction under a per-username advisory lock (no auth-outage
+  window, no interleaved suspended/active mixes), preserves the existing
+  radcheck password inside the tx, and refuses to sync at all when no real
+  password exists — the shared `changeme` fallback is gone. Suspended syncs
+  still write only the Reject row.
+- **IPAM reconcile matches imported pools**: exact name, multi-range suffix
+  (`pool-1`), or CIDR containment — imported multi-range pools now actually
+  reconcile. Allocation claims are atomic (`WHERE status='FREE'` /
+  insert-if-absent with conflict on race).
+- **Deleted pools stay deleted**: manual pool deletion appends the source
+  MikroTik pool name to `mikrotik.excluded_pools`, so automation no longer
+  resurrects it within 30 minutes.
+
+Verified: `tsc` clean, all 20 API suites + integration money-path pass.
+Live (in the API container, which holds the WG route): RADIUS refusal on
+empty password with no row created, preserve-on-empty, suspended Reject,
+5-way concurrent sync consistency; router profile lists sequential and
+4-way concurrent all succeed through the manager queue; empty-password
+secret creation refused without any router write. Test rows removed.
+
+Still deferred from the integrations recall: BullMQ Redis-loss fallback,
+ACS task reconciler, persisted scheduler backoff/log templating,
+live-DB restore swap, backup argv/Mongo streaming, OLT host-key/Telnet
+trust, MikroTik TLS verify-by-default, Docker socket/built images.

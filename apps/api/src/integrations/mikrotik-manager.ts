@@ -88,72 +88,68 @@ function dropManaged(key: string, api?: RouterOSAPI) {
   }
 }
 
+function connectionLostError(): Error & { reconnect?: boolean } {
+  const e: any = new Error('MikroTik API connection lost');
+  e.reconnect = true;
+  return e;
+}
+
 export async function acquireMikrotikApi(r: RouterRow, mode: 'API' | 'REST' = 'API'): Promise<RouterOSAPI> {
   const k = keyOf(r, mode);
-  let m = pool.get(k);
   const wantSig = sig(r, mode);
-  if (m && m.configSig !== wantSig) {
-    pool.delete(k);
-    try { await m.api.close(); } catch {}
-    m = undefined;
-  }
-  if (!m) {
-    let p = connecting.get(k);
-    if (!p) {
-      p = connectFresh(r, mode).finally(() => connecting.delete(k));
-      connecting.set(k, p);
-    }
-    try {
-      m = await p;
-      if (!pool.has(k)) pool.set(k, m);
-    } catch (e) {
+  // Loop-claim: after every await (connect, close, queue wait) the busy state
+  // is re-read before claiming, so a connection can never be handed to two
+  // callers or claimed while another caller holds it.
+  for (;;) {
+    let m = pool.get(k);
+    if (m && m.configSig !== wantSig && !m.busy) {
+      // Config changed and nobody is using it: safe to drop + close.
       pool.delete(k);
+      try { await m.api.close(); } catch {}
+      m = undefined;
+    }
+    if (!m) {
+      let p = connecting.get(k);
+      if (!p) {
+        p = connectFresh(r, mode).finally(() => connecting.delete(k));
+        connecting.set(k, p);
+      }
+      try { await p; } catch (e) { pool.delete(k); throw e; }
+      continue;
+    }
+    if (!m.busy && !(m.api as any).connected) {
+      pool.delete(k);
+      try { await m.api.close(); } catch {}
+      continue;
+    }
+    if (!m.busy) {
+      m.busy = true;
+      m.busySince = Date.now();
+      m.lastUsed = Date.now();
+      return m.api;
+    }
+    // Busy: queue instead of force-closing. The old code closed a busy
+    // connection after 30s, corrupting the holder's in-flight writes; the
+    // holder now finishes (its own call timeouts bound the work), and a
+    // dropped connection rejects waiters with a reconnect signal so they
+    // loop around and reconnect instead of failing the operation.
+    try {
+      return await new Promise<RouterOSAPI>((resolve, reject) => {
+        const entry = { resolve, reject };
+        m!.queue.push(entry);
+        setTimeout(() => {
+          const idx = m!.queue.indexOf(entry);
+          if (idx >= 0) {
+            m!.queue.splice(idx, 1);
+            reject(new Error('MikroTik API acquire timeout'));
+          }
+        }, 60_000).unref?.();
+      });
+    } catch (e: any) {
+      if (e?.reconnect) continue;
       throw e;
     }
   }
-  if (m.busy && m.busySince && Date.now() - m.busySince > BUSY_MAX_MS) {
-    pool.delete(k);
-    while (m.queue.length) m.queue.shift()!.reject(new Error('MikroTik API busy timeout'));
-    try { await m.api.close(); } catch {}
-    m = undefined;
-  }
-  if (m && !m.busy && (m.api as any).connected) {
-    m.busy = true;
-    m.busySince = Date.now();
-    m.lastUsed = Date.now();
-    return m.api;
-  }
-  if (m && !m.busy && !(m.api as any).connected) {
-    // stale disconnected connection - reconnect (singleflight)
-    pool.delete(k);
-    try { await m.api.close(); } catch {}
-    m = undefined;
-  }
-  if (!m) {
-    let p = connecting.get(k);
-    if (!p) {
-      p = connectFresh(r, mode).finally(() => connecting.delete(k));
-      connecting.set(k, p);
-    }
-    const fresh = await p;
-    fresh.busy = true;
-    fresh.busySince = Date.now();
-    fresh.lastUsed = Date.now();
-    if (!pool.has(k)) pool.set(k, fresh);
-    return fresh.api;
-  }
-  // busy - wait in queue
-  return await new Promise<RouterOSAPI>((resolve, reject) => {
-    m!.queue.push({ resolve, reject });
-    // safety timeout so callers don't hang forever
-    setTimeout(() => {
-      const idx = m!.queue.findIndex((q) => q.resolve === resolve);
-      if (idx >= 0) {
-        m!.queue.splice(idx, 1);
-        reject(new Error('MikroTik API acquire timeout'));
-      }
-    }, 15_000).unref?.();
-  });
 }
 
 export async function releaseMikrotikApi(r: RouterRow, api: RouterOSAPI, ok: boolean, mode: 'API' | 'REST' = 'API') {
@@ -164,11 +160,13 @@ export async function releaseMikrotikApi(r: RouterRow, api: RouterOSAPI, ok: boo
     return;
   }
   m.lastUsed = Date.now();
-  if (!ok || !(api as any).connected) {
+  if (!ok || !(api as any).connected || m.configSig !== sig(r, mode)) {
+    // Errored, dropped, or config changed under us: never hand this socket
+    // on. Waiters get a reconnect signal and loop back to a fresh connect
+    // instead of failing their whole operation.
     pool.delete(k);
     try { await api.close(); } catch {}
-    // fail queued waiters - they'll reconnect on next acquire
-    while (m.queue.length) m.queue.shift()!.reject(new Error('MikroTik API connection lost'));
+    while (m.queue.length) m.queue.shift()!.reject(connectionLostError());
     return;
   }
   const next = m.queue.shift();

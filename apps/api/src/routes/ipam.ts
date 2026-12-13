@@ -4,6 +4,7 @@ import { pool } from '../db';
 import { asyncHandler, hasNetworkRead, hasNetworkWrite } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
 import { mikrotikSyncPppSecret, mikrotikListIpPools, mikrotikListPppProfiles, mikrotikActiveSessions } from '../integrations/mikrotik';
+import { getCached, invalidateCache } from '../integrations/settings';
 
 /**
  * IP address management (IPAM).
@@ -218,10 +219,29 @@ router.delete('/pools/:id', asyncHandler(async (req, res) => {
   if (!guardWrite(req, res)) return;
   const allocated = (await pool.query(`SELECT COUNT(*)::int AS c FROM ip_addresses WHERE pool_id=$1 AND status='ALLOCATED'`, [req.params.id])).rows[0].c;
   if (allocated > 0) return res.status(409).json({ message: `Pool has ${allocated} allocated address(es); release them first` });
+  const cur = (await pool.query('SELECT id, name, description FROM ip_pools WHERE id=$1', [req.params.id])).rows[0];
+  if (!cur) return res.status(404).json({ message: 'Pool not found' });
   const r = await pool.query('DELETE FROM ip_pools WHERE id=$1 RETURNING id, name', [req.params.id]);
   if (!r.rows[0]) return res.status(404).json({ message: 'Pool not found' });
-  await auditLog({ ...reqActor(req), action: 'IPAM_POOL_DELETE', entity_type: 'ip_pool', entity_id: req.params.id, details: { name: r.rows[0].name } });
-  res.json({ ok: true });
+  // Record the source MikroTik pool in the auto-import exclusion list so the
+  // 30-minute automation does not resurrect a pool the operator just deleted.
+  let excludedAdded: string | null = null;
+  try {
+    const descMatch = String(cur.description || '').match(/Matched from MikroTik pool (.+?) on /);
+    const sourceName = descMatch?.[1] || String(cur.name || '').replace(/-\d+$/, '');
+    const current = String((await getCached('mikrotik.excluded_pools', '6Mbps').catch(() => '6Mbps')) || '')
+      .split(',').map((x: string) => x.trim()).filter(Boolean);
+    if (sourceName && !current.some((x: string) => x.toLowerCase() === sourceName.toLowerCase())) {
+      current.push(sourceName);
+      await pool.query(`INSERT INTO settings(key, category, value, updated_by) VALUES('mikrotik.excluded_pools','network',$1::jsonb,$2)
+        ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+        [JSON.stringify(current.join(',')), (req as any).user?.email || 'system']);
+      invalidateCache();
+      excludedAdded = sourceName;
+    }
+  } catch { /* exclusion is best-effort; the delete itself already committed */ }
+  await auditLog({ ...reqActor(req), action: 'IPAM_POOL_DELETE', entity_type: 'ip_pool', entity_id: req.params.id, details: { name: r.rows[0].name, excluded_from_auto_import: excludedAdded } });
+  res.json({ ok: true, excluded_from_auto_import: excludedAdded });
 }));
 
 /** Expand the pool CIDR into address rows (idempotent). */
@@ -562,12 +582,24 @@ export async function reconcileMikrotikPoolsForRouter(router: any, onlyPool: str
   const izPools = (await pool.query(`SELECT * FROM ip_pools WHERE family='IPv4'`)).rows;
   const results: any[] = [];
   for (const izPool of izPools) {
-    const mtPool = mtPools.find((x: any) => x.name.toLowerCase() === String(izPool.name).toLowerCase())
-      || null;
-    if (!mtPool) continue;
-    if (onlyPool && mtPool.name !== onlyPool && izPool.name !== onlyPool) continue;
     const range = parsePoolRange(izPool.cidr);
     if (!range) continue;
+    // Match by exact name, by imported multi-range suffix (pool-1/pool-2 for
+    // MikroTik pool "pool"), or by CIDR containment in a MikroTik range.
+    // Exact-name-only matching silently never reconciled imported
+    // multi-range pools.
+    const mtPool = mtPools.find((x: any) => {
+      const mtName = String(x.name || '').toLowerCase();
+      const izName = String(izPool.name || '').toLowerCase();
+      if (mtName === izName) return true;
+      if (new RegExp(`^${mtName.replace(/[.*+?^${'${}'}()|[\]\\]/g, '\\$&')}-\\d+$`).test(izName)) return true;
+      return (x.ranges || []).some((rng: string) => {
+        const pr = parsePoolRange(rng);
+        return !!pr && range.lo >= pr.lo && range.hi <= pr.hi;
+      });
+    }) || null;
+    if (!mtPool) continue;
+    if (onlyPool && mtPool.name !== onlyPool && izPool.name !== onlyPool) continue;
     let matched = 0, already = 0;
     const conflicts: any[] = [];
     const unmatched: any[] = [];
@@ -594,11 +626,18 @@ export async function reconcileMikrotikPoolsForRouter(router: any, onlyPool: str
         conflicts.push({ address: ip, username, reason: `subscriber already has static IP ${sub.ip_address}` });
         continue;
       }
-      // allocate: registry row FREE/absent -> ALLOCATED to this subscriber
+      // Allocate atomically: claim only a still-FREE row (or insert-if-absent).
+      // A concurrent manual allocation between the read above and this write
+      // must surface as a conflict, never a silent double-handout.
+      let claimed: any = null;
       if (existing) {
-        await pool.query(`UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL, updated_at=now() WHERE id=$1`, [existing.id, sub.id]);
+        claimed = (await pool.query(`UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL, updated_at=now() WHERE id=$1 AND status='FREE' RETURNING id`, [existing.id, sub.id])).rows[0] || null;
       } else {
-        await pool.query(`INSERT INTO ip_addresses(pool_id, ip, status, subscriber_id, assigned_at) VALUES($1,$2,'ALLOCATED',$3,now())`, [izPool.id, ip, sub.id]);
+        claimed = (await pool.query(`INSERT INTO ip_addresses(pool_id, ip, status, subscriber_id, assigned_at) VALUES($1,$2,'ALLOCATED',$3,now()) ON CONFLICT (pool_id, ip) DO NOTHING RETURNING id`, [izPool.id, ip, sub.id])).rows[0] || null;
+      }
+      if (!claimed) {
+        conflicts.push({ address: ip, username, reason: 'address was allocated concurrently; left for manual review' });
+        continue;
       }
       if (!sub.ip_address) {
         await pool.query('UPDATE subscribers SET ip_address=$2, updated_at=now() WHERE id=$1', [sub.id, ip]);

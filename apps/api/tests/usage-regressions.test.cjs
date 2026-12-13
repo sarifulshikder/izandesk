@@ -26,7 +26,8 @@ const DHAKA_MONTH = "date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka') AT TIM
 function makeDb(handlers) {
   const calls = [];
   const original = db.pool.query;
-  db.pool.query = async function (text, params) {
+  const originalConnect = db.pool.connect;
+  const runner = async function (text, params) {
     const call = { sql: String(text).replace(/\s+/g, ' ').trim(), params: params || [] };
     calls.push(call);
     for (const h of handlers) {
@@ -37,7 +38,9 @@ function makeDb(handlers) {
     }
     return { rows: [] };
   };
-  return { calls, restore: () => { db.pool.query = original; } };
+  db.pool.query = runner;
+  db.pool.connect = async () => ({ query: runner, release: () => {} });
+  return { calls, restore: () => { db.pool.query = original; db.pool.connect = originalConnect; } };
 }
 
 function portalToken() {

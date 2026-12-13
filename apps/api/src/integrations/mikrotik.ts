@@ -9,6 +9,23 @@ import { recordPollMetric } from '../infra/metrics';
 
 export type RouterRow = any;
 
+
+/** RouterOS API print with truthful errors: only a genuine "!empty"/missing
+ *  result becomes an empty list. Transport/protocol failures THROW instead
+ *  of masquerading as "no such entries" — the old `` turned
+ *  a transient read failure into add/remove decisions on stale assumptions
+ *  (notably wiping or duplicating PPP secrets). */
+export async function rosPrint(api: any, path: string, params: any[] = []): Promise<any[]> {
+  try {
+    const out = params.length ? await api.write(path, params) : await api.write(path);
+    return Array.isArray(out) ? out : [];
+  } catch (e: any) {
+    const m = String(e?.message || e || '');
+    if (/!empty|no such item|no such command/i.test(m)) return [];
+    throw e;
+  }
+}
+
 const insecureAgent = new https.Agent({ rejectUnauthorized: false });
 const strictAgentCache = new Map<string, https.Agent>();
 
@@ -105,7 +122,7 @@ async function readRawActiveSessions(r: RouterRow): Promise<any[]> {
   const api = await acquireMikrotikApi(r, 'API');
   let ok = false;
   try {
-    const arr: any = await api.write('/ppp/active/print').catch(() => []);
+    const arr: any = await rosPrint(api, '/ppp/active/print');
     ok = true;
     return Array.isArray(arr) ? arr : [];
   } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
@@ -294,7 +311,7 @@ export async function mikrotikTelemetry(r: RouterRow) {
     const api = await acquireMikrotikApi(r, 'API');
     let ok = false;
     try {
-      const [resource, ident] = await Promise.all([api.write('/system/resource/print'), api.write('/system/identity/print').catch(()=>[])]);
+      const [resource, ident] = await Promise.all([api.write('/system/resource/print'), rosPrint(api, '/system/identity/print')]);
       const reso: any = (resource && resource[0]) || {};
       const totalMem = Number(reso['total-memory'] || 0);
       const freeMem = Number(reso['free-memory'] || 0);
@@ -407,7 +424,7 @@ export async function mikrotikListPppSecrets(r: RouterRow) {
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const arr: any[] = await api.write('/ppp/secret/print').catch(() => []) as any;
+    const arr: any[] = await rosPrint(api, '/ppp/secret/print');
     return (arr || []).map((x: any) => ({
       name: String(x.name || ''),
       password: String(x.password || ''),
@@ -445,7 +462,7 @@ export async function mikrotikListPppProfiles(r: RouterRow) {
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const arr: any[] = await api.write('/ppp/profile/print').catch(() => []) as any;
+    const arr: any[] = await rosPrint(api, '/ppp/profile/print');
     return (arr || []).map(mapItem).filter((x) => x.name);
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
@@ -471,14 +488,14 @@ export async function mikrotikListIpPools(r: RouterRow): Promise<{ pools: Mikrot
   if (mode === 'REST') {
     const o = rosOpts(r, 'REST') as any;
     const arr: any[] = await restFetch(o, '/ip/pool').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ip/pool'); throw e; }) as any;
-    const used: any[] = await restFetch(o, '/ip/pool/used').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ip/pool/used'); throw e; }).catch(() => []) as any;
+    const used: any[] = await restFetch(o, '/ip/pool/used').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ip/pool/used'); throw e; }) as any;
     return { pools: (Array.isArray(arr) ? arr : []).map(mapPool).filter((p) => p.name), used: (Array.isArray(used) ? used : []).map(mapUsed) };
   }
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const arr: any[] = await api.write('/ip/pool/print').catch(() => []) as any;
-    const used: any[] = await api.write('/ip/pool/used/print').catch(() => []) as any;
+    const arr: any[] = await rosPrint(api, '/ip/pool/print');
+    const used: any[] = await rosPrint(api, '/ip/pool/used/print');
     return { pools: (arr || []).map(mapPool).filter((p) => p.name), used: (used || []).map(mapUsed) };
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
@@ -504,7 +521,7 @@ export async function mikrotikListHotspotUsers(r: RouterRow) {
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const arr: any[] = await api.write('/ip/hotspot/user/print').catch(() => []) as any;
+    const arr: any[] = await rosPrint(api, '/ip/hotspot/user/print');
     return (arr || []).map(mapItem).filter((x) => x.name);
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
@@ -534,7 +551,7 @@ export async function mikrotikListHotspotProfiles(r: RouterRow) {
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const arr: any[] = await api.write('/ip/hotspot/user/profile/print').catch(() => []) as any;
+    const arr: any[] = await rosPrint(api, '/ip/hotspot/user/profile/print');
     return (arr || []).map(mapItem).filter((x) => x.name);
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
@@ -570,7 +587,7 @@ export async function mikrotikSyncPackage(r: RouterRow, p: any) {
     // if SIMPLE queue requested, also try to ensure a simple queue template exists (optional)
     if (String(p.queue_type||'').toUpperCase() === 'SIMPLE') {
       try {
-        const qs: any[] = await restFetch(o, `/queue/simple?name=${encodeURIComponent('pkg-'+profileName)}`).catch(()=>[]) as any;
+        const qs: any[] = await restFetch(o, `/queue/simple?name=${encodeURIComponent('pkg-'+profileName)}`) as any;
         const mu = Number(p.upload_mbps ?? p.download_mbps ?? 0);
         const md = Number(p.download_mbps ?? p.upload_mbps ?? 0);
         const maxLimit = mu > 0 && md > 0 ? `${mu}M/${md}M` : '0M/0M';
@@ -593,7 +610,7 @@ export async function mikrotikSyncPackage(r: RouterRow, p: any) {
   const aw = <T>(p: Promise<T>) => Promise.race([p, tmo]);
   try {
     let ref = profileName;
-    const allProfiles: any[] = await aw(api.write('/ppp/profile/print').catch(()=>[]) as any);
+    const allProfiles: any[] = await aw(rosPrint(api, '/ppp/profile/print'));
     const existing = (allProfiles || []).find((x: any) => String(x.name) === profileName);
     if (existing) {
       await aw(api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=rate-limit=${rate}`, `=comment=IzanDesk:${p.name}`]));
@@ -608,7 +625,7 @@ export async function mikrotikSyncPackage(r: RouterRow, p: any) {
         const mu = Number(p.upload_mbps ?? p.download_mbps ?? 0);
         const md = Number(p.download_mbps ?? p.upload_mbps ?? 0);
         const maxLimit = mu > 0 && md > 0 ? `${mu}M/${md}M` : '0M/0M';
-        const allQs: any[] = await aw(api.write('/queue/simple/print').catch(()=>[]) as any);
+        const allQs: any[] = await aw(rosPrint(api, '/queue/simple/print'));
         const q = (allQs || []).find((x: any) => String(x.name) === qn);
         if (q) await aw(api.write('/queue/simple/set', [`=.id=${q['.id']}`, `=max-limit=${maxLimit}`, `=comment=IzanDesk:${p.name}`]));
         else await aw(api.write('/queue/simple/add', [`=name=${qn}`, '=target=0.0.0.0/0', `=max-limit=${maxLimit}`, `=comment=IzanDesk:${p.name}`, '=disabled=yes']));
@@ -658,6 +675,9 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
       await restSend(o, 'PATCH', `/ppp/secret/${id}`, body).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PATCH',`/ppp/secret/${id}`,body); throw e; });
       return { ok: true, action: 'updated', mode: 'REST', ...(preservePassword ? { password_preserved: true } : {}) };
     } else {
+      // Never create a secret with an empty password: it can never
+      // authenticate the real CPE and silently looks provisioned.
+      if (!password) return { ok: false, reason: 'no password recorded for subscriber and no existing secret on router' };
       await restSend(o, 'PUT', `/ppp/secret`, body).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PUT',`/ppp/secret`,body); throw e; });
       return { ok: true, action: 'created', mode: 'REST' };
     }
@@ -666,13 +686,14 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ppp/secret/print').catch(()=>[]) as any;
+    const all: any[] = await rosPrint(api, '/ppp/secret/print');
     const existing = (all || []).find((x:any)=>String(x.name)===username);
     if (existing) {
       const preservePassword = !password;
       await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, ...(preservePassword ? [] : [`=password=${password}`]), `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
       return { ok: true, action: 'updated', mode: 'API', ...(preservePassword ? { password_preserved: true } : {}) };
     } else {
+      if (!password) return { ok: false, reason: 'no password recorded for subscriber and no existing secret on router' };
       await api.write('/ppp/secret/add', [`=name=${username}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
       return { ok: true, action: 'created', mode: 'API' };
     }
@@ -699,7 +720,7 @@ export async function mikrotikSetPppSecretDisabled(r: RouterRow, username: strin
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ppp/secret/print').catch(() => []) as any;
+    const all: any[] = await rosPrint(api, '/ppp/secret/print');
     const existing = (all || []).find((x: any) => String(x.name) === uname);
     if (!existing) return { ok: true, action: 'not_found', mode: 'API' };
     await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, `=disabled=${flag}`]);
@@ -724,7 +745,7 @@ export async function mikrotikRemovePppSecret(r: RouterRow, username: string) {
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ppp/secret/print').catch(()=>[]) as any;
+    const all: any[] = await rosPrint(api, '/ppp/secret/print');
     const existing = (all || []).find((x:any)=>String(x.name)===uname);
     if (existing) { await api.write('/ppp/secret/remove', [`=.id=${existing['.id']}`]); return { ok: true, action: 'removed', mode: 'API' }; }
     return { ok: true, action: 'not_found', mode: 'API' };
@@ -762,12 +783,12 @@ export async function mikrotikPurgePppUser(r: RouterRow, username: string) {
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const actives: any[] = await api.write('/ppp/active/print').catch(()=>[]) as any;
+    const actives: any[] = await rosPrint(api, '/ppp/active/print');
     let activeRemoved = 0;
     for (const m of (actives || []).filter((x:any)=>String(x.name)===uname)) {
       try { await api.write('/ppp/active/remove', [`=.id=${m['.id']}`]); activeRemoved++; } catch {}
     }
-    const secrets: any[] = await api.write('/ppp/secret/print').catch(()=>[]) as any;
+    const secrets: any[] = await rosPrint(api, '/ppp/secret/print');
     const existing = (secrets || []).find((x:any)=>String(x.name)===uname);
     let secretAction = 'not_found';
     if (existing) { await api.write('/ppp/secret/remove', [`=.id=${existing['.id']}`]); secretAction = 'removed'; }
@@ -795,7 +816,7 @@ export async function mikrotikEnsureWalledGarden(r: RouterRow, opts: { profileNa
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ppp/profile/print').catch(()=>[]) as any;
+    const all: any[] = await rosPrint(api, '/ppp/profile/print');
     const existing = (all || []).find((x:any)=>String(x.name)===profileName);
     if (existing) await api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=rate-limit=${rate}`, `=comment=${comment}`]);
     else await api.write('/ppp/profile/add', [`=name=${profileName}`, `=rate-limit=${rate}`, `=comment=${comment}`]);
@@ -831,7 +852,7 @@ export async function mikrotikEnsureParentalProfile(r: RouterRow, opts: { profil
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ppp/profile/print').catch(() => []) as any;
+    const all: any[] = await rosPrint(api, '/ppp/profile/print');
     const existing = (all || []).find((x: any) => String(x.name) === profileName);
     const extra = rate ? [`=rate-limit=${rate}`] : [];
     if (existing) await api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=comment=${comment}`, ...extra]);
@@ -872,7 +893,7 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
   const ensureRest = async (o:any) => {
     // 1) allow DNS for walled-garden users
     try {
-      const fwf: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':dns')}`).catch(()=>[]) as any;
+      const fwf: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':dns')}`) as any;
       if (!Array.isArray(fwf) || !fwf.length) {
         await restSend(o, 'PUT', '/ip/firewall/filter', { chain: 'forward', 'src-address-list': list, protocol: 'udp', 'dst-port': '53', action: 'accept', comment: commentTag + ':dns' } as any).catch(()=>restSend(o,'PUT','/ip/firewall/filter',{ chain:'forward','src-address-list':list,protocol:'udp','dst-port':'53',action:'accept',comment: commentTag + ':dns' }));
       }
@@ -880,11 +901,11 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
     } catch (e:any) { results.steps.dns = { ok:false, error:e.message }; }
     // 2) allow access to portal host (dst-nat accept + forward accept, ordered above drop-other)
     try {
-      const nat1: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':allow-portal')}`).catch(()=>[]) as any;
+      const nat1: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':allow-portal')}`) as any;
       if (!Array.isArray(nat1) || !nat1.length) {
-        await restSend(o, 'PUT', '/ip/firewall/nat', { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80,443', 'dst-address': portalIp, action: 'accept', comment: commentTag + ':allow-portal' }).catch(()=>{});
+        await restSend(o, 'PUT', '/ip/firewall/nat', { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80,443', 'dst-address': portalIp, action: 'accept', comment: commentTag + ':allow-portal' });
       }
-      const fwf1: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':portal-fw')}`).catch(()=>[]) as any;
+      const fwf1: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':portal-fw')}`) as any;
       if (!Array.isArray(fwf1) || !fwf1.length) {
         // RouterOS `filter/add` has no `place` parameter; add then move above drop-other.
         await restSend(o, 'PUT', '/ip/firewall/filter', { chain: 'forward', 'src-address-list': list, 'dst-address': portalIp, protocol: 'tcp', 'dst-port': '80,443', action: 'accept', comment: commentTag + ':portal-fw' } as any);
@@ -893,34 +914,34 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
     } catch (e:any) { results.steps.allowPortal = { ok:false, error:e.message }; }
     // 3) redirect HTTP to portal
     try {
-      const nat2: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':redirect-http')}`).catch(()=>[]) as any;
+      const nat2: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':redirect-http')}`) as any;
       const body:any = { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80', action: 'dst-nat', 'to-addresses': portalIp, 'to-ports': '80', comment: commentTag + ':redirect-http' };
       if (Array.isArray(nat2) && nat2.length) {
-        await restSend(o, 'PATCH', `/ip/firewall/nat/${nat2[0]['.id']||nat2[0].id}`, body).catch(()=>{});
+        await restSend(o, 'PATCH', `/ip/firewall/nat/${nat2[0]['.id']||nat2[0].id}`, body);
         results.steps.redirect = { ok: true, action: 'updated' };
       } else {
-        await restSend(o, 'PUT', '/ip/firewall/nat', body).catch(()=>{});
+        await restSend(o, 'PUT', '/ip/firewall/nat', body);
         results.steps.redirect = { ok: true, action: 'created' };
       }
     } catch (e:any) { results.steps.redirect = { ok:false, error:e.message }; }
     // 4) optional drop other forwarded traffic for walled users (keeps isolation strong)
     try {
-      const fwd: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':drop-other')}`).catch(()=>[]) as any;
+      const fwd: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':drop-other')}`) as any;
       if (!Array.isArray(fwd) || !fwd.length) {
-        await restSend(o, 'PUT', '/ip/firewall/filter', { chain: 'forward', 'src-address-list': list, action: 'drop', comment: commentTag + ':drop-other' }).catch(()=>{});
+        await restSend(o, 'PUT', '/ip/firewall/filter', { chain: 'forward', 'src-address-list': list, action: 'drop', comment: commentTag + ':drop-other' });
       }
       results.steps.dropOther = { ok: true, note: 'other forwarding dropped for walled-garden list (DNS/portal rules should be ordered above)' };
     } catch (e:any) { results.steps.dropOther = { ok:false, error:e.message }; }
     // ordering: accept rules (dns + portal-fw) must sit above drop-other
     try {
-      const fw: any[] = await restFetch(o, `/ip/firewall/filter`).catch(()=>[]) as any;
+      const fw: any[] = await restFetch(o, `/ip/firewall/filter`) as any;
       const list3 = (fw||[]).filter((x:any)=>String(x.comment||'').startsWith(commentTag + ':'));
       const dropId = String((list3.find((x:any)=>String(x.comment)===commentTag+':drop-other')||{})['.id']||'');
       if (dropId) {
         const pfw = list3.find((x:any)=>String(x.comment)===commentTag+':portal-fw');
         const dnsR = list3.find((x:any)=>String(x.comment)===commentTag+':dns');
-        if (pfw?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': pfw['.id'], destination: dropId }).catch(()=>{});
-        if (dnsR?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': dnsR['.id'], destination: pfw?.['.id']||dropId }).catch(()=>{});
+        if (pfw?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': pfw['.id'], destination: dropId });
+        if (dnsR?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': dnsR['.id'], destination: pfw?.['.id']||dropId });
       }
       results.steps.ordering = { ok: true };
     } catch (e:any) { results.steps.ordering = { ok:false, error:e.message }; }
@@ -934,13 +955,13 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
       // dns allow
       try {
         const fw = await safe('/ip/firewall/filter/print') as any[]; const ex = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':dns');
-        if (!ex) await api.write('/ip/firewall/filter/add', [`=chain=forward`,`=src-address-list=${list}`,`=protocol=udp`,`=dst-port=53`,`=action=accept`,`=comment=${commentTag}:dns`]).catch(()=>{});
+        if (!ex) await api.write('/ip/firewall/filter/add', [`=chain=forward`,`=src-address-list=${list}`,`=protocol=udp`,`=dst-port=53`,`=action=accept`,`=comment=${commentTag}:dns`]);
         results.steps.dns = { ok:true };
       } catch(e:any){ results.steps.dns={ok:false,error:e.message}; }
       // allow portal host (dst-nat accept + forward accept, ordered above drop-other)
       try {
         const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':allow-portal');
-        if (!ex) await api.write('/ip/firewall/nat/add', [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80,443`,`=dst-address=${portalIp}`,`=action=accept`,`=comment=${commentTag}:allow-portal`]).catch(()=>{});
+        if (!ex) await api.write('/ip/firewall/nat/add', [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80,443`,`=dst-address=${portalIp}`,`=action=accept`,`=comment=${commentTag}:allow-portal`]);
         // RouterOS `filter/add` has no `place` parameter; add then explicitly
         // `move` above `drop-other`. Do NOT swallow errors — surface them.
         const fw = await safe('/ip/firewall/filter/print') as any[]; const exf = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':portal-fw');
@@ -954,8 +975,8 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
       try {
         const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':redirect-http');
         const params = [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80`,`=action=dst-nat`,`=to-addresses=${portalIp}`,`=to-ports=80`,`=comment=${commentTag}:redirect-http`];
-        if (ex) await api.write('/ip/firewall/nat/set', [`=.id=${ex['.id']}`, ...params.slice(0)]).catch(()=>{});
-        else await api.write('/ip/firewall/nat/add', params).catch(()=>{});
+        if (ex) await api.write('/ip/firewall/nat/set', [`=.id=${ex['.id']}`, ...params.slice(0)]);
+        else await api.write('/ip/firewall/nat/add', params);
         results.steps.redirect = { ok:true, action: ex?'updated':'created' };
       } catch(e:any){ results.steps.redirect={ok:false,error:e.message}; }
       // drop other
@@ -986,7 +1007,8 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
     await ensureApi();
   } else {
     return { ok: false, error: 'Router is not in API/REST mode; configure walled-garden redirect rules on NAS manually (address-list/firewall/nat/dns)', mode };
-  }
+  }  const failedSteps = Object.entries(results.steps || {}).filter(([, v]: any) => v && v.ok === false).map(([k]) => k);
+  if (failedSteps.length) { results.ok = false; results.failed_steps = failedSteps; }
   return results;
 }
 
@@ -1012,7 +1034,7 @@ export async function mikrotikAddressListAdd(r: RouterRow, opts: { list: string;
   try {
     // print-all + filter in JS: query-style print with no match replies !empty,
     // which node-routeros surfaces as an UNKNOWNREPLY exception.
-    const all: any[] = await api.write('/ip/firewall/address-list/print').catch(() => []) as any;
+    const all: any[] = await rosPrint(api, '/ip/firewall/address-list/print');
     if ((all || []).some((x: any) => String(x.list) === list && String(x.address) === address)) return { ok: true, action: 'exists', list, address, mode: 'API' };
     await api.write('/ip/firewall/address-list/add', [`=list=${list}`, `=address=${address}`, `=comment=${comment}`]);
     return { ok: true, action: 'added', list, address, mode: 'API' };
@@ -1038,7 +1060,7 @@ export async function mikrotikAddressListRemove(r: RouterRow, opts: { list: stri
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ip/firewall/address-list/print').catch(() => []) as any;
+    const all: any[] = await rosPrint(api, '/ip/firewall/address-list/print');
     const ex = (all || []).find((x: any) => String(x.list) === list && String(x.address) === address);
     if (!ex) return { ok: true, action: 'not_found', list, address, mode: 'API' };
     await api.write('/ip/firewall/address-list/remove', [`=.id=${ex['.id']}`]);
@@ -1075,7 +1097,7 @@ export async function mikrotikAddressListRemoveByComment(r: RouterRow, opts: { l
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ip/firewall/address-list/print').catch(() => []) as any;
+    const all: any[] = await rosPrint(api, '/ip/firewall/address-list/print');
     const hits = (all || []).filter(matches);
     const removed: string[] = [];
     for (const ex of hits) {
@@ -1100,7 +1122,7 @@ export async function mikrotikActiveAddressForUser(r: RouterRow, username: strin
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const rows: any[] = await api.write('/ppp/active/print').catch(() => []) as any;
+    const rows: any[] = await rosPrint(api, '/ppp/active/print');
     const m = (rows || []).find((x: any) => String(x.name) === uname);
     return m?.address ? String(m.address) : null;
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
@@ -1144,7 +1166,7 @@ export async function mikrotikProvisionWireGuard(r: RouterRow, cfg: { ifName: st
     else await restSend(o,'PUT',`/interface/wireguard/peers`, peerBody).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PUT',`/interface/wireguard/peers`, peerBody); throw e; });
 
     // get router public key for hub
-    const ifaces2: any[] = await restFetch(o, `/interface/wireguard?name=${encodeURIComponent(ifName)}`).catch(()=>[]) as any;
+    const ifaces2: any[] = await restFetch(o, `/interface/wireguard?name=${encodeURIComponent(ifName)}`) as any;
     const pub = Array.isArray(ifaces2) && ifaces2[0] ? (ifaces2[0]['public-key'] || ifaces2[0].public_key || null) : null;
     return { ok: true, mode: 'REST', interface: ifName, router_public_key: pub };
   }
@@ -1227,7 +1249,7 @@ export async function mikrotikDisconnectPppUser(r: RouterRow, username: string) 
   const api = await acquireMikrotikApi(r, 'API');
   let __ok = true;
   try {
-    const all: any[] = await api.write('/ppp/active/print').catch(()=>[]) as any;
+    const all: any[] = await rosPrint(api, '/ppp/active/print');
     const matches = (all || []).filter((x:any)=>String(x.name)===uname);
     let removed = 0;
     for (const m of matches) {
@@ -1250,7 +1272,7 @@ export async function mikrotikPppPlan(r: RouterRow, username: string): Promise<{
     const api = await acquireMikrotikApi(r, 'API');
     let ok = true;
     try {
-      const arr: any[] = await api.write('/ppp/secret/print').catch(() => []) as any;
+      const arr: any[] = await rosPrint(api, '/ppp/secret/print');
       ok = true;
       secret = (arr || []).find((x: any) => String(x.name) === username);
     } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
@@ -1276,7 +1298,7 @@ export async function mikrotikProfileSpeeds(r: RouterRow): Promise<Array<{ name:
     const api = await acquireMikrotikApi(r, 'API');
     let ok = true;
     try {
-      const arr: any = await api.write('/ppp/profile/print').catch(() => []);
+      const arr: any = await rosPrint(api, '/ppp/profile/print');
       ok = true;
       rows = Array.isArray(arr) ? arr : [];
     } finally { await releaseMikrotikApi(r, api, ok, 'API'); }
