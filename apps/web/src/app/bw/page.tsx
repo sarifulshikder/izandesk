@@ -178,8 +178,10 @@ export default function BwPage() {
     const inv = (detail?.invoices || []).find((i: any) => i.id === invoiceId) || invoices.find(i => i.id === invoiceId);
     const amount = Number(payForm.amount || inv?.due_amount || 0);
     if (!(amount > 0)) throw new Error('Enter a payment amount');
+    const reference = payForm.reference.trim();
+    if (!reference) throw new Error('Enter the payment reference (bank/trx/cheque no.) — required so a retried submission cannot double-post');
     await apiFetch<any>(`/api/bw/invoices/${invoiceId}/payments`, { method: 'POST', body: JSON.stringify({
-      amount, method: payForm.method, reference: payForm.reference || undefined, notes: payForm.notes || undefined,
+      amount, method: payForm.method, reference, notes: payForm.notes || undefined,
     }) }, token);
     setPayForm({ amount: '', method: 'CASH', reference: '', notes: '' });
     if (selectedClient) await openClient(selectedClient);
@@ -437,7 +439,7 @@ export default function BwPage() {
                       <div className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
                         <label className="block"><span className="form-label">Amount</span><input type="number" className="form-control" value={payForm.amount} onChange={e => setPayForm({ ...payForm, amount: e.target.value })} placeholder={String(openInvoices[0]?.due_amount || '')} /></label>
                         <label className="block"><span className="form-label">Method</span><select className="form-control" value={payForm.method} onChange={e => setPayForm({ ...payForm, method: e.target.value })}>{['CASH', 'BANK', 'BKASH', 'NAGAD', 'ROCKET', 'CHEQUE'].map(m => <option key={m}>{m}</option>)}</select></label>
-                        <label className="block"><span className="form-label">Reference</span><input className="form-control" value={payForm.reference} onChange={e => setPayForm({ ...payForm, reference: e.target.value })} /></label>
+                        <label className="block"><span className="form-label">Reference *</span><input className="form-control" value={payForm.reference} onChange={e => setPayForm({ ...payForm, reference: e.target.value })} placeholder="Bank/trx/cheque no. (required)" /></label>
                         <button onClick={() => payInvoice(openInvoices[0].id)} disabled={busy === 'invoice-pay-' + openInvoices[0].id} className="btn btn-success"><Wallet className="w-4 h-4" />Record</button>
                       </div>
                     </div>

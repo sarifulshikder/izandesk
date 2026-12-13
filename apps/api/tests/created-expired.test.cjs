@@ -81,7 +81,7 @@ async function invoicingExclusionTest() {
   const fake = makeDb(settingsHandlers);
   try {
     await billing.runBatchInvoicing({});
-    const q = fake.calls.find((c) => has(c, 'SELECT s.* FROM subscribers s WHERE COALESCE(s.monthly_bill,0) > 0'));
+    const q = fake.calls.find((c) => has(c, 'SELECT s.* FROM subscribers s WHERE COALESCE(s.price_override,s.monthly_bill,0) > 0'));
     check('runBatchInvoicing excludes created-EXPIRED', !!q && has(q, "NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION')"));
     check('runBatchInvoicing still excludes TERMINATED', !!q && has(q, "s.status <> 'TERMINATED'"));
   } finally { fake.restore(); }

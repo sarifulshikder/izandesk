@@ -243,3 +243,77 @@ allows) verified against the running API/DB.
   duplicate retry detected, second 100 BDT payment cleared 60 due and credited
   exactly 40 advance, both rows `applied_at` set, one finance row per payment.
   The subscriber, invoice and ledger rows were removed afterwards.
+
+## Phase 2 — remaining money/accounting correctness (13 Dec 2026)
+
+Follow-up to the Phase 0 + Phase 1 commit (`6f89922`), implementing the nine
+remaining items from the billing audit recall. Each was tested in the fake-DB
+suites and the money items were re-verified live on the dev stack with
+throwaway rows (removed afterwards).
+
+- **Invoice cancel / forced reissue can no longer strand money.** Cancelling
+  an invoice that has payments applied, linked completed payments, or advance
+  credit consumed into it now returns 409 (transactional check-and-cancel).
+  Forced reissue in `generateInvoiceForSubscriber` refuses credit-applied
+  invoices instead of deleting them and destroying the consumed credit.
+- **Central invoicing eligibility + agreed price.** `generateInvoiceForSubscriber`
+  skips TERMINATED, created-EXPIRED (`CREATION`), auto-discovered and
+  non-POSTPAID (FREE/PREPAID) subscribers on every path, and bills
+  `price_override` when set (batch selection updated to match).
+- **SMS paths no longer truncate money.** SMS ingest uses the same
+  `webhookAmountMatchesPayment` binding as signed webhooks (exact amount for
+  `PACKAGE_PURCHASE`/wallet recharges — a partial SMS can no longer complete a
+  package purchase). Manual SMS matching records the full SMS amount; the
+  remainder becomes advance credit inside `recordPaymentAndReactivate`.
+- **Activation/renewal ledger is transactional.** `activateCreatedExpired` no
+  longer deducts the cash recharge amount from pre-existing `excess_amount`
+  (advance payers were double-charged). `renewSubscriber` and
+  `activateCreatedExpired` now post wallet/finance/journal rows inside the
+  money transaction via `postPaymentLedgerTx`, keyed by `payment_ref`; a
+  ledger failure rolls the payment back instead of being swallowed.
+- **Durable, ordered reactivation.** `reactivateSubscriber` commits the ACTIVE
+  state and the enforcement-outbox row in one transaction. `enqueueEnforcement`
+  supersedes older PENDING/FAILED jobs per subscriber; the outbox worker
+  heartbeats claims, uses a 10-minute stale window, supersedes stale claims
+  overtaken by newer jobs, and never claims a row a newer job has passed.
+- **FUP desired-vs-applied.** `executeFupDecision` reverts `fup_exceeded`/
+  `fup_blocked` when the authoritative network application fails (RADIUS DB
+  for RADIUS mode, router secret sync for ROUTER mode), so the next sweep
+  retries instead of seeing an unchanged flag and never re-applying. Live
+  CoA failure alone does not revert (RADIUS reply still throttles the next
+  session) but is recorded as `retry_pending` in the enforcement log.
+- **BW wholesale billing.** `uq_bw_invoices_client_period` partial unique
+  index + advisory-locked generate (duplicate period → 409); BW payments
+  require a reference/idempotency key, replay duplicates idempotently
+  (`uq_bw_payments_invoice_reference`), and reject overpayments instead of
+  truncating them. Finance rows are keyed by the BW payment id. Paid/partial
+  BW invoices can no longer be cancelled.
+- **No orphaned provider checkouts.** Portal, staff and reseller-wallet
+  checkouts insert the PENDING payment row before creating the provider
+  session, then attach the session outcome (`FAILED` on provider failure).
+- **Holder-checked scheduler locks.** Locks carry a unique holder per
+  acquisition with heartbeat renewal and release (`withSchedulerLock`);
+  due/FUP/outbox/messaging sweeps use it, and the manual
+  `/suspension/evaluate` + `/fup/evaluate` routes run through the same locked
+  wrappers (409 while a sweep is already running).
+- **Auto-discovered confirmation UI.** The Subscribers page has a "Needs
+  Confirmation" filter (API: `?auto_discovered=1`), an "Auto-found" badge, and
+  a Confirm action (billing roles) backed by the audited
+  `POST /api/subscribers/:id/confirm-auto-discovered` endpoint with an
+  `AUTO_DISCOVERED_CONFIRMED` audit-log entry. The 7 real auto-found accounts
+  were left flagged for the operator.
+
+### Verification
+
+- `tsc --noEmit` clean; web lint 0 errors (18 pre-existing warnings).
+- All 20 API suites pass (billing 54 incl. 11 new Phase 2 checks,
+  created-expired 38, package-purchase 23, portal-security 17 updated for the
+  row-first checkout), plus real-Postgres `integration-money-path` 14/14.
+- Live: cancel-with-payments → 409; created-EXPIRED excess preserved (200)
+  with wallet+finance posted once; BW generate duplicate → 409, payment
+  without reference / overpayment → 400, exact payment PAID, duplicate
+  reference replayed, paid BW cancel blocked; staff checkout persisted a
+  bindable PENDING row with its session URL; scheduler lock holder semantics
+  (second acquire blocked, wrong-holder renew fails, re-acquire after
+  release); auto-discovered filter + confirm endpoint round-trip. All test
+  rows removed afterwards.

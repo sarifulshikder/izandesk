@@ -229,6 +229,13 @@ router.post('/:id/wallet/recharge-gateway', asyncHandler(async (req, res) => {
   const pluginMeta = kernel?.listPlugins().find(p => p.type === 'PAYMENT_GATEWAY' && (p.id === gateway || p.id === `payment-${gateway}` || p.name.toLowerCase().includes(gateway)));
   const plugin = pluginMeta ? kernel?.getPlugin(pluginMeta.id)?.instance : null;
   const payment_ref = `REW-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  // PENDING row first, provider session second (same orphan-session guard as
+  // the portal/staff checkouts): a DB failure must never strand a live
+  // gateway session with no bindable payment.
+  await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose)
+    VALUES($1,NULL,NULL,$2,$3,$4,'BDT','PENDING',NULL,NULL,$5::jsonb,'RESELLER_WALLET_RECHARGE')`,
+    [payment_ref, gateway, req.body?.method || null, amount,
+      JSON.stringify({ purpose: 'RESELLER_WALLET_RECHARGE', reseller_id: req.params.id })]);
   let checkout: any = { ok: false, gateway, message: 'Payment plugin not available' };
   if (plugin && typeof plugin.createCheckoutSession === 'function') {
     try {
@@ -240,13 +247,14 @@ router.post('/:id/wallet/recharge-gateway', asyncHandler(async (req, res) => {
       });
     } catch (e: any) { checkout = { ok: false, gateway, message: e.message }; }
   }
-  await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response)
-    VALUES($1,NULL,NULL,$2,$3,$4,'BDT','PENDING',$5,$6,$7::jsonb)`,
-    [payment_ref, gateway, req.body?.method || null, amount, checkout.paymentUrl || checkout.approvalUrl || null, checkout.clientSecret || null,
+  await pool.query(`UPDATE payments SET checkout_url=$2, client_secret=$3, gateway_response=$4::jsonb, updated_at=now() WHERE payment_ref=$1`,
+    [payment_ref, checkout.paymentUrl || checkout.approvalUrl || null, checkout.clientSecret || null,
       // Flatten provider IDs (bKash paymentID lives under checkout.raw.create) so the
       // provider callback can find the payment and route it to wallet crediting.
       JSON.stringify({ purpose: 'RESELLER_WALLET_RECHARGE', reseller_id: req.params.id, checkout,
-        paymentID: checkout?.raw?.create?.paymentID || checkout?.paymentID || null })]);
+        paymentID: checkout?.raw?.create?.paymentID || checkout?.paymentID || null })]).catch((e: any) => {
+      console.error('[resellers] failed to attach wallet checkout session', payment_ref, e?.message);
+    });
   res.json({ ok: true, payment_ref, checkout, note: 'Wallet credited only after verified gateway confirmation (webhook).' });
 }));
 

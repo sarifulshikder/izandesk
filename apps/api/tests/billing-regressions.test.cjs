@@ -45,7 +45,7 @@ async function invoiceCreditTest() {
   let count = 0;
   const fake = makeDb([
     ...settingsHandlers,
-    { when: (c) => has(c, 'SELECT id, invoice_number FROM invoices WHERE subscriber_id'), return: { rows: [] } },
+    { when: (c) => has(c, 'FROM invoices WHERE subscriber_id'), return: { rows: [] } },
     { when: (c) => has(c, 'SELECT COUNT(*)::int as c FROM invoices WHERE invoice_number LIKE'), return: () => ({ rows: [{ c: count++ }] }) },
     { when: (c) => has(c, 'SELECT COALESCE(excess_amount,0)::numeric AS excess FROM subscribers'), return: { rows: [{ excess: 30 }] } },
     { when: (c) => has(c, 'UPDATE subscribers SET excess_amount=COALESCE(excess_amount,0)-'), return: { rows: [] } },
@@ -78,7 +78,7 @@ async function invoiceRetryTest() {
   const numbers = [];
   const fake = makeDb([
     ...settingsHandlers,
-    { when: (c) => has(c, 'SELECT id, invoice_number FROM invoices WHERE subscriber_id'), return: { rows: [] } },
+    { when: (c) => has(c, 'FROM invoices WHERE subscriber_id'), return: { rows: [] } },
     { when: (c) => has(c, 'SELECT COUNT(*)::int as c FROM invoices WHERE invoice_number LIKE'), return: () => ({ rows: [{ c: count++ }] }) },
     {
       when: (c) => has(c, 'INSERT INTO invoices ('),
@@ -109,7 +109,7 @@ async function invoiceTaxTest() {
   let count = 0;
   const fake = makeDb([
     ...settingsHandlers,
-    { when: (c) => has(c, 'SELECT id, invoice_number FROM invoices WHERE subscriber_id'), return: { rows: [] } },
+    { when: (c) => has(c, 'FROM invoices WHERE subscriber_id'), return: { rows: [] } },
     { when: (c) => has(c, 'SELECT COUNT(*)::int as c FROM invoices WHERE invoice_number LIKE'), return: () => ({ rows: [{ c: count++ }] }) },
     { when: (c) => has(c, 'INSERT INTO invoices ('), return: { rows: [{ id: 'inv-tax', invoice_number: 'INV-TAX' }] } },
     { when: (c) => has(c, 'INSERT INTO invoice_items'), return: { rows: [] } },
@@ -293,6 +293,92 @@ function amountBindingTests() {
   ) === false);
 }
 
+async function phase2GuardTests() {
+  settings.invalidateCache();
+  // Central invoicing eligibility: TERMINATED / CREATION / auto-discovered
+  // subscribers are never monthly-invoiced, on any path.
+  for (const [name, sub] of [
+    ['terminated', { id: 'g1', status: 'TERMINATED', monthly_bill: 100 }],
+    ['created-expired', { id: 'g2', status: 'EXPIRED', suspension_source: 'CREATION', monthly_bill: 100 }],
+    ['auto-discovered', { id: 'g3', status: 'ACTIVE', auto_discovered: true, monthly_bill: 100 }],
+  ]) {
+    const fake = makeDb([...settingsHandlers]);
+    try {
+      const r = await billing.generateInvoiceForSubscriber(sub, { cycleDate: new Date('2026-11-01T00:00:00Z') });
+      check(`invoice guard: ${name} subscriber skipped`, r.skipped === true && !fake.calls.some((c) => has(c, 'INSERT INTO invoices (')));
+    } finally { fake.restore(); }
+  }
+  // PREPAID billing mode is renewal-driven, never monthly-invoiced.
+  {
+    const fake = makeDb([
+      ...settingsHandlers,
+      { when: (c) => has(c, 'FROM subscriber_billing_settings sbs'), return: { rows: [{ billing_mode: 'PREPAID' }] } },
+    ]);
+    try {
+      const r = await billing.generateInvoiceForSubscriber({ id: 'g4', status: 'ACTIVE', monthly_bill: 100 }, { cycleDate: new Date('2026-11-01T00:00:00Z') });
+      check('invoice guard: PREPAID subscriber skipped', r.skipped === true && /prepaid/i.test(String(r.reason || '')));
+    } finally { fake.restore(); }
+  }
+  // price_override is the billed amount, not monthly_bill.
+  {
+    let count = 90;
+    const fake = makeDb([
+      ...settingsHandlers,
+      { when: (c) => has(c, 'FROM invoices WHERE subscriber_id'), return: { rows: [] } },
+      { when: (c) => has(c, 'SELECT COUNT(*)::int as c FROM invoices WHERE invoice_number LIKE'), return: () => ({ rows: [{ c: count++ }] }) },
+      { when: (c) => has(c, 'INSERT INTO invoices ('), return: { rows: [{ id: 'inv-po', invoice_number: 'INV-PO' }] } },
+    ]);
+    try {
+      const r = await billing.generateInvoiceForSubscriber({ id: 'g5', status: 'ACTIVE', monthly_bill: 100, price_override: 80 }, { cycleDate: new Date('2026-11-01T00:00:00Z') });
+      const insert = fake.calls.find((c) => has(c, 'INSERT INTO invoices ('));
+      check('invoice: price_override billed instead of monthly_bill', r.ok === true && Number(insert?.params[10]) === 80 && Number(insert?.params[13]) === 80);
+    } finally { fake.restore(); }
+  }
+  // Forced reissue must refuse an invoice that consumed advance credit.
+  {
+    const fake = makeDb([
+      ...settingsHandlers,
+      { when: (c) => has(c, 'FROM invoices WHERE subscriber_id'), return: { rows: [{ id: 'inv-credit', invoice_number: 'INV-1', paid_amount: 0, due_amount: 70, discount: 30, metadata: { advance_credit_applied: 30 } }] } },
+      { when: (c) => has(c, 'FROM payments WHERE invoice_id=$1'), return: { rows: [{ paid_sum: 0 }] } },
+    ]);
+    try {
+      const r = await billing.generateInvoiceForSubscriber({ id: 'g6', status: 'ACTIVE', monthly_bill: 100 }, { cycleDate: new Date('2026-11-01T00:00:00Z'), force: true });
+      check('invoice: forced reissue refused when advance credit applied', r.skipped === true && /cannot reissue/i.test(String(r.reason || '')) && !fake.calls.some((c) => has(c, 'DELETE FROM invoices')));
+    } finally { fake.restore(); }
+  }
+}
+
+async function phase2SmsPackageTest() {
+  const fake = makeDb([
+    { when: (c) => has(c, 'INSERT INTO payment_sms_events'), return: (c) => ({ rows: [{ id: 'sms-pkg', amount: c.params[4] }] }) },
+    { when: (c) => has(c, 'SELECT * FROM payments WHERE gateway=$1 AND trx_id=$2 ORDER BY'), return: { rows: [{ status: 'PENDING', payment_ref: 'PAY-PKG', amount: 500, subscriber_id: 's7', purpose: 'PACKAGE_PURCHASE' }] } },
+    { when: (c) => has(c, 'UPDATE payment_sms_events SET status'), return: { rows: [{ id: 'sms-pkg' }] } },
+  ]);
+  try {
+    const result = await billing.ingestMfsSmsEvent({ gateway: 'bkash', trx_id: 'TRX-SMS-PKG', amount: 400 });
+    check('sms: partial amount cannot complete a PACKAGE_PURCHASE', result.recorded == null && /does not match/i.test(String(result.reason || '')));
+    check('sms: partial package SMS records no payment', !fake.calls.some((c) => has(c, 'INSERT INTO payments')));
+  } finally { fake.restore(); }
+}
+
+async function phase2SchedulerLockTest() {
+  const fake = makeDb([
+    { when: (c) => has(c, 'INSERT INTO billing_scheduler_locks'), return: { rows: [{ name: 'due-test' }] } },
+    { when: (c) => has(c, 'UPDATE billing_scheduler_locks SET locked_until'), return: { rows: [{ name: 'due-test' }] } },
+    { when: (c) => has(c, 'DELETE FROM billing_scheduler_locks'), return: { rows: [] } },
+  ]);
+  try {
+    const holder = await billing.acquireSchedulerLock('due-test', 60_000);
+    check('lock: acquire returns a unique holder token', typeof holder === 'string' && holder.includes('pid:'));
+    const renewed = await billing.renewSchedulerLock('due-test', holder, 60_000);
+    const renewCall = fake.calls.find((c) => has(c, 'UPDATE billing_scheduler_locks SET locked_until'));
+    check('lock: renew is holder-checked', renewed === true && has(renewCall, 'holder=$3') && renewCall.params[2] === holder);
+    await billing.releaseSchedulerLock('due-test', holder);
+    const delCall = fake.calls.find((c) => has(c, 'DELETE FROM billing_scheduler_locks'));
+    check('lock: release is holder-checked', !!delCall && delCall.params[1] === holder);
+  } finally { fake.restore(); }
+}
+
 function timezoneFormatTest() {
   const formatted = settings.formatInTimezone(new Date('2026-11-29T10:43:09.465Z'), 'Asia/Dhaka');
   check('timezone: user-facing timestamp uses Asia/Dhaka', formatted === '2026-11-29 16:43:09 GMT+6');
@@ -310,6 +396,9 @@ function timezoneFormatTest() {
   await manualSuspensionTest();
   await abandonedCheckoutTest();
   await smsBindingTests();
+  await phase2GuardTests();
+  await phase2SmsPackageTest();
+  await phase2SchedulerLockTest();
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((err) => {

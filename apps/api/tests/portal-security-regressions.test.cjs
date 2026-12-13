@@ -76,10 +76,16 @@ async function checkoutTests() {
     check('checkout: never returns gateway_response', result.gateway_response === undefined);
     check('checkout: never returns a client secret', !JSON.stringify(result).includes('client_secret'));
     check('checkout: never returns a provider token', !JSON.stringify(result).includes('"token"'));
+    // Row-first flow: the PENDING row is inserted before the provider call,
+    // then the session outcome is attached with an UPDATE. Both stored
+    // payloads must stay allowlisted (purpose only, no tokens/raw dumps).
     const insert = fake.calls.find((c) => has(c, 'INSERT INTO payments('));
-    const stored = JSON.parse(insert.params[9]);
+    const stored = JSON.parse(insert.params[7]);
     check('checkout: stored metadata is allowlisted', stored.purpose === 'ADVANCE_PAYMENT' && !stored.token && !stored.raw && !stored.clientSecret);
-    check('checkout: external return_url is not forwarded', !JSON.stringify(insert.params).includes('evil.example'));
+    const attach = fake.calls.find((c) => has(c, 'UPDATE payments SET checkout_url'));
+    const attached = attach ? JSON.parse(attach.params[3]) : null;
+    check('checkout: provider outcome attached to the pre-created row', !!attached && attached.purpose === 'ADVANCE_PAYMENT' && !attached.token && !attached.raw && !attached.clientSecret);
+    check('checkout: external return_url is not forwarded', !JSON.stringify(insert.params).includes('evil.example') && !JSON.stringify(attach?.params || []).includes('evil.example'));
 
     process.env.PORTAL_MAX_ADVANCE_AMOUNT = '100';
     let capped = false;

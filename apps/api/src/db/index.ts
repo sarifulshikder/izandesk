@@ -2359,6 +2359,15 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_migration_rows_batch ON migration_rows(batch_id, row_no);
     CREATE INDEX IF NOT EXISTS idx_migration_rows_subscriber ON migration_rows(subscriber_id) WHERE subscriber_id IS NOT NULL;
   `).catch(e => console.error('[DB] BD parity schema error', e.message));
+
+  // BW wholesale billing guards (separate statements: legacy duplicates must
+  // not abort the migration above, they only skip the index with a warning).
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_bw_invoices_client_period
+    ON bw_invoices(bw_client_id, period_start) WHERE status <> 'CANCELLED'`)
+    .catch((e: any) => console.warn('[DB] bw invoice period unique index skipped:', e.message));
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_bw_payments_invoice_reference
+    ON bw_payments(invoice_id, reference) WHERE reference IS NOT NULL AND reference <> ''`)
+    .catch((e: any) => console.warn('[DB] bw payment reference unique index skipped:', e.message));
 }
 
 export { pool };

@@ -380,6 +380,16 @@ router.post('/clients/:id/invoices/generate', asyncHandler(async (req, res) => {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
+    // Serialize generators for the same client+period, then re-check inside
+    // the transaction: the pre-transaction dup check raced, so two concurrent
+    // requests could double-bill the period. The partial unique index
+    // (uq_bw_invoices_client_period) is the final guard.
+    await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`bw-invoice:${req.params.id}:${range.start}`]);
+    const dupInTx = await db.query(`SELECT id FROM bw_invoices WHERE bw_client_id=$1 AND period_start=$2::date AND status <> 'CANCELLED' LIMIT 1`, [req.params.id, range.start]);
+    if (dupInTx.rows[0]) {
+      await db.query('ROLLBACK');
+      return res.status(409).json({ message: `An invoice already exists for ${range.period}` });
+    }
     const inv = await db.query(
       `INSERT INTO bw_invoices(invoice_no, bw_client_id, period_start, period_end, issue_date, due_date, subtotal, discount, tax, total, paid_amount, due_amount, status, notes)
        VALUES($1,$2,$3::date,$4::date,$5::date,$6::date,$7,0,$8,$9,0,$9,'UNPAID',$10) RETURNING *`,
@@ -395,8 +405,9 @@ router.post('/clients/:id/invoices/generate', asyncHandler(async (req, res) => {
     await db.query('COMMIT');
     await auditLog({ ...reqActor(req), action: 'bw.invoice.generate', entity_type: 'bw_invoice', entity_id: inv.rows[0].id, details: { client_id: req.params.id, period: range.period, total } });
     res.status(201).json({ ok: true, data: { ...inv.rows[0], items: lines } });
-  } catch (e) {
+  } catch (e: any) {
     await db.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') return res.status(409).json({ message: `An invoice already exists for ${range.period}` });
     throw e;
   } finally {
     db.release();
@@ -407,7 +418,7 @@ router.post('/invoices/:id/cancel', asyncHandler(async (req, res) => {
   if (!guardWrite(req, res)) return;
   const cur = await pool.query('SELECT * FROM bw_invoices WHERE id=$1', [req.params.id]);
   if (!cur.rows[0]) return res.status(404).json({ message: 'BW invoice not found' });
-  if (String(cur.rows[0].status) === 'PAID') return res.status(400).json({ message: 'Paid invoice cannot be cancelled' });
+  if (String(cur.rows[0].status) === 'PAID' || Number(cur.rows[0].paid_amount || 0) > 0) return res.status(400).json({ message: 'Invoice with payments cannot be cancelled' });
   const r = await pool.query(`UPDATE bw_invoices SET status='CANCELLED', updated_at=now() WHERE id=$1 RETURNING *`, [req.params.id]);
   await auditLog({ ...reqActor(req), action: 'bw.invoice.cancel', entity_type: 'bw_invoice', entity_id: req.params.id, details: { reason: req.body?.reason || null } });
   res.json({ ok: true, data: r.rows[0] });
@@ -417,15 +428,28 @@ router.post('/invoices/:id/payments', asyncHandler(async (req, res) => {
   if (!guardWrite(req, res)) return;
   const amount = Number(req.body?.amount || 0);
   if (!(amount > 0)) return res.status(400).json({ message: 'amount must be > 0' });
+  // Every BW payment needs a caller reference (bank/trx/cheque no.) or an
+  // idempotency key: without one a retried submission double-posts cash.
+  const reference = String(req.body?.reference || req.body?.idempotency_key || '').trim();
+  if (!reference) return res.status(400).json({ message: 'reference (or idempotency_key) is required for BW payments' });
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
     const inv = (await db.query('SELECT * FROM bw_invoices WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
     if (!inv) { await db.query('ROLLBACK'); return res.status(404).json({ message: 'BW invoice not found' }); }
     if (String(inv.status) === 'CANCELLED') { await db.query('ROLLBACK'); return res.status(400).json({ message: 'Cancelled invoice cannot receive payment' }); }
+    // Idempotent retry: same invoice + reference already posted -> replay.
+    const dupPay = await db.query(`SELECT * FROM bw_payments WHERE invoice_id=$1 AND reference=$2 ORDER BY created_at DESC LIMIT 1`, [inv.id, reference]);
+    if (dupPay.rows[0]) {
+      await db.query('ROLLBACK');
+      return res.json({ ok: true, duplicate: true, payment: dupPay.rows[0], invoice: inv });
+    }
     const due = Math.max(0, Number(inv.due_amount || 0));
     if (!(due > 0)) { await db.query('ROLLBACK'); return res.status(400).json({ message: 'Invoice has no outstanding amount' }); }
-    const applied = Math.min(amount, due);
+    // Overpayment is rejected, never silently truncated: the excess used to
+    // vanish (only `due` was recorded, the rest of the customer's money lost).
+    if (amount > due + 0.01) { await db.query('ROLLBACK'); return res.status(400).json({ message: `Payment amount ${amount} exceeds invoice due ${due}` }); }
+    const applied = round2(amount);
     const paid = round2(Number(inv.paid_amount || 0) + applied);
     const newDue = round2(due - applied);
     const status = newDue <= 0 ? 'PAID' : 'PARTIAL';
@@ -433,14 +457,14 @@ router.post('/invoices/:id/payments', asyncHandler(async (req, res) => {
     const pay = await db.query(
       `INSERT INTO bw_payments(bw_client_id, invoice_id, amount, method, reference, paid_at, notes, created_by)
        VALUES($1,$2,$3,$4,$5,COALESCE($6::timestamptz,now()),$7,$8) RETURNING *`,
-      [inv.bw_client_id, inv.id, applied, String(req.body?.method || 'CASH').toUpperCase(), req.body?.reference || null,
+      [inv.bw_client_id, inv.id, applied, String(req.body?.method || 'CASH').toUpperCase(), reference,
         req.body?.paid_at || null, req.body?.notes || null, (req as any).user?.email || 'system'],
     );
     await db.query(
       `INSERT INTO finance_transactions(txn_date, txn_type, method, amount, currency, reference_type, reference_id, description, created_by)
        VALUES(COALESCE($1::date,CURRENT_DATE),'INCOME',$2,$3,'BDT','BW_INVOICE',$4,$5,$6)`,
       [req.body?.paid_at ? String(req.body.paid_at).slice(0, 10) : null, String(req.body?.method || 'CASH').toUpperCase(),
-        applied, inv.id, `Dedicated BW payment ${inv.invoice_no}`, (req as any).user?.email || 'system'],
+        applied, pay.rows[0].id, `Dedicated BW payment ${inv.invoice_no}`, (req as any).user?.email || 'system'],
     );
     await db.query('COMMIT');
     await auditLog({ ...reqActor(req), action: 'bw.invoice.payment', entity_type: 'bw_invoice', entity_id: inv.id, details: { amount: applied, method: req.body?.method || 'CASH' } });

@@ -305,6 +305,19 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
   const payment_ref = `PORTAL-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   const cleanReturnUrl = safeReturnUrl(b.return_url, requestOrigin);
   const cleanCancelUrl = safeReturnUrl(b.cancel_url, requestOrigin);
+  const packageView = pkg ? { id: pkg.id, name: pkg.name, price: Number(pkg.price || 0), validity_value: pkg.validity_value, validity_unit: pkg.validity_unit } : null;
+
+  // Insert the PENDING payment row BEFORE creating the provider session.
+  // Previously the provider session was created first, so a DB failure left a
+  // live gateway checkout (the customer could have paid) with no bindable
+  // payment row. Now the row exists first; the provider outcome is attached
+  // with an UPDATE, and a provider failure marks the row FAILED.
+  await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',NULL,NULL,$8::jsonb,$9,$10::uuid) RETURNING id, payment_ref, status`,
+    [payment_ref, invoice?.id || null, subId, gateway, b.method || 'portal', amount, configuredCurrency,
+     JSON.stringify({ gateway, mode: cfg?.mode || 'SANDBOX', purpose: purposeRaw, package_id: pkg?.id || null, package: packageView, ...(cleanReturnUrl ? { return_to: cleanReturnUrl } : {}) }),
+     purposeRaw, pkg?.id || null]);
+
   // With no loaded plugin, a sandbox-allowed checkout is a synthetic URL, not
   // a failure. Keep the placeholder ok until a real plugin explicitly fails.
   let checkout: any = { ok: true, simulated: true };
@@ -325,6 +338,9 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
   // the same-origin simulated checkout. Production and LIVE mode still fail
   // closed: no synthetic success can be minted there.
   if ((checkout?.ok === false && !simulateAllowed) || (!plugin && !simulateAllowed) || (simulated && !simulateAllowed)) {
+    await pool.query(`UPDATE payments SET status='FAILED',
+        gateway_response=COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now()
+      WHERE payment_ref=$1`, [payment_ref, JSON.stringify({ gateway, message: checkout?.message || null })]).catch(() => {});
     throw httpError(503, checkout?.message || `Payment gateway '${gateway}' is not configured for online checkout.`);
   }
   if (simulated) {
@@ -339,7 +355,6 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
   }
 
   const checkout_url = checkout.paymentUrl || checkout.approvalUrl || null;
-  const packageView = pkg ? { id: pkg.id, name: pkg.name, price: Number(pkg.price || 0), validity_value: pkg.validity_value, validity_unit: pkg.validity_unit } : null;
   // Persist only the minimum provider metadata needed for later verification.
   // In particular a bKash grant token or a plugin `raw` dump is never stored.
   const gatewayResponse = {
@@ -354,9 +369,13 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
     package: packageView,
     ...(cleanReturnUrl ? { return_to: cleanReturnUrl } : {}),
   };
-  await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)
-    VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$9,$10::jsonb,$11,$12::uuid) RETURNING id, payment_ref, status`,
-    [payment_ref, invoice?.id || null, subId, gateway, b.method || 'portal', amount, configuredCurrency, checkout_url, checkout.clientSecret || null, JSON.stringify(gatewayResponse), purposeRaw, pkg?.id || null]);
+  await pool.query(`UPDATE payments SET checkout_url=$2, client_secret=$3, gateway_response=$4::jsonb, updated_at=now()
+    WHERE payment_ref=$1`,
+    [payment_ref, checkout_url, checkout.clientSecret || null, JSON.stringify(gatewayResponse)]).catch((e: any) => {
+      // The PENDING row already binds this payment_ref to any provider
+      // callback; a failed attach must not orphan the live session.
+      console.error('[payments] failed to attach checkout session to payment row', payment_ref, e?.message);
+    });
   return {
     ok: true,
     payment_ref,

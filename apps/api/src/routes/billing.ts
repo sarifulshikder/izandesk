@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent } from '../integrations/billing';
+import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent, runDuePolicySweepLocked, runFupSweepLocked } from '../integrations/billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { mikrotikProvisionWalledGardenRedirect } from '../integrations/mikrotik';
 import crypto = require('crypto');
@@ -118,12 +118,37 @@ router.post('/invoices/generate', asyncHandler(async (req, res) => {
 
 router.post('/invoices/:id/cancel', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
-  const existing = (await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [req.params.id])).rows[0];
-  if (!existing) return res.status(404).json({ message: 'Invoice not found' });
-  if (!(await assertSubscriberOwnership(req, res, String(existing.subscriber_id || '')))) return;
-  const inv = (await pool.query("UPDATE invoices SET status='CANCELLED', updated_at=now() WHERE id=$1 RETURNING *", [req.params.id])).rows[0];
-  if (inv.subscriber_id) await recalcSubscriberDue(inv.subscriber_id);
-  res.json({ ok: true, invoice: inv });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existing = (await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+    if (!existing) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Invoice not found' }); }
+    if (!(await assertSubscriberOwnership(req, res, String(existing.subscriber_id || '')))) { await client.query('ROLLBACK'); return; }
+    // Cancelling an invoice that holds money strands it: payments stay posted
+    // in the finance ledger while the debt disappears, and advance credit
+    // consumed at generation is never returned to the subscriber. Refuse
+    // cancellation whenever money has touched the row (payments applied,
+    // linked completed payments, or advance credit consumed into it).
+    const meta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
+    const creditApplied = Number(meta.advance_credit_applied || 0) + Number(existing.discount || 0);
+    const linked = (await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS paid_sum, COUNT(*)::int AS c FROM payments WHERE invoice_id=$1 AND status='COMPLETED'`, [req.params.id])).rows[0];
+    if (Number(existing.paid_amount || 0) > 0 || creditApplied > 0 || Number(linked?.paid_sum || 0) > 0 || Number(linked?.c || 0) > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ message: 'Invoice has payments or applied advance credit and cannot be cancelled. Reverse the payments first.' });
+    }
+    const inv = (await client.query("UPDATE invoices SET status='CANCELLED', updated_at=now() WHERE id=$1 RETURNING *", [req.params.id])).rows[0];
+    if (inv.subscriber_id) {
+      const dueRes = await client.query(`SELECT COALESCE(SUM(GREATEST(due_amount,0)),0)::numeric(12,2) AS due FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE')`, [inv.subscriber_id]);
+      await client.query('UPDATE subscribers SET current_due=$2, updated_at=now() WHERE id=$1', [inv.subscriber_id, Number(dueRes.rows[0]?.due || 0)]);
+    }
+    await client.query('COMMIT');
+    res.json({ ok: true, invoice: inv });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }));
 
 router.get('/policies', asyncHandler(async (_req, res) => {
@@ -198,14 +223,18 @@ router.delete('/tax-profiles/:id', asyncHandler(async (req, res) => {
 
 router.post('/suspension/evaluate', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
-  await ensureOverdueInvoiceStatuses();
-  const result = await evaluateDuePolicies();
+  // Manual triggers take the same holder-checked, heartbeat-renewed lock as
+  // the scheduler sweep; without it a manual click could run the whole due
+  // policy concurrently with the periodic sweep.
+  const result: any = await runDuePolicySweepLocked();
+  if (result?.skipped === 'lock') return res.status(409).json({ message: 'A due-policy sweep is already running; try again shortly', ...result });
   res.json(result);
 }));
 
 router.post('/fup/evaluate', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
-  const result = await runFupEnforcementSweep();
+  const result: any = await runFupSweepLocked();
+  if (result?.skipped === 'lock') return res.status(409).json({ message: 'A FUP sweep is already running; try again shortly', ...result });
   res.json(result);
 }));
 
@@ -406,9 +435,13 @@ router.post('/payments/sms/:id/match', asyncHandler(async (req, res) => {
   const due = Math.max(0, Number(invoice.due_amount || 0));
   if (!(due > 0)) return res.status(400).json({ message: 'Invoice has no outstanding amount' });
   const applied = +Math.min(smsAmount, due).toFixed(2);
+  // Record the FULL SMS amount: recordPaymentAndReactivate allocates up to
+  // the due and posts any remainder to the subscriber's advance credit
+  // (excess_amount). Recording only min(sms,due) silently kept the
+  // overpayment remainder out of the customer's account.
   const result = await recordPaymentAndReactivate({
     gateway: String(ev.gateway || 'bkash'),
-    amount: applied,
+    amount: smsAmount,
     invoice_id: invoice.id,
     subscriber_id: invoice.subscriber_id,
     trx_id: ev.trx_id || undefined,
@@ -419,7 +452,7 @@ router.post('/payments/sms/:id/match', asyncHandler(async (req, res) => {
     status: 'COMPLETED',
   });
   const payment = result?.payment || null;
-  const note = String(b.note || '').trim() || `Matched manually${smsAmount > applied ? ` (SMS ${smsAmount}, applied ${applied})` : ''}`;
+  const note = String(b.note || '').trim() || `Matched manually${smsAmount > applied ? ` (SMS ${smsAmount}, applied ${applied} to invoice, ${+(smsAmount - applied).toFixed(2)} credited as advance)` : ''}`;
   const upd = await pool.query(
     `UPDATE payment_sms_events
         SET status='MATCHED', matched_payment_id=$2, matched_invoice_id=$3, matched_payment_ref=$4,
@@ -779,6 +812,15 @@ router.post('/payments/checkout', asyncHandler(async (req, res) => {
   const plugin = pluginMeta ? kernel?.getPlugin(pluginMeta.id)?.instance : null;
   const payment_ref = b.payment_ref || `PAY-${Date.now()}-${Math.random().toString(36).slice(2,8).toUpperCase()}`;
 
+  // Insert the PENDING payment row BEFORE creating the provider session. The
+  // old order created the gateway session first: a DB failure then left a
+  // live provider checkout (customer could pay) with no bindable payment row.
+  const inserted = await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',NULL,NULL,$8::jsonb,COALESCE($9::text,'INVOICE_PAYMENT'),NULLIF($10::text,'')::uuid) RETURNING *`,
+    [payment_ref, invoice?.id || null, subscriber?.id || null, gateway, b.method || null, amount, b.currency || 'BDT',
+     JSON.stringify({ gateway, purpose: b.purpose || 'INVOICE_PAYMENT', package_id: b.package_id || null }),
+     b.purpose || null, b.package_id || null]);
+
   let checkout: any = { ok: false, gateway, message: 'Payment plugin not available' };
   if (plugin && typeof plugin.createCheckoutSession === 'function') {
     try {
@@ -794,10 +836,14 @@ router.post('/payments/checkout', asyncHandler(async (req, res) => {
     checkout = { ok: true, gateway, paymentUrl: sandboxCheckoutUrl(payment_ref, amount, gateway, b.return_url), simulated: true };
   }
 
-  const p = await pool.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, checkout_url, client_secret, gateway_response, purpose, package_id)
-    VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$9,$10::jsonb,COALESCE($11::text,'INVOICE_PAYMENT'),NULLIF($12::text,'')::uuid) RETURNING *`,
-    [payment_ref, invoice?.id || null, subscriber?.id || null, gateway, b.method || null, amount, b.currency || 'BDT', checkout.paymentUrl || checkout.approvalUrl || null, checkout.clientSecret || null, JSON.stringify(checkout),
-     b.purpose || null, b.package_id || null]);
+  const checkoutUrl = checkout.paymentUrl || checkout.approvalUrl || null;
+  // Attach the provider session to the pre-created row. If this update fails
+  // the PENDING row still binds by payment_ref when the provider calls back.
+  const p = await pool.query(`UPDATE payments SET checkout_url=$2, client_secret=$3,
+      gateway_response=COALESCE(gateway_response,'{}'::jsonb) || $4::jsonb, updated_at=now()
+    WHERE payment_ref=$1 RETURNING *`,
+    [payment_ref, checkoutUrl, checkout.clientSecret || null, JSON.stringify(checkout)]).catch(() => ({ rows: [inserted.rows[0]] }));
+  if (!p.rows[0]) p.rows = [inserted.rows[0]];
 
   res.json({ ok: true, payment: p.rows[0], checkout });
 }));

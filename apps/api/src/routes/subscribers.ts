@@ -454,6 +454,7 @@ function buildFilters(req: any, bizToday: string) {
   const expiringRaw = str(req.query.expiring_days || req.query.expiring || req.query.expiring_soon);
   const expiringTomorrow = str(req.query.expiring_tomorrow);
   const validityExpired = str(req.query.validity_expired || req.query.expired_validity);
+  const autoDiscovered = str(req.query.auto_discovered || req.query.needs_confirmation);
   const where: string[] = [];
   const params: any[] = [];
   if (q) {
@@ -485,6 +486,13 @@ function buildFilters(req: any, bizToday: string) {
   if (validityExpired === '1' || validityExpired === 'true' || validityExpired === 'yes') {
     params.push(bizToday);
     where.push(`s.expiry_date < $${params.length}::date AND s.status NOT IN ('TERMINATED')`);
+  }
+  // Auto-discovered review queue: accounts found automatically on a router
+  // stay flagged (no invoicing/enforcement) until a human confirms them.
+  if (autoDiscovered === '1' || autoDiscovered === 'true' || autoDiscovered === 'yes') {
+    where.push(`COALESCE(s.auto_discovered,false) = true`);
+  } else if (autoDiscovered === '0' || autoDiscovered === 'false' || autoDiscovered === 'no') {
+    where.push(`COALESCE(s.auto_discovered,false) = false`);
   }
   if (expiringTomorrow === '1' || expiringTomorrow === 'true' || expiringRaw.toLowerCase() === 'tomorrow') {
     params.push(bizToday);
@@ -1170,6 +1178,26 @@ router.put('/:id', asyncHandler(async (req, res) => {
  * (or an explicit day count) and optionally record a payment that clears dues
  * and auto-reactivates the subscriber (PPP/RADIUS/CoA). */
 const RENEW_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR'];
+
+/** Confirm an auto-discovered subscriber: a human has verified the router-
+ *  found account, so it leaves the review queue and normal invoicing /
+ *  expiry enforcement applies from the next runs. Billing roles only. */
+router.post('/:id/confirm-auto-discovered', asyncHandler(async (req: any, res) => {
+  const role = String(req.user?.role || '');
+  if (!['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(role)) {
+    return res.status(403).json({ message: 'Only billing staff can confirm an auto-discovered subscriber' });
+  }
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
+  if (!(existing.auto_discovered === true || existing.auto_discovered === 't')) {
+    return res.json({ ok: true, already_confirmed: true, subscriber: sanitizeSubscriber(existing) });
+  }
+  const updated = (await pool.query(`UPDATE subscribers SET auto_discovered=false, updated_at=now() WHERE id=$1 RETURNING *`, [req.params.id])).rows[0];
+  await auditLog({ ...reqActor(req), action: 'AUTO_DISCOVERED_CONFIRMED', entity_type: 'subscriber', entity_id: String(req.params.id), details: { client_code: existing.client_code, username: existing.username, auto_discovered_at: existing.auto_discovered_at || null } }).catch(() => {});
+  res.json({ ok: true, subscriber: sanitizeSubscriber(updated) });
+}));
+
 router.post('/:id/renew', asyncHandler(async (req, res) => {
   const role = String((req as any).user?.role || '');
   if (!RENEW_ROLES.includes(role)) return res.status(403).json({ message: 'Only Super Admin / Billing Operator can renew subscribers' });

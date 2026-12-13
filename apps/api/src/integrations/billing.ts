@@ -104,25 +104,52 @@ async function nextInvoiceNumber(cycleDate: Date) {
 }
 
 export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDate?: Date; force?: boolean } = {}) {
-  const monthly = Number(sub.monthly_bill || 0);
+  // The agreed price wins: a subscriber with a price_override is billed that
+  // amount, not the package/default monthly_bill (renewSubscriber already
+  // used the override; invoicing did not, so override customers were billed
+  // the wrong amount every month).
+  const monthly = sub.price_override != null && Number.isFinite(Number(sub.price_override))
+    ? Number(sub.price_override)
+    : Number(sub.monthly_bill || 0);
   if (!(monthly > 0)) return { skipped: true, reason: 'no monthly bill', subscriber_id: sub.id };
+  // Central eligibility gate: the single-invoice path previously invoiced
+  // TERMINATED, created-EXPIRED and auto-discovered subscribers that the
+  // batch run already excluded. These accounts are never monthly-billed.
+  const subStatus = String(sub.status || '').toUpperCase();
+  if (subStatus === 'TERMINATED') return { skipped: true, reason: 'terminated subscriber', subscriber_id: sub.id };
+  if (String(sub.suspension_source || '').toUpperCase() === 'CREATION') {
+    return { skipped: true, reason: 'created-EXPIRED subscriber is billed only by recharge', subscriber_id: sub.id };
+  }
+  if (sub.auto_discovered === true || sub.auto_discovered === 't') {
+    return { skipped: true, reason: 'auto-discovered subscriber awaiting confirmation', subscriber_id: sub.id };
+  }
   const settings = (await pool.query(
     `SELECT sbs.*, tp.rate AS tax_profile_rate, tp.name AS tax_profile_name
      FROM subscriber_billing_settings sbs LEFT JOIN tax_profiles tp ON tp.id=sbs.tax_profile_id
      WHERE sbs.subscriber_id=$1`, [sub.id])).rows[0] || null;
-  if (String(settings?.billing_mode || '').toUpperCase() === 'FREE') {
-    return { skipped: true, reason: 'free billing mode', subscriber_id: sub.id };
-  }
+  // Monthly invoicing is POSTPAID-only: FREE accounts are never billed and
+  // PREPAID accounts are renewal-driven (the batch run already skipped both;
+  // the single-invoice path billed PREPAID customers anyway).
+  const billingMode = String(settings?.billing_mode || 'POSTPAID').toUpperCase();
+  if (billingMode === 'FREE') return { skipped: true, reason: 'free billing mode', subscriber_id: sub.id };
+  if (billingMode === 'PREPAID') return { skipped: true, reason: 'prepaid billing mode is renewal-driven', subscriber_id: sub.id };
+  if (billingMode !== 'POSTPAID') return { skipped: true, reason: `unsupported billing mode ${billingMode}`, subscriber_id: sub.id };
   const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
   const periodStart = startOfMonth(cycleDate);
   const periodEnd = endOfMonth(cycleDate);
   const billMonth = `${periodStart.getUTCFullYear()}-${String(periodStart.getUTCMonth() + 1).padStart(2, '0')}`;
-  const existing = await pool.query(`SELECT id, invoice_number, paid_amount FROM invoices WHERE subscriber_id=$1 AND bill_month=$2 AND status <> 'CANCELLED' LIMIT 1`, [sub.id, billMonth]);
+  const existing = await pool.query(`SELECT id, invoice_number, paid_amount, due_amount, discount, metadata FROM invoices WHERE subscriber_id=$1 AND bill_month=$2 AND status <> 'CANCELLED' LIMIT 1`, [sub.id, billMonth]);
   if (existing.rows[0]) {
     if (!opts.force) return { skipped: true, reason: 'already invoiced', subscriber_id: sub.id, invoice: existing.rows[0] };
-    // Reissue is only safe while no money has been recorded against the row.
-    if (Number(existing.rows[0].paid_amount || 0) > 0) {
-      return { skipped: true, reason: 'cannot reissue an invoice that already has payments', subscriber_id: sub.id, invoice: existing.rows[0] };
+    // Reissue is only safe while the row holds no money at all: no payments
+    // applied AND no advance credit consumed into it. Deleting a
+    // credit-applied invoice silently destroyed that subscriber credit (the
+    // excess_amount deduction at generation was never reversed).
+    const exMeta = existing.rows[0].metadata && typeof existing.rows[0].metadata === 'object' ? existing.rows[0].metadata : {};
+    const creditApplied = Number(exMeta.advance_credit_applied || 0) + Number(existing.rows[0].discount || 0);
+    const linkedPaid = (await pool.query(`SELECT COALESCE(SUM(amount),0)::numeric AS paid_sum FROM payments WHERE invoice_id=$1 AND status='COMPLETED'`, [existing.rows[0].id]).catch(() => ({ rows: [] as any[] }))).rows[0];
+    if (Number(existing.rows[0].paid_amount || 0) > 0 || creditApplied > 0 || Number(linkedPaid?.paid_sum || 0) > 0) {
+      return { skipped: true, reason: 'cannot reissue an invoice that already has payments or applied credit', subscriber_id: sub.id, invoice: existing.rows[0] };
     }
     await pool.query('DELETE FROM invoices WHERE id=$1', [existing.rows[0].id]);
   }
@@ -210,7 +237,7 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
 
 export async function runBatchInvoicing(opts: { subscriber_ids?: string[]; cycleDate?: string } = {}) {
   const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
-  let q = `SELECT s.* FROM subscribers s WHERE COALESCE(s.monthly_bill,0) > 0
+  let q = `SELECT s.* FROM subscribers s WHERE COALESCE(s.price_override,s.monthly_bill,0) > 0
     AND COALESCE((SELECT sbs.billing_mode FROM subscriber_billing_settings sbs WHERE sbs.subscriber_id=s.id),'POSTPAID')='POSTPAID'
     AND s.status <> 'TERMINATED' AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION') AND COALESCE(s.auto_discovered,false)=false`;
   const params: any[] = [];
@@ -427,6 +454,13 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
  *  standalone best-effort insert. */
 export async function enqueueEnforcement(subscriberId: string, payload: AnyObj, client?: any) {
   const q = client ? client.query.bind(client) : pool.query.bind(pool);
+  // The newest intended state wins: supersede older PENDING/FAILED jobs for
+  // this subscriber so a stale walled-garden payload can never be applied
+  // after a newer ACTIVE payload (which would re-wall a paid customer).
+  // In-flight PROCESSING rows are left alone; the worker refuses to apply a
+  // claimed row that a newer job has overtaken (see processEnforcementOutbox).
+  await q(`UPDATE enforcement_outbox SET status='SUPERSEDED', updated_at=now()
+    WHERE subscriber_id=$1 AND status IN ('PENDING','FAILED')`, [subscriberId]).catch(() => {});
   return await q(`INSERT INTO enforcement_outbox(subscriber_id, action, payload, status, attempts, next_attempt_at, created_at, updated_at)
     VALUES($1,'APPLY_PROVISIONING_STATE',$2::jsonb,'PENDING',0,now(),now(),now()) RETURNING id`,
     [subscriberId, JSON.stringify(payload || {})]);
@@ -669,9 +703,25 @@ export async function reactivateSubscriber(subscriberId: string, reason = 'Payme
   if (manuallySuspended && !opts.force) {
     return { ok: true, skipped: true, reason: 'Manual suspension is preserved; use the explicit reactivate action' };
   }
-  // activate and clear suspension/walled garden
-  await pool.query(`UPDATE subscribers SET status='ACTIVE', suspension_stage='NONE', walled_garden=false, grace_until=NULL, suspension_reason=NULL, suspension_source='NONE', updated_at=now() WHERE id=$1`, [subscriberId]);
-  const applied = await applyProvisioningState(subscriberId, { status: 'ACTIVE', stage: SUSPENSION_STAGES.NONE, walled_garden: false, reason, sendCoa: true, coaAction: 'COA' });
+  // Activate + durably queue the network projection in ONE transaction: if
+  // the direct provisioning call below fails (router/RADIUS outage) or the
+  // worker dies, the outbox row commits with the ACTIVE state and the worker
+  // retries until the network actually matches. Previously reactivation had
+  // no durable retry, so a paid subscriber could stay blocked indefinitely.
+  const provisioning = { status: 'ACTIVE', stage: SUSPENSION_STAGES.NONE as string, walled_garden: false, reason, sendCoa: true, coaAction: 'COA' as const };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`UPDATE subscribers SET status='ACTIVE', suspension_stage='NONE', walled_garden=false, grace_until=NULL, suspension_reason=NULL, suspension_source='NONE', updated_at=now() WHERE id=$1`, [subscriberId]);
+    await enqueueEnforcement(subscriberId, provisioning, client);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  const applied = await applyProvisioningState(subscriberId, provisioning);
   await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'REACTIVATED','NONE',$2,$3::jsonb,'payment')`, [subscriberId, reason, JSON.stringify({ duration_ms: Date.now()-start, target_ms: 2000 })]);
   await emitSubscriberEvent('SUBSCRIBER_REACTIVATED', subscriberId, { from_status: current?.status || null, reason });
   return { ok: true, duration_ms: Date.now()-start, target_ms: 2000, applied };
@@ -1083,6 +1133,34 @@ export async function isValidityExpired(expiryDate: any, now = new Date()): Prom
   return ymdInTimezone(now, tz) >= boundary;
 }
 
+/** Post subscriber wallet + finance ledger rows for a completed payment INSIDE
+ *  the caller's money transaction, keyed by payment_ref. Errors propagate so
+ *  the whole payment rolls back instead of committing money with missing
+ *  ledger rows (the previous post-commit best-effort inserts swallowed
+ *  failures silently). Finance posting is idempotent per payment_ref. */
+async function postPaymentLedgerTx(client: any, opts: { subscriberId: string; amount: number; paymentRef: string; method: string; walletDescription: string }) {
+  const { subscriberId, amount, paymentRef, method, walletDescription } = opts;
+  await client.query(`INSERT INTO wallet_transactions(subscriber_id, type, amount, reference_id, reference_type, description, metadata)
+    VALUES($1,'CREDIT',$2,$3,'PAYMENT',$4,$5::jsonb)`,
+    [subscriberId, amount, paymentRef, walletDescription, JSON.stringify({ payment_ref: paymentRef })]);
+  const exists = await client.query(`SELECT 1 FROM finance_transactions WHERE reference_id=$1 LIMIT 1`, [paymentRef]);
+  if (exists.rows?.length) return;
+  const methodUp = String(method || 'CASH').toUpperCase();
+  const accCode = methodUp.includes('BANK') ? '1010' : (methodUp.match(/BKASH|NAGAD|ROCKET|MFS/) ? '1020' : '1000');
+  const cashAccR = await client.query('SELECT id FROM finance_accounts WHERE code=$1 LIMIT 1', [accCode]);
+  const revAccR = await client.query("SELECT id FROM finance_accounts WHERE code='4000' LIMIT 1");
+  await client.query(`INSERT INTO finance_transactions(txn_date,txn_type,method,amount,currency,reference_type,reference_id,subscriber_id,description,created_by)
+    VALUES(CURRENT_DATE,'COLLECTION',$1,$2,'BDT','PAYMENT',$3,$4::uuid,$5,'system')`,
+    [method, amount, paymentRef, subscriberId, `Payment ${paymentRef}`]);
+  const cashAcc = cashAccR.rows[0]?.id, revAcc = revAccR.rows[0]?.id;
+  if (cashAcc && revAcc) {
+    const je = await client.query(`INSERT INTO finance_journal_entries(entry_no,entry_date,description,source_type,source_id,posted,created_by) VALUES($1,CURRENT_DATE,$2,'PAYMENT',$3,true,'system') RETURNING id`,
+      [`JE-PAY-${Date.now()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`, `Payment ${paymentRef}`, paymentRef]);
+    const jid = je.rows[0]?.id;
+    if (jid) await client.query(`INSERT INTO finance_journal_lines(entry_id,account_id,debit,credit,memo) VALUES($1,$2,$3,0,'cash/mfs'),($1,$4,0,$3,'revenue')`, [jid, cashAcc, amount, revAcc]);
+  }
+}
+
 /**
  * One-click admin renewal ("recharge"): extend the subscriber's validity by the
  * package validity (or an explicit day count) and, when an amount is charged,
@@ -1144,10 +1222,18 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
         VALUES($1,NULL,$2::uuid,$3,$3,$4::numeric,'BDT','COMPLETED',now(),$5::jsonb,$6,$7::uuid) RETURNING *`,
         [payment_ref, subscriberId, method, amount, JSON.stringify({ type: 'ADMIN_CREATED_EXPIRED_RECHARGE', note: opts.note || null, extend: extendLabel, old_expiry_date: oldExpiry, new_expiry_date: newExpiry, package_price: pkgPrice }), purpose, opts.package_id || null])).rows[0];
     }
+    // excess_amount is deliberately NOT touched: the recorded cash payment
+    // above is the tender for this activation. The old code subtracted the
+    // cash amount from pre-existing advance credit, double-charging
+    // subscribers who had prepaid (their excess vanished AND they paid cash).
+    // Excess is deducted only when it is itself recorded as the tender.
     await client.query(`UPDATE subscribers SET status='ACTIVE', suspension_stage='NONE', walled_garden=false, suspension_source='NONE', suspension_reason=NULL, grace_until=NULL,
-       expiry_date=$2, old_expiry_date=$3, due_date=$2, next_bill_date=$2, excess_amount=GREATEST(0, COALESCE(excess_amount,0)-$4), updated_at=now() WHERE id=$1`,
-      [subscriberId, newExpiry, oldExpiry, amount]);
+       expiry_date=$2, old_expiry_date=$3, due_date=$2, next_bill_date=$2, updated_at=now() WHERE id=$1`,
+      [subscriberId, newExpiry, oldExpiry]);
     await enqueueEnforcement(subscriberId, provisioning, client);
+    if (!opts.skipLedger) {
+      await postPaymentLedgerTx(client, { subscriberId, amount, paymentRef: payment_ref, method, walletDescription: `Admin recharge via ${method}` });
+    }
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 
@@ -1155,28 +1241,12 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
   try { await recalcSubscriberDue(subscriberId); } catch {}
   let reactivation: any = null;
   try { reactivation = await applyProvisioningState(subscriberId, provisioning); } catch (e: any) { reactivation = { ok: false, error: e.message }; }
-  // When an existing gateway payment was reused, recordPaymentAndReactivate has
-  // already posted the wallet/finance/audit entries. Do not post them twice.
-  if (!opts.skipLedger) {
-    try { await pool.query(`INSERT INTO wallet_transactions(subscriber_id, type, amount, reference_id, reference_type, description, metadata) VALUES($1,'CREDIT',$2,$3,'PAYMENT',$4,$5::jsonb)`,
-      [subscriberId, amount, payment_ref, 'PAYMENT', `Admin recharge via ${method}`, JSON.stringify({ payment_ref })]); } catch {}
-  }
+  // Wallet/finance ledger rows were posted inside the money transaction
+  // above (postPaymentLedgerTx); when a gateway payment was reused,
+  // recordPaymentAndReactivate already posted them (skipLedger).
   try { await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'REACTIVATED','NONE',$2,$3::jsonb,'admin')`,
     [subscriberId, `Admin recharge ${payment_ref}`, JSON.stringify({ amount, payment_ref, expiry: newExpiry })]); } catch {}
   if (!opts.skipLedger) {
-    try {
-      const cashAccR = await pool.query("SELECT id FROM finance_accounts WHERE code='1000' LIMIT 1").catch(() => ({ rows: [] as any[] }));
-      const revAccR = await pool.query("SELECT id FROM finance_accounts WHERE code='4000' LIMIT 1").catch(() => ({ rows: [] as any[] }));
-      const cashAcc = (cashAccR as any).rows[0]?.id, revAcc = (revAccR as any).rows[0]?.id;
-      if (cashAcc && revAcc) {
-        const je = await pool.query(`INSERT INTO finance_journal_entries(entry_no,entry_date,description,source_type,source_id,posted,created_by) VALUES($1,CURRENT_DATE,$2,'PAYMENT',$3,true,'system') RETURNING id`,
-          [`JE-PAY-${Date.now()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`, `Payment ${payment_ref}`, payment_ref]).catch(() => ({ rows: [] as any[] }));
-        const jid = (je as any).rows[0]?.id;
-        if (jid) await pool.query(`INSERT INTO finance_journal_lines(entry_id,account_id,debit,credit,memo) VALUES($1,$2,$3,0,'cash/mfs'),($1,$4,0,$3,'revenue')`, [jid, cashAcc, amount, revAcc]).catch(() => {});
-        await pool.query(`INSERT INTO finance_transactions(txn_date,txn_type,method,amount,currency,reference_type,reference_id,subscriber_id,description,created_by) VALUES(CURRENT_DATE,'COLLECTION',$1,$2,'BDT','PAYMENT',$3,$4::uuid,$5,'system')`,
-          [method, amount, payment_ref, subscriberId, `Payment ${payment_ref}`]).catch(() => {});
-      }
-    } catch {}
     try { await auditLog({ action: 'PAYMENT_COMPLETED', entity_type: 'payment', entity_id: payment?.id || payment_ref, details: { gateway: method, amount, subscriber_id: subscriberId, admin_recharge: true, created_expired_activation: true } }); } catch {}
   }
 
@@ -1328,6 +1398,9 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
         [subscriberId, newExpiry, oldExpiry, due, activated, packagePurchase, creditRemainder],
       );
       if (activated) await enqueueEnforcement(subscriberId, provisioning, client);
+      if (charged && payment && !opts.skipLedger) {
+        await postPaymentLedgerTx(client, { subscriberId, amount, paymentRef: payment_ref, method, walletDescription: `Renewal via ${method}` });
+      }
       await client.query('COMMIT');
     }
   } catch (e) {
@@ -1347,28 +1420,9 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
       [subscriberId, `Admin renewal ${payment_ref}`, JSON.stringify({ expire: extendLabel, old_expiry_date: oldExpiry, new_expiry_date: newExpiry, amount })]); } catch {}
   }
 
+  // Wallet/finance ledger rows were posted inside the money transaction
+  // above (postPaymentLedgerTx) so they commit or roll back with the payment.
   if (charged && payment && !opts.skipLedger) {
-    try { await pool.query(`INSERT INTO wallet_transactions(subscriber_id, type, amount, reference_id, reference_type, description, metadata) VALUES($1,'CREDIT',$2,$3,'PAYMENT',$4,$5::jsonb)`,
-      [subscriberId, amount, payment_ref, `Renewal via ${method}`, JSON.stringify({ payment_ref, extend: extendLabel })]); } catch {}
-    try {
-      const exists = await pool.query(`SELECT 1 FROM finance_transactions WHERE reference_id=$1 LIMIT 1`, [payment_ref]).catch(() => ({ rows: [] as any[] }));
-      if (!exists.rows?.length) {
-        const methodUp = method.toUpperCase();
-        const accCode = methodUp.includes('BANK') ? '1010' : (methodUp.match(/BKASH|NAGAD|ROCKET|MFS/) ? '1020' : '1000');
-        const cashAccR = await pool.query('SELECT id FROM finance_accounts WHERE code=$1 LIMIT 1', [accCode]).catch(() => ({ rows: [] as any[] }));
-        const revAccR = await pool.query("SELECT id FROM finance_accounts WHERE code='4000' LIMIT 1").catch(() => ({ rows: [] as any[] }));
-        await pool.query(`INSERT INTO finance_transactions(txn_date,txn_type,method,amount,currency,reference_type,reference_id,subscriber_id,description,created_by)
-          VALUES(CURRENT_DATE,'COLLECTION',$1,$2,'BDT','PAYMENT',$3,$4::uuid,$5,'system')`,
-          [method, amount, payment_ref, subscriberId, `Payment ${payment_ref}`]).catch(() => {});
-        const cashAcc = (cashAccR as any).rows[0]?.id, revAcc = (revAccR as any).rows[0]?.id;
-        if (cashAcc && revAcc) {
-          const je = await pool.query(`INSERT INTO finance_journal_entries(entry_no,entry_date,description,source_type,source_id,posted,created_by) VALUES($1,CURRENT_DATE,$2,'PAYMENT',$3,true,'system') RETURNING id`,
-            [`JE-PAY-${Date.now()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`, `Payment ${payment_ref}`, payment_ref]).catch(() => ({ rows: [] as any[] }));
-          const jid = (je as any).rows[0]?.id;
-          if (jid) await pool.query(`INSERT INTO finance_journal_lines(entry_id,account_id,debit,credit,memo) VALUES($1,$2,$3,0,'cash/mfs'),($1,$4,0,$3,'revenue')`, [jid, cashAcc, amount, revAcc]).catch(() => {});
-        }
-      }
-    } catch {}
     try { await auditLog({ action: 'PAYMENT_COMPLETED', entity_type: 'payment', entity_id: payment.id || payment_ref, details: { gateway: method, amount, subscriber_id: subscriberId, admin_renewal: true } }); } catch {}
     try {
       const s = (await pool.query('SELECT full_name, phone FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
@@ -1462,9 +1516,19 @@ export async function ensureOverdueInvoiceStatuses() {
   await pool.query(`UPDATE invoices SET status='OVERDUE', updated_at=now() WHERE status IN ('UNPAID','PARTIAL') AND due_date < $1::date AND due_amount > 0`, [today]);
 }
 
-export async function tryAcquireSchedulerLock(name: string, ttlMs = 55_000, holder = `pid:${process.pid}`) {
-  const now = new Date();
-  const until = new Date(now.getTime() + ttlMs);
+/** Holder-checked scheduler lock. The old lock used a per-process holder
+ *  (`pid:<pid>`) and a fixed TTL with no renewal: a sweep that ran longer
+ *  than its TTL (55s for the due/outbox sweeps) silently lost exclusivity,
+ *  and a manual trigger in the same process shared the holder, so overlapping
+ *  runs raced. Locks now carry a unique holder per acquisition, are renewed
+ *  by heartbeat while held (withSchedulerLock), and are released on
+ *  completion. `tryAcquireSchedulerLock` keeps its boolean contract. */
+export function schedulerLockHolder(): string {
+  return `pid:${process.pid}:${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+}
+
+export async function acquireSchedulerLock(name: string, ttlMs = 55_000, holder = schedulerLockHolder()): Promise<string | null> {
+  const until = new Date(Date.now() + ttlMs);
   const r = await pool.query(`
     INSERT INTO billing_scheduler_locks(name, locked_until, holder, updated_at)
     VALUES($1,$2,$3,now())
@@ -1473,7 +1537,63 @@ export async function tryAcquireSchedulerLock(name: string, ttlMs = 55_000, hold
       WHERE billing_scheduler_locks.locked_until <= now()
     RETURNING name
   `, [name, until.toISOString(), holder]).catch(()=>({ rows: [] as any[] }));
+  return r.rows?.[0] ? holder : null;
+}
+
+export async function renewSchedulerLock(name: string, holder: string, ttlMs = 55_000): Promise<boolean> {
+  const until = new Date(Date.now() + ttlMs);
+  const r = await pool.query(`UPDATE billing_scheduler_locks SET locked_until=$2, updated_at=now() WHERE name=$1 AND holder=$3 RETURNING name`,
+    [name, until.toISOString(), holder]).catch(()=>({ rows: [] as any[] }));
   return !!r.rows?.[0];
+}
+
+export async function releaseSchedulerLock(name: string, holder: string): Promise<void> {
+  await pool.query(`DELETE FROM billing_scheduler_locks WHERE name=$1 AND holder=$2`, [name, holder]).catch(() => {});
+}
+
+export async function tryAcquireSchedulerLock(name: string, ttlMs = 55_000, holder?: string) {
+  return !!(await acquireSchedulerLock(name, ttlMs, holder || schedulerLockHolder()));
+}
+
+/** Run `fn` exclusively under a holder-checked lock, renewing the lease by
+ *  heartbeat for as long as the job runs, then releasing it. Returns
+ *  `{ skipped: 'lock' }` when another holder owns the lock. */
+export async function withSchedulerLock<T>(name: string, ttlMs: number, fn: () => Promise<T>): Promise<T | { skipped: 'lock' }> {
+  const holder = await acquireSchedulerLock(name, ttlMs);
+  if (!holder) return { skipped: 'lock' };
+  const heartbeatMs = Math.max(5_000, Math.floor(ttlMs / 3));
+  const timer = setInterval(() => { void renewSchedulerLock(name, holder, ttlMs); }, heartbeatMs);
+  (timer as any)?.unref?.();
+  try {
+    return await fn();
+  } finally {
+    clearInterval(timer);
+    await releaseSchedulerLock(name, holder);
+  }
+}
+
+/** Due-policy sweep under the shared lock (manual route + scheduler). */
+export async function runDuePolicySweepLocked() {
+  const out = await withSchedulerLock('billing-due-policy-sweep', 2 * 60 * 1000, async () => {
+    await ensureOverdueInvoiceStatuses();
+    return await evaluateDuePolicies();
+  });
+  return out;
+}
+
+/** FUP sweep under the shared lock (manual route + scheduler). */
+export async function runFupSweepLocked() {
+  const out = await withSchedulerLock('fup-enforcement-sweep', 5 * 60 * 1000, async () => {
+    const res = await runFupEnforcementSweep();
+    if (res.applied || res.cleared) console.log(`[FUP] evaluated=${res.evaluated} applied=${res.applied} cleared=${res.cleared} skipped=${res.skipped}`);
+    return res;
+  });
+  return out;
+}
+
+/** Enforcement-outbox worker under the shared lock (scheduler). */
+export async function runEnforcementOutboxLocked() {
+  return await withSchedulerLock('enforcement-outbox-worker', 2 * 60 * 1000, async () => await processEnforcementOutbox());
 }
 
 function fupRateString(mbps: number) {
@@ -1586,7 +1706,7 @@ async function executeFupDecision(sub: any, d: FupDecision, opts: { forceAction?
         coaOk = dc?.ok ?? coaOk;
       }
     }
-  } catch {}
+  } catch { coaOk = false; }
   // Direct router PPPoE (ROUTER mode): switch secret profile to the FUP (or
   // FUP+parental) profile, and restore the package profile when clearing.
   try {
@@ -1607,14 +1727,31 @@ async function executeFupDecision(sub: any, d: FupDecision, opts: { forceAction?
         try { await mikrotikDisconnectPppUser(rr, sub.username); } catch {}
       }
     }
-  } catch {}
+  } catch { if (routerOk == null) routerOk = { ok: false }; }
+  // Desired-vs-applied: the DB flag is written BEFORE the network calls above.
+  // If RADIUS/CoA/router application failed, revert the flags to their prior
+  // values so the next sweep sees desired != stored and retries. Keeping the
+  // new flag meant over-cap users escaped throttling forever (or cleared
+  // users stayed throttled) because unchanged-flag sweeps never re-apply.
+  // The authoritative channel depends on provisioning mode: RADIUS-mode
+  // subscribers are throttled by the RADIUS DB reply on their next session,
+  // so a failed live CoA push alone must not revert the flag (the apply
+  // still took effect — see the CoA fallback comment above). ROUTER-mode
+  // secrets are authoritative when the router sync actually ran. A CoA-only
+  // failure is recorded in the log details for visibility but leaves the
+  // applied flag in place.
+  const routerApplicable = String(sub.provisioning_mode || '').toUpperCase() === 'ROUTER' && !!sub.router_id && routerOk !== null;
+  const networkOk = routerApplicable ? !(routerOk && routerOk.ok === false) : radiusSyncOk;
+  if (!networkOk) {
+    await pool.query('UPDATE subscribers SET fup_exceeded=$2, fup_blocked=$3, fup_applied_at=CASE WHEN $2 THEN fup_applied_at ELSE NULL END, updated_at=now() WHERE id=$1', [sub.id, was, wasBlocked]).catch(() => {});
+  }
   try {
     await pool.query(`INSERT INTO fup_enforcement_logs(subscriber_id, action, over_cap, used_bytes, cap_gb, fup_speed_mbps, details)
       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
       [sub.id, d.shouldFup ? 'APPLIED' : 'CLEARED', d.over, d.usedBytes, d.capGb, d.fupMbps,
-       JSON.stringify({ previous: was, rate_limit: rl, billing_restricted: d.billingRestricted, exempt: d.exempt, radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, router_mode: String(sub.provisioning_mode||'').toUpperCase()==='ROUTER', period: 'current_month', source: opts.usageSource || null, forced: opts.forceAction || null, reason: opts.reason || null, should_block: d.shouldBlock, over_block: d.overBlock, over_daily: d.overDaily, over_weekly: d.overWeekly, daily_used_bytes: d.dailyUsedBytes, weekly_used_bytes: d.weeklyUsedBytes, rollover_bytes: d.rolloverBytes })]);
+       JSON.stringify({ previous: was, rate_limit: rl, billing_restricted: d.billingRestricted, exempt: d.exempt, radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, network_ok: networkOk, retry_pending: !networkOk, router_mode: String(sub.provisioning_mode||'').toUpperCase()==='ROUTER', period: 'current_month', source: opts.usageSource || null, forced: opts.forceAction || null, reason: opts.reason || null, should_block: d.shouldBlock, over_block: d.overBlock, over_daily: d.overDaily, over_weekly: d.overWeekly, daily_used_bytes: d.dailyUsedBytes, weekly_used_bytes: d.weeklyUsedBytes, rollover_bytes: d.rolloverBytes })]);
   } catch {}
-  return { ok: true, changed: true, fup_exceeded: d.shouldFup, should_block: d.shouldBlock, over_cap: d.over, over_daily: d.overDaily, over_weekly: d.overWeekly, over_block: d.overBlock, used_bytes: d.usedBytes, cap_gb: d.capGb, fup_speed_mbps: d.fupMbps, enforcement: { radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null } };
+  return { ok: true, changed: networkOk, retry_pending: !networkOk, fup_exceeded: networkOk ? d.shouldFup : was, should_block: networkOk ? d.shouldBlock : wasBlocked, over_cap: d.over, over_daily: d.overDaily, over_weekly: d.overWeekly, over_block: d.overBlock, used_bytes: d.usedBytes, cap_gb: d.capGb, fup_speed_mbps: d.fupMbps, enforcement: { radius_sync_ok: radiusSyncOk, coa_ok: coaOk, router_ok: routerOk?.ok ?? null, network_ok: networkOk } };
 }
 
 /** Fetch daily/weekly window usage only when the package defines those caps. */
@@ -1714,7 +1851,8 @@ export async function runFupEnforcementSweep() {
         : await fupWindowUsage(sub);
       const decision = decideFupState(sub, usage.used_bytes, windows);
       const result = await executeFupDecision(sub, decision, { usageSource: usage.source });
-      if (!result.changed) skipped++;
+      if ((result as any).retry_pending) errors++;
+      else if (!result.changed) skipped++;
       else if (result.fup_exceeded) applied++; else cleared++;
     } catch { errors++; }
   };
@@ -1731,13 +1869,7 @@ export async function runFupEnforcementSweep() {
 
 async function runFup() {
   try {
-    await withSchedulerRun('fup-enforcement-sweep', async () => {
-      const locked = await tryAcquireSchedulerLock('fup-enforcement-sweep', 25 * 60 * 1000).catch(()=>false);
-      if (!locked) return { skipped: 'lock' };
-      const res = await runFupEnforcementSweep();
-      if (res.applied || res.cleared) console.log(`[FUP] evaluated=${res.evaluated} applied=${res.applied} cleared=${res.cleared} skipped=${res.skipped}`);
-      return res;
-    });
+    await withSchedulerRun('fup-enforcement-sweep', async () => await runFupSweepLocked());
   } catch (e:any) { console.error('[FUP] sweep failed', e.message); }
 }
 
@@ -1749,16 +1881,25 @@ export async function processEnforcementOutbox() {
   try {
     // A worker crash must consume an attempt too, otherwise a repeatedly
     // re-claimed PROCESSING row would bypass the 8-attempt terminal limit.
+    // Stale claims are superseded (not retried) when a newer job for the same
+    // subscriber has overtaken them; remaining stale claims become FAILED.
+    // The 2-minute threshold was shorter than a slow router apply, so a live
+    // worker's row could be reclaimed and applied twice; claims now heartbeat
+    // (updated_at) while processing and the stale window is 10 minutes.
+    await pool.query(`UPDATE enforcement_outbox o SET status='SUPERSEDED', updated_at=now()
+      WHERE o.status='PROCESSING' AND o.updated_at < now() - interval '10 minutes'
+        AND EXISTS (SELECT 1 FROM enforcement_outbox n WHERE n.subscriber_id=o.subscriber_id AND n.created_at > o.created_at AND n.status IN ('PENDING','PROCESSING','DONE'))`).catch(() => {});
     await pool.query(`UPDATE enforcement_outbox SET status='FAILED', attempts=LEAST(attempts+1,8),
       last_error=COALESCE(last_error,'worker restarted before completion'),
       next_attempt_at=now() + interval '30 seconds', updated_at=now()
-      WHERE status='PROCESSING' AND updated_at < now() - interval '2 minutes' AND attempts < 8`).catch(() => {});
+      WHERE status='PROCESSING' AND updated_at < now() - interval '10 minutes' AND attempts < 8`).catch(() => {});
     let rows: any[] = [];
     try {
       const claimed = await pool.query(`WITH due AS (
-          SELECT id FROM enforcement_outbox
-          WHERE status IN ('PENDING','FAILED') AND attempts < 8 AND next_attempt_at <= now()
-          ORDER BY created_at ASC LIMIT 25 FOR UPDATE SKIP LOCKED
+          SELECT id FROM enforcement_outbox o
+          WHERE o.status IN ('PENDING','FAILED') AND o.attempts < 8 AND o.next_attempt_at <= now()
+            AND NOT EXISTS (SELECT 1 FROM enforcement_outbox n WHERE n.subscriber_id=o.subscriber_id AND n.created_at > o.created_at AND n.status IN ('PENDING','PROCESSING','DONE'))
+          ORDER BY o.created_at ASC LIMIT 25 FOR UPDATE SKIP LOCKED
         )
         UPDATE enforcement_outbox o SET status='PROCESSING', updated_at=now()
         FROM due WHERE o.id=due.id
@@ -1767,14 +1908,21 @@ export async function processEnforcementOutbox() {
     } catch {
       // Older PostgreSQL/compatible pools without SKIP LOCKED: still make progress.
       const claimed = await pool.query(`UPDATE enforcement_outbox SET status='PROCESSING', updated_at=now()
-        WHERE id IN (SELECT id FROM enforcement_outbox
-          WHERE status IN ('PENDING','FAILED') AND attempts < 8 AND next_attempt_at <= now()
-          ORDER BY created_at ASC LIMIT 25)
+        WHERE id IN (SELECT o2.id FROM enforcement_outbox o2
+          WHERE o2.status IN ('PENDING','FAILED') AND o2.attempts < 8 AND o2.next_attempt_at <= now()
+            AND NOT EXISTS (SELECT 1 FROM enforcement_outbox n WHERE n.subscriber_id=o2.subscriber_id AND n.created_at > o2.created_at AND n.status IN ('PENDING','PROCESSING','DONE'))
+          ORDER BY o2.created_at ASC LIMIT 25)
         RETURNING id, subscriber_id, payload, attempts`);
       rows = claimed.rows || [];
     }
     summary.claimed = rows.length;
     for (const row of rows) {
+      // Heartbeat the claim while applying so the stale-reclaim above cannot
+      // steal a long-running (slow router/RADIUS) apply and duplicate it.
+      const heartbeat = setInterval(() => {
+        void pool.query(`UPDATE enforcement_outbox SET updated_at=now() WHERE id=$1 AND status='PROCESSING'`, [row.id]).catch(() => {});
+      }, 30 * 1000);
+      (heartbeat as any)?.unref?.();
       try {
         const applied = await applyProvisioningState(String(row.subscriber_id), (row.payload && typeof row.payload === 'object' ? row.payload : {}) as AnyObj);
         // applyProvisioningState reports ok:true even when a nested router/RADIUS
@@ -1794,6 +1942,8 @@ export async function processEnforcementOutbox() {
           next_attempt_at=now()+($4::int * interval '1 second'), updated_at=now() WHERE id=$1`,
           [row.id, attempts, error, backoff]).catch(() => {});
         if (terminal) summary.failed++; else summary.retried++;
+      } finally {
+        clearInterval(heartbeat);
       }
     }
     return summary;
@@ -1807,32 +1957,23 @@ export function startBillingScheduler() {
   const run = async () => {
     try {
       await withSchedulerRun('billing-due-policy-sweep', async () => {
-        const got = await tryAcquireSchedulerLock('billing-due-policy-sweep', 55_000).catch(()=>false);
-        if (!got) return { skipped: 'lock' };
-        await ensureOverdueInvoiceStatuses();
-        await evaluateDuePolicies();
-        return { ok: true };
+        const out = await runDuePolicySweepLocked();
+        return out && (out as any).skipped === 'lock' ? out : { ok: true };
       });
     } catch (e:any) { console.error('[BillingScheduler] error', e.message); }
   };
   const runMsg = async () => {
     try {
       await withSchedulerRun('messaging-sweep', async () => {
-        const got = await tryAcquireSchedulerLock('messaging-sweep', 9 * 60 * 1000).catch(()=>false);
-        if (!got) return { skipped: 'lock' };
-        await runMessagingSchedulerSweep();
-        return { ok: true };
+        const out = await withSchedulerLock('messaging-sweep', 5 * 60 * 1000, async () => { await runMessagingSchedulerSweep(); return { ok: true }; });
+        return out;
       });
     } catch (e:any) { console.error('[MessagingScheduler] error', e.message); }
   };
 
   const runOutbox = async () => {
     try {
-      await withSchedulerRun('enforcement-outbox-worker', async () => {
-        const got = await tryAcquireSchedulerLock('enforcement-outbox-worker', 55_000).catch(() => false);
-        if (!got) return { skipped: 'lock' };
-        return await processEnforcementOutbox();
-      });
+      await withSchedulerRun('enforcement-outbox-worker', async () => await runEnforcementOutboxLocked());
     } catch (e:any) { console.error('[EnforcementOutbox] worker failed', e.message); }
   };
 
@@ -1960,13 +2101,18 @@ export async function ingestMfsSmsEvent(input: { gateway?: string; sender?: stri
         match = { type: 'payment', payment: pending };
         const pendingAmount = Number(pending.amount || 0);
         const smsAmount = Number(ev.amount || pendingAmount);
-        if (!(smsAmount > 0) || smsAmount > pendingAmount + 0.01) {
+        // Same binding rule as signed webhooks: never above the checkout
+        // amount, and EXACT for PACKAGE_PURCHASE / wallet recharges. The old
+        // check only rejected amounts ABOVE the pending amount, so a partial
+        // SMS completed a package purchase at a discount and stranded the
+        // unpaid remainder (validity was granted, balance never collected).
+        if (!webhookAmountMatchesPayment(pending, smsAmount)) {
           match = null;
           reason = 'SMS amount does not match the pending payment';
         } else {
           recorded = await recordPaymentAndReactivate({
             gateway,
-            amount: +Math.min(smsAmount, pendingAmount).toFixed(2),
+            amount: +smsAmount.toFixed(2),
             payment_ref: pending.payment_ref,
             invoice_id: pending.invoice_id,
             subscriber_id: pending.subscriber_id,

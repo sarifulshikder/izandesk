@@ -29,6 +29,9 @@ export default function SubscribersPage() {
   const [expiringDays, setExpiringDays] = useState<number | null>(null);
   const [expiringTomorrow, setExpiringTomorrow] = useState(false);
   const [validityExpired, setValidityExpired] = useState(false);
+  // Auto-found review queue: router-discovered accounts awaiting confirmation.
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [confirmBusyId, setConfirmBusyId] = useState<string | null>(null);
   const [clientView, setClientView] = useState<'compact' | 'detailed'>('compact');
 
   useEffect(() => {
@@ -69,6 +72,8 @@ export default function SubscribersPage() {
     } else {
       setValidityExpired(false);
     }
+    const autoFound = searchParams?.get('auto_discovered') || searchParams?.get('needs_confirmation') || '';
+    if (autoFound === '1' || autoFound === 'true' || autoFound === 'yes') setNeedsConfirmation(true);
     const v = String(searchParams?.get('view') || '').toLowerCase();
     if (v === 'all-info' || v === 'detailed' || v === 'all') setClientView('detailed');
     const aId = searchParams?.get('area_id') || '';
@@ -142,6 +147,7 @@ export default function SubscribersPage() {
       if (zoneFilter) params.set('zone_id', zoneFilter);
       if (dueOnly) params.set('due', '1');
       if (validityExpired) params.set('validity_expired', '1');
+      if (needsConfirmation) params.set('auto_discovered', '1');
       if (expiringTomorrow) params.set('expiring_tomorrow', '1');
       else if (expiringDays) params.set('expiring', String(expiringDays));
       params.set('limit', '100');
@@ -158,7 +164,7 @@ export default function SubscribersPage() {
       } catch { /* keep prior session info */ }
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
-  }, [token, q, status, type, areaFilter, zoneFilter, dueOnly, validityExpired, expiringDays, expiringTomorrow]);
+  }, [token, q, status, type, areaFilter, zoneFilter, dueOnly, validityExpired, expiringDays, expiringTomorrow, needsConfirmation]);
 
   useEffect(() => { loadRefs(); }, [loadRefs]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
@@ -179,6 +185,23 @@ export default function SubscribersPage() {
       if (detail?.id === id) setDetail(null);
       await load();
     } catch (e: any) { setError(e.message); }
+  };
+
+  const confirmAutoFound = async (row: any) => {
+    if (!token || !canRenew || confirmBusyId) return;
+    const label = row.full_name || row.username || row.client_code || 'this subscriber';
+    if (!confirm(`Confirm ${label}?
+
+This account was found automatically on a router (it is not billed yet). Confirming means you have verified it is a real customer — normal monthly billing and expiry rules will start applying to this account.`)) return;
+    setConfirmBusyId(String(row.id));
+    setError(null);
+    try {
+      await apiFetch(`/api/subscribers/${row.id}/confirm-auto-discovered`, { method: 'POST', body: JSON.stringify({}) }, token);
+      setNotice(`${label} confirmed — normal billing now applies to this account.`);
+      await load();
+      if (detail?.id === row.id) await openDetail(detail.id);
+    } catch (e: any) { setError(e.message); }
+    finally { setConfirmBusyId(null); }
   };
 
   const openDetail = async (id: string) => {
@@ -552,7 +575,7 @@ export default function SubscribersPage() {
       {notice && <div className="alert alert-success flex items-center justify-between gap-2">{notice}<button onClick={()=>setNotice(null)} className="p-1 rounded hover:bg-success/10"><X className="w-3.5 h-3.5"/></button></div>}
 
       <div className="stat-grid-5">
-        <button onClick={()=>{ setStatus(''); setDueOnly(false); setValidityExpired(false); setExpiringDays(null); setExpiringTomorrow(false); }} className={`dash-stat dash-stat-primary compact ${status === '' && !dueOnly && !validityExpired && !expiringDays && !expiringTomorrow ? '!border-primary/50' : ''}`}>
+        <button onClick={()=>{ setStatus(''); setDueOnly(false); setValidityExpired(false); setExpiringDays(null); setExpiringTomorrow(false); setNeedsConfirmation(false); }} className={`dash-stat dash-stat-primary compact ${status === '' && !dueOnly && !validityExpired && !expiringDays && !expiringTomorrow && !needsConfirmation ? '!border-primary/50' : ''}`}>
           <span className="dash-stat-icon"><Users /></span>
           <span className="dash-stat-body"><span className="dash-stat-label">Total Clients</span><span className="dash-stat-value">{total}</span><span className="dash-stat-hint">all records</span></span>
         </button>
@@ -584,6 +607,7 @@ export default function SubscribersPage() {
           <button key={k || 'all'} onClick={() => { setStatus(k); setValidityExpired(false); if (k === '') { setDueOnly(false); setExpiringDays(null); setExpiringTomorrow(false); } }} className={`filter-chip ${status === k && !validityExpired ? 'active' : ''}`}>{label}</button>
         ))}
         <button onClick={() => { setStatus(''); setDueOnly(false); setExpiringTomorrow(false); setExpiringDays(null); setValidityExpired(true); }} className={`filter-chip ${validityExpired ? 'active' : ''}`}>Expired Validity</button>
+        <button onClick={() => setNeedsConfirmation(v => !v)} className={`filter-chip ${needsConfirmation ? 'active' : ''}`} title="Accounts found automatically on a router, waiting for a human to confirm them">Needs Confirmation</button>
         <span className="toolbar-divider" />
         <Link href="/gis" className="btn btn-ghost btn-sm"><MapPin className="w-3.5 h-3.5"/>Client Locations</Link>
         <select value={areaFilter} onChange={e => { setAreaFilter(e.target.value); setZoneFilter(''); }} className="form-select !h-[30px] !w-auto !text-[11px]">
@@ -595,7 +619,12 @@ export default function SubscribersPage() {
           {(areaFilter ? zones.filter((z:any) => z.area_id === areaFilter) : zones).map((z:any) => <option key={z.id} value={z.id}>{z.name}</option>)}
         </select>
         <button onClick={() => setClientView(v => v === 'detailed' ? 'compact' : 'detailed')} className={`filter-chip ${clientView === 'detailed' ? 'active' : ''}`}>All Client Info</button>
-        {(dueOnly || validityExpired || expiringDays || expiringTomorrow) && <span className="toolbar-divider" />}
+        {(dueOnly || validityExpired || expiringDays || expiringTomorrow || needsConfirmation) && <span className="toolbar-divider" />}
+        {needsConfirmation && (
+          <button onClick={() => setNeedsConfirmation(false)} className="filter-chip active !bg-warning/10 !text-warning !border-warning/30 inline-flex items-center gap-1">
+            <UserCheck className="w-3 h-3" /> Needs Confirmation <X className="w-3 h-3" />
+          </button>
+        )}
         {dueOnly && (
           <button onClick={() => setDueOnly(false)} className="filter-chip active !bg-warning/10 !text-warning !border-warning/30 inline-flex items-center gap-1">
             <AlertCircle className="w-3 h-3" /> With Due <X className="w-3 h-3" />
@@ -720,12 +749,14 @@ export default function SubscribersPage() {
                       {onlineIds.has(String(r.id)) ? <span className="badge badge-success" title="Connected in MikroTik (/ppp/active)">Online</span> : <span className="badge badge-secondary" title="Not connected in MikroTik">Offline</span>}
                       {(r.walled_garden || String(r.suspension_stage || '').toUpperCase() === 'WALLED_GARDEN') && <span className="badge badge-warning" title="Restricted: portal-only; pay online to restore">Walled</span>}
                       {r.fup_exceeded && <span className="badge badge-warning">FUP Throttled</span>}
+                      {r.auto_discovered && <span className="badge badge-warning" title="Found automatically on a router — confirm before normal billing applies">Auto-found</span>}
                     </div></td>
                     <td className="px-3 py-2.5 text-right" onClick={e=>e.stopPropagation()}>
                       <div className="inline-flex items-center gap-0.5">
                         <Link href={`/subscribers/${r.id}`} onClick={e=>e.stopPropagation()} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Open 360° View"><ExternalLink className="w-3.5 h-3.5"/></Link>
                         <Link href={`/subscribers/${r.id}/live`} onClick={e=>e.stopPropagation()} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Open Live Dashboard"><Activity className="w-3.5 h-3.5"/></Link>
                         {canRenew && <button onClick={(e)=>{e.stopPropagation();openRenew(r)}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg hover:!text-success" title="Renew / extend validity"><CreditCard className="w-3.5 h-3.5"/></button>}
+                        {canRenew && r.auto_discovered && <button disabled={confirmBusyId===String(r.id)} onClick={(e)=>{e.stopPropagation();confirmAutoFound(r)}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg hover:!text-success" title="Confirm auto-found subscriber (start normal billing)"><UserCheck className="w-3.5 h-3.5"/></button>}
                         <button onClick={(e)=>{e.stopPropagation();openEdit(r)}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Edit"><Pencil className="w-3.5 h-3.5"/></button>
                         <button onClick={(e)=>{e.stopPropagation();remove(r.id)}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg hover:!text-danger" title="Delete"><Trash2 className="w-3.5 h-3.5"/></button>
                       </div>
@@ -760,6 +791,7 @@ export default function SubscribersPage() {
                   <div className="text-xs font-mono text-primary mt-0.5">{detail.client_code}</div>
                   <div className="flex flex-wrap items-center gap-2 mt-2">
                     <span className={`badge ${statusBadge(detail.status)}`}>{detail.status}</span>{detail.fup_exceeded && <span className="badge badge-warning">FUP Throttled</span>}
+                    {detail.auto_discovered && <span className="badge badge-warning" title="Found automatically on a router — not billed until confirmed">Auto-found · needs confirmation</span>}
                     <span className="badge badge-secondary">{detail.connection_type || '-'}</span>
                     <span className="badge badge-secondary">{detail.provisioning_mode === 'ROUTER' ? 'ROUTER' : 'RADIUS'}</span>
                   </div>
@@ -767,6 +799,7 @@ export default function SubscribersPage() {
                 <div className="flex items-center gap-1 shrink-0">
                   <Link href={`/subscribers/${detail.id}`} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border" title="Open 360° View"><ExternalLink className="w-4 h-4"/></Link>
                   <button onClick={()=>downloadCaf(detail.id)} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border" title="Download CAF PDF"><FileText className="w-4 h-4"/></button>
+                  {canRenew && detail.auto_discovered && <button disabled={confirmBusyId===String(detail.id)} onClick={()=>confirmAutoFound(detail)} className="btn btn-warning btn-sm inline-flex items-center gap-1" title="Confirm this auto-found subscriber so normal billing applies"><UserCheck className="w-3.5 h-3.5"/>Confirm</button>}
                   {canRenew && <button onClick={()=>openRenew(detail)} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-success" title="Renew / extend validity"><CreditCard className="w-4 h-4"/></button>}
                   {canRenew && <button onClick={async ()=>{ const reason = window.prompt('Reason for expiry:', 'Manual expiry') || 'Manual expiry'; if (!reason || !token || !detail) return; setError(null); try { const r = await apiFetch<any>(`/api/billing/subscribers/${detail.id}/expire`, { method:'POST', body: JSON.stringify({ reason }) }, token); const rr = r?.applied?.results?.router; setNotice(`Expired ${detail.full_name || detail.client_code}. MikroTik purge: ${rr?.purged ? `secret ${rr.secret}, ${rr.active_removed} active session(s) killed` : (rr?.error || 'n/a')}.`); await openDetail(detail.id); await load(); } catch(e:any){ setError(e.message); } }} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-warning" title="Expire — remove from MikroTik ppp/secret + ppp/active"><CalendarX className="w-4 h-4"/></button>}
                   <button onClick={()=>openEdit(detail)} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border" title="Edit"><Pencil className="w-4 h-4"/></button>
