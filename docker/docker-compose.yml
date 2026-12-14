@@ -151,6 +151,8 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       TZ: ${TZ:-Asia/Dhaka}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+      # GIS satellite tile endpoint (Esri default in the style when unset).
+      NEXT_PUBLIC_GIS_SATELLITE_TILE_URL: ${NEXT_PUBLIC_GIS_SATELLITE_TILE_URL:-}
       INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:4000}
       PORT: 3000
     volumes:
