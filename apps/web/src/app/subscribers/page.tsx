@@ -1304,7 +1304,18 @@ This account was found automatically on a router (it is not billed yet). Confirm
 }
 
 function Info({ label, value }: { label: string; value: any }) {
-  const shown = value == null || value === '' ? '-' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  // Values may be strings, JSX (renew modal spans), or plain API objects.
+  // Render elements as-is; stringify plain objects circular-safely — a raw
+  // JSON.stringify here crashed on React element values (circular Provider).
+  let shown: React.ReactNode;
+  if (value == null || value === '') shown = '-';
+  else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') shown = String(value);
+  else if (React.isValidElement(value)) shown = value;
+  else {
+    const seen = new WeakSet<object>();
+    try { shown = JSON.stringify(value, (_k, v) => (typeof v === 'object' && v !== null ? (seen.has(v) ? '[circular]' : (seen.add(v), v)) : v)); }
+    catch { shown = '[unprintable value]'; }
+  }
   return <div><div className="text-muted-foreground">{label}</div><div className="font-medium text-foreground break-words">{shown}</div></div>;
 }
 function Input({ label, value, onChange, type='text', placeholder='' }: { label: string; value: any; onChange: (v: string) => void; type?: string; placeholder?: string }) {
