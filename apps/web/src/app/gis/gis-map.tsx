@@ -10,6 +10,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // streets view uses, so satellite labels have street-view typography/density.
 // Point these at internal/self-hosted endpoints for air-gapped deployments.
 const BASEMAP_STYLE = process.env.NEXT_PUBLIC_GIS_BASEMAP_STYLE_URL || '/gis-basemap.json';
+// Satellite tile endpoint override (no code change needed to swap providers):
+//  - Default (unset): Esri World Imagery (keyless, real tiles to z19 in BD).
+//  - Sharper, free key signup: MapTiler Satellite —
+//      https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key=YOUR_FREE_KEY
+//  - Google (works without a key via mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}
+//    but is against Google ToS and may break/block — use at your own risk).
+// Set NEXT_PUBLIC_GIS_SATELLITE_TILE_URL in the web environment to switch.
 const SATELLITE_TILE_OVERRIDE = process.env.NEXT_PUBLIC_GIS_SATELLITE_TILE_URL;
 const VECTOR_TILE_OVERRIDE = process.env.NEXT_PUBLIC_GIS_VECTOR_TILE_URL;
 const DEFAULT_CENTER: [number, number] = [23.8103, 90.4125];
@@ -163,7 +170,10 @@ export default function GisMap(props: GisMapProps) {
 
       map = new maplibregl.Map({
         // Leaflet uses [lat, lng]; MapLibre uses GeoJSON order [lng, lat].
-        container: containerRef.current, style, center: [center[1], center[0]], zoom: 12, maxZoom: 19,
+        // maxZoom 21 overzooms the z19-native Esri tiles (source maxzoom stays
+        // 19 in gis-basemap.json, so no blank beyond-native requests): closer
+        // inspection of roofs/roads without returning empty tiles in BD.
+        container: containerRef.current, style, center: [center[1], center[0]], zoom: 12, maxZoom: 21,
       });
       mapRef.current = map;
       (window as any).__gisMap = map; // read-only E2E/debug handle
