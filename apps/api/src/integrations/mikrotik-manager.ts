@@ -71,6 +71,26 @@ async function connectFresh(r: RouterRow, mode: 'API' | 'REST'): Promise<Managed
     try { await api.close(); } catch {}
     return existing2;
   }
+  // Bound every write: node-routeros has no per-write timeout, so a write
+  // to a half-dead pooled socket can hang forever — holding `busy` and
+  // starving every later acquirer (observed live: router stuck OFFLINE in
+  // the server process while fresh connections worked). On timeout we
+  // poison the socket (close it) so the caller's release drops the pool
+  // entry and waiters reconnect on a fresh connection.
+  const origWrite = (api as any).write.bind(api);
+  const WRITE_TIMEOUT_MS = Math.max(5000, Number(process.env.MIKROTIK_API_WRITE_MS || 15000));
+  (api as any).write = (path: string, params?: any) => {
+    let timer: any;
+    const timeout = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => {
+        try { (api as any).close(); } catch {}
+        rej(new Error(`MikroTik API write timeout (${path})`));
+      }, WRITE_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const attempt = params === undefined ? origWrite(path) : origWrite(path, params);
+    return Promise.race([attempt, timeout]).finally(() => clearTimeout(timer));
+  };
   const m: Managed = { key: k, api, busy: false, queue: [], lastUsed: Date.now(), configSig: sig(r, mode) };
   pool.set(k, m);
   // If the underlying socket drops, remove from pool so next acquire reconnects.
@@ -127,6 +147,17 @@ export async function acquireMikrotikApi(r: RouterRow, mode: 'API' | 'REST' = 'A
       m.busySince = Date.now();
       m.lastUsed = Date.now();
       return m.api;
+    }
+    if (m.busy && m.busySince && Date.now() - m.busySince > 120_000) {
+      // Backstop watchdog: a holder busy for 120s+ has a hung write (normal
+      // operations finish in seconds; per-write timeouts above should have
+      // fired first). Force-drop the poisoned connection: the holder's
+      // pending write rejects on close, its release no-ops against the new
+      // pool entry, and waiters reconnect.
+      pool.delete(k);
+      while (m.queue.length) m.queue.shift()!.reject(connectionLostError());
+      try { await m.api.close(); } catch {}
+      continue;
     }
     // Busy: queue instead of force-closing. The old code closed a busy
     // connection after 30s, corrupting the holder's in-flight writes; the
