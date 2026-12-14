@@ -34,42 +34,82 @@ export function genieacsMongoUrl(): string {
   return String(process.env.GENIEACS_MONGODB_URL || 'mongodb://mongo:27017/genieacs').trim();
 }
 
-export async function dumpGenieacsMongo(): Promise<{ sectionJson: string; collections: Record<string, number> } | null> {
-  const client = new MongoClient(genieacsMongoUrl(), { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
+export async function dumpGenieacsMongo(url?: string): Promise<{ sectionJson: string; collections: Record<string, number> } | null> {
+  const client = new MongoClient(url || genieacsMongoUrl(), { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
   try {
     await client.connect();
     const db = client.db();
     const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((c: any) => String(c.name)).sort();
-    const data: Record<string, any[]> = {};
     const collections: Record<string, number> = {};
+    // Stream per-document with a running byte budget: abort as soon as the
+    // section would exceed the cap instead of loading every document into
+    // memory first and only then discovering the dump is too large (OOM).
+    const parts: string[] = [`{"v":1,"created_at":${JSON.stringify(new Date().toISOString())},"data":{`];
+    let bytes = parts[0].length;
+    let firstCol = true;
     for (const name of names) {
-      const docs = await db.collection(name).find({}).toArray();
-      data[name] = docs;
-      collections[name] = docs.length;
+      if (!firstCol) { parts.push(','); bytes++; }
+      firstCol = false;
+      parts.push(`${JSON.stringify(name)}:[`);
+      bytes += name.length + 4;
+      let count = 0;
+      let firstDoc = true;
+      const cursor = db.collection(name).find({});
+      for await (const doc of cursor) {
+        const piece = `${firstDoc ? '' : ','}${EJSON.stringify(doc)}`;
+        firstDoc = false;
+        bytes += Buffer.byteLength(piece);
+        if (bytes > MAX_SECTION_BYTES) return null;
+        parts.push(piece);
+        count++;
+      }
+      parts.push(']');
+      collections[name] = count;
     }
-    const sectionJson = EJSON.stringify({ v: 1, created_at: new Date().toISOString(), data });
-    if (Buffer.byteLength(sectionJson) > MAX_SECTION_BYTES) return null;
-    return { sectionJson, collections };
+    parts.push('}}');
+    return { sectionJson: parts.join(''), collections };
   } finally {
     await client.close().catch(() => {});
   }
 }
 
-export async function restoreGenieacsMongo(sectionJson: string): Promise<{ collections: Record<string, number> }> {
+export async function restoreGenieacsMongo(sectionJson: string, url?: string): Promise<{ collections: Record<string, number> }> {
   const parsed: any = EJSON.parse(sectionJson);
   const data: Record<string, any[]> = (parsed && typeof parsed === 'object' && parsed.data) || {};
-  const client = new MongoClient(genieacsMongoUrl(), { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
+  const client = new MongoClient(url || genieacsMongoUrl(), { serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
   try {
     await client.connect();
     const db = client.db();
     const collections: Record<string, number> = {};
     for (const [name, docs] of Object.entries(data)) {
-      const col = db.collection(name);
-      await col.deleteMany({});
       const arr = Array.isArray(docs) ? docs : [];
-      for (let i = 0; i < arr.length; i += 1000) {
-        const chunk = arr.slice(i, i + 1000);
-        if (chunk.length) await col.insertMany(chunk, { ordered: false });
+      const tmpName = `${name}__restore_tmp`;
+      const tmp = db.collection(tmpName);
+      // Build the replacement beside the live collection first (with copies
+      // of its indexes), then swap by rename. A crash mid-load leaves the
+      // live collection intact instead of deleted/partial (the old
+      // delete-then-insert sequence), and collections absent from the
+      // backup are left untouched rather than wiped.
+      await tmp.drop().catch(() => {});
+      // Materialize the temp collection even for empty sources: renaming a
+      // non-existent temp fails ("does not exist or is drop pending").
+      await db.createCollection(tmpName).catch(() => {});
+      try {
+        for (let i = 0; i < arr.length; i += 1000) {
+          const chunk = arr.slice(i, i + 1000);
+          if (chunk.length) await tmp.insertMany(chunk, { ordered: false });
+        }
+        const existing = db.collection(name);
+        const idxs = await existing.indexes().catch(() => [] as any[]);
+        for (const idx of idxs) {
+          if (idx.name === '_id_') continue;
+          const { name: _n, v: _v, ns: _ns, key, ...opts } = idx as any;
+          if (key) await tmp.createIndex(key, opts).catch(() => {});
+        }
+        await tmp.rename(name, { dropTarget: true });
+      } catch (e) {
+        await tmp.drop().catch(() => {});
+        throw e;
       }
       collections[name] = arr.length;
     }

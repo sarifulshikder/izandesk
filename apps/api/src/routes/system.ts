@@ -18,18 +18,54 @@ import { stepUpSatisfied } from '../security/step-up';
 import { rotateStoredSecrets } from '../integrations/secret-migration';
 import { migrateKycFileEncryption } from '../integrations/kyc';
 import { auditLog, reqActor } from '../integrations/audit';
-import { encryptBuffer, decryptBuffer, isEncryptedBackup, sanitizePgDump } from '../integrations/backup-crypto';
-import { appendMongoSection, extractMongoSection, dumpGenieacsMongo, restoreGenieacsMongo } from '../integrations/mongo-backup';
+import { encryptBuffer, decryptBuffer, isEncryptedBackup, sanitizePgDump, isSanitizedDumpLine } from '../integrations/backup-crypto';
+import { appendMongoSection, extractMongoSection, dumpGenieacsMongo, restoreGenieacsMongo, MONGO_SECTION_MARKER } from '../integrations/mongo-backup';
+import { getCached, invalidateCache } from '../integrations/settings';
 
 const router: Router = Router();
 function requireAdmin(req:any,res:any){ if (!['SUPER_ADMIN','NOC_ENGINEER'].includes(String((req as any).user?.role))) { res.status(403).json({ message: 'Forbidden' }); return false; } return true; }
 
-function run(cmd: string, args: string[], timeout = 15000): Promise<{ ok:boolean; stdout:string; stderr:string; code:number|null }> {
+function run(cmd: string, args: string[], timeout = 15000, env?: Record<string, string>): Promise<{ ok:boolean; stdout:string; stderr:string; code:number|null }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout, ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout, stderr) => {
       resolve({ ok: !err, stdout: String(stdout||''), stderr: String(stderr||err?.message||''), code: (err as any)?.code ?? 0 });
     });
   });
+}
+
+/** PostgreSQL connection for pg_dump/psql WITHOUT the password in argv
+ *  (process listings are visible to every local user). The password travels
+ *  in PGPASSWORD env only; host/port/user/db are plain flags. DATABASE_URL
+ *  (when set) is parsed into the same parts. */
+export function pgConnectionParts(overrideDb?: string): { host: string; port: string; user: string; password: string; database: string; args: string[]; env: Record<string, string> } {
+  let host = process.env.PGHOST || process.env.DB_HOST || 'localhost';
+  let port = process.env.PGPORT || process.env.DB_PORT || '5432';
+  let user = process.env.PGUSER || process.env.DB_USER || 'izandesk_user';
+  let password = process.env.PGPASSWORD || process.env.DB_PASSWORD || '';
+  let database = overrideDb || process.env.PGDATABASE || process.env.DB_NAME || 'izandesk';
+  const url = String(process.env.DATABASE_URL || '').trim();
+  if (url && !overrideDb) {
+    try {
+      const u = new URL(url);
+      host = u.hostname || host;
+      port = u.port || port;
+      user = decodeURIComponent(u.username || user);
+      if (u.password) password = decodeURIComponent(u.password);
+      database = (u.pathname || '').replace(/^\//, '') || database;
+    } catch { /* fall back to discrete env vars */ }
+  } else if (url && overrideDb) {
+    try {
+      const u = new URL(url);
+      host = u.hostname || host; port = u.port || port;
+      user = decodeURIComponent(u.username || user);
+      if (u.password) password = decodeURIComponent(u.password);
+    } catch {}
+  }
+  return {
+    host, port, user, password, database,
+    args: ['-h', host, '-p', port, '-U', user, '-d', database],
+    env: password ? { PGPASSWORD: password } : {},
+  };
 }
 
 function backupsDir() {
@@ -78,16 +114,19 @@ async function recordBackupRun(row: { trigger: string; ok: boolean; file_name?: 
   ).catch(() => {});
 }
 
-export async function runDbBackup(trigger: 'manual'|'scheduled' = 'manual') {
+export async function runDbBackup(trigger: 'manual'|'scheduled'|'pre-restore' = 'manual', opts: { skipRetention?: boolean } = {}) {
   const cfg = getBackupConfig();
   const dir = backupsDir();
   const ts = new Date().toISOString().replace(/[:.]/g,'-');
   const plainFile = path.join(dir, `izandesk-${ts}.sql`);
-  // Prefer explicit DATABASE_URL, then PG* vars, then the same DB_* vars the pool uses (container env)
-  const dbUrl = process.env.DATABASE_URL || `postgresql://${encodeURIComponent(process.env.PGUSER||process.env.DB_USER||'izandesk_user')}:${encodeURIComponent(process.env.PGPASSWORD||process.env.DB_PASSWORD||'')}@${process.env.PGHOST||process.env.DB_HOST||'localhost'}:${process.env.PGPORT||process.env.DB_PORT||'5432'}/${process.env.PGDATABASE||process.env.DB_NAME||'izandesk'}`;
+  const pg = pgConnectionParts();
   // --clean --if-exists makes the dump restorable into a live database
   // (objects are dropped first) — restore itself stays a gated, confirmed op.
-  const r = await run('pg_dump', ['--clean', '--if-exists', dbUrl, '-f', plainFile], 120000);
+  // Password goes via PGPASSWORD env, never argv (visible in process lists).
+  const r = await run('pg_dump', ['--clean', '--if-exists', ...pg.args, '-f', plainFile], 120000, pg.env);
+  // The plaintext dump contains every secret in the database; lock it down
+  // immediately (it may sit unencrypted while the Mongo section appends).
+  if (r.ok) { try { fs.chmodSync(plainFile, 0o600); } catch {} }
   if (!r.ok) {
     try { if (fs.existsSync(plainFile) && fs.statSync(plainFile).size === 0) fs.unlinkSync(plainFile); } catch {}
     const result = { ok: false as const, trigger, message: 'Backup failed (pg_dump unavailable or DB unreachable)', detail: String(r.stderr||'').slice(0,500) };
@@ -100,8 +139,9 @@ export async function runDbBackup(trigger: 'manual'|'scheduled' = 'manual') {
   try {
     const dump = await dumpGenieacsMongo();
     if (dump) {
-      const sql = fs.readFileSync(plainFile, 'utf8');
-      fs.writeFileSync(plainFile, appendMongoSection(sql, dump.sectionJson));
+      // Append without loading the whole dump into a JS string: production
+      // dumps now exceed V8's max string length (~512M chars).
+      fs.appendFileSync(plainFile, `${MONGO_SECTION_MARKER}${dump.sectionJson}\n`);
       mongoInfo = { collections: dump.collections, total_docs: Object.values(dump.collections).reduce((a: number, b: number) => a + b, 0) };
     } else {
       mongoInfo = { skipped: 'empty or oversized MongoDB dump' };
@@ -131,28 +171,79 @@ export async function runDbBackup(trigger: 'manual'|'scheduled' = 'manual') {
     } catch {}
   }
   const st = fs.statSync(file);
-  const retention = applyBackupRetention();
+  // Pre-restore safety dumps must never trigger retention pruning that could
+  // delete the very backup the operator is about to restore.
+  const retention: any = opts.skipRetention ? { skipped: true } : applyBackupRetention();
   const result = { ok: true as const, trigger, backup: { name: path.basename(file), size: st.size, path: file, created_at: st.mtime, encrypted, offsite_copied: offsiteCopied, mongo: mongoInfo }, retention };
   await recordBackupRun({ trigger, ok: true, file_name: result.backup.name, file_size_bytes: result.backup.size, detail: mongoInfo ? JSON.stringify({ mongo: mongoInfo }) : null });
   return result;
 }
 
+/** Shared lock for backup/restore operations (holder-checked, TTL). */
+async function acquireOpsLock(name: string, minutes = 20): Promise<string | null> {
+  const holder = `api-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const r = await pool.query(`INSERT INTO billing_scheduler_locks(name, locked_until, holder, updated_at)
+    VALUES($1, now() + ($2 || ' minutes')::interval, $3, now())
+    ON CONFLICT (name) DO UPDATE SET locked_until = EXCLUDED.locked_until, holder = EXCLUDED.holder, updated_at = now()
+      WHERE billing_scheduler_locks.locked_until <= now()
+    RETURNING name`, [name, String(minutes), holder]);
+  return r.rowCount === 1 ? holder : null;
+}
+
+async function releaseOpsLock(name: string, holder: string): Promise<void> {
+  await pool.query('DELETE FROM billing_scheduler_locks WHERE name=$1 AND holder=$2', [name, holder]).catch(() => {});
+}
+
+async function opsLockHeld(): Promise<boolean> {
+  try {
+    const r = await pool.query(`SELECT 1 FROM billing_scheduler_locks WHERE name='backup_restore_ops' AND locked_until > now()`);
+    return !!r.rows?.[0];
+  } catch { return false; }
+}
+
+async function setMaintenanceMode(on: boolean): Promise<void> {
+  await pool.query(`INSERT INTO settings(key, category, value, updated_by) VALUES('security.maintenance_mode','security',$1::jsonb,'restore')
+    ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+    [JSON.stringify(on)]);
+  invalidateCache();
+}
+
 /**
  * Restore a backup file produced by runDbBackup. DESTRUCTIVE: the dump is
  * created with --clean/--if-exists, so psql drops existing objects first.
- * SUPER_ADMIN + fresh MFA step-up + explicit confirm_file match required.
+ * SUPER_ADMIN + fresh MFA step-up + explicit confirm_file match required
+ * (enforced by the route). Safety properties added here:
+ *  - a pre-restore safety dump of the CURRENT database is taken first
+ *    (restore aborts if it fails; retention pruning is skipped for it);
+ *  - an exclusive ops lock prevents concurrent backup/restore;
+ *  - maintenance mode is enabled for the duration (non-admin API -> 503)
+ *    and the prior setting restored afterwards;
+ *  - the password travels via PGPASSWORD env, never argv.
+ * `targetDb` exists for scratch-database verification drills.
  */
-export async function runDbRestore(fileName: string) {
+export async function runDbRestore(fileName: string, opts: { targetDb?: string; skipSafetyDump?: boolean } = {}) {
   const cfg = getBackupConfig();
   const safe = path.basename(String(fileName || ''));
   const known = listBackupFiles().find((f: any) => f.name === safe);
   if (!known) throw Object.assign(new Error('Backup file not found in the backup directory'), { status: 404 });
-  let src = known.path as string;
+  const lockHolder = await acquireOpsLock('backup_restore_ops', 30);
+  if (!lockHolder) throw Object.assign(new Error('Another backup or restore operation is in progress'), { status: 409 });
   let tmpFile: string | null = null;
+  let priorMaintenance: any = null;
+  let safetyBackup: string | null = null;
   try {
-    // Always pass the dump through a sanitized temp copy: decrypt when
-    // needed, and strip pragmas newer servers' pg_dump emits but older
-    // servers reject (e.g. SET transaction_timeout on PG16).
+    if (!opts.skipSafetyDump) {
+      const safety = await runDbBackup('pre-restore', { skipRetention: true });
+      if (!safety.ok) {
+        throw Object.assign(new Error(`Pre-restore safety backup failed (${(safety as any).message || 'unknown'}); restore aborted`), { status: 503 });
+      }
+      safetyBackup = (safety as any).backup?.name || null;
+    }
+    // Maintenance mode during the destructive window (restored in finally).
+    priorMaintenance = await getCached('security.maintenance_mode', false).catch(() => false);
+    if (!priorMaintenance) await setMaintenanceMode(true);
+
+    let src = known.path as string;
     let sqlBuf: Buffer;
     if (safe.endsWith('.enc')) {
       if (!cfg.passphrase) throw Object.assign(new Error('BACKUP_ENCRYPTION_PASSPHRASE is not configured; cannot decrypt'), { status: 503 });
@@ -162,19 +253,51 @@ export async function runDbRestore(fileName: string) {
     } else {
       sqlBuf = fs.readFileSync(src);
     }
-    const { sql: plainSql, mongoJson } = extractMongoSection(sqlBuf.toString('utf8'));
+    // Split the Mongo section at Buffer level and stream-sanitize line by
+    // line: converting a >512MB dump to a JS string throws
+    // "Cannot create a string longer than 0x1fffffe8 characters".
+    const markerBuf = Buffer.from(MONGO_SECTION_MARKER, 'utf8');
+    const markerIdx = sqlBuf.indexOf(markerBuf);
+    const sqlEnd = markerIdx >= 0 ? markerIdx : sqlBuf.length;
+    const mongoJson = markerIdx >= 0 ? (sqlBuf.subarray(markerIdx + markerBuf.length).toString('utf8').trim() || null) : null;
     tmpFile = path.join(backupsDir(), `.restore-${Date.now()}.sql`);
-    fs.writeFileSync(tmpFile, sanitizePgDump(plainSql), { mode: 0o600 });
+    await new Promise<void>((resolve, reject) => {
+      const ws = fs.createWriteStream(tmpFile!, { mode: 0o600 });
+      ws.on('error', reject);
+      ws.on('finish', resolve);
+      let start = 0;
+      const pump = () => {
+        while (start < sqlEnd) {
+          let nl = sqlBuf.indexOf(0x0a, start);
+          if (nl < 0 || nl > sqlEnd) nl = sqlEnd;
+          const line = sqlBuf.subarray(start, nl).toString('utf8');
+          const hadNewline = nl < sqlEnd;
+          // Advance BEFORE any drain-wait: returning without advancing here
+          // re-wrote the same line after 'drain', duplicating dump lines
+          // (caught live: "column paid_amount specified more than once").
+          start = nl + 1;
+          if (isSanitizedDumpLine(line)) {
+            // Single write including the separator: splitting line/newline
+            // across a drain wait lost the newline and joined COPY rows.
+            if (!ws.write(hadNewline ? `${line}\n` : line)) { ws.once('drain', pump); return; }
+          }
+        }
+        ws.end();
+      };
+      pump();
+    });
     src = tmpFile;
-    const dbUrl = process.env.DATABASE_URL || `postgresql://${encodeURIComponent(process.env.PGUSER||process.env.DB_USER||'izandesk_user')}:${encodeURIComponent(process.env.PGPASSWORD||process.env.DB_PASSWORD||'')}@${process.env.PGHOST||process.env.DB_HOST||'localhost'}:${process.env.PGPORT||process.env.DB_PORT||'5432'}/${process.env.PGDATABASE||process.env.DB_NAME||'izandesk'}`;
-    const r = await run('psql', [dbUrl, '-v', 'ON_ERROR_STOP=1', '-f', src], 600000);
+    const pg = pgConnectionParts(opts.targetDb);
+    const r = await run('psql', [...pg.args, '-v', 'ON_ERROR_STOP=1', '-f', src], 600000, pg.env);
     if (!r.ok) {
       await recordBackupRun({ trigger: 'restore', ok: false, file_name: safe, message: 'restore failed', detail: String(r.stderr || '').slice(0, 500) });
-      return { ok: false as const, message: 'Restore failed (psql unavailable or dump incompatible)', detail: String(r.stderr || '').slice(0, 500) };
+      return { ok: false as const, message: 'Restore failed (psql unavailable or dump incompatible)', detail: String(r.stderr || '').slice(0, 500), safety_backup: safetyBackup };
     }
     // Replay the GenieACS MongoDB section (if present) after PostgreSQL.
-    const mongo: any = { present: !!mongoJson };
-    if (mongoJson) {
+    // Skipped for scratch-target drills (opts.targetDb) to avoid touching the
+    // live GenieACS database while verifying the SQL path.
+    const mongo: any = { present: !!mongoJson, skipped_scratch_target: !!opts.targetDb };
+    if (mongoJson && !opts.targetDb) {
       try {
         const mr = await restoreGenieacsMongo(mongoJson);
         mongo.restored = true;
@@ -185,10 +308,12 @@ export async function runDbRestore(fileName: string) {
         mongo.error = String(e?.message || e).slice(0, 300);
       }
     }
-    await recordBackupRun({ trigger: 'restore', ok: true, file_name: safe, message: 'restore completed', detail: mongoJson ? JSON.stringify({ mongo }) : null });
-    return { ok: true as const, restored: safe, mongo };
+    await recordBackupRun({ trigger: 'restore', ok: true, file_name: safe, message: 'restore completed', detail: JSON.stringify({ mongo, safety_backup: safetyBackup }) });
+    return { ok: true as const, restored: safe, safety_backup: safetyBackup, mongo };
   } finally {
     if (tmpFile) { try { fs.unlinkSync(tmpFile); } catch {} }
+    if (priorMaintenance === false) await setMaintenanceMode(false).catch(() => {});
+    await releaseOpsLock('backup_restore_ops', lockHolder).catch(() => {});
   }
 }
 
@@ -213,6 +338,7 @@ export function startBackupScheduler() {
     try {
       await withSchedulerRun('backup-scheduler', async () => {
         if (!(await tryAcquireBackupLock(Math.max(10, Math.min(55, cfg.hours*60 - 5))))) return { skipped: 'lock' };
+        if (await opsLockHeld()) return { skipped: 'restore-in-progress' };
         const res = await runDbBackup('scheduled');
         if (res.ok) {
           console.log(`[BackupScheduler] backup ok: ${res.backup?.name} (${res.backup?.size} bytes), pruned=${res.retention?.deleted}`);
@@ -314,6 +440,7 @@ router.get('/backups', asyncHandler(async (req, res) => {
 
 router.post('/backups/run', asyncHandler(async (req, res) => {
   if (!requireAdmin(req,res)) return;
+  if (await opsLockHeld()) return res.status(409).json({ ok: false, message: 'A restore is in progress; backup paused until it finishes' });
   const result = await runDbBackup('manual');
   if (!result.ok) { const fail: any = result; return res.status(500).json({ ok: false, message: fail.message, detail: fail.detail }); }
   res.json({ ok: true, backup: result.backup, retention: result.retention });

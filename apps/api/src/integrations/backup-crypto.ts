@@ -38,15 +38,15 @@ export function encryptBuffer(plain: Buffer, passphrase: string): Buffer {
  * unrecognised SET lines keeps dumps restorable across client/server
  * major-version skew in either direction.
  */
+export function isSanitizedDumpLine(line: string): boolean {
+  return !/^\s*SET\s+transaction_timeout\s*=/i.test(line) &&
+    // PG17+ pg_dump emits \restrict / \unrestrict psql meta-commands that
+    // older psql builds reject as invalid commands.
+    !/^\s*\\(un)?restrict\b/i.test(line);
+}
+
 export function sanitizePgDump(sql: string): string {
-  return String(sql)
-    .split('\n')
-    .filter((line) =>
-      !/^\s*SET\s+transaction_timeout\s*=/i.test(line) &&
-      // PG17+ pg_dump emits \restrict / \unrestrict psql meta-commands that
-      // older psql builds reject as invalid commands.
-      !/^\s*\\(un)?restrict\b/i.test(line))
-    .join('\n');
+  return String(sql).split('\n').filter(isSanitizedDumpLine).join('\n');
 }
 
 export function decryptBuffer(enc: Buffer, passphrase: string): Buffer {

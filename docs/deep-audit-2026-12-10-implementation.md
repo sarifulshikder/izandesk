@@ -509,3 +509,40 @@ the Redis pause→degrade→recover drill with NOC alert. Test rows removed.
 Still deferred: live-DB restore swap, backup argv/Mongo streaming, OLT
 host-key/Telnet trust, MikroTik TLS verify-by-default, Docker
 socket/built images, `console.*` → pino conversion.
+
+## Backup/restore safety (integrations Phase 4, 14 Dec 2026)
+
+- **Password out of argv**: pg_dump/psql connections are built from discrete
+  parts (`pgConnectionParts`) with the password only in `PGPASSWORD` env.
+- **Pre-restore safety dump**: restore first takes a fresh backup of the
+  current database (retention pruning skipped so it can never delete the
+  restore target) and aborts if that fails. The safety file name is recorded
+  in `backup_runs` and returned to the caller.
+- **Exclusivity + maintenance window**: a holder-checked ops lock
+  (`backup_restore_ops`) blocks concurrent manual/scheduled backups during
+  restore, and `security.maintenance_mode` is enabled for the restore
+  duration (non-admin API → 503), restoring the prior setting afterwards.
+- **Streaming dump sanitization (latent restore breakage fixed)**: current
+  production dumps (~684MB) exceed V8's max string length, so the old
+  whole-file `toString()` restore path threw before psql ever ran. Restore
+  now splits the Mongo section at Buffer level and stream-sanitizes line by
+  line; the backup Mongo append is a file append instead of a whole-file
+  string concat. Two stream bugs were caught by live scratch restores and
+  fixed (line duplication on drain-wait, lost newline joining COPY rows).
+  Plaintext dumps are chmod 0600 immediately after pg_dump.
+- **Mongo dump budget streamed**: per-document cursor with a running byte
+  budget aborts early past 256MB instead of loading everything first.
+- **Mongo restore via temp-collection swap**: replacements are built beside
+  the live collection (indexes copied) and renamed over it, so a crash
+  mid-load leaves the live data intact; collections absent from the backup
+  are untouched. (Live testing caught that empty source collections never
+  materialized the temp collection — fixed by creating it explicitly.)
+
+Verified live in the API container against scratch databases only (never
+the live DB): password absent from argv; manual backup mode 0600 with Mongo
+section; full restore into a scratch PostgreSQL database (subscriber count
+matches, safety dump created, maintenance restored, lock released);
+Dec-11 production backup restored into scratch (60 subscribers, 64
+invoices); Mongo dump→scratch restore→re-dump counts match (7 collections,
+81 docs). All scratch databases and test backup files removed afterwards.
+All 20 API suites + integration money-path pass.
