@@ -64,10 +64,19 @@ export default function LocationPicker({ lat, lng, onChange }: {
         style,
         center: hasPoint ? [Number(lng), Number(lat)] : DEFAULT_CENTER,
         zoom: hasPoint ? 17 : 12,
-        maxZoom: 19,
+        maxZoom: 21,
       });
       mapRef.current = map;
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+      const geoControl = new maplibregl.GeolocateControl({
+        positionOptions: { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+        trackUserLocation: false,
+        showUserLocation: true,
+        showAccuracyCircle: true,
+        fitBoundsOptions: { maxZoom: 17, padding: 40 },
+      });
+      map.addControl(geoControl, 'bottom-right');
+      geoControl.on('error', () => { /* denied/unavailable: default centre stays */ });
       map.on('load', () => {
         const m = map!;
         applyBasemap(m, streetsRef.current);
@@ -88,6 +97,11 @@ export default function LocationPicker({ lat, lng, onChange }: {
         });
         markerRef.current = marker;
         setReady(true);
+        // No saved point yet: open at the device's current location so the
+        // operator starts from where they (or the customer) actually are.
+        if (!hasPoint) {
+          try { void (geoControl.trigger() as any)?.catch?.(() => {}); } catch {}
+        }
       });
     })();
     return () => {

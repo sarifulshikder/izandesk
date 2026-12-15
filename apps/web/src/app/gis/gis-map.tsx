@@ -178,6 +178,18 @@ export default function GisMap(props: GisMapProps) {
       mapRef.current = map;
       (window as any).__gisMap = map; // read-only E2E/debug handle
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+      // "My location" button + blue dot. Also auto-triggered on open below so
+      // the workbench starts at the operator's device location when the
+      // caller has not explicitly focused somewhere else.
+      const geoControl = new maplibregl.GeolocateControl({
+        positionOptions: { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+        trackUserLocation: false,
+        showUserLocation: true,
+        showAccuracyCircle: true,
+        fitBoundsOptions: { maxZoom: 15, padding: 40 },
+      });
+      map.addControl(geoControl, 'bottom-right');
+      geoControl.on('error', () => { /* denied/unavailable: Khulna fallback centre stays */ });
 
       // The local style is ready well before remote tiles finish loading.
       // Gate topology layers and UI readiness on style.load so map controls
@@ -190,6 +202,12 @@ export default function GisMap(props: GisMapProps) {
         initialized = true;
         const m = map;
         addTopologyLayers(m);
+        // Open at the device's current location unless the caller explicitly
+        // focused the map elsewhere; denial/unavailability keeps the
+        // configured default centre (Khulna for this deployment).
+        if (!propsRef.current.focus) {
+          try { void (geoControl.trigger() as any)?.catch?.(() => {}); } catch {}
+        }
 
         m.on('moveend', () => {
           const b = m.getBounds();
