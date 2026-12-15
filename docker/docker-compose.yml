@@ -153,6 +153,7 @@ services:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
       # GIS satellite tile endpoint (Esri default in the style when unset).
       NEXT_PUBLIC_GIS_SATELLITE_TILE_URL: ${NEXT_PUBLIC_GIS_SATELLITE_TILE_URL:-}
+      NEXT_PUBLIC_GIS_CENTER: ${NEXT_PUBLIC_GIS_CENTER:-}
       INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:4000}
       PORT: 3000
     volumes:

@@ -8,7 +8,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // Same free, key-free hybrid basemap as the GIS workbench: Esri imagery plus
 // OpenFreeMap OSM vector labels. No CDN marker icons, no API key.
 const STYLE_URL = process.env.NEXT_PUBLIC_GIS_BASEMAP_STYLE_URL || '/gis-basemap.json';
-const DEFAULT_CENTER: [number, number] = [90.4125, 23.8103]; // [lng, lat]
+// Default map centre [lng, lat]: NEXT_PUBLIC_GIS_CENTER ("lat,lng") wins;
+// fallback is Khulna, where this deployment's subscribers are.
+const DEFAULT_CENTER: [number, number] = (() => {
+  const raw = process.env.NEXT_PUBLIC_GIS_CENTER || '';
+  const [lat, lng] = raw.split(',').map(Number);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? [lng, lat] : [89.5403, 22.8456];
+})();
 const STREET_TEXT = '#374151';
 const STREET_HALO = 'rgba(255,255,255,0.95)';
 const SAT_TEXT = '#ffffff';
