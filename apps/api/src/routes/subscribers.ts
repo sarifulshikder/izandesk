@@ -16,6 +16,7 @@ import { parseWorkbookRows } from '../integrations/excel';
 import PDFDocument = require('pdfkit');
 import { hashPassword, verifyPassword, generateNtPasswordHash, isHashed, sanitizePassword } from '../utils/password';
 import { mikrotikPing, mikrotikPppPlan, mikrotikRemovePppSecret } from '../integrations/mikrotik';
+import { ensureSubscriberStaticIp } from './ipam';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
 import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integrations/radius';
@@ -978,6 +979,16 @@ router.post('/', asyncHandler(async (req, res) => {
     created.suspension_reason = 'Created expired; payment required to activate';
   }
 
+  // Direct-router subscribers must never rely on the RouterOS dynamic pool:
+  // auto-assign a static IPAM address outside the dynamic pool before the PPP
+  // secret is provisioned, so remote-address is present from the first login.
+  if (!createdExpired && String(created.provisioning_mode || '').toUpperCase() === 'ROUTER' && created.router_id && !String(created.ip_address || '').trim()) {
+    try {
+      const alloc = await ensureSubscriberStaticIp(created.id);
+      if (alloc.ip) created.ip_address = alloc.ip;
+    } catch { /* best-effort; automation enforcement will retry */ }
+  }
+
   let provision_result: any = null;
   try {
     const applied = await applyProvisioningState(created.id, {
@@ -1109,6 +1120,19 @@ router.put('/:id', asyncHandler(async (req, res) => {
     await pool.query('UPDATE subscribers SET auto_discovered=$2, auto_discovered_at=CASE WHEN $2 THEN COALESCE(auto_discovered_at, now()) ELSE auto_discovered_at END, updated_at=now() WHERE id=$1', [req.params.id, !!b.auto_discovered]).catch(() => {});
   }
 
+  // If a router-mode subscriber's IP was cleared (or was never set), allocate
+  // a static-band address immediately so provisioning never emits a secret
+  // without remote-address.
+  let ipAutoAllocated = false;
+  if (String(updated.provisioning_mode || '').toUpperCase() === 'ROUTER' && updated.router_id
+      && ['ACTIVE', 'PENDING'].includes(String(updated.status || '').toUpperCase())
+      && !String(updated.ip_address || '').trim()) {
+    try {
+      const alloc = await ensureSubscriberStaticIp(updated.id);
+      if (alloc.ip) { updated.ip_address = alloc.ip; ipAutoAllocated = true; }
+    } catch { /* best-effort; automation enforcement will retry */ }
+  }
+
   // Clean up stale network artifacts when the username or router binding changes.
   if (usernameChanged && existing.username) {
     try { await removeSubscriberFromRadiusDb(existing.username); } catch {}
@@ -1124,7 +1148,7 @@ router.put('/:id', asyncHandler(async (req, res) => {
   }
 
   let provision_result: any = null;
-  if (statusChanged || provisioningChanged || usernameChanged) {
+  if (statusChanged || provisioningChanged || usernameChanged || ipAutoAllocated) {
     try {
       const applied = await applyProvisioningState(updated.id, {
         status: updated.status,
@@ -1744,6 +1768,14 @@ router.post('/import/execute', importUpload.single('file'), asyncHandler(async (
       if (createdExpired) {
         await pool.query(`UPDATE subscribers SET suspension_stage='ISOLATED', walled_garden=false, suspension_source='CREATION', suspension_reason='Created expired; payment required to activate', grace_until=NULL, updated_at=now() WHERE id=$1`, [createdRow.id]);
         createdRow.suspension_stage = 'ISOLATED'; createdRow.suspension_source = 'CREATION';
+      }
+
+      // Direct-router imports without a static IP get one before provisioning.
+      if (!createdExpired && String(createdRow.provisioning_mode || '').toUpperCase() === 'ROUTER' && createdRow.router_id && !String(createdRow.ip_address || '').trim()) {
+        try {
+          const alloc = await ensureSubscriberStaticIp(createdRow.id);
+          if (alloc.ip) createdRow.ip_address = alloc.ip;
+        } catch { /* best-effort; automation enforcement will retry */ }
       }
 
       // Provision

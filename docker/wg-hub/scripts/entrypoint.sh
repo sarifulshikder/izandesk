@@ -22,10 +22,19 @@ write_status() {
 
 
 apply_radius_forward() {
-  # Forward RADIUS from tunnel hub IP to freeradius container (same docker network)
-  local fr
+  # Forward RADIUS from tunnel hub IP to freeradius container (same docker network).
+  # The container IP changes when FreeRADIUS is recreated, so remove DNAT and
+  # MASQUERADE rules pointing at any old IP first — otherwise the first-match
+  # DNAT keeps sending traffic to the dead address.
+  local fr rule
   fr=$(getent hosts izandesk-freeradius 2>/dev/null | awk '{print $1}' | head -1 || true)
   [ -z "$fr" ] && return 0
+  while IFS= read -r rule; do
+    [ -n "$rule" ] && eval "iptables -t nat ${rule/-A /-D }" 2>/dev/null || true
+  done < <(iptables -t nat -S PREROUTING 2>/dev/null | grep -E -- "-d 10\.77\.0\.1/32 -i ${IFACE} -p udp -m udp --dport 181[23] -j DNAT" | grep -v -- "--to-destination ${fr}:" || true)
+  while IFS= read -r rule; do
+    [ -n "$rule" ] && eval "iptables -t nat ${rule/-A /-D }" 2>/dev/null || true
+  done < <(iptables -t nat -S POSTROUTING 2>/dev/null | grep -E -- '-d [0-9.]+/32 -p udp -m multiport --dports 1812,1813 -j MASQUERADE' | grep -v -- "-d ${fr}/32" || true)
   iptables -t nat -C PREROUTING -i "$IFACE" -d 10.77.0.1 -p udp --dport 1812 -j DNAT --to-destination ${fr}:1812 2>/dev/null || iptables -t nat -A PREROUTING -i "$IFACE" -d 10.77.0.1 -p udp --dport 1812 -j DNAT --to-destination ${fr}:1812 || true
   iptables -t nat -C PREROUTING -i "$IFACE" -d 10.77.0.1 -p udp --dport 1813 -j DNAT --to-destination ${fr}:1813 2>/dev/null || iptables -t nat -A PREROUTING -i "$IFACE" -d 10.77.0.1 -p udp --dport 1813 -j DNAT --to-destination ${fr}:1813 || true
   iptables -t nat -C POSTROUTING -d ${fr} -p udp -m multiport --dports 1812,1813 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ${fr} -p udp -m multiport --dports 1812,1813 -j MASQUERADE || true

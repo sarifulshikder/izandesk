@@ -35,6 +35,14 @@ export const SUSPENSION_STAGES = {
   SUSPENDED: 'SUSPENDED',
 } as const;
 
+/** Last walled-garden enforcement per subscriber (session IP + time). The
+ *  due-policy sweep runs every minute; re-applying the same address-list
+ *  entry/profile every pass floods the router log and hammers the API.
+ *  Re-apply immediately when the session IP changes, otherwise at most once
+ *  per 10 minutes as a safety net. */
+const lastWalledEnforcement = new Map<string, { ip: string | null; at: number }>();
+const WALLED_REAPPLY_MS = 10 * 60 * 1000;
+
 function toDate(d: any): Date | null {
   if (!d) return null;
   const dt = parseCalendarDate(d);
@@ -497,9 +505,10 @@ export async function evaluateDuePolicies() {
     const due = dueYmd ? new Date(`${dueYmd}T00:00:00Z`) : null;
     const currentDue = Number(ref.current_due ?? s.current_due ?? 0);
     const daysOverdue = dueYmd ? diffDays(new Date(`${today}T00:00:00Z`), due as Date) : 0; // positive if past due
-    // Simple validity model: restricted ON expiry day, not only after.
-    // Date-only strings are compared in the business timezone via expiryBoundaryYmd.
-    const validityExpired = dueYmd ? today >= dueYmd : false;
+    // The due date is still a service day: restrict only AFTER it, never at
+    // 00:00 on the due date itself. Date-only strings are compared in the
+    // business timezone via expiryBoundaryYmd.
+    const validityExpired = dueYmd ? today > dueYmd : false;
     if (!due || (!(currentDue > 0) && !validityExpired)) {
       // no dues and validity not expired: if previously warned/grace/walled but not manually suspended, clear stage
       if (!validityExpired && ['WARNING','GRACE','WALLED_GARDEN'].includes(String(ref.suspension_stage || 'NONE')) && !['SUSPENDED', 'EXPIRED'].includes(String(ref.status || ''))) {
@@ -520,9 +529,16 @@ export async function evaluateDuePolicies() {
         targetStage = SUSPENSION_STAGES.WARNING;
         reason = `Invoice/validity due in ${daysToDue} day(s)`;
       }
+    } else if (daysToDue > warnBefore && targetStage === SUSPENSION_STAGES.WARNING) {
+      // A corrected/extended expiry can move a subscriber back outside the
+      // warning window. Do not leave a stale POLICY WARNING (with its old
+      // "due in 0 day(s)" reason) on an account whose next due is weeks away.
+      targetStage = SUSPENSION_STAGES.NONE;
+      reason = null;
+      graceUntil = null;
     }
-    if (daysOverdue >= 0) {
-      // overdue/validity expired (ON expiry day too): grace -> walled garden/isolation -> expired
+    if (daysOverdue > 0) {
+      // overdue/validity expired (day after the due date): grace -> walled garden/isolation -> expired
       if (!graceUntil) graceUntil = addDays(due as Date, effectiveGraceDays);
       if (daysOverdue <= effectiveGraceDays) {
         if (!['ISOLATED','SUSPENDED','WALLED_GARDEN'].includes(targetStage)) {
@@ -567,20 +583,39 @@ export async function evaluateDuePolicies() {
     const statusChanged = targetStatus !== String(ref.status || s.status);
     const walledChanged = walled !== !!(ref.walled_garden ?? s.walled_garden);
     const oldReason = ref.suspension_reason ?? s.suspension_reason ?? null;
-    // `|| walled`: re-apply enforcement EVERY sweep for restricted subscribers,
-    // not only on a state change — a reconnect/reboot/offline→online with a NEW IP
-    // must re-add the current session IP to izn-* and re-apply the restricted profile
-    // so IP-keyed firewall/captive entries can't lapse. (Closes new-IP loophole.)
-    if (stageChanged || statusChanged || walledChanged || walled) {
+    // Walled subscribers still need re-projection when a reconnect gives them
+    // a NEW session IP (so IP-keyed firewall/captive entries can't lapse), but
+    // doing it on every 60s sweep floods the router log and hammers the API.
+    // Detect an IP change and re-apply immediately; otherwise re-apply only as
+    // a 10-minute safety net.
+    let walledIp: string | null = null;
+    if (walled) {
+      try {
+        const sess = (await pool.query(`SELECT ip_address FROM subscriber_sessions WHERE subscriber_id=$1 AND ip_address IS NOT NULL ORDER BY updated_at DESC LIMIT 1`, [s.id])).rows[0];
+        walledIp = (sess?.ip_address as string) || (s.ip_address as string) || null;
+      } catch { /* best effort — fall back to periodic re-apply */ }
+    } else {
+      lastWalledEnforcement.delete(s.id);
+    }
+    const lastEnforced = lastWalledEnforcement.get(s.id);
+    const walledIpChanged = walled && !!walledIp && lastEnforced?.ip !== walledIp;
+    const walledReapplyDue = walled && (!lastEnforced || Date.now() - lastEnforced.at >= WALLED_REAPPLY_MS);
+    const needsWalledReapply = walled && (walledIpChanged || walledReapplyDue);
+    if (stageChanged || statusChanged || walledChanged || needsWalledReapply) {
       await pool.query(`UPDATE subscribers SET suspension_stage=$2, status=$3, walled_garden=$4, grace_until=$5, suspension_reason=$6, suspension_source=$7, updated_at=now() WHERE id=$1`,
         [s.id, targetStage, targetStatus, walled, graceUntil ? graceUntil.toISOString() : null, reason, targetStage === 'NONE' ? 'NONE' : 'POLICY']);
-      await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,$2,$3,$4,$5::jsonb,$6)`,
-        [s.id, statusChanged ? 'STATUS_CHANGE' : 'STAGE_CHANGE', targetStage, reason, JSON.stringify({ daysOverdue, daysToDue, currentDue, due: due ? ymd(due) : null, walled, validityExpired }), 'policy_engine']);
+      // Only record a state-transition row; periodic walled re-projection is
+      // operational noise, not a stage change.
+      if (stageChanged || statusChanged || walledChanged) {
+        await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,$2,$3,$4,$5::jsonb,$6)`,
+          [s.id, statusChanged ? 'STATUS_CHANGE' : 'STAGE_CHANGE', targetStage, reason, JSON.stringify({ daysOverdue, daysToDue, currentDue, due: due ? ymd(due) : null, walled, validityExpired }), 'policy_engine']);
+      }
       // Creation-expired rows are already reported at creation time; only alert
       // when a previously live subscriber is actually expired by policy.
       if (statusChanged && targetStatus === 'EXPIRED' && String(s.suspension_source || '').toUpperCase() !== 'CREATION') {
         await emitSubscriberEvent('SUBSCRIBER_EXPIRED', s.id, { from_status: s.status, reason: reason || null, stage: targetStage, source: 'policy' });
       }
+      if (walled) lastWalledEnforcement.set(s.id, { ip: walledIp, at: Date.now() });
 
       // apply network enforcement (including walled-garden restriction profile/address-list/CoA)
       {

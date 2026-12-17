@@ -655,10 +655,11 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
   // Per-user static IP (from IPAM allocation, synced onto the subscriber
   // record): pushed as the secret's remote-address so direct API/REST
   // routers assign exactly the allocated address — mirroring the RADIUS
-  // Framed-IP-Address behavior. Callers passing a full subscriber row get
-  // '' (clear to profile pool) when no IP is allocated; partial objects
-  // without the field leave the device value untouched. Invalid values
-  // are dropped, never pushed.
+  // Framed-IP-Address behavior. When the subscriber IP field is present but
+  // empty (e.g. IPAM release), clear the device remote-address so the secret
+  // does not keep pinning a released address. Partial objects without the
+  // field leave the device value untouched. Invalid values are dropped,
+  // never pushed.
   const hasIpField = !!(sub && typeof sub === 'object' && 'ip_address' in sub);
   const rawRemote = String(sub.ip_address || '').trim();
   const remoteAddress = hasIpField && rawRemote && net.isIP(rawRemote) ? rawRemote : '';
@@ -667,11 +668,28 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
     const o = rosOpts(r, 'REST') as any;
     const existing: any[] = await restFetch(o, `/ppp/secret?name=${encodeURIComponent(username)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ppp/secret?name=${encodeURIComponent(username)}`); throw e; }) as any;
     const body: any = { name: username, password, profile, service, comment, disabled };
-    if (hasIpField) body['remote-address'] = remoteAddress;
+    if (hasIpField && remoteAddress) body['remote-address'] = remoteAddress;
     const preservePassword = !password && Array.isArray(existing) && existing.length > 0;
     if (preservePassword) delete body.password;
     if (Array.isArray(existing) && existing.length) {
       const id = existing[0]['.id'] || existing[0].id;
+      const hasExistingRemote = !!String(existing[0]['remote-address'] || existing[0].remote_address || '').trim();
+      // RouterOS REST rejects clearing remote-address with "" / null. Recreate
+      // the secret without the field, carrying over the existing password and
+      // caller-id so authentication is not lost.
+      if (hasIpField && !remoteAddress && hasExistingRemote) {
+        const existingPw = String(existing[0].password || '');
+        if (preservePassword && !existingPw) {
+          return { ok: true, action: 'updated', mode: 'REST', warning: 'remote_address_clear_skipped' };
+        }
+        const recreate: any = { ...body };
+        if (preservePassword) recreate.password = existingPw;
+        const callerId = String(existing[0]['caller-id'] || existing[0].caller_id || '');
+        if (callerId) recreate['caller-id'] = callerId;
+        await restSend(o, 'DELETE', `/ppp/secret/${id}`).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'DELETE',`/ppp/secret/${id}`); throw e; });
+        await restSend(o, 'PUT', `/ppp/secret`, recreate).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PUT',`/ppp/secret`,recreate); throw e; });
+        return { ok: true, action: 'updated', mode: 'REST', remote_address_cleared: true, ...(preservePassword ? { password_preserved: true } : {}) };
+      }
       await restSend(o, 'PATCH', `/ppp/secret/${id}`, body).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PATCH',`/ppp/secret/${id}`,body); throw e; });
       return { ok: true, action: 'updated', mode: 'REST', ...(preservePassword ? { password_preserved: true } : {}) };
     } else {
@@ -690,13 +708,90 @@ export async function mikrotikSyncPppSecret(r: RouterRow, sub: any) {
     const existing = (all || []).find((x:any)=>String(x.name)===username);
     if (existing) {
       const preservePassword = !password;
-      await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, ...(preservePassword ? [] : [`=password=${password}`]), `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
+      await api.write('/ppp/secret/set', [`=.id=${existing['.id']}`, ...(preservePassword ? [] : [`=password=${password}`]), `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? (remoteAddress ? [`=remote-address=${remoteAddress}`] : ['=!remote-address=']) : [])]);
       return { ok: true, action: 'updated', mode: 'API', ...(preservePassword ? { password_preserved: true } : {}) };
     } else {
       if (!password) return { ok: false, reason: 'no password recorded for subscriber and no existing secret on router' };
-      await api.write('/ppp/secret/add', [`=name=${username}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField ? [`=remote-address=${remoteAddress}`] : [])]);
+      await api.write('/ppp/secret/add', [`=name=${username}`, `=password=${password}`, `=profile=${profile}`, `=service=${service}`, `=comment=${comment}`, `=disabled=${disabled}`, ...(hasIpField && remoteAddress ? [`=remote-address=${remoteAddress}`] : [])]);
       return { ok: true, action: 'created', mode: 'API' };
     }
+  } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+}
+
+export interface PppRemoteAddressUpdate { username: string; ip: string | null }
+
+/** Targeted sync of PPP secret remote-address values. Unlike
+ *  mikrotikSyncPppSecret this never touches profile, password, disabled or
+ *  comment, so drift reconciliation can repair static IP assignments without
+ *  clobbering walled-garden/FUP/parental profiles. `ip: null` clears
+ *  remote-address (API supports =!remote-address=; REST recreates the secret
+ *  without the field because PATCH rejects empty/null values). */
+export async function mikrotikSetPppSecretRemoteAddresses(r: RouterRow, updates: PppRemoteAddressUpdate[]) {
+  const mode = String(r.integration_mode || 'API').toUpperCase();
+  const clean: Array<{ username: string; ip: string | null }> = [];
+  const invalid: string[] = [];
+  for (const u of updates || []) {
+    const username = String(u?.username || '').trim();
+    if (!username) continue;
+    const raw = u?.ip == null ? '' : String(u.ip).trim();
+    if (raw && !net.isIP(raw)) { invalid.push(`${username}:${raw}`); continue; }
+    clean.push({ username, ip: raw || null });
+  }
+  const out: { ok: boolean; mode: string; changed: Array<{ username: string; from: string; to: string }>; not_found: string[]; invalid: string[]; errors: string[] } = {
+    ok: true, mode, changed: [], not_found: [], invalid, errors: [],
+  };
+  if (!clean.length) return out;
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const all: any[] = await restFetch(o, '/ppp/secret').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/secret'); throw e; }) as any;
+    const byName = new Map<string, any>((Array.isArray(all) ? all : []).map((x: any) => [String(x.name || ''), x]));
+    for (const u of clean) {
+      const sec = byName.get(u.username);
+      if (!sec) { out.not_found.push(u.username); continue; }
+      const current = String(sec['remote-address'] || sec.remote_address || '').trim();
+      const desired = u.ip || '';
+      if (current === desired) continue;
+      const id = sec['.id'] || sec.id;
+      try {
+        if (desired) {
+          await restSend(o, 'PATCH', `/ppp/secret/${id}`, { 'remote-address': desired }).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PATCH',`/ppp/secret/${id}`,{ 'remote-address': desired }); throw e; });
+        } else {
+          const recreate: any = {
+            name: u.username,
+            profile: sec.profile || 'default',
+            service: sec.service || 'pppoe',
+            comment: sec.comment || '',
+            disabled: sec.disabled,
+          };
+          if (sec.password) recreate.password = sec.password;
+          else if (!recreate.password) { out.errors.push(`${u.username}: cannot clear remote-address without secret password`); continue; }
+          if (sec['caller-id']) recreate['caller-id'] = sec['caller-id'];
+          await restSend(o, 'DELETE', `/ppp/secret/${id}`).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'DELETE',`/ppp/secret/${id}`); throw e; });
+          await restSend(o, 'PUT', `/ppp/secret`, recreate).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PUT',`/ppp/secret`,recreate); throw e; });
+        }
+        out.changed.push({ username: u.username, from: current, to: desired });
+      } catch (e: any) {
+        out.errors.push(`${u.username}: ${String(e?.message || e).slice(0, 160)}`);
+      }
+    }
+    if (out.errors.length) out.ok = false;
+    return out;
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let __ok = true;
+  try {
+    const all: any[] = await rosPrint(api, '/ppp/secret/print');
+    const byName = new Map<string, any>((all || []).map((x: any) => [String(x.name || ''), x]));
+    for (const u of clean) {
+      const sec = byName.get(u.username);
+      if (!sec) { out.not_found.push(u.username); continue; }
+      const current = String(sec['remote-address'] || '').trim();
+      const desired = u.ip || '';
+      if (current === desired) continue;
+      await api.write('/ppp/secret/set', [`=.id=${sec['.id']}`, desired ? `=remote-address=${desired}` : '=!remote-address=']);
+      out.changed.push({ username: u.username, from: current, to: desired });
+    }
+    return out;
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
 

@@ -6,14 +6,19 @@
  *  1. Auto-import /ip/pool ranges that PPP profiles reference (minus the
  *     mikrotik.excluded_pools setting, which protects manually-deleted
  *     pools from being resurrected).
- *  2. Reconcile live PPP session IPs into IPAM allocations (existing
- *     conflicts are reported, never overwritten).
- *  3. Auto-discover PPP secrets that have no subscriber record: creates a
+ *  2. Auto-discover PPP secrets that have no subscriber record: creates a
  *     flagged subscriber (auto_discovered=true) from the secret's own
  *     profile/password/IP. Flagged accounts are exempt from invoicing and
  *     due-policy enforcement until a human confirms them (clear the flag
  *     via subscriber edit), so automation can never disconnect or bill a
  *     real customer based on a guess. Each discovery raises a NOC alert.
+ *  3. Enforce static subscriber IPs: allocate an IPAM address outside the
+ *     router's dynamic pool for any managed subscriber missing one, repair
+ *     PPP secret remote-address drift, and disconnect sessions on wrong or
+ *     duplicate IPs (see static-ip-enforcement.ts).
+ *  4. Reconcile live PPP session IPs into IPAM allocations (existing
+ *     conflicts are reported, never overwritten; dynamic-pool addresses are
+ *     never recorded as static subscriber IPs).
  *
  * Toggles live in Settings (network category, mikrotik.auto_* keys).
  */
@@ -25,7 +30,8 @@ import { withSchedulerRun } from './scheduler-observability';
 import { tryAcquireSchedulerLock } from './billing';
 import { auditLog } from './audit';
 import { mikrotikListIpPools, mikrotikListPppProfiles, mikrotikListPppSecrets, mikrotikActiveSessions } from './mikrotik';
-import { importMikrotikPoolsForRouter, reconcileMikrotikPoolsForRouter, ipInPoolRange } from '../routes/ipam';
+import { importMikrotikPoolsForRouter, reconcileMikrotikPoolsForRouter, ipInPoolRange, ipInAnyPoolRange, ensureSubscriberStaticIp } from '../routes/ipam';
+import { enforceStaticIpsForRouter } from './static-ip-enforcement';
 
 /** Best-effort display name from a PPP username ('0187...@sajol' -> 'Sajol'). */
 export function deriveDisplayName(username: string): string {
@@ -82,29 +88,38 @@ function expiryForPackage(pkg: any): string {
   return d.toISOString().slice(0, 10);
 }
 
-async function allocateDiscoveredIp(subscriberId: string, ip: string) {
+async function allocateDiscoveredIp(subscriberId: string, ip: string): Promise<boolean> {
   const pools = (await pool.query("SELECT * FROM ip_pools WHERE family='IPv4'")).rows;
   const p = pools.find((x: any) => ipInPoolRange(ip, String(x.cidr)));
-  if (!p) return;
+  if (!p) return false;
   const ex = (await pool.query('SELECT * FROM ip_addresses WHERE pool_id=$1 AND ip=$2', [p.id, ip])).rows[0];
   if (ex) {
+    if (ex.status === 'ALLOCATED' && ex.subscriber_id === subscriberId) return true;
     if (ex.status === 'FREE') {
-      await pool.query(`UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL, updated_at=now() WHERE id=$1`, [ex.id, subscriberId]);
+      const upd = (await pool.query(`UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL, updated_at=now() WHERE id=$1 AND status='FREE' RETURNING id`, [ex.id, subscriberId])).rows[0];
+      return !!upd;
     }
-    return;
+    return false;
   }
-  await pool.query(`INSERT INTO ip_addresses(pool_id, ip, status, subscriber_id, assigned_at) VALUES($1,$2,'ALLOCATED',$3,now())`, [p.id, ip, subscriberId]);
+  const ins = (await pool.query(`INSERT INTO ip_addresses(pool_id, ip, status, subscriber_id, assigned_at) VALUES($1,$2,'ALLOCATED',$3,now()) ON CONFLICT (pool_id, ip) DO NOTHING RETURNING id`, [p.id, ip, subscriberId])).rows[0];
+  return !!ins;
 }
 
 async function discoverOrphanSubscribers(router: any) {
   const created: Array<{ subscriber_id: string; username: string; client_code: string; status: string; ip: string | null }> = [];
-  const [secretsRaw, sessionsRaw] = await Promise.all([
+  const [secretsRaw, sessionsRaw, poolInfo] = await Promise.all([
     mikrotikListPppSecrets(router).catch(() => [] as any[]),
     mikrotikActiveSessions(router).catch(() => [] as any[]),
+    mikrotikListIpPools(router).catch(() => null as any),
   ]);
   const secrets: any[] = Array.isArray(secretsRaw) ? secretsRaw : ((secretsRaw as any)?.secrets || []);
   const sessions: any[] = Array.isArray(sessionsRaw) ? sessionsRaw : ((sessionsRaw as any)?.sessions || []);
   const sessByUser = new Map<string, any>(sessions.map((s: any) => [String(s.name), s]));
+  const dynamicRanges: string[] = (poolInfo?.pools || [])
+    .flatMap((p: any) => p.ranges || [])
+    .map((x: any) => String(x || '').trim())
+    .filter(Boolean);
+  const poolRangesKnown = !!poolInfo;
   for (const secret of secrets) {
     const username = String(secret.name || '').trim();
     if (!username) continue;
@@ -116,8 +131,11 @@ async function discoverOrphanSubscribers(router: any) {
     const pkg = (await pool.query('SELECT price, download_mbps, validity_value, validity_unit FROM bandwidth_packages WHERE name=$1 LIMIT 1', [profileName])).rows[0] || null;
     const expiry = expiryForPackage(pkg);
     const sess = sessByUser.get(username);
-    const ipRaw = String(sess?.address || secret.remote_address || '').trim();
-    const ip = ipRaw && net.isIP(ipRaw) ? ipRaw : null;
+    // Only a secret's own static remote-address may be adopted as the static
+    // IP. A live session address with no secret remote-address came from the
+    // router dynamic pool and must not be pinned as a subscriber's IP.
+    const secretIp = String(secret.remote_address || '').trim();
+    const ipCandidate = secretIp && net.isIP(secretIp) && !ipInAnyPoolRange(secretIp, dynamicRanges) ? secretIp : null;
     const status = secret.disabled ? 'EXPIRED' : 'ACTIVE';
     let inserted: any = null;
     for (let attempt = 0; attempt < 4 && !inserted; attempt++) {
@@ -128,23 +146,36 @@ async function discoverOrphanSubscribers(router: any) {
             expiry_date, due_date, auto_suspend_enabled, provisioning_mode, router_id,
             auto_discovered, auto_discovered_at
           ) VALUES($1,$2,'HOME','PPPOE',$3,$4,$5,$6,$7,$8,$9,$10,$10,false,'ROUTER',$11,true,now()) RETURNING *`,
-          [await nextDiscoveredClientCode(), deriveDisplayName(username), username, String(secret.password || ''), profileName, pkg?.download_mbps ?? null, pkg?.price ?? null, status, ip, expiry, router.id])).rows[0];
+          [await nextDiscoveredClientCode(), deriveDisplayName(username), username, String(secret.password || ''), profileName, pkg?.download_mbps ?? null, pkg?.price ?? null, status, ipCandidate, expiry, router.id])).rows[0];
       } catch (e: any) {
         if (e?.code === '23505') continue; // client_code race, or the subscriber appeared meanwhile
         throw e;
       }
     }
     if (!inserted) continue;
-    if (ip) { try { await allocateDiscoveredIp(inserted.id, ip); } catch { /* best-effort */ } }
-    created.push({ subscriber_id: inserted.id, username, client_code: inserted.client_code, status, ip });
-    await auditLog({ actor_name: 'mikrotik-automation', actor_role: 'SYSTEM', action: 'SUBSCRIBER_AUTO_DISCOVERED', entity_type: 'subscriber', entity_id: String(inserted.id), details: { username, router: router.name, profile: profileName, ip, live_session: !!sess } }).catch(() => {});
-    await emitNocAlert({ severity: 'WARNING', source: 'MIKROTIK-AUTO', title: `Auto-discovered subscriber: ${username}`, message: `PPP secret "${username}" exists on ${router.name} with no IzanDesk subscriber. Created record ${inserted.client_code} (${status}, auto-discovered — exempt from billing/enforcement until confirmed).`, details: { subscriber_id: inserted.id, username, router_id: router.id, ip }, dedupeMinutes: 10080 }).catch(() => {});
+    let finalIp = ipCandidate;
+    if (finalIp) {
+      const claimed = await allocateDiscoveredIp(inserted.id, finalIp).catch(() => false);
+      if (!claimed) {
+        await pool.query('UPDATE subscribers SET ip_address=NULL, updated_at=now() WHERE id=$1', [inserted.id]).catch(() => {});
+        finalIp = null;
+      }
+    }
+    if (!finalIp) {
+      try {
+        const alloc = await ensureSubscriberStaticIp(String(inserted.id), { router, dynamicRanges, poolRangesKnown });
+        if (alloc.ip) finalIp = alloc.ip;
+      } catch { /* best-effort; enforcement step will retry */ }
+    }
+    created.push({ subscriber_id: inserted.id, username, client_code: inserted.client_code, status, ip: finalIp });
+    await auditLog({ actor_name: 'mikrotik-automation', actor_role: 'SYSTEM', action: 'SUBSCRIBER_AUTO_DISCOVERED', entity_type: 'subscriber', entity_id: String(inserted.id), details: { username, router: router.name, profile: profileName, ip: finalIp, live_session: !!sess } }).catch(() => {});
+    await emitNocAlert({ severity: 'WARNING', source: 'MIKROTIK-AUTO', title: `Auto-discovered subscriber: ${username}`, message: `PPP secret "${username}" exists on ${router.name} with no IzanDesk subscriber. Created record ${inserted.client_code} (${status}, auto-discovered — exempt from billing/enforcement until confirmed).`, details: { subscriber_id: inserted.id, username, router_id: router.id, ip: finalIp }, dedupeMinutes: 10080 }).catch(() => {});
   }
   return created;
 }
 
 export async function runMikrotikAutomationJob() {
-  const fallback = { imported: [] as any[], reconciled: [] as any[], discovered: [] as any[], errors: [] as any[] };
+  const fallback = { imported: [] as any[], enforced: [] as any[], reconciled: [] as any[], discovered: [] as any[], errors: [] as any[] };
   // Queue workers and the interval fallback can both fire, and a slow router
   // run can overlap the next tick. The lock makes discovery idempotent across
   // API instances (without it, two runs could each create the same subscriber
@@ -155,9 +186,11 @@ export async function runMikrotikAutomationJob() {
     const autoImport = await settingFlag('mikrotik.auto_import_pools', true);
     const autoReconcile = await settingFlag('mikrotik.auto_reconcile_addresses', true);
     const autoDiscover = await settingFlag('mikrotik.auto_discover_subscribers', true);
+    const autoEnforceStaticIps = await settingFlag('mikrotik.auto_enforce_static_ips', true);
     const excluded = await settingList('mikrotik.excluded_pools');
     const routers = (await pool.query("SELECT * FROM network_routers WHERE integration_mode IN ('API','REST')")).rows;
     const imported: any[] = [];
+    const enforced: any[] = [];
     const reconciled: any[] = [];
     const discovered: any[] = [];
     const errors: any[] = [];
@@ -175,20 +208,35 @@ export async function runMikrotikAutomationJob() {
           }
         } catch (e: any) { errors.push({ router: router.name, step: 'import', error: String(e?.message || e).slice(0, 200) }); }
       }
-      if (autoReconcile) {
-        try {
-          const results = await reconcileMikrotikPoolsForRouter(router);
-          for (const r of results) reconciled.push({ router: router.name, pool: r.pool, matched: r.matched, already: r.already, conflicts: r.conflicts.length, unmatched: r.unmatched.length });
-        } catch (e: any) { errors.push({ router: router.name, step: 'reconcile', error: String(e?.message || e).slice(0, 200) }); }
-      }
       if (autoDiscover) {
         try {
           const created = await discoverOrphanSubscribers(router);
           discovered.push(...created.map((c) => ({ ...c, router: router.name })));
         } catch (e: any) { errors.push({ router: router.name, step: 'discover', error: String(e?.message || e).slice(0, 200) }); }
       }
+      if (autoEnforceStaticIps) {
+        try {
+          const r = await enforceStaticIpsForRouter(router);
+          enforced.push({
+            router: router.name,
+            allocated: r.allocated.length,
+            relocated: r.relocated.length,
+            secrets_fixed: r.secrets_fixed.length,
+            sessions_disconnected: r.sessions_disconnected.length,
+            unresolved_duplicates: r.unresolved_duplicates.length,
+            errors: r.errors.length,
+          });
+          for (const err of r.errors) errors.push({ router: router.name, step: `enforce:${err.step}`, ...(err.username ? { username: err.username } : {}), error: err.error });
+        } catch (e: any) { errors.push({ router: router.name, step: 'enforce_static_ip', error: String(e?.message || e).slice(0, 200) }); }
+      }
+      if (autoReconcile) {
+        try {
+          const results = await reconcileMikrotikPoolsForRouter(router);
+          for (const r of results) reconciled.push({ router: router.name, pool: r.pool, matched: r.matched, already: r.already, conflicts: r.conflicts.length, unmatched: r.unmatched.length });
+        } catch (e: any) { errors.push({ router: router.name, step: 'reconcile', error: String(e?.message || e).slice(0, 200) }); }
+      }
     }
-    return { imported, reconciled, discovered, errors };
+    return { imported, enforced, reconciled, discovered, errors };
   });
   return out ?? fallback;
 }

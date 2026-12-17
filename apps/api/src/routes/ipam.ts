@@ -122,6 +122,182 @@ export function ipInPoolRange(ip: string, poolCidr: string): boolean {
   return n !== null && !!r && n >= r.lo && n <= r.hi;
 }
 
+/** True when `ip` falls inside any of the supplied RouterOS pool ranges. */
+export function ipInAnyPoolRange(ip: string, ranges: string[]): boolean {
+  return (Array.isArray(ranges) ? ranges : []).some((r) => ipInPoolRange(String(ip || '').trim(), String(r || '').trim()));
+}
+
+/** Live RouterOS /ip/pool ranges configured on a direct router. These are
+ *  dynamic assignment ranges; subscriber static IPs must stay outside them so
+ *  a pool-assigned session can never collide with a statically assigned user. */
+async function loadRouterDynamicRanges(router: any): Promise<{ ranges: string[]; known: boolean }> {
+  if (!router || !['API', 'REST'].includes(String(router.integration_mode || '').toUpperCase())) return { ranges: [], known: false };
+  try {
+    const { pools } = await mikrotikListIpPools(router);
+    const ranges = (pools || []).flatMap((p: any) => p.ranges || []).map((x: any) => String(x || '').trim()).filter(Boolean);
+    return { ranges, known: true };
+  } catch {
+    return { ranges: [], known: false };
+  }
+}
+
+function sortFreeCandidates(rows: any[], preferLowest: boolean): any[] {
+  return rows.slice().sort((a: any, b: any) => {
+    const ai = ipv4ToInt(String(a.ip || '')) ?? 0;
+    const bi = ipv4ToInt(String(b.ip || '')) ?? 0;
+    return preferLowest ? ai - bi : bi - ai;
+  });
+}
+
+/** FREE IPAM rows on the subscriber's router pool(s) that are not covered by
+ *  the router's dynamic pool ranges. When the router cannot be queried we
+ *  prefer the highest addresses, which keeps new static allocations in the
+ *  upper band until the router state is known again. */
+async function collectStaticIpCandidates(router: any, dynamicRanges: string[], poolRangesKnown: boolean, excludeIps: Set<string> = new Set()) {
+  const pools = (await pool.query(
+    `SELECT * FROM ip_pools WHERE family='IPv4' AND is_active=true AND (router_id=$1 OR router_id IS NULL)
+     ORDER BY CASE WHEN router_id=$1 THEN 0 ELSE 1 END, created_at ASC`,
+    [router.id])).rows;
+  const candidates: Array<{ id: string; ip: string; pool_id: string }> = [];
+  const seen = new Set<string>();
+  for (const p of pools) {
+    const rows = (await pool.query(`SELECT id, ip FROM ip_addresses WHERE pool_id=$1 AND status='FREE'`, [p.id])).rows;
+    const eligible = rows.filter((r: any) => {
+      const ip = String(r.ip || '').trim();
+      if (!ip || seen.has(ip) || excludeIps.has(ip)) return false;
+      return !ipInAnyPoolRange(ip, dynamicRanges);
+    });
+    for (const r of sortFreeCandidates(eligible, poolRangesKnown)) {
+      const ip = String(r.ip || '').trim();
+      if (seen.has(ip)) continue;
+      seen.add(ip);
+      candidates.push({ id: String(r.id), ip, pool_id: String(p.id) });
+    }
+  }
+  return candidates;
+}
+
+/** Assign a free static IPAM address (outside the RouterOS dynamic pool band)
+ *  to a direct-router subscriber that has none. Transactional: locks the
+ *  subscriber row and claims a still-FREE IP row atomically so two
+ *  concurrent creations can never be handed the same address. */
+export async function ensureSubscriberStaticIp(
+  subscriberId: string,
+  opts: { router?: any; dynamicRanges?: string[]; poolRangesKnown?: boolean } = {},
+): Promise<{ allocated: boolean; ip: string | null; pool_id?: string; reason?: string }> {
+  const sid = String(subscriberId || '').trim();
+  if (!sid) return { allocated: false, ip: null, reason: 'missing_subscriber' };
+  const sub = (await pool.query('SELECT id, ip_address, router_id, provisioning_mode, connection_type FROM subscribers WHERE id=$1', [sid])).rows[0];
+  if (!sub) return { allocated: false, ip: null, reason: 'not_found' };
+  const existing = String(sub.ip_address || '').trim();
+  if (existing && net.isIP(existing)) return { allocated: false, ip: existing, reason: 'already_assigned' };
+  if (['HOTSPOT', 'DHCP'].includes(String(sub.connection_type || '').toUpperCase())) return { allocated: false, ip: null, reason: 'not_ppp_connection' };
+  if (String(sub.provisioning_mode || '').toUpperCase() !== 'ROUTER' || !sub.router_id) return { allocated: false, ip: null, reason: 'not_router_mode' };
+  let router = opts.router;
+  if (!router) router = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0] || null;
+  if (!router || !['API', 'REST'].includes(String(router.integration_mode || '').toUpperCase())) return { allocated: false, ip: null, reason: 'not_direct_router' };
+  let dynamicRanges = opts.dynamicRanges;
+  let poolRangesKnown = opts.poolRangesKnown;
+  if (!dynamicRanges) {
+    const loaded = await loadRouterDynamicRanges(router);
+    dynamicRanges = loaded.ranges;
+    poolRangesKnown = loaded.known;
+  }
+  if (poolRangesKnown === undefined) poolRangesKnown = true;
+  const candidates = await collectStaticIpCandidates(router, dynamicRanges, poolRangesKnown);
+  if (!candidates.length) return { allocated: false, ip: null, reason: 'no_free_static_ip' };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const locked = (await client.query('SELECT id, ip_address FROM subscribers WHERE id=$1 FOR UPDATE', [sid])).rows[0];
+    if (!locked) { await client.query('ROLLBACK'); return { allocated: false, ip: null, reason: 'not_found' }; }
+    const lockedIp = String(locked.ip_address || '').trim();
+    if (lockedIp && net.isIP(lockedIp)) { await client.query('COMMIT'); return { allocated: false, ip: lockedIp, reason: 'already_assigned' }; }
+    for (const cand of candidates) {
+      const other = (await client.query('SELECT 1 FROM subscribers WHERE ip_address=$1 AND id<>$2 LIMIT 1', [cand.ip, sid])).rows[0];
+      if (other) continue;
+      const claimed = (await client.query(
+        `UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL,
+           note=COALESCE(note, 'Auto-assigned static IP'), updated_at=now()
+         WHERE id=$1 AND status='FREE' RETURNING *`, [cand.id, sid])).rows[0];
+      if (!claimed) continue;
+      await client.query('UPDATE subscribers SET ip_address=$2, updated_at=now() WHERE id=$1', [sid, claimed.ip]);
+      await client.query('COMMIT');
+      return { allocated: true, ip: String(claimed.ip), pool_id: cand.pool_id };
+    }
+    await client.query('ROLLBACK');
+    return { allocated: false, ip: null, reason: 'no_free_static_ip' };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/** Move a subscriber whose current IP overlaps the router's dynamic pool into
+ *  a free static-band address. Releases the old IPAM row (when owned by this
+ *  subscriber) and claims the new one in one transaction. */
+export async function relocateSubscriberStaticIp(
+  subscriberId: string,
+  opts: { router?: any; dynamicRanges?: string[]; poolRangesKnown?: boolean } = {},
+): Promise<{ moved: boolean; old_ip: string | null; ip: string | null; reason?: string }> {
+  const sid = String(subscriberId || '').trim();
+  if (!sid) return { moved: false, old_ip: null, ip: null, reason: 'missing_subscriber' };
+  const sub = (await pool.query('SELECT id, ip_address, router_id, provisioning_mode FROM subscribers WHERE id=$1', [sid])).rows[0];
+  if (!sub) return { moved: false, old_ip: null, ip: null, reason: 'not_found' };
+  const oldIp = String(sub.ip_address || '').trim();
+  if (!oldIp || !net.isIP(oldIp)) {
+    const r = await ensureSubscriberStaticIp(sid, opts);
+    return { moved: r.allocated, old_ip: oldIp || null, ip: r.ip, reason: r.reason };
+  }
+  if (String(sub.provisioning_mode || '').toUpperCase() !== 'ROUTER' || !sub.router_id) return { moved: false, old_ip: oldIp, ip: oldIp, reason: 'not_router_mode' };
+  let router = opts.router;
+  if (!router) router = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0] || null;
+  if (!router || !['API', 'REST'].includes(String(router.integration_mode || '').toUpperCase())) return { moved: false, old_ip: oldIp, ip: oldIp, reason: 'not_direct_router' };
+  let dynamicRanges = opts.dynamicRanges;
+  let poolRangesKnown = opts.poolRangesKnown;
+  if (!dynamicRanges) {
+    const loaded = await loadRouterDynamicRanges(router);
+    dynamicRanges = loaded.ranges;
+    poolRangesKnown = loaded.known;
+  }
+  if (poolRangesKnown === undefined) poolRangesKnown = true;
+  const candidates = await collectStaticIpCandidates(router, dynamicRanges, poolRangesKnown, new Set([oldIp]));
+  if (!candidates.length) return { moved: false, old_ip: oldIp, ip: oldIp, reason: 'no_free_static_ip' };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const locked = (await client.query('SELECT id, ip_address FROM subscribers WHERE id=$1 FOR UPDATE', [sid])).rows[0];
+    if (!locked || String(locked.ip_address || '').trim() !== oldIp) {
+      await client.query('ROLLBACK');
+      return { moved: false, old_ip: oldIp, ip: locked ? String(locked.ip_address || '').trim() || null : null, reason: 'changed_concurrently' };
+    }
+    for (const cand of candidates) {
+      const other = (await client.query('SELECT 1 FROM subscribers WHERE ip_address=$1 AND id<>$2 LIMIT 1', [cand.ip, sid])).rows[0];
+      if (other) continue;
+      const claimed = (await client.query(
+        `UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL,
+           note=COALESCE(note, 'Auto-assigned static IP'), updated_at=now()
+         WHERE id=$1 AND status='FREE' RETURNING *`, [cand.id, sid])).rows[0];
+      if (!claimed) continue;
+      await client.query(
+        `UPDATE ip_addresses SET status='FREE', subscriber_id=NULL, released_at=now(), updated_at=now()
+         WHERE ip=$2 AND subscriber_id=$1 AND status='ALLOCATED'`, [sid, oldIp]);
+      await client.query('UPDATE subscribers SET ip_address=$2, updated_at=now() WHERE id=$1', [sid, claimed.ip]);
+      await client.query('COMMIT');
+      return { moved: true, old_ip: oldIp, ip: String(claimed.ip) };
+    }
+    await client.query('ROLLBACK');
+    return { moved: false, old_ip: oldIp, ip: oldIp, reason: 'no_free_static_ip' };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Pools                                                               */
 /* ------------------------------------------------------------------ */
@@ -337,8 +513,26 @@ router.post('/addresses/allocate', asyncHandler(async (req, res) => {
   const b = req.body || {};
   const subscriberId = String(b.subscriber_id || '').trim();
   if (!subscriberId) return res.status(400).json({ message: 'subscriber_id is required' });
-  const sub = (await pool.query('SELECT id, full_name, client_code, username FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  const sub = (await pool.query('SELECT id, full_name, client_code, username, provisioning_mode, router_id FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
+
+  // A static subscriber address must never come from a direct router's dynamic
+  // /ip/pool range, otherwise a pool-assigned session can collide with the
+  // static owner. Collect the relevant router dynamic ranges up front and
+  // reject/skip addresses inside them.
+  const routerForSub = (String(sub.provisioning_mode || '').toUpperCase() === 'ROUTER' && sub.router_id)
+    ? (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0] || null
+    : null;
+  const routerForPool = b.pool_id
+    ? (await pool.query('SELECT nr.* FROM ip_pools p JOIN network_routers nr ON nr.id=p.router_id WHERE p.id=$1', [b.pool_id])).rows[0] || null
+    : null;
+  const dynamicRanges = Array.from(new Set([
+    ...(await loadRouterDynamicRanges(routerForSub)).ranges,
+    ...(routerForPool && String(routerForPool.id) !== String(routerForSub?.id || '') ? (await loadRouterDynamicRanges(routerForPool)).ranges : []),
+  ]));
+  if (b.ip && net.isIPv4(String(b.ip).trim()) && ipInAnyPoolRange(String(b.ip).trim(), dynamicRanges)) {
+    return res.status(409).json({ message: `IP ${String(b.ip).trim()} is inside the router dynamic pool range (${dynamicRanges.join(', ')}); choose an address outside the dynamic pool` });
+  }
 
   const client = await pool.connect();
   try {
@@ -350,6 +544,14 @@ router.post('/addresses/allocate', asyncHandler(async (req, res) => {
         : (await client.query(`SELECT * FROM ip_pools WHERE cidr NOT LIKE '%-%' AND $1::inet <<= cidr::inet ORDER BY created_at LIMIT 1`, [b.ip])).rows[0]
           || (await client.query(`SELECT * FROM ip_pools WHERE cidr LIKE '%-%' AND family='IPv4'`)).rows.find((pp: any) => ipInPoolRange(String(b.ip), pp.cidr));
       if (!poolRow) { await client.query('ROLLBACK'); return res.status(400).json({ message: 'No pool contains this IP; create a pool first' }); }
+      if (net.isIPv4(String(b.ip).trim()) && poolRow.router_id && String(poolRow.router_id) !== String(routerForSub?.id || '')) {
+        const poolRouter = (await client.query('SELECT * FROM network_routers WHERE id=$1', [poolRow.router_id])).rows[0];
+        const poolRanges = (await loadRouterDynamicRanges(poolRouter)).ranges;
+        if (ipInAnyPoolRange(String(b.ip).trim(), poolRanges)) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ message: `IP ${String(b.ip).trim()} is inside the router dynamic pool range (${poolRanges.join(', ')}); choose an address outside the dynamic pool` });
+        }
+      }
       await client.query(`INSERT INTO ip_addresses(pool_id, ip, status) VALUES($1,$2,'FREE') ON CONFLICT (pool_id, ip) DO NOTHING`, [poolRow.id, b.ip]);
       addr = (await client.query(`SELECT * FROM ip_addresses WHERE pool_id=$1 AND ip=$2 FOR UPDATE`, [poolRow.id, b.ip])).rows[0];
       if (addr && addr.status === 'ALLOCATED' && addr.subscriber_id !== subscriberId) {
@@ -358,8 +560,14 @@ router.post('/addresses/allocate', asyncHandler(async (req, res) => {
       }
     } else {
       if (!b.pool_id) { await client.query('ROLLBACK'); return res.status(400).json({ message: 'pool_id or ip is required' }); }
-      addr = (await client.query(`SELECT * FROM ip_addresses WHERE pool_id=$1 AND status='FREE' ORDER BY ip ASC LIMIT 1 FOR UPDATE SKIP LOCKED`, [b.pool_id])).rows[0];
-      if (!addr) { await client.query('ROLLBACK'); return res.status(409).json({ message: 'No free address in this pool; expand the pool or release an address' }); }
+      const freeRows = (await client.query(
+        `SELECT * FROM ip_addresses WHERE pool_id=$1 AND status='FREE' ORDER BY ip ASC LIMIT 500 FOR UPDATE SKIP LOCKED`,
+        [b.pool_id])).rows;
+      addr = freeRows.find((row: any) => {
+        const ip = String(row.ip || '').trim();
+        return !(net.isIPv4(ip) && ipInAnyPoolRange(ip, dynamicRanges));
+      }) || null;
+      if (!addr) { await client.query('ROLLBACK'); return res.status(409).json({ message: 'No free static address outside the router dynamic pool in this pool; pick another pool or specify an address outside the dynamic ranges' }); }
     }
     if (!addr) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Address not found' }); }
     const status = b.reserve ? 'RESERVED' : 'ALLOCATED';
@@ -624,6 +832,13 @@ export async function reconcileMikrotikPoolsForRouter(router: any, onlyPool: str
       }
       if (decision === 'conflict-subscriber-ip') {
         conflicts.push({ address: ip, username, reason: `subscriber already has static IP ${sub.ip_address}` });
+        continue;
+      }
+      // A live session address from the router's dynamic pool is not a static
+      // assignment. Recording it as the subscriber's permanent IP would put a
+      // static user inside the dynamic pool and re-create collisions.
+      if (ipInAnyPoolRange(ip, mtPool.ranges || [])) {
+        unmatched.push({ username, address: ip, reason: 'dynamic pool address; static assignment required' });
         continue;
       }
       // Allocate atomically: claim only a still-FREE row (or insert-if-absent).

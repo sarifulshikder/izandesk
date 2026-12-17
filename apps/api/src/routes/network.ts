@@ -15,6 +15,7 @@ import { getLiveSessionsSnapshot, subscribeLiveSessions } from '../integrations/
 import { getRouterTelemetryHistory } from '../integrations/telemetry-history';
 import { emitSubscriberEvent } from '../integrations/billing';
 import { auditLog, reqActor } from '../integrations/audit';
+import { ensureSubscriberStaticIp } from './ipam';
 import { clearSnmpBaselines, snmpProbeRouter } from '../integrations/snmp-traffic';
 import { ingestNatRecords, lookupNatRecords, natIngestAuthorized } from '../integrations/nat-logs';
 
@@ -452,7 +453,7 @@ router.get('/routers/:id/ppp-audit', asyncHandler(async (req, res) => {
   }
   const names = secrets.map((s: any) => String(s.name)).filter(Boolean);
   const subs = (await pool.query(
-    `SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.package_name, s.password, s.mac_address,
+    `SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.package_name, s.password, s.mac_address, s.ip_address,
             s.provisioning_mode, s.router_id, s.suspension_stage, s.walled_garden, bp.profile_name AS package_profile
      FROM subscribers s LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name
      WHERE s.username = ANY($1::text[]) OR (s.router_id=$2 AND COALESCE(s.provisioning_mode,'')='ROUTER')`,
@@ -499,6 +500,13 @@ router.get('/routers/:id/ppp-audit', asyncHandler(async (req, res) => {
       }
       if (sub.password && secret.password && String(sub.password) !== String(secret.password)) {
         issues.push({ type: 'PASSWORD_MISMATCH', detail: 'Router PPP password differs from the stored subscriber secret' });
+      }
+      const expectedIp = String(sub.ip_address || '').trim();
+      const routerIp = String(secret.remote_address || '').trim();
+      if (expectedIp && routerIp !== expectedIp) {
+        issues.push({ type: 'IP_MISMATCH', detail: `Router remote-address "${routerIp || '(dynamic pool)'}" != subscriber static IP "${expectedIp}"` });
+      } else if (!expectedIp && ['ACTIVE', 'PENDING'].includes(String(sub.status || '').toUpperCase())) {
+        issues.push({ type: 'NO_STATIC_IP', detail: 'Subscriber is active but has no static IP assigned' });
       }
     }
     for (const i of issues) addIssue(i.type);
@@ -627,11 +635,17 @@ router.post('/routers/:id/mikrotik/import', asyncHandler(async (req, res) => {
               client_code, full_name, subscriber_type, connection_type, username, password, phone, email, nid_number,
               package_name, bandwidth_mbps, monthly_bill, status, address, ip_address, mac_address,
               provisioning_mode, router_id, portal_password
-            ) VALUES($1,$2,'HOME','PPPOE',$3,$4,NULL,NULL,NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, username, client_code`,
+            ) VALUES($1,$2,'HOME','PPPOE',$3,$4,NULL,NULL,NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, username, client_code, ip_address`,
             [clientCode, uname, uname, it.password || null, pkg?.name || it.profile || null, pkg?.download_mbps || null, Number(pkg?.price || 0), status,
              it.comment || `Imported from MikroTik ${row.name}`, it.remote_address || null, it.caller_id || null,
              provisionRouterMode === 'RADIUS' ? 'RADIUS' : 'ROUTER', provisionRouterMode === 'RADIUS' ? null : row.id,
              it.password ? await hashPassword(String(it.password)) : null])).rows[0];
+          if (provisionRouterMode !== 'RADIUS' && !String(imported.ip_address || '').trim()) {
+            try {
+              const alloc = await ensureSubscriberStaticIp(String(imported.id), { router: row });
+              if (alloc.ip) imported.ip_address = alloc.ip;
+            } catch { /* best-effort; automation enforcement will retry */ }
+          }
           await emitSubscriberEvent('SUBSCRIBER_CREATED', imported.id, {
             status, package: pkg?.name || it.profile || null,
             by: (req as any).user?.email || 'system', source: 'mikrotik_ppp_import', router_id: row.id,
