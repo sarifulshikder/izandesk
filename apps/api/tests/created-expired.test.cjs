@@ -110,7 +110,13 @@ async function activateCreatedExpiredTest() {
     const actMatch = calls.find((s) => s.includes("status='ACTIVE'") && s.includes('suspension_stage'));
     check('payment inserted inside transaction', payIdx > beginIdx && payIdx < commitIdx);
     check('subscriber set ACTIVE + suspension_source=NONE + no invoice', !!actMatch && actMatch.includes("suspension_source='NONE'") && !calls.some((s) => s.includes('INSERT INTO invoices')));
-    check('no advance-credit prepayment added', !calls.some((s) => s.includes('excess_amount=COALESCE(excess_amount,0)+')));
+    // Fresh activation tender becomes advance credit exactly once (marker on
+    // the payment row), so the first post-activation invoice settles from it
+    // instead of double-billing the activation month. Pre-existing excess is
+    // added to, never subtracted (the original double-charge bug).
+    const creditUpdate = fake.calls.find((c) => c.sql.includes('excess_amount=COALESCE(excess_amount,0)+CASE WHEN'));
+    check('fresh activation tender carried as advance credit', !!creditUpdate && creditUpdate.params[3] === true && Number(creditUpdate.params[4]) === 500);
+    check('activation credit marked on payment row', calls.some((s) => s.includes('advance_credit_applied=$2::numeric')));
     check('activation recorded in billing_suspension_logs', calls.some((s) => s.includes('INSERT INTO billing_suspension_logs') && s.includes('REACTIVATED')));
     check('subscriber payment recorded in wallet_transactions', calls.some((s) => s.includes('INSERT INTO wallet_transactions')));
     check('expiry extends package validity', typeof r.expiry_date === 'string' && r.expiry_date > '2020-01-01');

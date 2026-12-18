@@ -984,8 +984,11 @@ async function recordPaymentAndReactivateUnlocked(input: { gateway: string; amou
       };
 
       // PACKAGE_PURCHASE buys validity, not collections: never let it settle an
-      // unrelated invoice or become advance credit. Invoice payments keep the
-      // existing allocation behaviour.
+      // (unrelated, already-open) invoice now. But the tender must not vanish
+      // either: carry it as advance credit (below) so the next monthly invoice
+      // generated for the purchased validity period settles from it instead of
+      // double-billing the customer. Invoice payments keep the existing
+      // allocation behaviour.
       if (!packagePurchase && invoice?.id) {
         const txInvoice = (await q('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [invoice.id])).rows[0] || invoice;
         overpayment = +Math.max(0, amount - Math.max(0, Number(txInvoice.due_amount || 0))).toFixed(2);
@@ -1005,6 +1008,12 @@ async function recordPaymentAndReactivateUnlocked(input: { gateway: string; amou
           remaining = +(remaining - take).toFixed(2);
         }
         overpayment = +Math.max(0, remaining).toFixed(2);
+      } else if (packagePurchase && subscriberId) {
+        // No invoice is settled by a package purchase (above), so the whole
+        // tender is unallocated cash: record it as advance credit via the
+        // marker-guarded block below. It is consumed only when the next
+        // monthly invoice is generated, never against already-open dues.
+        overpayment = +amount.toFixed(2);
       }
       // Money beyond what was invoiced is subscriber advance credit. The
       // per-payment marker makes this idempotent even if a legacy retry path
@@ -1207,7 +1216,9 @@ async function postPaymentLedgerTx(client: any, opts: { subscriberId: string; am
  */
 /** Strict single-transaction activation for created-EXPIRED (suspension_source='CREATION') subscribers.
  *  Recorded payment == package price (fallback subscriber monthly_bill) + activation commit together;
- *  no invoice at activation; no advance credit; nothing applied on any failure. Provisioning after commit is best-effort. */
+ *  no invoice at activation; a fresh tender is carried as advance credit (marker-guarded, exactly
+ *  once) so the first post-activation invoice settles from it; nothing applied on any failure.
+ *  Provisioning after commit is best-effort. */
 export async function activateCreatedExpired(subscriberId: string, opts: { method?: string; note?: string; purpose?: string; package_id?: string; existingPaymentRef?: string; amount?: number; skipPaymentInsert?: boolean; skipLedger?: boolean } = {}) {
   const pre = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
   if (!pre) throw new Error('Subscriber not found');
@@ -1257,14 +1268,27 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
         VALUES($1,NULL,$2::uuid,$3,$3,$4::numeric,'BDT','COMPLETED',now(),$5::jsonb,$6,$7::uuid) RETURNING *`,
         [payment_ref, subscriberId, method, amount, JSON.stringify({ type: 'ADMIN_CREATED_EXPIRED_RECHARGE', note: opts.note || null, extend: extendLabel, old_expiry_date: oldExpiry, new_expiry_date: newExpiry, package_price: pkgPrice }), purpose, opts.package_id || null])).rows[0];
     }
-    // excess_amount is deliberately NOT touched: the recorded cash payment
-    // above is the tender for this activation. The old code subtracted the
-    // cash amount from pre-existing advance credit, double-charging
-    // subscribers who had prepaid (their excess vanished AND they paid cash).
-    // Excess is deducted only when it is itself recorded as the tender.
+    // The recorded cash payment is the tender for this activation. It must
+    // never be subtracted from pre-existing advance credit (the old code did
+    // that, double-charging subscribers who had prepaid: their excess
+    // vanished AND they paid cash). Pre-existing excess is preserved.
+    // A FRESH payment inserted here (skipPaymentInsert=false) went through no
+    // allocation path, so carry the tender as advance credit: the first
+    // monthly invoice generated after activation settles from it instead of
+    // double-billing the activation month. The payment row is marked with
+    // advance_credit_applied=amount (same idempotent marker as the payment
+    // recorder) so the credit is applied exactly once. Reused gateway
+    // payments (skipPaymentInsert=true) already received their excess credit
+    // in recordPaymentAndReactivate's money transaction — never add it twice.
     await client.query(`UPDATE subscribers SET status='ACTIVE', suspension_stage='NONE', walled_garden=false, suspension_source='NONE', suspension_reason=NULL, grace_until=NULL,
-       expiry_date=$2, old_expiry_date=$3, due_date=$2, next_bill_date=$2, updated_at=now() WHERE id=$1`,
-      [subscriberId, newExpiry, oldExpiry]);
+       expiry_date=$2, old_expiry_date=$3, due_date=$2, next_bill_date=$2,
+       excess_amount=COALESCE(excess_amount,0)+CASE WHEN $4::boolean THEN $5::numeric ELSE 0 END,
+       updated_at=now() WHERE id=$1`,
+      [subscriberId, newExpiry, oldExpiry, !skipPaymentInsert, amount]);
+    if (!skipPaymentInsert && payment) {
+      await client.query('UPDATE payments SET advance_credit_applied=$2::numeric, updated_at=now() WHERE id=$1 AND COALESCE(advance_credit_applied,0)=0',
+        [payment.id, amount]);
+    }
     await enqueueEnforcement(subscriberId, provisioning, client);
     if (!opts.skipLedger) {
       await postPaymentLedgerTx(client, { subscriberId, amount, paymentRef: payment_ref, method, walletDescription: `Admin recharge via ${method}` });

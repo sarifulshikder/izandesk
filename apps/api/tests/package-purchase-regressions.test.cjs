@@ -2,7 +2,8 @@
 /* Regressions for package-driven expiry / self-service reactivation:
  *  - an online PACKAGE_PURCHASE is one payment, not gateway + synthetic admin recharge
  *  - a package purchase restores validity even when unrelated dues remain,
- *    without settling invoices or consuming advance credit
+ *    without settling already-open invoices; its tender is carried as advance
+ *    credit (exactly once, marker-guarded) for the next generated invoice
  *  - portal/captive state uses the same inclusive business-day expiry rule as
  *    the due-policy engine
  *  - failed RADIUS/MikroTik provisioning is retried from the enforcement outbox
@@ -115,7 +116,11 @@ async function packagePurchaseIgnoresUnrelatedDues() {
     const dueDateChange = stateUpdate && /due_date=CASE WHEN \$5::boolean AND NOT \$6::boolean/.test(stateUpdate.sql);
     check('package purchase with unrelated dues still renews', result.ok === true && !!result.reactivation);
     check('package purchase does not settle invoices', invoiceUpdates.length === 0);
-    check('package purchase adds no advance credit of its own', !!stateUpdate && Number(stateUpdate.params[6]) === 0);
+    // The renew itself adds no credit (params[6]=creditRemainder stays 0); the
+    // tender's advance credit is recorded once, in the payment money
+    // transaction, via the advance_credit_applied marker.
+    const creditUpdate = fake.calls.find((c) => has(c, 'advance_credit_applied') && has(c, 'UPDATE subscribers SET excess_amount'));
+    check('package purchase carries tender as advance credit exactly once', !!stateUpdate && Number(stateUpdate.params[6]) === 0 && !!creditUpdate && Number(creditUpdate.params[1]) === 500);
     check('package purchase leaves collections due_date untouched', !!dueDateChange && stateUpdate.params[5] === true);
     check('package purchase preserves existing advance credit', !!stateUpdate && /excess_amount=CASE WHEN \$7::numeric > 0 THEN COALESCE\(excess_amount,0\)\+\$7::numeric ELSE COALESCE\(excess_amount,0\) END/.test(stateUpdate.sql));
   } finally { fake.restore(); }
