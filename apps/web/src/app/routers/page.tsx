@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Plus, Pencil, Trash2, Server, Wifi, Cpu, HardDrive, ArrowDown, ArrowUp, Play, X, ShieldCheck, Link2, Globe, Download, ExternalLink, Network, Radio, Gauge, Router } from 'lucide-react';
@@ -12,6 +13,7 @@ const statusBadge = (s: string) => String(s || '').toUpperCase() === 'ONLINE' ? 
 
 export default function RoutersPage() {
   const { token } = useAuth();
+  const searchParams = useSearchParams();
   const [routers, setRouters] = useState<any[]>([]);
   const [, setSessions] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>({ online: 0, total: 0, aggRxBps: 0, aggTxBps: 0 });
@@ -28,6 +30,19 @@ export default function RoutersPage() {
   const [importLoading, setImportLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState<string | null>(null);
+
+  const openNew = useCallback(() => {
+    setForm({name:'',host:'',integration_mode:'API',api_port:8728,rest_port:443,username:'admin',password:'',router_type:'MIKROTIK',ros_version:'v7',use_ssl:false,site:'',is_enabled:true,radius_secret:'',coa_port:3799,nas_identifier:'',snmp_enabled:false,snmp_community:'public',snmp_port:161});
+    setModal('new');
+  }, []);
+
+  // Quick-create shortcut from the header / command palette.
+  useEffect(() => {
+    if (searchParams?.get('new') === '1') {
+      openNew();
+      try { window.history.replaceState(null, '', '/routers'); } catch {}
+    }
+  }, [searchParams, openNew]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -150,7 +165,7 @@ export default function RoutersPage() {
         </div>
         <div className="flex gap-2 flex-wrap">
           <button onClick={load} className="btn btn-outline inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`} />Refresh</button>
-          <button onClick={()=>{setForm({name:'',host:'',integration_mode:'API',api_port:8728,rest_port:443,username:'admin',password:'',router_type:'MIKROTIK',ros_version:'v7',use_ssl:false,site:'',is_enabled:true,radius_secret:'',coa_port:3799,nas_identifier:'',snmp_enabled:false,snmp_community:'public',snmp_port:161}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4"/>Add router</button>
+          <button onClick={openNew} className="btn btn-primary"><Plus className="w-4 h-4"/>Add router</button>
         </div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}

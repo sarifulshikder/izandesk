@@ -43,6 +43,19 @@ export default function OltsPage() {
   const [modal, setModal] = useState<any>(null);
   const [form, setForm] = useState<any>({});
 
+  const openNewOlt = useCallback(() => {
+    setForm({name:'',vendor:'HUAWEI',model:'',host:'',ssh_port:23,snmp_port:161,username:'admin',password:'',snmp_community:'public',site:'',wg_peer_id:'',is_enabled:true});
+    setModal('new');
+  }, []);
+
+  // Quick-create shortcut from the header / command palette.
+  useEffect(() => {
+    if (searchParams?.get('new') === '1') {
+      openNewOlt();
+      try { window.history.replaceState(null, '', '/olts'); } catch {}
+    }
+  }, [searchParams, openNewOlt]);
+
   // Mirror the URL exactly: absent params clear their filters, so hopping
   // between stat tiles (WARNING -> linked) never leaves a stale filter
   // silently overriding the newly clicked one.
@@ -138,7 +151,7 @@ export default function OltsPage() {
           <button onClick={load} className="btn btn-outline inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`} />Refresh</button>
           <button onClick={refreshTelemetry} className="btn btn-outline inline-flex items-center gap-2" title="Refresh Telemetry"><Radio className="w-4 h-4" />Refresh signal data</button>
           <button onClick={autoLink} className="btn btn-outline inline-flex items-center gap-2" title="Auto-Link ONUs"><Wifi className="w-4 h-4" />Match devices to customers</button>
-          <button onClick={()=>{setForm({name:'',vendor:'HUAWEI',model:'',host:'',ssh_port:23,snmp_port:161,username:'admin',password:'',snmp_community:'public',site:'',wg_peer_id:'',is_enabled:true}); setModal('new');}} className="btn btn-primary"><Plus className="w-4 h-4" />Add fiber cabinet</button>
+          <button onClick={openNewOlt} className="btn btn-primary"><Plus className="w-4 h-4" />Add fiber cabinet</button>
         </div>
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
@@ -237,7 +250,7 @@ export default function OltsPage() {
                 </div>
               );
             })}
-            {!olts.length && <div className="empty-state">No fiber cabinets yet.<div className="mt-3"><button onClick={()=>{setForm({name:'',vendor:'HUAWEI',model:'',host:'',ssh_port:23,snmp_port:161,username:'admin',password:'',snmp_community:'public',site:'',wg_peer_id:'',is_enabled:true}); setModal('new');}} className="btn btn-primary btn-sm">Add fiber cabinet</button></div></div>}
+            {!olts.length && <div className="empty-state">No fiber cabinets yet.<div className="mt-3"><button onClick={openNewOlt} className="btn btn-primary btn-sm">Add fiber cabinet</button></div></div>}
           </div>
         </div>
 

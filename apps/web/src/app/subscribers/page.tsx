@@ -7,7 +7,8 @@ import { useAuth } from '@/lib/auth-context';
 import { todayYmd } from '@/lib/timezone';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
-import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX } from 'lucide-react';
+import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-panels';
+import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX, Inbox } from 'lucide-react';
 
 export default function SubscribersPage() {
   const { token, user } = useAuth();
@@ -566,14 +567,14 @@ This account was found automatically on a router (it is not billed yet). Confirm
           <p className="page-subtitle">Onboarding, PPPoE profiles, KYC, topology and billing in one client record · {total} total</p>
         </div>
         <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
+          <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
           <button onClick={exportCsv} className="btn btn-outline"><Download className="w-4 h-4"/>Export CSV</button>
-          <button onClick={()=>{ setShowImport(true); setImportMode('file'); resetMtImport(); }} className="btn btn-outline btn-icon" title="Import subscribers"><UploadIcon className="w-4 h-4"/></button>
+          <button onClick={()=>{ setShowImport(true); setImportMode('file'); resetMtImport(); }} className="btn btn-outline btn-icon" title="Import subscribers" aria-label="Import subscribers"><UploadIcon className="w-4 h-4"/></button>
           <button onClick={openCreate} className="btn btn-primary"><Plus className="w-4 h-4"/>Add Subscriber</button>
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {notice && <div className="alert alert-success flex items-center justify-between gap-2">{notice}<button onClick={()=>setNotice(null)} className="p-1 rounded hover:bg-success/10"><X className="w-3.5 h-3.5"/></button></div>}
 
       <div className="stat-grid-5">
@@ -702,11 +703,23 @@ This account was found automatically on a router (it is not billed yet). Confirm
                 </tr>
               </thead>
               <tbody>
-                {loading ? <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2,3].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> :
-                 rows.length === 0 ? <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="px-4 py-8 text-center text-muted-foreground">No subscribers found. Add one with the wizard.</td></tr> :
-                 rows.map(r => (
-                  <tr key={r.id} className="border-t border-border/70 hover:bg-muted/30 cursor-pointer" onClick={(e)=>{ if(!(e.target as HTMLElement).closest('button,input')) openDetail(r.id); }}>
-                    <td className="px-3 py-2.5 text-center"><input type="checkbox" checked={selectedIds.includes(r.id)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(r.id); }} className="w-4 h-4"/></td>
+                {loading ? (
+                  <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="p-0"><TableSkeleton rows={6} cols={clientView === 'detailed' ? 8 : 5} /></td></tr>
+                ) : rows.length === 0 ? (
+                  <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="p-0">
+                    <EmptyState icon={<Inbox className="w-4 h-4" />} title="No subscribers found" description={q || status || type || areaFilter || zoneFilter || dueOnly || validityExpired || needsConfirmation ? 'Try adjusting your filters or search.' : 'Add a subscriber to start managing clients, billing, and provisioning.'} action={!q && !status && !type && !areaFilter && !zoneFilter && !dueOnly && !validityExpired && !needsConfirmation ? { label: 'Add Subscriber', onClick: openCreate } : { label: 'Clear filters', onClick: () => { setQ(''); setStatus(''); setType(''); setAreaFilter(''); setZoneFilter(''); setDueOnly(false); setExpiringDays(null); setExpiringTomorrow(false); setValidityExpired(false); setNeedsConfirmation(false); }, variant: 'outline' }} />
+                  </td></tr>
+                ) : rows.map(r => (
+                  <tr
+                    key={r.id}
+                    className="border-t border-border/70 hover:bg-muted/30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    onClick={(e)=>{ if(!(e.target as HTMLElement).closest('button,input,a')) openDetail(r.id); }}
+                    onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !(e.target as HTMLElement).closest('button,input,a')) { e.preventDefault(); void openDetail(r.id); } }}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Open subscriber ${r.full_name || r.client_code || ''}`}
+                  >
+                    <td className="px-3 py-2.5 text-center"><input type="checkbox" checked={selectedIds.includes(r.id)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(r.id); }} aria-label={`Select ${r.full_name || r.client_code || 'subscriber'}`} className="w-4 h-4"/></td>
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="avatar avatar-sm avatar-primary">{String(r.full_name || '?').charAt(0).toUpperCase()}</span>

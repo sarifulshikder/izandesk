@@ -6,6 +6,7 @@ import { apiFetch } from '@/lib/api';
 import McpAdmin from '@/components/settings/mcp-admin';
 import { SecurityAdmin } from '@/components/settings/security-admin';
 import { StaffAdmin } from '@/components/settings/staff-admin';
+import { AppearanceControls } from '@/components/settings/appearance-controls';
 import {
   Settings as SettingsIcon, Shield, Bell, Palette, Receipt, Network as NetworkIcon,
   Save, RotateCcw, KeyRound, Send, AlertTriangle, CheckCircle2, Building2, Bot, ClipboardCheck, Users,
@@ -195,6 +196,9 @@ export default function SettingsPage() {
             </button>
           );
         })}
+        <button onClick={() => setTab('appearance')} className={`page-tab ${tab === 'appearance' ? 'active' : ''}`}>
+          <Palette className="w-3.5 h-3.5"/>Appearance
+        </button>
         {isAdmin && (
           <button onClick={() => setTab('staff')} className={`page-tab ${tab === 'staff' ? 'active' : ''}`}>
             <Users className="w-3.5 h-3.5"/>Staff &amp; Access
@@ -202,7 +206,22 @@ export default function SettingsPage() {
         )}
       </div>
 
-      {schema && tab !== 'staff' && (
+      {tab === 'appearance' && (
+        <div className="card overflow-hidden">
+          <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-border bg-card-cap/60">
+            <div>
+              <h2 className="text-[13px] font-bold text-foreground">Appearance &amp; Theme</h2>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Make the workspace comfortable for your eyes and screen. Preferences are saved on this device.</p>
+            </div>
+            <span className="badge badge-secondary whitespace-nowrap">Personal</span>
+          </div>
+          <div className="p-4 max-w-xl">
+            <AppearanceControls showSidebarOption />
+          </div>
+        </div>
+      )}
+
+      {schema && tab !== 'staff' && tab !== 'appearance' && (
         <div className="card overflow-hidden">
           <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-border bg-card-cap/60">
             <div>

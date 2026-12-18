@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Plus, Ticket, UserCog, Navigation, Clock, MessageSquare, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-panels';
+import { RefreshCw, Plus, Ticket, UserCog, Navigation, Clock, MessageSquare, CheckCircle2, AlertTriangle, Inbox } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 
@@ -21,6 +23,7 @@ const fmt = (d:any) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit',
 
 export default function TicketsPage() {
   const { token } = useAuth();
+  const searchParams = useSearchParams();
   const [tickets, setTickets] = useState<AnyObj[]>([]);
   const [selected, setSelected] = useState<AnyObj|null>(null);
   const [loading, setLoading] = useState(false);
@@ -32,6 +35,14 @@ export default function TicketsPage() {
   const [comment, setComment] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [queuedCount, setQueuedCount] = useState(0);
+
+  // Quick-create shortcut from the header / command palette.
+  useEffect(() => {
+    if (searchParams?.get('new') === '1') {
+      setShowNew(true);
+      try { window.history.replaceState(null, '', '/tickets'); } catch {}
+    }
+  }, [searchParams]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -155,7 +166,7 @@ export default function TicketsPage() {
           <button onClick={()=>setShowNew(true)} className="btn btn-primary"><Plus className="w-4 h-4"/>New Ticket</button>
         </div>
       </div>
-      {err && <div className="alert alert-danger">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
       {queuedCount > 0 && <div className="alert alert-warning">{queuedCount} ticket{queuedCount > 1 ? 's' : ''} waiting to send — automatically submitted when you are back online.</div>}
 
@@ -179,7 +190,15 @@ export default function TicketsPage() {
               <thead className="sticky top-0 z-10"><tr><th className="text-left px-3 py-2.5">Ticket</th><th className="text-left px-3 py-2.5">Subscriber</th><th className="text-left px-3 py-2.5">SLA / Priority</th><th className="text-left px-3 py-2.5">Assigned</th><th className="text-left px-3 py-2.5">Status</th></tr></thead>
               <tbody>
                 {tickets.map(t => (
-                  <tr key={t.id} className="border-t border-border/70 hover:bg-muted/30 cursor-pointer" onClick={()=>openDetail(t.id)}>
+                  <tr
+                    key={t.id}
+                    className="border-t border-border/70 hover:bg-muted/30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    onClick={()=>openDetail(t.id)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void openDetail(t.id); } }}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Open ticket ${t.ticket_no || ''}`}
+                  >
                     <td className="px-3 py-2.5"><div className="font-semibold font-mono text-[11px]">{t.ticket_no}</div><div className="text-[11px] text-muted-foreground truncate max-w-[230px]" title={t.subject}>{t.subject}</div><div className="text-[9.5px] text-muted-foreground">{t.category}</div></td>
                     <td className="px-3 py-2.5 text-[11px]"><div className="truncate max-w-[130px]">{t.subscriber_name || '-'}</div><div className="text-muted-foreground font-mono text-[9.5px]">{t.client_code || ''}</div></td>
                     <td className="px-3 py-2.5 text-[11px]"><div className="flex items-center gap-1.5"><span className={`badge ${priorityBadge(t.priority)}`}>{t.priority}</span>{t.sla_breached && <span className="badge badge-danger">BREACHED</span>}</div><div className={`text-[9.5px] mt-1 whitespace-nowrap ${t.sla_breached ? 'text-danger' : 'text-muted-foreground'}`}>Due {fmt(t.sla_due_at)}</div></td>
@@ -187,7 +206,13 @@ export default function TicketsPage() {
                     <td className="px-3 py-2.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
                   </tr>
                 ))}
-                {loading ? <tr><td colSpan={5} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> : !tickets.length && <tr><td colSpan={5} className="empty-state">No tickets found.<div className="mt-3"><button onClick={()=>setShowNew(true)} className="btn btn-primary btn-sm">New ticket</button></div></td></tr>}
+                {loading ? (
+                  <tr><td colSpan={5} className="p-0"><TableSkeleton rows={6} cols={5} /></td></tr>
+                ) : !tickets.length && !err ? (
+                  <tr><td colSpan={5} className="p-0">
+                    <EmptyState icon={<Inbox className="w-4 h-4" />} title="No tickets found" description="Create a ticket to track support work, dispatch, and resolution." action={{ label: 'New ticket', onClick: () => setShowNew(true) }} />
+                  </td></tr>
+                ) : null}
               </tbody>
             </table>
           </div>

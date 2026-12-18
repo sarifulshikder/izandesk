@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { ErrorState, TableSkeleton } from '@/components/ui/state-panels';
 import { RefreshCw, FileText, Play, AlertTriangle, ShieldAlert, CheckCircle2, CreditCard, Wallet, Send, RotateCcw, Ban, Clock3, CalendarX } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
@@ -32,7 +33,7 @@ export default function BillingPage() {
   const [gateways, setGateways] = useState<AnyObj[]>([]);
   const [gatewayPlugins, setGatewayPlugins] = useState<AnyObj[]>([]);
   const [logs, setLogs] = useState<AnyObj[]>([]);
-  const [, setLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -176,7 +177,7 @@ export default function BillingPage() {
           <p className="page-subtitle">Invoicing, collections, due enforcement and gateway settlement in one workspace.</p>
         </div>
         <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
+          <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
           <button onClick={evaluate} disabled={!!working} className="btn btn-warning"><AlertTriangle className="w-4 h-4"/>{working==='eval'?'Evaluating…':'Run Due Policy'}</button>
           <input type="date" className="form-control !w-[142px]" value={cycleDate} onChange={e=>setCycleDate(e.target.value)} title="Billing cycle date" />
           <button onClick={runBatch} disabled={!!working} className="btn btn-primary"><Play className="w-4 h-4"/>{working==='batch'?'Generating…':'Generate Batch'}</button>
@@ -202,9 +203,14 @@ export default function BillingPage() {
         <Link href="/subscribers" className="page-tab">Clients</Link>
         <Link href="/plugins" className="page-tab">Gateways</Link>
       </div>
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
+      {loading && !metrics ? (
+        <div aria-hidden="true" className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          {[0,1,2,3,4,5].map((i) => <div key={i} className="skeleton h-24" />)}
+        </div>
+      ) : (
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {[
           { label: 'This Month Billed', value: money(metrics?.monthlyBillGenerated), hint: 'net amount invoiced', icon: FileText, tone: 'primary', href: '/billing/invoices' },
@@ -220,6 +226,7 @@ export default function BillingPage() {
             : <div key={c.label} className={`dash-stat dash-stat-${c.tone}`}>{inner}</div>;
         })}
       </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div id="billing-invoices" className="card xl:col-span-2 overflow-hidden scroll-mt-24">

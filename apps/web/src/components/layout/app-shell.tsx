@@ -3,6 +3,7 @@
 import React, { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { useT } from '@/lib/use-translation';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { MobileBottomNav } from '@/components/layout/mobile-bottom-nav';
@@ -12,18 +13,31 @@ import AiChatBubble from '@/components/ai/chat-bubble';
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user } = useAuth();
+  const t = useT();
   // Resellers have no use for the admin dashboard — send them straight to their portal.
+  const resellerRedirect = user?.role === 'RESELLER' && pathname === '/';
   useEffect(() => {
-    if (user?.role === 'RESELLER' && pathname === '/') window.location.replace('/resellers');
-  }, [user?.role, pathname]);
+    if (resellerRedirect) window.location.replace('/resellers');
+  }, [resellerRedirect]);
   // Public/self-contained routes render without admin chrome
   if (pathname?.startsWith('/portal') || pathname?.startsWith('/expired') || pathname?.startsWith('/walled-garden') || pathname?.startsWith('/forgot-password')) {
     return <>{children}</>;
   }
 
+  if (resellerRedirect) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground">
+        <div className="flex items-center gap-3 text-sm" role="status" aria-live="polite">
+          <span className="w-4 h-4 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+          <span>{t('Redirecting…')}</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
-      <a href="#main-content" className="skip-link">Skip to main content</a>
+      <a href="#main-content" className="skip-link">{t('Skip to main content')}</a>
       <div className="page">
         <Sidebar />
         <div className="page-wrapper">

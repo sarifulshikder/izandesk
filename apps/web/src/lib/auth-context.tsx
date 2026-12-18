@@ -6,6 +6,9 @@ import { apiFetch } from './api';
 import './timezone';
 import type { Language } from './i18n';
 
+export type ThemePalette = 'emerald' | 'ocean' | 'indigo' | 'sand';
+export type UiDensity = 'comfortable' | 'compact';
+
 interface AuthContextType {
   user: UserSession | null;
   token: string | null;
@@ -21,6 +24,13 @@ interface AuthContextType {
   theme: 'dark' | 'light';
   setTheme: (theme: 'dark' | 'light') => void;
   toggleTheme: () => void;
+  palette: ThemePalette;
+  setPalette: (palette: ThemePalette) => void;
+  density: UiDensity;
+  setDensity: (density: UiDensity) => void;
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapsed: () => void;
   language: Language;
   setLanguage: (language: Language) => void;
   toggleLanguage: () => void;
@@ -61,6 +71,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     return 'light';
   });
+  const [palette, setPalette] = useState<ThemePalette>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('izandesk_palette');
+      if (saved === 'emerald' || saved === 'ocean' || saved === 'indigo' || saved === 'sand') return saved;
+    }
+    return 'emerald';
+  });
+  const [density, setDensity] = useState<UiDensity>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('izandesk_density');
+      if (saved === 'comfortable' || saved === 'compact') return saved;
+    }
+    return 'comfortable';
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('izandesk_sidebar_collapsed') === '1';
+    }
+    return false;
+  });
   const [language, setLanguage] = useState<Language>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('izandesk_language');
@@ -83,6 +113,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     if (typeof window !== 'undefined') localStorage.setItem('izandesk_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-palette', palette);
+    if (typeof window !== 'undefined') localStorage.setItem('izandesk_palette', palette);
+  }, [palette]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-density', density);
+    if (typeof window !== 'undefined') localStorage.setItem('izandesk_density', density);
+  }, [density]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('izandesk_sidebar_collapsed', sidebarCollapsed ? '1' : '0');
+    }
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -206,6 +252,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleTheme = () => setTheme((p) => (p === 'dark' ? 'light' : 'dark'));
+  const toggleSidebarCollapsed = () => setSidebarCollapsed((p) => !p);
   const toggleLanguage = () => setLanguage((p) => (p === 'en' ? 'bn' : 'en'));
   const toggleMobileMenu = () => setMobileMenuOpen((p) => !p);
 
@@ -229,6 +276,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     theme,
     setTheme,
     toggleTheme,
+    palette,
+    setPalette,
+    density,
+    setDensity,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    toggleSidebarCollapsed,
     language,
     setLanguage,
     toggleLanguage,
@@ -241,7 +295,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     switchRole: (role: UserRole) => setActiveRole(role),
     can,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- functions are stable in this context shape
-  }), [user, token, loading, error, mfaRequired, mfaToken, mfaEnrollmentRequired, mfaEnrollment, theme, language, isCommandPaletteOpen, isMobileMenuOpen, activeRole]);
+  }), [user, token, loading, error, mfaRequired, mfaToken, mfaEnrollmentRequired, mfaEnrollment, theme, palette, density, sidebarCollapsed, language, isCommandPaletteOpen, isMobileMenuOpen, activeRole]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

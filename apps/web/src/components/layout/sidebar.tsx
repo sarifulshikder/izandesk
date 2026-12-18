@@ -12,7 +12,7 @@ import {
   ScrollText, Briefcase, Radio, Network, Shield, ShieldCheck, Wifi, Package,
   LifeBuoy, MessageSquare, Puzzle, Smartphone, ShoppingCart, Settings, Server,
   X, ChevronDown, ChevronRight, BellRing, Building2, AlertCircle, Ban, Sparkles,
-  ClipboardCheck, Globe2, Percent, Database,
+  ClipboardCheck, Globe2, Percent, Database, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 
 interface NavGroup {
@@ -44,8 +44,10 @@ function isItemActive(pathname: string, searchParams: URLSearchParams | null, hr
 export function Sidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { token, activeRole, user, isMobileMenuOpen, setMobileMenuOpen } = useAuth();
+  const { token, activeRole, user, isMobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, toggleSidebarCollapsed } = useAuth();
   const t = useT();
+  const [isDesktop, setIsDesktop] = useState(false);
+  const collapsed = sidebarCollapsed && isDesktop;
   const [resellers, setResellers] = useState<any[]>([]);
   const [olts, setOlts] = useState<any[]>([]);
   const [routers, setRouters] = useState<any[]>([]);
@@ -58,6 +60,14 @@ export function Sidebar() {
   });
   const isReseller = user?.role === 'RESELLER';
   const [apiStatus, setApiStatus] = useState<'checking' | 'ok' | 'down'>('checking');
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -306,16 +316,17 @@ export function Sidebar() {
       <aside
         className={[
           'sidebar',
+          collapsed ? 'collapsed' : '',
           'fixed inset-y-0 left-0 lg:sticky lg:top-0',
           'transition-transform duration-200',
           isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0 hidden lg:flex',
         ].join(' ')}
       >
         <div className="sidebar-brand">
-          <Link href="/" className="brand-lockup" onClick={() => setMobileMenuOpen(false)}>
+          <Link href="/" className="brand-lockup" onClick={() => setMobileMenuOpen(false)} title="IzanDesk">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/izan-logo.svg" alt="Izan" className="brand-mark" />
-            <span className="flex flex-col leading-none min-w-0">
+            <span className="brand-text leading-none min-w-0">
               <span className="brand-name">Izan<em>Desk</em></span>
               <span className="brand-sub">{t('ISP Operations Suite')}</span>
             </span>
@@ -326,16 +337,33 @@ export function Sidebar() {
         <div className="sidebar-scroll">
           {groups.map((group) => (
             <div key={group.label} className="sidebar-section">
-              <button onClick={() => toggleGroup(group.label)} className="sidebar-section-title">
-                <span>{t(group.label)}</span>
-                {openGroups[group.label] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-              </button>
-              {openGroups[group.label] && (
+              {!collapsed && (
+                <button onClick={() => toggleGroup(group.label)} className="sidebar-section-title">
+                  <span>{t(group.label)}</span>
+                  {openGroups[group.label] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                </button>
+              )}
+              {(collapsed || openGroups[group.label]) && (
                 <div>
                   {group.items.map((item: any) => {
                     if (item.children?.length) {
-                      const isOpen = !!openSub[item.name];
                       const subActive = item.children.some((c: any) => isItemActive(pathname, searchParams, c.href));
+                      if (collapsed) {
+                        const first = item.children[0];
+                        return (
+                          <Link
+                            key={item.name}
+                            href={first.href!}
+                            onClick={() => setMobileMenuOpen(false)}
+                            className={`sidebar-link ${subActive ? 'active' : ''}`}
+                            title={t(item.name)}
+                            aria-label={t(item.name)}
+                          >
+                            <span>{item.icon && <item.icon className="w-4 h-4" />}</span>
+                          </Link>
+                        );
+                      }
+                      const isOpen = !!openSub[item.name];
                       return (
                         <div key={item.name}>
                           <button onClick={() => toggleSub(item.name)} className={`sidebar-link ${subActive && !isOpen ? 'active' : ''}`}>
@@ -360,8 +388,15 @@ export function Sidebar() {
                     const active = isItemActive(pathname, searchParams, item.href);
                     const Icon = item.icon;
                     return (
-                      <Link key={item.name} href={item.href!} onClick={() => setMobileMenuOpen(false)} className={`sidebar-link ${active ? 'active' : ''}`}>
-                        <span>{Icon && <Icon className="w-4 h-4" />}<span className="truncate">{t(item.name)}</span></span>
+                      <Link
+                        key={item.name}
+                        href={item.href!}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={`sidebar-link ${active ? 'active' : ''}`}
+                        title={collapsed ? t(item.name) : undefined}
+                        aria-label={collapsed ? t(item.name) : undefined}
+                      >
+                        <span>{Icon && <Icon className="w-4 h-4" />}<span className="truncate sidebar-label">{t(item.name)}</span></span>
                         {item.badge && <span className="sidebar-badge">{item.badge}</span>}
                       </Link>
                     );
@@ -373,21 +408,34 @@ export function Sidebar() {
         </div>
 
         <div className="sidebar-footer">
-          <div className="rail-status">
-            <span className="flex items-center gap-1.5 text-[var(--rail-muted)]">
-              <span className={`status-dot ${apiStatus === 'ok' ? 'online' : apiStatus === 'down' ? 'danger' : ''}`} /> {t('System status')}
-            </span>
-            <span className="font-semibold text-[var(--rail-active-text)]">{apiStatus === 'ok' ? t('Operational') : apiStatus === 'down' ? t('API unreachable') : t('Checking…')}</span>
-          </div>
-          <div className="flex items-center gap-2 mt-2.5 px-0.5">
-            <span className="w-6 h-6 rounded-full bg-[var(--rail-chip-bg)] border border-[var(--rail-chip-border)] text-[var(--rail-text)] text-[10px] font-bold flex items-center justify-center shrink-0">
-              {(user.name || user.email || '?').charAt(0).toUpperCase()}
-            </span>
-            <div className="min-w-0 leading-tight">
-              <div className="text-[10px] text-[var(--rail-muted)]">Signed in as</div>
-              <div className="text-[11px] font-semibold text-[var(--rail-text-strong)] truncate">{user.name}</div>
+          <div className="sidebar-meta">
+            <div className="rail-status">
+              <span className="flex items-center gap-1.5 text-[var(--rail-muted)]">
+                <span className={`status-dot ${apiStatus === 'ok' ? 'online' : apiStatus === 'down' ? 'danger' : ''}`} /> {t('System status')}
+              </span>
+              <span className="font-semibold text-[var(--rail-active-text)]">{apiStatus === 'ok' ? t('Operational') : apiStatus === 'down' ? t('API unreachable') : t('Checking…')}</span>
+            </div>
+            <div className="flex items-center gap-2 mt-2.5 px-0.5">
+              <span className="w-6 h-6 rounded-full bg-[var(--rail-chip-bg)] border border-[var(--rail-chip-border)] text-[var(--rail-text)] text-[10px] font-bold flex items-center justify-center shrink-0">
+                {(user.name || user.email || '?').charAt(0).toUpperCase()}
+              </span>
+              <div className="min-w-0 leading-tight">
+                <div className="text-[10px] text-[var(--rail-muted)]">{t('Signed in as')}</div>
+                <div className="text-[11px] font-semibold text-[var(--rail-text-strong)] truncate">{user.name}</div>
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            className="sidebar-collapse-btn hidden lg:flex"
+            title={sidebarCollapsed ? t('Expand sidebar') : t('Collapse sidebar')}
+            aria-label={sidebarCollapsed ? t('Expand sidebar') : t('Collapse sidebar')}
+            aria-expanded={!sidebarCollapsed}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+            <span className="sidebar-collapse-label">{sidebarCollapsed ? t('Expand sidebar') : t('Collapse sidebar')}</span>
+          </button>
         </div>
       </aside>
 

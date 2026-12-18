@@ -6,10 +6,11 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { useT } from '@/lib/use-translation';
 import { LanguageToggle } from '@/components/layout/language-toggle';
+import { AppearanceControls } from '@/components/settings/appearance-controls';
 import { UserRole } from '@izandesk/shared-types';
 import {
-  Search, Moon, Sun, Bell, Command, ChevronDown, Menu,
-  LogOut, User, ShieldCheck,
+  Search, Bell, Command, ChevronDown, Menu,
+  LogOut, User, ShieldCheck, Plus, Ticket, Network, RadioTower, Receipt, Palette, CreditCard,
 } from 'lucide-react';
 
 const PAGE_LABELS: Record<string, string> = {
@@ -55,16 +56,42 @@ function titleCase(s: string) {
 }
 
 export function Header() {
-  const { user, token, activeRole, switchRole, theme, toggleTheme, setCommandPaletteOpen, toggleMobileMenu, logout } = useAuth();
+  const { user, token, activeRole, switchRole, setCommandPaletteOpen, isMobileMenuOpen, toggleMobileMenu, logout } = useAuth();
   const t = useT();
   const [roleOpen, setRoleOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unread, setUnread] = useState(0);
   const router = useRouter();
   const pathname = usePathname();
   const isReseller = user?.role === 'RESELLER';
+
+  const closeAll = () => {
+    setRoleOpen(false);
+    setNotifOpen(false);
+    setUserOpen(false);
+    setAppearanceOpen(false);
+    setQuickOpen(false);
+  };
+
+  useEffect(() => {
+    if (!roleOpen && !notifOpen && !userOpen && !appearanceOpen && !quickOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest?.('[data-topbar-menu]')) closeAll();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeAll(); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [roleOpen, notifOpen, userOpen, appearanceOpen, quickOpen]);
+
   useEffect(() => {
     if (!isReseller || !token) return;
     let alive = true;
@@ -81,13 +108,26 @@ export function Header() {
     { role: 'RESELLER', label: t('CyberNet Reseller'), desc: t('Sub-ISP wholesale wallet') },
   ];
 
+  const quickActions = isReseller
+    ? [
+        { label: t('New Ticket'), href: '/tickets?new=1', icon: Ticket },
+        { label: t('Wallet & Recharge'), href: '/resellers/wallet', icon: CreditCard },
+        { label: t('Renew Subscriber'), href: '/resellers/renew', icon: Receipt },
+      ]
+    : [
+        { label: t('New Ticket'), href: '/tickets?new=1', icon: Ticket },
+        { label: t('Add Router'), href: '/routers?new=1', icon: Network },
+        { label: t('Add OLT'), href: '/olts?new=1', icon: RadioTower },
+        { label: t('Open Billing'), href: '/billing', icon: Receipt },
+      ];
+
   const seg = (pathname || '/').split('/').filter(Boolean);
   const pageTitle = t(PAGE_LABELS[seg[0] || ''] || (seg[0] ? titleCase(seg[0]) : 'Command Center'));
   const crumbTail = seg.length > 1 ? t(PAGE_LABELS[seg[1]] || titleCase(seg[1])) : null;
 
   return (
     <header className="topbar">
-      <button onClick={toggleMobileMenu} className="topbar-icon-btn lg:hidden shrink-0" aria-label="Open menu"><Menu className="w-4 h-4" /></button>
+      <button onClick={toggleMobileMenu} className="topbar-icon-btn lg:hidden shrink-0" aria-label={isMobileMenuOpen ? t('Close menu') : t('Open menu')} aria-expanded={isMobileMenuOpen}><Menu className="w-4 h-4" /></button>
 
       <div className="topbar-crumb hidden md:block shrink-0 max-w-[220px]">
         <div className="topbar-crumb-label">{t('IzanDesk · Operations')}</div>
@@ -96,7 +136,7 @@ export function Header() {
 
       <button
         onClick={() => setCommandPaletteOpen(true)}
-        className="topbar-search text-left"
+        className="topbar-search flex-1 md:flex-none md:w-auto min-w-0"
         title={t('Search (Ctrl/⌘ + K)')}
       >
         <Search className="w-4 h-4 shrink-0" />
@@ -104,14 +144,53 @@ export function Header() {
         <span className="kbd hidden sm:inline-flex"><Command className="w-2.5 h-2.5" /> K</span>
       </button>
 
-      <div className="flex-1" />
+      <div className="flex-1 hidden md:block" />
 
+      {/* Quick create — one-click paths to the most common creates */}
+      <div className="relative shrink-0" data-topbar-menu>
+        <button
+          type="button"
+          onClick={() => { setQuickOpen((v) => !v); setRoleOpen(false); setNotifOpen(false); setUserOpen(false); setAppearanceOpen(false); }}
+          className="btn btn-primary topbar-quick-btn"
+          title={t('Quick create')}
+          aria-label={t('Quick create')}
+          aria-expanded={quickOpen}
+          aria-haspopup="menu"
+        >
+          <Plus className="w-4 h-4" />
+          <span className="hidden lg:inline">{t('Quick create')}</span>
+          <ChevronDown className="w-3 h-3 hidden sm:block opacity-80" />
+        </button>
+        {quickOpen && (
+          <div className="dropdown-menu right-0 w-60" role="menu">
+            <div className="px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground border-b border-border mb-1.5">{t('Quick create')}</div>
+            {quickActions.map((action, i) => {
+              const Icon = action.icon;
+              return (
+                <React.Fragment key={action.href}>
+                  {isReseller && i === 2 && <div className="divider my-1" />}
+                  {!isReseller && i === 3 && <div className="divider my-1" />}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { closeAll(); router.push(action.href); }}
+                    className="dropdown-item"
+                  >
+                    <Icon className="w-4 h-4 text-primary" />
+                    <span className="flex-1">{action.label}</span>
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Role switcher (RBAC preview) — SUPER_ADMIN only. It changes only the
           cosmetic preview role; it never grants the switched-to role's API
           permissions, and other staff must not be led to think it does. */}
-      {user?.role === 'SUPER_ADMIN' && <div className="relative shrink-0">
-        <button onClick={() => { setRoleOpen(!roleOpen); setNotifOpen(false); setUserOpen(false); }} className="topbar-chip" title={t('Switch user role (RBAC)')}>
+      {user?.role === 'SUPER_ADMIN' && <div className="relative shrink-0" data-topbar-menu>
+        <button onClick={() => { setRoleOpen(!roleOpen); setNotifOpen(false); setUserOpen(false); setAppearanceOpen(false); setQuickOpen(false); }} className="topbar-chip" title={t('Switch user role (RBAC)')}>
           <ShieldCheck className="w-3.5 h-3.5 text-primary" />
           <span className="hidden sm:inline">{roles.find((r) => r.role === activeRole)?.label}</span>
           <ChevronDown className="w-3 h-3 text-muted-foreground" />
@@ -135,12 +214,35 @@ export function Header() {
 
       <LanguageToggle />
 
-      <button onClick={toggleTheme} className="topbar-icon-btn shrink-0" title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
-        {theme === 'dark' ? <Sun className="w-4 h-4 text-warning" /> : <Moon className="w-4 h-4" />}
-      </button>
+      {/* Appearance & theme popover */}
+      <div className="relative shrink-0" data-topbar-menu>
+        <button
+          type="button"
+          onClick={() => { setAppearanceOpen((v) => !v); setRoleOpen(false); setNotifOpen(false); setUserOpen(false); setQuickOpen(false); }}
+          className="topbar-icon-btn"
+          title={t('Appearance & Theme')}
+          aria-label={t('Appearance & Theme')}
+          aria-expanded={appearanceOpen}
+          aria-haspopup="dialog"
+        >
+          <Palette className="w-4 h-4" />
+        </button>
+        {appearanceOpen && (
+          <div className="dropdown-menu right-0 w-[288px] p-3.5" role="dialog" aria-label={t('Appearance & Theme')}>
+            <div className="flex items-center gap-2.5 pb-2.5 mb-3 border-b border-border">
+              <span className="icon-tile w-8 h-8 rounded-lg"><Palette className="w-3.5 h-3.5" /></span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold leading-tight">{t('Appearance & Theme')}</div>
+                <div className="text-[10px] text-muted-foreground truncate">{t('Appearance controls are saved on this device.')}</div>
+              </div>
+            </div>
+            <AppearanceControls showSidebarOption />
+          </div>
+        )}
+      </div>
 
-      <div className="relative shrink-0">
-        <button onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); }} className="topbar-icon-btn relative" title={t('Notifications')} aria-label={t('Notifications')} aria-expanded={notifOpen}>
+      <div className="relative shrink-0" data-topbar-menu>
+        <button onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); setAppearanceOpen(false); setQuickOpen(false); }} className="topbar-icon-btn relative" title={t('Notifications')} aria-label={t('Notifications')} aria-expanded={notifOpen}>
           <Bell className="w-4 h-4" />
           {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 rounded-full bg-danger text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[var(--card)]">{unread}</span>}
         </button>
@@ -157,8 +259,8 @@ export function Header() {
         )}
       </div>
 
-      <div className="relative pl-2.5 border-l border-border shrink-0">
-        <button onClick={() => { setUserOpen(!userOpen); setRoleOpen(false); setNotifOpen(false); }} className="flex items-center gap-2.5 group">
+      <div className="relative pl-2.5 border-l border-border shrink-0" data-topbar-menu>
+        <button onClick={() => { setUserOpen(!userOpen); setRoleOpen(false); setNotifOpen(false); setAppearanceOpen(false); setQuickOpen(false); }} className="flex items-center gap-2.5 group">
           <span className="avatar avatar-primary avatar-sm">{(user.name || user.email || '?').charAt(0).toUpperCase()}</span>
           <span className="hidden xl:flex flex-col text-left leading-tight">
             <span className="text-[11.5px] font-bold">{user.name}</span>

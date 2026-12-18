@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { useT } from '@/lib/use-translation';
@@ -15,6 +15,7 @@ import { RenewalQueueCard } from '@/components/dashboard/renewal-queue-card';
 import { RecentCollectionsCard } from '@/components/dashboard/recent-collections-card';
 import { CommercialPulseCard } from '@/components/dashboard/commercial-pulse-card';
 import { SupportPipelineCard } from '@/components/dashboard/support-pipeline-card';
+import { ErrorState } from '@/components/ui/state-panels';
 import {
   UserPlus, Activity, CreditCard, AlertTriangle, BellRing, Radio,
   Network as NetworkIcon, ArrowUpRight, Receipt, HardDrive,
@@ -28,6 +29,8 @@ export default function DashboardPage() {
   const { user, activeRole, token } = useAuth();
   const tr = useT();
   const [d, setD] = useState<any>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const hasDataRef = useRef(false);
   const canBilling = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(activeRole || user?.role));
   const canDiagnostics = canBilling;
   const canNetwork = canBilling;
@@ -74,7 +77,11 @@ export default function DashboardPage() {
         company: general?.data?.company_name || 'IzanDesk',
         timezone: general?.data?.timezone || 'Asia/Dhaka',
       });
-    } catch {}
+      hasDataRef.current = true;
+      setLoadError(null);
+    } catch (e: any) {
+      if (!hasDataRef.current) setLoadError(e?.message || 'Failed to load dashboard data.');
+    }
   }, [token, canBilling, canDiagnostics, canNetwork]);
 
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
@@ -147,7 +154,11 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {!d && (
+      {!d && loadError && (
+        <ErrorState title={tr('Could not load dashboard')} message={loadError} onRetry={() => void load()} retryLabel={tr('Retry')} />
+      )}
+
+      {!d && !loadError && (
         <div aria-hidden="true" className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[0, 1, 2, 3].map((i) => (<div key={i} className="skeleton h-24" />))}
