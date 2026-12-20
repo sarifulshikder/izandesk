@@ -40,6 +40,24 @@ apply_radius_forward() {
   iptables -t nat -C POSTROUTING -d ${fr} -p udp -m multiport --dports 1812,1813 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ${fr} -p udp -m multiport --dports 1812,1813 -j MASQUERADE || true
 }
 
+apply_template_forward() {
+  # Let the router's /tool/fetch pull the captive-portal hotspot template files
+  # from izandesk-web through the tunnel hub: 10.77.0.1:8080 -> izandesk-web:3000.
+  # The web container IP changes when it is recreated, so remove stale DNAT /
+  # MASQUERADE rules pointing at any old IP first (same pattern as RADIUS).
+  local web rule
+  web=$(getent hosts izandesk-web 2>/dev/null | awk '{print $1}' | head -1 || true)
+  [ -z "$web" ] && return 0
+  while IFS= read -r rule; do
+    [ -n "$rule" ] && eval "iptables -t nat ${rule/-A /-D }" 2>/dev/null || true
+  done < <(iptables -t nat -S PREROUTING 2>/dev/null | grep -E -- "-d 10\.77\.0\.1/32 -i ${IFACE} -p tcp -m tcp --dport 8080 -j DNAT" | grep -v -- "--to-destination ${web}:3000" || true)
+  while IFS= read -r rule; do
+    [ -n "$rule" ] && eval "iptables -t nat ${rule/-A /-D }" 2>/dev/null || true
+  done < <(iptables -t nat -S POSTROUTING 2>/dev/null | grep -E -- '-d [0-9.]+/32 -p tcp -m tcp --dport 3000 -j MASQUERADE' | grep -v -- "-d ${web}/32" || true)
+  iptables -t nat -C PREROUTING -i "$IFACE" -d 10.77.0.1 -p tcp --dport 8080 -j DNAT --to-destination ${web}:3000 2>/dev/null || iptables -t nat -A PREROUTING -i "$IFACE" -d 10.77.0.1 -p tcp --dport 8080 -j DNAT --to-destination ${web}:3000 || true
+  iptables -t nat -C POSTROUTING -d ${web} -p tcp --dport 3000 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ${web} -p tcp --dport 3000 -j MASQUERADE || true
+}
+
 apply_tunnel_nat() {
   # Allow other containers (e.g. API) to reach tunnel peers/OLT mgmt subnets via wg-hub
   iptables -t nat -C POSTROUTING -o "$IFACE" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o "$IFACE" -j MASQUERADE || true
@@ -68,6 +86,7 @@ apply_conf() {
   fi
   apply_olt_routes || true
   apply_radius_forward || true
+  apply_template_forward || true
   apply_tunnel_nat || true
 }
 
@@ -82,6 +101,7 @@ while true; do
   apply_conf || echo "[wg-hub] apply failed"
   apply_olt_routes || true
   apply_radius_forward || true
+  apply_template_forward || true
   apply_tunnel_nat || true
   write_status || true
 done

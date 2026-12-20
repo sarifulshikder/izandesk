@@ -2,7 +2,7 @@ import crypto = require('crypto');
 import { pool } from '../db';
 import { getKernel } from '../kernel/kernel-instance';
 import { ValidationError } from '../routes/helpers';
-import { decryptSecretValue } from '../security/secret-store';
+import { decryptCredentialsObject, decryptSecretValue } from '../security/secret-store';
 import { isValidityExpired } from './billing';
 import { isSandboxCheckoutUrl, sandboxCheckoutUrl } from './sandbox-checkout';
 import { getSetting, getBusinessToday, parseCalendarDate } from './settings';
@@ -240,7 +240,15 @@ export async function createCheckoutForSubscriber(subId: string, b: any) {
 
   // Public checkout fails closed: a disabled channel must never mint a
   // "successful" simulated checkout, and production has no silent fallback.
-  const cfg = (await pool.query('SELECT * FROM payment_gateway_configs WHERE gateway=$1', [gateway])).rows[0] || null;
+  // Credentials/config are decrypted for the plugin: raw DB values are
+  // encrypted, and an encrypted base_url would fail the gateway fetch as an
+  // unsupported URL scheme.
+  const cfgRow = (await pool.query('SELECT * FROM payment_gateway_configs WHERE gateway=$1', [gateway])).rows[0] || null;
+  const cfg = cfgRow ? {
+    ...cfgRow,
+    credentials: decryptCredentialsObject(cfgRow.credentials || {}),
+    webhook_secret: decryptSecretValue(cfgRow.webhook_secret),
+  } : null;
   if (cfg && cfg.enabled === false) {
     throw httpError(403, `Payment gateway '${gateway}' is disabled. Enable it in Settings > Payment Gateways.`);
   }

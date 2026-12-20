@@ -1,0 +1,398 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { getApiBaseUrl } from '@/lib/api';
+import { Wifi, Ticket, Smartphone, Loader2, CheckCircle2, AlertCircle, CreditCard, ShieldCheck } from 'lucide-react';
+
+/**
+ * Hotspot captive-portal sign-in (public, no staff auth).
+ *
+ * A phone that joins the Wi-Fi hotspot is captive-redirected here by the router.
+ * The redirect carries the client's MAC (and optionally the router login URL +
+ * original destination) as query params:
+ *   /hotspot-login?mac=AA:BB:...&login_url=http://172.31.0.1/login&dst=...
+ *
+ * The visitor either:
+ *   1) signs in with a voucher code or a mobile number + PIN, or
+ *   2) buys a pass online (Buy tab): IzanDesk opens a bKash tokenized checkout
+ *      for the package price; after the verified gateway callback the page
+ *      polls /purchase-status, receives the minted voucher code and completes
+ *      the MikroTik HTTP login automatically (device goes online hands-free).
+ *
+ * The gateway redirect lands back here with ?purchase=<payment_ref> (plus the
+ * original mac/login_url/dst), which triggers the status polling + auto-login.
+ */
+
+type Mode = 'voucher' | 'mobile' | 'buy';
+
+type Pkg = {
+  id: string;
+  name: string;
+  price: number;
+  validity: string;
+  description?: string | null;
+};
+
+export default function HotspotLoginPage() {
+  const [brand, setBrand] = useState<any>(null);
+  const [mode, setMode] = useState<Mode>('voucher');
+  const [code, setCode] = useState('');
+  const [phone, setPhone] = useState('');
+  const [pin, setPin] = useState('');
+  const [mac, setMac] = useState('');
+  const [loginUrl, setLoginUrl] = useState('');
+  const [dst, setDst] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  // Buy-tab state
+  const [packages, setPackages] = useState<Pkg[]>([]);
+  const [packagesLoaded, setPackagesLoaded] = useState(false);
+  const [packagesError, setPackagesError] = useState<string | null>(null);
+  const [buying, setBuying] = useState<string | null>(null);
+  const [payWait, setPayWait] = useState<string | null>(null); // payment_ref awaiting gateway confirmation
+
+  const pollStop = useRef(false);
+
+  // Read captive-portal query params on the client (avoids Suspense/useSearchParams).
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    setMac(String(q.get('mac') || '').trim());
+    setLoginUrl(String(q.get('login_url') || q.get('loginUrl') || '').trim());
+    setDst(String(q.get('dst') || '').trim());
+    const purchaseRef = String(q.get('purchase') || q.get('payment_ref') || '').trim();
+    if (purchaseRef) {
+      // Returned from the payment gateway: wait for the verified status.
+      setMode('buy');
+      setPayWait(purchaseRef.startsWith('HOTSPOT-') ? purchaseRef : null);
+    }
+    fetch(`${getApiBaseUrl()}/api/hotspot/portal/brand`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.brand) setBrand(d.brand); })
+      .catch(() => {});
+  }, []);
+
+  const brandName = brand?.company_name || 'IzanDesk';
+  const supportPhone = String(brand?.company_phone || '');
+  const currencySymbol = String(brand?.currency_symbol || '৳');
+
+  /** Complete the MikroTik HTTP login by auto-submitting the provisioned credentials. */
+  const completeRouterLogin = useCallback((login: { username: string; password: string }) => {
+    const target = loginUrl || 'http://172.31.0.1/login';
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = target;
+    form.style.display = 'none';
+    const add = (name: string, value: string) => {
+      const i = document.createElement('input');
+      i.type = 'hidden'; i.name = name; i.value = value;
+      form.appendChild(i);
+    };
+    add('username', login.username);
+    add('password', login.password);
+    if (dst) add('dst', dst);
+    document.body.appendChild(form);
+    form.submit();
+  }, [loginUrl, dst]);
+
+  // Auto-connect on page load: if this device already has a PAID purchase whose
+  // HTTP login never happened (e.g. the payment finished while the phone was
+  // locked or the page was closed), complete it hands-free with the minted
+  // voucher code. The API only returns the code while the session is unlogged,
+  // so a signed-in customer never sees it again on later loads.
+  const triedAutoConnect = useRef(false);
+  useEffect(() => {
+    if (!mac || payWait || triedAutoConnect.current) return;
+    triedAutoConnect.current = true;
+    (async () => {
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/purchase-latest?mac=${encodeURIComponent(mac)}`, { cache: 'no-store' });
+        const d = await res.json().catch(() => ({}));
+        const p = d?.purchase;
+        if (!res.ok || !p?.auto_login || !p?.voucher_code) return;
+        setMode('buy');
+        setDone('Payment found — connecting you automatically…');
+        const lr = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({ mode: 'voucher', code: String(p.voucher_code), mac }),
+        });
+        const ld = await lr.json().catch(() => ({}));
+        if (lr.ok && ld?.login?.username && ld?.login?.password) {
+          completeRouterLogin(ld.login);
+        } else {
+          setMode('voucher');
+          setCode(String(p.voucher_code));
+          setDone('Payment received. Press Connect to go online.');
+        }
+      } catch { /* offline/hiccup: the customer can still sign in manually */ }
+    })();
+  }, [mac, payWait, completeRouterLogin]);
+
+  const loadPackages = useCallback(async () => {
+    if (packagesLoaded || buying) return;
+    setPackagesError(null);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/packages`, { cache: 'no-store' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d?.message || `Could not load packages (${res.status})`);
+      setPackages(Array.isArray(d?.packages) ? d.packages : []);
+      setPackagesLoaded(true);
+    } catch (e: any) {
+      setPackagesError(e?.message || 'Could not load packages.');
+    }
+  }, [packagesLoaded, buying]);
+
+  // Load the catalogue when the Buy tab is first shown (or on gateway return).
+  useEffect(() => {
+    if (mode === 'buy' && !packagesLoaded && !payWait) void loadPackages();
+  }, [mode, packagesLoaded, payWait, loadPackages]);
+
+  /** Poll the purchase status after a gateway redirect; on PAID, mint the
+   *  auto-login with the voucher code the server issued. */
+  useEffect(() => {
+    if (!payWait || !mac) return;
+    pollStop.current = false;
+    const started = Date.now();
+    const tick = async () => {
+      if (pollStop.current) return;
+      try {
+        const res = await fetch(
+          `${getApiBaseUrl()}/api/hotspot/portal/purchase-status?mac=${encodeURIComponent(mac)}&ref=${encodeURIComponent(payWait)}`,
+          { cache: 'no-store' },
+        );
+        const d = await res.json().catch(() => ({}));
+        if (pollStop.current) return;
+        if (res.ok && d?.status === 'PAID' && d?.voucher_code) {
+          setPayWait(null);
+          setDone('Payment received! Connecting you to the internet…');
+          try {
+            const lr = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/login`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              cache: 'no-store',
+              body: JSON.stringify({ mode: 'voucher', code: d.voucher_code, mac }),
+            });
+            const ld = await lr.json().catch(() => ({}));
+            if (pollStop.current) return;
+            if (lr.ok && ld?.login?.username && ld?.login?.password) {
+              completeRouterLogin(ld.login);
+              return;
+            }
+            throw new Error(ld?.message || 'Auto sign-in failed');
+          } catch {
+            if (pollStop.current) return;
+            // Fallback: show the code on the Voucher tab so the customer can tap Connect.
+            setMode('voucher');
+            setCode(String(d.voucher_code));
+            setDone('Payment received! Press Connect to go online.');
+            return;
+          }
+        }
+        if (res.ok && d?.status === 'FAILED') {
+          setPayWait(null);
+          setError('The payment was not completed. Nothing was charged — please try again.');
+          return;
+        }
+        if (Date.now() - started > 180_000) {
+          setPayWait(null);
+          setError('Still waiting for payment confirmation. If you completed the payment, press Refresh in a moment.');
+          return;
+        }
+      } catch { /* network hiccup: keep polling */ }
+      if (!pollStop.current) window.setTimeout(() => void tick(), 3000);
+    };
+    void tick();
+    return () => { pollStop.current = true; };
+  }, [payWait, mac, completeRouterLogin]);
+
+  /** Start an online purchase: open the bKash tokenized checkout for a package. */
+  const buy = async (p: Pkg) => {
+    setError(null); setDone(null);
+    if (!mac) {
+      setError('This page must be opened from the Wi-Fi captive portal (no device MAC detected). Please reconnect to the hotspot and try again.');
+      return;
+    }
+    setBuying(p.id);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/purchase`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({ mac, package_id: p.id, login_url: loginUrl || undefined, dst: dst || undefined }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d?.message || `Could not start the purchase (${res.status})`);
+      if (d?.passthrough_warning) setError(d.passthrough_warning);
+      if (d?.checkout_url) {
+        setDone('Redirecting to the secure payment page…');
+        window.setTimeout(() => { window.location.href = String(d.checkout_url); }, 400);
+        return;
+      }
+      if (d?.simulated) {
+        // Sandbox/dev simulation: no external page to open; poll like a real return.
+        setPayWait(String(d.payment_ref));
+        setDone('Sandbox checkout — waiting for confirmation…');
+        return;
+      }
+      throw new Error('The payment gateway did not return a checkout page. Please try again.');
+    } catch (e: any) {
+      setError(e?.message || 'Could not start the purchase.');
+    } finally {
+      setBuying(null);
+    }
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null); setDone(null);
+    if (!mac) { setError('This page must be opened from the Wi-Fi captive portal (no device MAC detected). Please reconnect to the hotspot and try again.'); return; }
+    setBusy(true);
+    try {
+      const body = mode === 'voucher'
+        ? { mode: 'voucher', code: code.trim(), mac }
+        : { mode: 'mobile', phone: phone.trim(), pin, mac };
+      const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || `Sign-in failed (${res.status})`);
+      if (data?.login?.username && data?.login?.password) {
+        setDone('Signed in — connecting you to the internet…');
+        completeRouterLogin(data.login);
+      } else {
+        setDone('Signed in. You may now close this page.');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Sign-in failed. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const primary = brand?.primary_color || '#6366f1';
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
+      <div className="card w-full max-w-md overflow-hidden">
+        {/* Brand header */}
+        <div className="px-6 pt-6 sm:px-8 sm:pt-8 text-center" style={{ background: `linear-gradient(135deg, ${primary}22, transparent)` }}>
+          {brand?.logo_url
+            ? <img src={brand.logo_url} alt={brandName} className="h-12 mx-auto mb-2 object-contain" />
+            : <div className="mx-auto mb-2 w-12 h-12 rounded-2xl flex items-center justify-center" style={{ background: primary }}><Wifi className="w-6 h-6 text-white" /></div>}
+          <span className="page-eyebrow">{brandName} · Wi-Fi</span>
+          <h1 className="text-xl font-bold mt-1">Connect to {brandName}</h1>
+          <p className="text-sm text-muted-foreground mt-1">Sign in with a voucher, buy a pass, or use your mobile number &amp; PIN.</p>
+        </div>
+
+        <div className="p-6 sm:p-8 pt-5 space-y-4">
+          {/* Mode tabs */}
+          <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-muted/40">
+            <button type="button" onClick={() => { setMode('voucher'); setError(null); }}
+              className={`btn btn-sm ${mode === 'voucher' ? 'btn-primary' : 'btn-outline'}`}>
+              <Ticket className="w-4 h-4" /> Voucher
+            </button>
+            <button type="button" onClick={() => { setMode('buy'); setError(null); }}
+              className={`btn btn-sm ${mode === 'buy' ? 'btn-primary' : 'btn-outline'}`}>
+              <CreditCard className="w-4 h-4" /> Buy
+            </button>
+            <button type="button" onClick={() => { setMode('mobile'); setError(null); }}
+              className={`btn btn-sm ${mode === 'mobile' ? 'btn-primary' : 'btn-outline'}`}>
+              <Smartphone className="w-4 h-4" /> Mobile
+            </button>
+          </div>
+
+          {error && <div className="alert alert-danger flex items-start gap-2 text-sm"><AlertCircle className="w-4 h-4 mt-0.5 shrink-0" /><span>{error}</span></div>}
+          {done && <div className="alert alert-success flex items-start gap-2 text-sm"><CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" /><span>{done}</span></div>}
+
+          {mode === 'buy' ? (
+            <div className="space-y-3">
+              {payWait ? (
+                <div className="space-y-3 py-2 text-center">
+                  <Loader2 className="w-8 h-8 mx-auto animate-spin text-primary" />
+                  <div className="text-sm font-semibold">Waiting for payment confirmation…</div>
+                  <div className="text-xs text-muted-foreground">Complete the payment in the page that just opened. This screen updates automatically — you will be connected without typing anything.</div>
+                  <button type="button" className="btn btn-outline btn-sm mx-auto" onClick={() => { setPayWait(null); void loadPackages(); }}>
+                    Cancel and pick another package
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {!packagesLoaded && !packagesError && (
+                    <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+                      <Loader2 className="w-4 h-4 animate-spin" /> Loading packages…
+                    </div>
+                  )}
+                  {packagesError && (
+                    <div className="space-y-2">
+                      <div className="text-sm text-muted-foreground">{packagesError}</div>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => { setPackagesLoaded(false); void loadPackages(); }}>Retry</button>
+                    </div>
+                  )}
+                  {packagesLoaded && packages.length === 0 && (
+                    <div className="text-sm text-muted-foreground py-4 text-center">No packages are on sale right now. Please contact support.</div>
+                  )}
+                  {packagesLoaded && packages.map((p) => (
+                    <div key={p.id} className="flex items-center justify-between gap-3 rounded-xl border p-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">{p.name}</div>
+                        <div className="text-xs text-muted-foreground">{p.validity}{p.description ? ` · ${p.description}` : ''}</div>
+                      </div>
+                      <button type="button" disabled={!!buying || !!payWait} className="btn btn-primary btn-sm shrink-0" onClick={() => void buy(p)}>
+                        {buying === p.id
+                          ? <><Loader2 className="w-4 h-4 animate-spin" /> Opening…</>
+                          : <>{currencySymbol}{Number(p.price).toFixed(0)} · Pay</>}
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground pt-1">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Secure payment via bKash tokenized checkout. Your pass activates automatically after payment.</span>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={submit} className="space-y-3">
+              {mode === 'voucher' ? (
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground">Voucher code</label>
+                  <input className="form-control mt-1" placeholder="Enter your voucher code" value={code}
+                    onChange={(e) => setCode(e.target.value)} autoComplete="off" autoCapitalize="characters" required />
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="text-xs font-semibold text-muted-foreground">Mobile number</label>
+                    <input className="form-control mt-1" placeholder="01XXXXXXXXX" inputMode="tel" value={phone}
+                      onChange={(e) => setPhone(e.target.value)} autoComplete="tel" required />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-muted-foreground">PIN</label>
+                    <input className="form-control mt-1" placeholder="Your PIN" type="password" inputMode="numeric" value={pin}
+                      onChange={(e) => setPin(e.target.value)} autoComplete="current-password" required />
+                  </div>
+                </>
+              )}
+
+              <button type="submit" disabled={busy} className="btn btn-primary w-full">
+                {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Signing in…</> : <><Wifi className="w-4 h-4" /> Connect</>}
+              </button>
+            </form>
+          )}
+
+          <div className="text-[11px] text-muted-foreground space-y-1 pt-1">
+            {mac ? <div>Device detected: <span className="font-mono">{mac}</span></div>
+                 : <div className="text-amber-600">Open this page from the Wi-Fi login popup to connect automatically.</div>}
+            {supportPhone && <div>Need help? Call <a href={`tel:${supportPhone}`} className="text-primary hover:underline">{supportPhone}</a></div>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

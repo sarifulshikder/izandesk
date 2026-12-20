@@ -12,6 +12,7 @@ import { getBusinessDateYmd } from '../integrations/settings';
 import { decryptCredentialsObject, decryptSecretValue, encryptCredentialsObject, encryptSecretValue } from '../security/secret-store';
 import { sendEmail } from '../integrations/mailer';
 import { sandboxCheckoutUrl } from '../integrations/sandbox-checkout';
+import { completeHotspotPurchase } from '../integrations/hotspot-purchase';
 import { clientScope, subscriberIdScope, assertSubscriberOwnership } from './subscriber-scope';
 
 const router: Router = Router();
@@ -643,6 +644,14 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
   const originBase = portalOrigin.replace(/\/portal$/, '');
   const backFor = (pr?: any) => {
     const rt = String(pr?.gateway_response?.return_to || '');
+    // Hotspot walk-in purchases return to the captive-portal page (the browser
+    // is still on the Wi-Fi; only known portal hosts are trusted as targets).
+    if (String(pr?.purpose || pr?.gateway_response?.purpose || '').toUpperCase() === 'HOTSPOT_VOUCHER' && /^https?:\/\//i.test(rt)) {
+      try {
+        const u = new URL(rt);
+        if (/^(wifi\.izan\.zone|izandesk\.duckdns\.org)(:\d+)?$/i.test(u.host)) return rt;
+      } catch { /* fall through */ }
+    }
     if (rt === '/expired' || rt.endsWith('/expired')) return `${originBase}/expired`;
     if (rt === '/walled-garden' || rt.endsWith('/walled-garden')) return `${originBase}/walled-garden`;
     return `${originBase}/portal`;
@@ -686,6 +695,21 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
         [pr.id, JSON.stringify({ paymentID, amount_mismatch: { provider_amount: amount, checkout_amount: pr.amount, at: new Date().toISOString() } })]);
       return res.redirect(`${dest}?bkash=error&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent('Paid amount does not match this checkout')}`);
     }
+
+    // Hotspot walk-in purchase (bought from the captive-portal page): there is
+    // no subscriber/invoice to reactivate. Mint the voucher + provision the
+    // MAC-bound router user, then bounce the browser back to the portal page
+    // which polls /purchase-status and completes the MikroTik HTTP login.
+    const purpose = String(pr.purpose || pr.gateway_response?.purpose || '').toUpperCase();
+    if (purpose === 'HOTSPOT_VOUCHER') {
+      const done = await completeHotspotPurchase(pr, exec, exec.customerMsisdn || exec.payerAccount || null);
+      if (!done.voucher_code) {
+        return res.redirect(`${dest}?bkash=error&payment_ref=${encodeURIComponent(pr.payment_ref)}&message=${encodeURIComponent(done.error || 'Payment received but the voucher could not be issued — contact support with this reference')}`);
+      }
+      const qs = new URLSearchParams({ bkash: 'success', payment_ref: pr.payment_ref, trx: trxId || '' });
+      return res.redirect(`${dest}${dest.includes('?') ? '&' : '?'}${qs.toString()}`);
+    }
+
     const result = await recordPaymentAndReactivate({
       gateway: 'bkash',
       amount,

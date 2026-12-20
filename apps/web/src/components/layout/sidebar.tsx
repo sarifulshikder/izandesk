@@ -12,7 +12,7 @@ import {
   ScrollText, Briefcase, Radio, Network, Shield, ShieldCheck, Wifi, Package,
   LifeBuoy, MessageSquare, Puzzle, Smartphone, ShoppingCart, Settings, Server,
   X, ChevronDown, ChevronRight, BellRing, Building2, AlertCircle, Ban, Sparkles,
-  ClipboardCheck, Globe2, Percent, Database, PanelLeftClose, PanelLeftOpen,
+  ClipboardCheck, Globe2, Percent, Database, PanelLeftClose, PanelLeftOpen, Ticket,
 } from 'lucide-react';
 
 interface NavGroup {
@@ -111,7 +111,8 @@ export function Sidebar() {
     if (pathname.startsWith('/routers') || pathname.startsWith('/bandwidth') || pathname.startsWith('/radius') || pathname.startsWith('/wireguard') || pathname.startsWith('/acs')) { open('Network'); setOpenSub(s => ({ ...s, 'Network & Routers': true })); }
     if (pathname.startsWith('/olts')) { open('OLT & Tools'); setOpenSub(s => ({ ...s, 'FTTH & OLTs': true })); }
     if (pathname.startsWith('/tickets') || pathname.startsWith('/messaging') || pathname.startsWith('/portal')) open('Support');
-    if (pathname.startsWith('/finance') || pathname.startsWith('/hr') || pathname.startsWith('/procurement') || pathname.startsWith('/hotspot') || pathname.startsWith('/reports') || pathname.startsWith('/audit')) open('Finance & Ops');
+    if (pathname.startsWith('/finance') || pathname.startsWith('/hr') || pathname.startsWith('/procurement') || pathname.startsWith('/reports') || pathname.startsWith('/audit')) open('Finance & Ops');
+    if (pathname.startsWith('/hotspot')) open('Hotspot');
     if (pathname.startsWith('/plugins')) { open('Plugins'); setOpenSub(s => ({ ...s, 'Payment Gateways': true })); }
     if (pathname.startsWith('/settings') || pathname.startsWith('/system')) open('System');
   }, [pathname, isReseller]);
@@ -244,6 +245,21 @@ export function Sidebar() {
       ],
     },
     {
+      label: 'Hotspot',
+      items: [
+        { name: 'Overview', href: '/hotspot', icon: LayoutDashboard },
+        { name: 'Live Sessions', href: '/hotspot/live', icon: Activity },
+        { name: 'Hotspot Users', href: '/hotspot/users', icon: Users },
+        { name: 'Subscriptions (Legacy)', href: '/hotspot/subscriptions', icon: Database },
+        { name: 'Vouchers', href: '/hotspot/vouchers', icon: Ticket },
+        { name: 'Online Purchases', href: '/hotspot/purchases', icon: CreditCard },
+        { name: 'Portal Users', href: '/hotspot/portal-users', icon: Smartphone },
+        { name: 'Packages', href: '/hotspot/packages', icon: Package },
+        { name: 'Servers & Profiles', href: '/hotspot/servers', icon: Server },
+        { name: 'Portal & Template', href: '/hotspot/portal', icon: Settings },
+      ],
+    },
+    {
       label: 'OLT & Tools',
       items: [
         {
@@ -278,7 +294,6 @@ export function Sidebar() {
         { name: 'Reports & Analytics', href: '/reports', icon: BarChart3 },
         { name: 'HR & Payroll', href: '/hr', icon: UsersRound },
         { name: 'Procurement & Assets', href: '/procurement', icon: ShoppingCart },
-        { name: 'Hotspot Vouchers', href: '/hotspot', icon: Wifi },
         { name: 'Audit & Field Ops', href: '/audit', icon: ScrollText },
       ],
     },

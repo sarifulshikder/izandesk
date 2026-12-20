@@ -120,6 +120,15 @@ services:
       BKASH_LIVE_PASSWORD: ${BKASH_LIVE_PASSWORD:-}
       BKASH_LIVE_BASE_URL: ${BKASH_LIVE_BASE_URL:-}
       BKASH_CALLBACK_URL: ${BKASH_CALLBACK_URL:-https://izandesk.duckdns.org/api/billing/payments/bkash/callback}
+      # Legacy phpNuxBill panel sync (imports hotspot subscription expiries into
+      # hotspot_subscriptions). Empty user/pass disables the sync job.
+      NUX_SYNC_URL: ${NUX_SYNC_URL:-http://103.112.150.52:9992}
+      NUX_SYNC_USER: ${NUX_SYNC_USER:-}
+      NUX_SYNC_PASS: ${NUX_SYNC_PASS:-}
+      # Captive-portal template provisioning (Hotspot > Portal page).
+      HOTSPOT_TEMPLATE_URL: ${HOTSPOT_TEMPLATE_URL:-http://10.77.0.1:8080}
+      HOTSPOT_TEMPLATE_ROUTER_DIR: ${HOTSPOT_TEMPLATE_ROUTER_DIR:-disk1/hspot-izan}
+      HOTSPOT_TEMPLATE_SERVER: ${HOTSPOT_TEMPLATE_SERVER:-hs888}
     # Lets the container reach host-published services (e.g. a standalone
     # GenieACS on 7557) when they are not on this compose project's network.
     extra_hosts:

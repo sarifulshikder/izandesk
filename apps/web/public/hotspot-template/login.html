@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="pragma" content="no-cache">
+  <meta http-equiv="expires" content="-1">
+  <title>Wi-Fi sign in — redirecting</title>
+  <!--
+    IzanDesk hotspot captive redirect. This file is fetched onto the MikroTik
+    (via /tool fetch) and used as the hs888 hotspot login page. MikroTik
+    substitutes the $(...) variables below when it serves the page, so the
+    phone is sent to the IzanDesk sign-in with its MAC, the router login URL
+    and the original destination. $(link-orig-esc) is already URL-encoded by
+    RouterOS, so it is passed through without re-encoding.
+  -->
+  <script>
+    (function () {
+      // Use HTTP for captive-portal flow: the client may not trust/complete
+      // HTTPS interception before sign-in, and the page needs to POST back to
+      // the hotspot gateway over HTTP (same-scheme avoids mixed-content/CSP).
+      var base = 'http://izandesk.duckdns.org/hotspot-login';
+      var q = [];
+      q.push('mac=' + encodeURIComponent('$(mac)'));
+      q.push('ip=' + encodeURIComponent('$(ip)'));
+      q.push('login_url=' + encodeURIComponent('$(link-login)'));
+      q.push('dst=$(link-orig-esc)');
+      var url = base + '?' + q.join('&');
+      // Fallback for browsers without JS execution.
+      var meta = document.createElement('meta');
+      meta.httpEquiv = 'refresh';
+      meta.content = '0; url=' + url;
+      document.head.appendChild(meta);
+      location.replace(url);
+    })();
+  </script>
+</head>
+<body>
+  <p>Redirecting to Wi-Fi sign in…</p>
+</body>
+</html>

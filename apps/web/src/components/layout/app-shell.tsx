@@ -20,7 +20,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (resellerRedirect) window.location.replace('/resellers');
   }, [resellerRedirect]);
   // Public/self-contained routes render without admin chrome
-  if (pathname?.startsWith('/portal') || pathname?.startsWith('/expired') || pathname?.startsWith('/walled-garden') || pathname?.startsWith('/forgot-password')) {
+  if (pathname?.startsWith('/portal') || pathname?.startsWith('/expired') || pathname?.startsWith('/walled-garden') || pathname?.startsWith('/forgot-password') || pathname?.startsWith('/hotspot-login')) {
     return <>{children}</>;
   }
 

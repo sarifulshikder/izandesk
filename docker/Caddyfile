@@ -7,7 +7,12 @@ http://{$CADDY_SITE_ADDRESS:localhost}, http://:80 {
 	encode zstd gzip
 
 	@captiveProbe path /generate_204 /gen_204 /hotspot-detect.html /connecttest.txt /ncsi.txt /canonical.html /success.txt /library/test/success.html
-	@captivePaths path /expired* /walled-garden* /api/portal/* /_next/* /favicon* /manifest* /robots.txt
+	# /hotspot-login and /api/hotspot/portal/* must be reachable over plain HTTP:
+	# the captive redirect lands here before the client has internet, and the
+	# sign-in page posts the MikroTik login form to http://wifi.izan.zone/login
+	# (same-scheme). Serving these over HTTP avoids HTTPS->HTTP mixed-content/CSP
+	# form-action blocks in the captive browser.
+	@captivePaths path /expired* /walled-garden* /hotspot-login* /api/portal/* /api/hotspot/portal/* /_next/* /favicon* /manifest* /robots.txt
 	@mainHost host {$CADDY_SITE_ADDRESS:localhost}
 
 	handle @captiveProbe {

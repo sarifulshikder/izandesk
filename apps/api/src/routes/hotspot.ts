@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import crypto from 'crypto';
+import crypto = require('crypto');
 import { auditLog, reqActor } from '../integrations/audit';
 import { resellerScope } from './subscriber-scope';
+import { hashPortalPin } from '../integrations/hotspot-portal';
 
 const router: Router = Router();
 
@@ -160,6 +161,76 @@ router.get('/reconciliation', asyncHandler(async (req,res)=>{
     pool.query(`SELECT COALESCE(SUM(amount),0)::numeric(14,2) as income FROM finance_transactions WHERE reference_type='VOUCHER' AND txn_type='INCOME'`),
   ]);
   res.json({ok:true,data:{ summary:sum.rows[0], finance_voucher_income:finance.rows[0]?.income||0, batches:byBatch.rows }});
+}));
+
+// ---- Hotspot portal user registry (mobile number + static PIN) ----
+// Separate from PPPoE subscribers: Wi-Fi hotspot accounts. PIN is stored only as
+// a bcrypt hash and is never returned (only a has_pin flag / last-used metadata).
+const REGISTRY_ROLES = ['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'];
+function normalizePhone(p:any){ return String(p||'').trim().replace(/[\s-]/g,''); }
+function validPin(p:any){ const s=String(p||''); return s.length>=4 && s.length<=32; }
+
+router.get('/users', asyncHandler(async (req,res)=>{
+  if(!guard(req,res,REGISTRY_ROLES)) return;
+  const { q, status } = req.query as any;
+  const where:string[]=[]; const params:any[]=[];
+  if(q){ params.push(`%${String(q).toLowerCase()}%`); where.push(`(lower(u.phone) LIKE $${params.length} OR lower(COALESCE(u.name,'')) LIKE $${params.length})`); }
+  if(status){ params.push(status); where.push(`u.status=$${params.length}`); }
+  const sql=where.length?`WHERE ${where.join(' AND ')}`:'';
+  const r=await pool.query(`SELECT u.id,u.phone,u.name,u.profile,u.plan_name,u.status,u.valid_until,u.notes,
+      u.last_login_at,u.last_mac,u.last_ip,u.created_at,u.updated_at,
+      (SELECT count(*)::int FROM hotspot_sessions s WHERE s.portal_user_id=u.id AND s.status='ACTIVE') AS active_sessions
+    FROM hotspot_portal_users u ${sql} ORDER BY u.created_at DESC LIMIT 2000`, params);
+  res.json({ok:true,data:r.rows});
+}));
+
+router.post('/users', asyncHandler(async (req,res)=>{
+  if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR'])) return;
+  const b=req.body||{};
+  const phone=normalizePhone(b.phone);
+  if(!phone) return res.status(400).json({message:'phone is required'});
+  if(!validPin(b.pin)) return res.status(400).json({message:'PIN must be 4-32 characters'});
+  const dup=await pool.query('SELECT id FROM hotspot_portal_users WHERE phone=$1',[phone]);
+  if(dup.rows[0]) return res.status(409).json({message:'A hotspot user with this phone already exists'});
+  const pin_hash=await hashPortalPin(String(b.pin));
+  const r=await pool.query(`INSERT INTO hotspot_portal_users(phone,pin_hash,name,profile,plan_name,status,valid_until,notes)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,phone,name,profile,plan_name,status,valid_until,notes,created_at`,
+    [phone,pin_hash,b.name||null,String(b.profile||'hs888'),b.plan_name||null,String(b.status||'ACTIVE').toUpperCase(),b.valid_until||null,b.notes||null]);
+  await auditLog({ ...reqActor(req), action:'HOTSPOT_PORTAL_USER_CREATE', entity_type:'hotspot_portal_user', entity_id:r.rows[0].id, details:{ phone } });
+  res.status(201).json({ok:true,data:r.rows[0]});
+}));
+
+router.put('/users/:id', asyncHandler(async (req,res)=>{
+  if(!guard(req,res,REGISTRY_ROLES)) return;
+  const b=req.body||{};
+  const existing=(await pool.query('SELECT * FROM hotspot_portal_users WHERE id=$1',[req.params.id])).rows[0];
+  if(!existing) return res.status(404).json({message:'Not found'});
+  const sets:string[]=[]; const params:any[]=[req.params.id];
+  const push=(col:string,val:any)=>{ params.push(val); sets.push(`${col}=$${params.length}`); };
+  if(b.phone!==undefined){ const p=normalizePhone(b.phone); if(!p) return res.status(400).json({message:'phone cannot be empty'});
+    const dup=await pool.query('SELECT id FROM hotspot_portal_users WHERE phone=$1 AND id<>$2',[p,req.params.id]);
+    if(dup.rows[0]) return res.status(409).json({message:'Another hotspot user already uses this phone'}); push('phone',p); }
+  if(b.pin!==undefined && String(b.pin)!==''){ if(!validPin(b.pin)) return res.status(400).json({message:'PIN must be 4-32 characters'}); push('pin_hash',await hashPortalPin(String(b.pin))); }
+  if(b.name!==undefined) push('name',b.name||null);
+  if(b.profile!==undefined) push('profile',String(b.profile||'hs888'));
+  if(b.plan_name!==undefined) push('plan_name',b.plan_name||null);
+  if(b.status!==undefined) push('status',String(b.status||'ACTIVE').toUpperCase());
+  if(b.valid_until!==undefined) push('valid_until',b.valid_until||null);
+  if(b.notes!==undefined) push('notes',b.notes||null);
+  if(!sets.length) return res.status(400).json({message:'No fields to update'});
+  sets.push('updated_at=now()');
+  const r=await pool.query(`UPDATE hotspot_portal_users SET ${sets.join(',')} WHERE id=$1 RETURNING id,phone,name,profile,plan_name,status,valid_until,notes,updated_at`,params);
+  await auditLog({ ...reqActor(req), action:'HOTSPOT_PORTAL_USER_UPDATE', entity_type:'hotspot_portal_user', entity_id:req.params.id, details:{ fields:Object.keys(b).filter(k=>k!=='pin') } });
+  res.json({ok:true,data:r.rows[0]});
+}));
+
+router.delete('/users/:id', asyncHandler(async (req,res)=>{
+  if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR'])) return;
+  const existing=(await pool.query('SELECT id,phone FROM hotspot_portal_users WHERE id=$1',[req.params.id])).rows[0];
+  if(!existing) return res.status(404).json({message:'Not found'});
+  await pool.query('DELETE FROM hotspot_portal_users WHERE id=$1',[req.params.id]);
+  await auditLog({ ...reqActor(req), action:'HOTSPOT_PORTAL_USER_DELETE', entity_type:'hotspot_portal_user', entity_id:req.params.id, details:{ phone:existing.phone } });
+  res.json({ok:true});
 }));
 
 export default router;

@@ -1717,10 +1717,115 @@ export async function initDb() {
     ALTER TABLE hotspot_vouchers ADD COLUMN IF NOT EXISTS mac_address TEXT;
     ALTER TABLE hr_payroll_items ADD COLUMN IF NOT EXISTS components JSONB DEFAULT '{}'::jsonb;
 
+    -- Hotspot captive-portal login (migration 016): dedicated phone+PIN registry
+    -- (separate from PPPoE subscribers) and per-login session tracking.
+    CREATE TABLE IF NOT EXISTS hotspot_portal_users (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      phone TEXT NOT NULL UNIQUE,
+      pin_hash TEXT NOT NULL,
+      name TEXT,
+      profile TEXT NOT NULL DEFAULT 'hs888',
+      plan_name TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      valid_until TIMESTAMPTZ,
+      notes TEXT,
+      last_login_at TIMESTAMPTZ,
+      last_mac TEXT,
+      last_ip TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_hotspot_portal_users_phone ON hotspot_portal_users(phone);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_portal_users_status ON hotspot_portal_users(status);
+
+    CREATE TABLE IF NOT EXISTS hotspot_sessions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      auth_type TEXT NOT NULL,
+      voucher_id UUID REFERENCES hotspot_vouchers(id) ON DELETE SET NULL,
+      portal_user_id UUID REFERENCES hotspot_portal_users(id) ON DELETE SET NULL,
+      router_id UUID REFERENCES network_routers(id) ON DELETE SET NULL,
+      router_username TEXT,
+      mac_address TEXT NOT NULL,
+      ip_address TEXT,
+      phone TEXT,
+      label TEXT,
+      profile TEXT,
+      plan_name TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      expires_at TIMESTAMPTZ,
+      bytes_in BIGINT NOT NULL DEFAULT 0,
+      bytes_out BIGINT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_hotspot_sessions_mac ON hotspot_sessions(mac_address);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_sessions_status ON hotspot_sessions(status);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_sessions_expires ON hotspot_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_sessions_router_user ON hotspot_sessions(router_username);
+
+    -- Online hotspot voucher purchase lifecycle (walk-in bKash checkout from
+    -- the captive-portal page): binds MAC <-> payments row <-> minted voucher.
+    CREATE TABLE IF NOT EXISTS hotspot_purchases (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      mac_address TEXT NOT NULL,
+      package_id UUID REFERENCES bandwidth_packages(id) ON DELETE SET NULL,
+      payment_ref TEXT NOT NULL,
+      voucher_id UUID REFERENCES hotspot_vouchers(id) ON DELETE SET NULL,
+      gateway TEXT NOT NULL DEFAULT 'bkash',
+      amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      trx_id TEXT,
+      payer_number TEXT,
+      checkout_url TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_hotspot_purchases_mac ON hotspot_purchases(mac_address);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_purchases_ref ON hotspot_purchases(payment_ref);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_purchases_status ON hotspot_purchases(status);
+
+    -- Legacy hotspot subscription import (phpNuxBill "IDC Network" panel): the
+    -- expiry dates of the ISP's existing Wi-Fi customers, synced by izandesk so
+    -- the Hotspot admin can display/track them and later enforce expiry.
+    CREATE TABLE IF NOT EXISTS hotspot_subscriptions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      username TEXT NOT NULL UNIQUE,
+      full_name TEXT,
+      phone TEXT,
+      plan_name TEXT,
+      invoice_no TEXT,
+      price NUMERIC(12,2),
+      account_status TEXT,
+      expires_at TIMESTAMPTZ,
+      source TEXT NOT NULL DEFAULT 'phpnuxbill',
+      source_id TEXT,
+      synced_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_hotspot_subscriptions_expires ON hotspot_subscriptions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_subscriptions_source ON hotspot_subscriptions(source_id);
+
     CREATE INDEX IF NOT EXISTS idx_hr_leaves_emp ON hr_leaves(employee_id, from_date DESC);
     CREATE INDEX IF NOT EXISTS idx_journal_lines_entry ON finance_journal_lines(entry_id);
     CREATE INDEX IF NOT EXISTS idx_journal_lines_account ON finance_journal_lines(account_id);
   `).catch(e => console.error('[DB] Phase 7+ schema extension error', e.message));
+
+  // Hotspot starter packages for online voucher sales (captive-portal "Buy"
+  // tab). Idempotent; staff can rename/reprice/deactivate them like any
+  // package. profile_name links a package to the hotspot user profile it
+  // provisions, which is how the Buy tab filters the sellable catalogue.
+  await pool.query(`ALTER TABLE bandwidth_packages ALTER COLUMN download_mbps DROP NOT NULL`).catch(() => {});
+  await pool.query(`ALTER TABLE bandwidth_packages ALTER COLUMN upload_mbps DROP NOT NULL`).catch(() => {});
+  await pool.query(`
+    INSERT INTO bandwidth_packages(name, profile_name, download_mbps, upload_mbps, price, description, is_active, validity_value, validity_unit) VALUES
+      ('Hotspot 1-Day',  'hs888', NULL, NULL, 20,  'Wi-Fi day pass (hs888)',  true, 1,  'DAYS'),
+      ('Hotspot 7-Day',  'hs888', NULL, NULL, 100, 'Wi-Fi week pass (hs888)', true, 7,  'DAYS'),
+      ('Hotspot 30-Day', 'hs888', NULL, NULL, 350, 'Wi-Fi month pass (hs888)', true, 30, 'DAYS')
+    ON CONFLICT (name) DO NOTHING
+  `).catch(e => console.error('[DB] hotspot starter package seed error', e.message));
 
   // Phase 8: Subscriber Enhancement - Leads, Installation Orders, Equipment, Communication
   await pool.query(`
@@ -2099,6 +2204,53 @@ export async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_portal_announcements_active ON portal_announcements(is_active, created_at DESC);
   `).catch(e => console.error('[DB] security schema error', e.message));
+
+  // ------------------------------------------------------------------
+  // CIS-parity pack (2026-12): subscriber trash (soft delete) + left
+  // tracking, portal marquee announcements & movie servers, message
+  // attempt tracking for the notification queue, reseller auto-renew /
+  // SMS-balance controls, and wallet-to-wallet transfers with approval.
+  // ------------------------------------------------------------------
+  await pool.query(`
+    ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+    ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS deleted_by TEXT;
+    ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS left_at TIMESTAMPTZ;
+    ALTER TABLE portal_announcements ADD COLUMN IF NOT EXISTS is_marquee BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 1;
+    ALTER TABLE message_logs ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
+    ALTER TABLE resellers ADD COLUMN IF NOT EXISTS auto_renew_enabled BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE resellers ADD COLUMN IF NOT EXISTS auto_renew_days_before INT NOT NULL DEFAULT 3;
+    ALTER TABLE resellers ADD COLUMN IF NOT EXISTS allowed_renew_days INT NOT NULL DEFAULT 0;
+    ALTER TABLE resellers ADD COLUMN IF NOT EXISTS sms_balance NUMERIC(12,2) NOT NULL DEFAULT 0;
+    ALTER TABLE resellers ADD COLUMN IF NOT EXISTS sms_unit_price NUMERIC(12,4) NOT NULL DEFAULT 0;
+    ALTER TABLE resellers ADD COLUMN IF NOT EXISTS sms_balance_enabled BOOLEAN NOT NULL DEFAULT false;
+    CREATE TABLE IF NOT EXISTS portal_movie_servers (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'General',
+      sort_order INT NOT NULL DEFAULT 0,
+      is_active BOOLEAN NOT NULL DEFAULT true,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS wallet_transfers (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      from_reseller_id UUID NOT NULL REFERENCES resellers(id) ON DELETE CASCADE,
+      to_reseller_id UUID NOT NULL REFERENCES resellers(id) ON DELETE CASCADE,
+      amount NUMERIC(12,2) NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      note TEXT,
+      requested_by TEXT,
+      decided_by TEXT,
+      decided_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_subscribers_deleted ON subscribers(deleted_at) WHERE deleted_at IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_message_logs_status_created ON message_logs(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_wallet_transfers_status ON wallet_transfers(status, created_at DESC);
+  `).catch(e => console.error('[DB] cis-parity schema error', e.message));
 
   // ------------------------------------------------------------------
   // Bangladesh parity pack: dedicated bandwidth (BW) clients, upstream

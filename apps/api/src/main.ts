@@ -74,6 +74,7 @@ import financeRouter from './routes/finance';
 import hrRouter from './routes/hr';
 import procurementRouter from './routes/procurement';
 import hotspotRouter from './routes/hotspot';
+import hotspotPortalRouter from './routes/hotspot-portal';
 import reportsRouter from './routes/reports';
 import bwRouter from './routes/bw';
 import auditRouter, { runAuditRetention } from './routes/audit';
@@ -100,6 +101,10 @@ import { startBillingHealthMonitor } from './integrations/billing-health';
 import { startBackupScheduler } from './routes/system';
 import { startReportScheduler } from './integrations/report-scheduler';
 import { startNetworkCollector } from './integrations/network-collector';
+import { runHotspotSessionSweep } from './integrations/hotspot-portal';
+import { runHotspotPassthroughRefresh } from './integrations/hotspot-purchase';
+import { runLegacyNuxSync } from './integrations/legacy-nux-sync';
+import hotspotAdminRouter from './routes/hotspot-admin';
 import { writeHubConfigFile } from './integrations/wireguard';
 import { LITE_MODE, WG_CONFIG_DIR } from './config/runtime';
 import { probeWithDeadline } from './health';
@@ -682,7 +687,14 @@ async function bootstrap() {
   app.use('/api/finance', authMiddleware, financeRouter);
   app.use('/api/hr', authMiddleware, hrRouter);
   app.use('/api/procurement', authMiddleware, procurementRouter);
+  // Public hotspot captive-portal login (voucher / mobile+PIN). Mounted before the
+  // staff-authed /api/hotspot router because /api/hotspot/portal/* is a subpath and
+  // would otherwise be intercepted by authMiddleware. Rate-limited per IP in-route.
+  app.use('/api/hotspot/portal', hotspotPortalRouter);
   app.use('/api/hotspot', authMiddleware, hotspotRouter);
+  // Staff hotspot admin suite (Hotspot navbar group): live sessions, router
+  // users + expiry overlay, legacy subscriptions, purchases, servers, templates.
+  app.use('/api/hotspot', authMiddleware, hotspotAdminRouter);
   app.use('/api/reports', authMiddleware, reportsRouter);
   app.use('/api/bw', authMiddleware, bwRouter);
   app.use('/api/audit', authMiddleware, auditRouter);
@@ -844,6 +856,23 @@ async function bootstrap() {
       void runAcsDeviceSyncJob();
       void runMikrotikAutomationJob();
     }
+
+    // Hotspot portal session expiry sweep: disconnect + remove the router-side
+    // hotspot user for sessions past their window. Idempotent; runs regardless
+    // of queue state so expiry is enforced even if Redis/BullMQ is down.
+    setInterval(() => { void runHotspotSessionSweep().catch(() => {}); }, 60_000).unref();
+
+    // Online-purchase pass-through self-heal: a router reboot recreates the
+    // dynamic hotspot firewall rules and can orphan the static accept rules
+    // for pending bKash checkouts. Re-push them for recent PENDING purchases.
+    setInterval(() => { void runHotspotPassthroughRefresh().catch(() => {}); }, 10 * 60_000).unref();
+
+    // Legacy phpNuxBill subscription sync: keep hotspot expiry dates matching
+    // the legacy panel until IzanDesk fully takes over enforcement. First run
+    // shortly after boot, then every 6h.
+    const legacySync = () => { void runLegacyNuxSync().then((r) => { if (!r.ok) logger.warn({ message: r.message }, '[LegacyNuxSync] scheduled sync failed'); }).catch(() => {}); };
+    setTimeout(legacySync, 2 * 60_000).unref?.();
+    setInterval(legacySync, 6 * 3600_000).unref();
   };
 
   if (dbReady) {
