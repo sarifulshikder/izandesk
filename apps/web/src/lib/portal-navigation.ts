@@ -9,6 +9,9 @@ export type PortalTab =
   | 'notifications'
   | 'speedtest'
   | 'wifi'
+  | 'ledger'
+  | 'notices'
+  | 'movies'
   | 'profile';
 
 /**
@@ -26,6 +29,9 @@ export const PORTAL_TAB_PATHS: Record<PortalTab, string> = {
   notifications: '/portal/notifications',
   speedtest: '/portal/speed-test',
   wifi: '/portal/wifi',
+  ledger: '/portal/ledger',
+  notices: '/portal/notices',
+  movies: '/portal/movies',
   profile: '/portal/profile',
 };
 

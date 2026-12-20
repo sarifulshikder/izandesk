@@ -17,6 +17,8 @@ export default function AddResellerPage() {
     name: '', company_name: '', tier: 'STANDARD', email: '', phone: '',
     subdomain: '', brand_name: '', portal_title: '',
     commission_percent: 10, buying_margin_percent: 15, wallet_balance: 0,
+    auto_renew_enabled: false, auto_renew_days_before: 3, allowed_renew_days: 0,
+    sms_balance_enabled: false, sms_balance: 0, sms_unit_price: 0,
   });
 
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
@@ -97,6 +99,30 @@ export default function AddResellerPage() {
           <label className="block">
             <div className="form-label">Initial Wallet Balance</div>
             <input className="form-control" type="number" value={form.wallet_balance} onChange={e => setForm((v: any) => ({ ...v, wallet_balance: e.target.value }))} />
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer select-none pt-5">
+            <input type="checkbox" className="form-checkbox" checked={!!form.auto_renew_enabled} onChange={e => setForm((v: any) => ({ ...v, auto_renew_enabled: e.target.checked }))} />
+            <span className="form-label !mb-0">Auto-renew from wallet</span>
+          </label>
+          <label className="block">
+            <div className="form-label">Auto-renew when expiry within (days)</div>
+            <input className="form-control" type="number" min="0" value={form.auto_renew_days_before} onChange={e => setForm((v: any) => ({ ...v, auto_renew_days_before: e.target.value }))} />
+          </label>
+          <label className="block">
+            <div className="form-label">Allowed renew window (days, 0 = any)</div>
+            <input className="form-control" type="number" min="0" value={form.allowed_renew_days} onChange={e => setForm((v: any) => ({ ...v, allowed_renew_days: e.target.value }))} />
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer select-none pt-5">
+            <input type="checkbox" className="form-checkbox" checked={!!form.sms_balance_enabled} onChange={e => setForm((v: any) => ({ ...v, sms_balance_enabled: e.target.checked }))} />
+            <span className="form-label !mb-0">Enforce SMS balance</span>
+          </label>
+          <label className="block">
+            <div className="form-label">SMS Balance (BDT)</div>
+            <input className="form-control" type="number" step="0.01" value={form.sms_balance} onChange={e => setForm((v: any) => ({ ...v, sms_balance: e.target.value }))} />
+          </label>
+          <label className="block">
+            <div className="form-label">SMS Unit Price (BDT/SMS)</div>
+            <input className="form-control" type="number" step="0.0001" value={form.sms_unit_price} onChange={e => setForm((v: any) => ({ ...v, sms_unit_price: e.target.value }))} />
           </label>
         </div>
         <div className="flex gap-3 pt-2 border-t border-border">

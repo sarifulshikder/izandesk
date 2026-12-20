@@ -46,6 +46,8 @@ export default function ResellersOverviewPage() {
       portal_title: r.portal_title || '', status: r.status || 'ACTIVE',
       commission_percent: r.commission_percent ?? 0, buying_margin_percent: r.buying_margin_percent ?? 0,
       credit_limit: r.credit_limit ?? 0, address: r.address || '', notes: r.notes || '',
+      auto_renew_enabled: !!r.auto_renew_enabled, auto_renew_days_before: r.auto_renew_days_before ?? 3, allowed_renew_days: r.allowed_renew_days ?? 0,
+      sms_balance_enabled: !!r.sms_balance_enabled, sms_balance: r.sms_balance ?? 0, sms_unit_price: r.sms_unit_price ?? 0,
     });
     setEditing(r);
   };
@@ -60,6 +62,10 @@ export default function ResellersOverviewPage() {
         commission_percent: Number(editForm.commission_percent || 0),
         buying_margin_percent: Number(editForm.buying_margin_percent || 0),
         credit_limit: Number(editForm.credit_limit || 0),
+        auto_renew_days_before: Number(editForm.auto_renew_days_before || 0),
+        allowed_renew_days: Number(editForm.allowed_renew_days || 0),
+        sms_balance: Number(editForm.sms_balance || 0),
+        sms_unit_price: Number(editForm.sms_unit_price || 0),
       }) }, token);
       setEditing(null);
       await load();
@@ -178,6 +184,18 @@ export default function ResellersOverviewPage() {
               <label className="block"><span className="form-label">Buying Margin %</span><input className="form-control" type="number" step="0.01" value={editForm.buying_margin_percent ?? 0} onChange={e => setEditForm((v: any) => ({ ...v, buying_margin_percent: e.target.value }))} /></label>
               <label className="block"><span className="form-label">Commission %</span><input className="form-control" type="number" step="0.01" value={editForm.commission_percent ?? 0} onChange={e => setEditForm((v: any) => ({ ...v, commission_percent: e.target.value }))} /></label>
               <label className="block"><span className="form-label">Credit Limit (0 = unlimited)</span><input className="form-control" type="number" step="0.01" value={editForm.credit_limit ?? 0} onChange={e => setEditForm((v: any) => ({ ...v, credit_limit: e.target.value }))} /></label>
+              <label className="flex items-center gap-2 cursor-pointer select-none pt-5">
+                <input type="checkbox" className="form-checkbox" checked={!!editForm.auto_renew_enabled} onChange={e => setEditForm((v: any) => ({ ...v, auto_renew_enabled: e.target.checked }))} />
+                <span className="form-label !mb-0">Auto-renew subscribers from wallet</span>
+              </label>
+              <label className="block"><span className="form-label">Auto-renew when expiry within (days)</span><input className="form-control" type="number" min="0" value={editForm.auto_renew_days_before ?? 3} onChange={e => setEditForm((v: any) => ({ ...v, auto_renew_days_before: e.target.value }))} /></label>
+              <label className="block"><span className="form-label">Allowed renew window (days, 0 = any)</span><input className="form-control" type="number" min="0" value={editForm.allowed_renew_days ?? 0} onChange={e => setEditForm((v: any) => ({ ...v, allowed_renew_days: e.target.value }))} /></label>
+              <label className="flex items-center gap-2 cursor-pointer select-none pt-5">
+                <input type="checkbox" className="form-checkbox" checked={!!editForm.sms_balance_enabled} onChange={e => setEditForm((v: any) => ({ ...v, sms_balance_enabled: e.target.checked }))} />
+                <span className="form-label !mb-0">Enforce SMS balance</span>
+              </label>
+              <label className="block"><span className="form-label">SMS Balance (BDT)</span><input className="form-control" type="number" step="0.01" value={editForm.sms_balance ?? 0} onChange={e => setEditForm((v: any) => ({ ...v, sms_balance: e.target.value }))} /></label>
+              <label className="block"><span className="form-label">SMS Unit Price (BDT/SMS)</span><input className="form-control" type="number" step="0.0001" value={editForm.sms_unit_price ?? 0} onChange={e => setEditForm((v: any) => ({ ...v, sms_unit_price: e.target.value }))} /></label>
               <label className="block sm:col-span-2"><span className="form-label">Notes</span><textarea className="form-control" rows={2} value={editForm.notes || ''} onChange={e => setEditForm((v: any) => ({ ...v, notes: e.target.value }))} /></label>
             </div>
             <div className="flex justify-end gap-2 pt-2">

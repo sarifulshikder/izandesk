@@ -20,7 +20,7 @@ import { ensureSubscriberStaticIp } from './ipam';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
 import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integrations/radius';
-import { applyProvisioningState, renewSubscriber, emitSubscriberEvent } from '../integrations/billing';
+import { applyProvisioningState, renewSubscriber, emitSubscriberEvent, getSubscriberLedger } from '../integrations/billing';
 import { getBusinessDateYmd, getBusinessToday, parseCalendarDate, calendarYmd, addValidity } from '../integrations/settings';
 import { emitEventAlert } from '../integrations/event-alerts';
 import { resellerScope, clientScope, scopeWhere, addScope, assertSubscriberOwnership, type ClientScope } from './subscriber-scope';
@@ -97,7 +97,7 @@ if (!fs.existsSync(importUploadDir)) fs.mkdirSync(importUploadDir, { recursive: 
 
 const SUBSCRIBER_TYPES = ['HOME', 'CORPORATE', 'HOTSPOT'];
 const CONNECTION_TYPES = ['PPPOE', 'STATIC_IP', 'DHCP', 'HOTSPOT', 'LEASED_LINE_CIR'];
-const STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED', 'EXPIRED', 'TERMINATED'];
+const STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED', 'EXPIRED', 'TERMINATED', 'LEFT'];
 const SUSPENSION_STAGES = ['NONE', 'WARNING', 'GRACE', 'ISOLATED', 'WALLED_GARDEN', 'SUSPENDED'];
 const MAX_KYC_BYTES = 5 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
@@ -399,6 +399,7 @@ function stageForStatus(status: string): string {
     case 'SUSPENDED': return 'SUSPENDED';
     case 'EXPIRED': return 'GRACE';
     case 'TERMINATED': return 'ISOLATED';
+    case 'LEFT': return 'ISOLATED';
     default: return 'NONE';
   }
 }
@@ -452,6 +453,7 @@ function buildFilters(req: any, bizToday: string) {
   const routerId = str(req.query.router_id);
   const pkg = str(req.query.package);
   const due = str(req.query.due || req.query.overdue);
+  const trash = str(req.query.trash);
   const expiringRaw = str(req.query.expiring_days || req.query.expiring || req.query.expiring_soon);
   const expiringTomorrow = str(req.query.expiring_tomorrow);
   const validityExpired = str(req.query.validity_expired || req.query.expired_validity);
@@ -484,6 +486,9 @@ function buildFilters(req: any, bizToday: string) {
   if (routerId) { params.push(routerId); where.push(`s.router_id = $${params.length}`); }
   if (pkg) { params.push(`%${pkg}%`); where.push(`s.package_name LIKE $${params.length}`); }
   if (due === '1' || due === 'true' || due === 'yes') { where.push(`COALESCE(s.current_due, 0) > 0`); }
+  // Trash (soft delete): hidden unless explicitly requested with ?trash=1.
+  if (trash === '1' || trash === 'true') { where.push(`s.deleted_at IS NOT NULL`); }
+  else { where.push(`s.deleted_at IS NULL`); }
   if (validityExpired === '1' || validityExpired === 'true' || validityExpired === 'yes') {
     params.push(bizToday);
     where.push(`s.expiry_date < $${params.length}::date AND s.status NOT IN ('TERMINATED')`);
@@ -517,8 +522,9 @@ router.get('/summary', asyncHandler(async (req, res) => {
   if (scope.restricted && scope.empty) return res.json({ ok: true, summary: { total: 0, by_status: {}, active: 0, pending: 0, suspended: 0, expired: 0, expired_validity: 0, terminated: 0, expiring_soon: 0, expiring_tomorrow: 0, overdue: 0 } });
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [];
-  const where = addScope('', scope, 'subscribers', params);
-  const whereAnd = where ? `${where} AND` : 'WHERE';
+  const scopeWhere = addScope('', scope, 'subscribers', params);
+  const where = scopeWhere ? `${scopeWhere} AND deleted_at IS NULL` : 'WHERE deleted_at IS NULL';
+  const whereAnd = `${where} AND`;
   const total = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${where}`, params)).rows[0].c;
   const byStatus = (await pool.query(`SELECT status, COUNT(*)::int AS c FROM subscribers ${where} GROUP BY status`, params)).rows;
   const expiring = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} expiry_date >= $${params.length + 1}::date AND expiry_date <= $${params.length + 1}::date + 7 AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
@@ -1257,12 +1263,29 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
 
-  const deps = (await pool.query(`SELECT
-    (SELECT COUNT(*)::int FROM invoices WHERE subscriber_id=$1) AS invoices,
-    (SELECT COUNT(*)::int FROM payments WHERE subscriber_id=$1) AS payments,
-    (SELECT COUNT(*)::int FROM tickets WHERE subscriber_id=$1) AS tickets`, [req.params.id])).rows[0];
-  if (Number(deps.invoices) > 0 || Number(deps.payments) > 0) {
-    throw new ConflictError(`Cannot delete subscriber with ${deps.invoices} invoice(s) and ${deps.payments} payment(s). Set status to TERMINATED instead.`);
+  // First DELETE moves the subscriber to Trash (soft delete): provisioning is
+  // torn down exactly like a hard delete, but invoices/payments/history are
+  // preserved and the record can be restored. A second DELETE on an already
+  // trashed subscriber is the permanent hard delete (blocked when money
+  // records exist — trash + TERMINATED remains the terminal state then).
+  const alreadyTrashed = !!existing.deleted_at;
+  if (alreadyTrashed) {
+    const deps = (await pool.query(`SELECT
+      (SELECT COUNT(*)::int FROM invoices WHERE subscriber_id=$1) AS invoices,
+      (SELECT COUNT(*)::int FROM payments WHERE subscriber_id=$1) AS payments,
+      (SELECT COUNT(*)::int FROM tickets WHERE subscriber_id=$1) AS tickets`, [req.params.id])).rows[0];
+    if (Number(deps.invoices) > 0 || Number(deps.payments) > 0) {
+      throw new ConflictError(`Cannot permanently delete subscriber with ${deps.invoices} invoice(s) and ${deps.payments} payment(s). Restore it from Trash or set status to TERMINATED instead.`);
+    }
+    await pool.query('DELETE FROM subscribers WHERE id=$1', [req.params.id]);
+    await auditLog({
+      ...reqActor(req),
+      action: 'SUBSCRIBER_DELETE',
+      entity_type: 'subscriber',
+      entity_id: existing.id,
+      details: { client_code: existing.client_code, full_name: existing.full_name, username: existing.username, tickets: Number(deps.tickets), permanent: true },
+    });
+    return res.json({ ok: true, deleted: true });
   }
 
   if (str(existing.provisioning_mode).toUpperCase() === 'ROUTER' && existing.router_id && existing.username) {
@@ -1271,17 +1294,67 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   if (existing.username) {
     try { await removeSubscriberFromRadiusDb(existing.username); } catch {}
   }
-  await pool.query('DELETE FROM subscribers WHERE id=$1', [req.params.id]);
-
+  const trashed = (await pool.query(
+    `UPDATE subscribers SET deleted_at=now(), deleted_by=$2, updated_at=now() WHERE id=$1 RETURNING *`,
+    [req.params.id, (req as any).user?.email || (req as any).user?.id || 'staff'],
+  )).rows[0];
   await auditLog({
     ...reqActor(req),
-    action: 'SUBSCRIBER_DELETE',
+    action: 'SUBSCRIBER_TRASH',
     entity_type: 'subscriber',
     entity_id: existing.id,
-    details: { client_code: existing.client_code, full_name: existing.full_name, username: existing.username, tickets: Number(deps.tickets) },
+    details: { client_code: existing.client_code, full_name: existing.full_name, username: existing.username },
   });
+  res.json({ ok: true, trashed: true, subscriber: sanitizeSubscriber(trashed) });
+}));
 
-  res.json({ ok: true });
+/* Restore a trashed subscriber (clears soft delete; status unchanged). */
+router.post('/:id/restore', asyncHandler(async (req, res) => {
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
+  const restored = (await pool.query(
+    `UPDATE subscribers SET deleted_at=NULL, deleted_by=NULL, updated_at=now() WHERE id=$1 RETURNING *`,
+    [req.params.id],
+  )).rows[0];
+  await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_RESTORE', entity_type: 'subscriber', entity_id: existing.id, details: { client_code: existing.client_code } });
+  res.json({ ok: true, subscriber: sanitizeSubscriber(restored) });
+}));
+
+/* Mark LEFT (customer left the service) / undo-left back to PENDING.
+ * LEFT is excluded from invoicing and due-policy enforcement; undoing the
+ * left state returns the account to PENDING so reactivation still goes
+ * through the payment-gated renew path. */
+router.post('/:id/mark-left', asyncHandler(async (req, res) => {
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
+  if (str(existing.provisioning_mode).toUpperCase() === 'ROUTER' && existing.router_id && existing.username) {
+    await removePppSecretFromRouter(existing.router_id, existing.username).catch(() => null);
+  }
+  if (existing.username) {
+    try { await removeSubscriberFromRadiusDb(existing.username); } catch {}
+  }
+  const updated = (await pool.query(
+    `UPDATE subscribers SET status='LEFT', left_at=now(), suspension_stage='ISOLATED', suspension_source='POLICY',
+       suspension_reason='Marked left', updated_at=now() WHERE id=$1 RETURNING *`,
+    [req.params.id],
+  )).rows[0];
+  await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_MARK_LEFT', entity_type: 'subscriber', entity_id: existing.id, details: { client_code: existing.client_code, previous_status: existing.status } });
+  res.json({ ok: true, subscriber: sanitizeSubscriber(updated) });
+}));
+
+router.post('/:id/undo-left', asyncHandler(async (req, res) => {
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
+  const updated = (await pool.query(
+    `UPDATE subscribers SET status='PENDING', left_at=NULL, suspension_stage='NONE', suspension_source='NONE',
+       suspension_reason=NULL, updated_at=now() WHERE id=$1 RETURNING *`,
+    [req.params.id],
+  )).rows[0];
+  await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_UNDO_LEFT', entity_type: 'subscriber', entity_id: existing.id, details: { client_code: existing.client_code } });
+  res.json({ ok: true, subscriber: sanitizeSubscriber(updated) });
 }));
 
 // KYC — legacy subscriber-scoped surface. The richer review workflow lives in
@@ -1412,6 +1485,15 @@ router.get('/:id/history', asyncHandler(async (req, res) => {
   const prov = await pool.query(`SELECT status, last_synced_at, last_error FROM radius_users WHERE subscriber_id=$1 ORDER BY last_synced_at DESC LIMIT 20`, [req.params.id]);
 
   res.json({ ok: true, data: { status_changes: logs.rows, suspension_logs: susp.rows, provisioning_logs: prov.rows } });
+}));
+
+/* Per-subscriber running ledger (charges − payments with running balance). */
+router.get('/:id/ledger', asyncHandler(async (req, res) => {
+  const sub = await pool.query('SELECT id FROM subscribers WHERE id=$1', [req.params.id]);
+  if (!sub.rows[0]) return res.status(404).json({ message: 'Subscriber not found' });
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const ledger = await getSubscriberLedger(req.params.id);
+  res.json({ ok: true, data: ledger });
 }));
 
 /* ------------------------------------------------------------------ */

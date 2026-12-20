@@ -4,6 +4,7 @@ import dns = require('dns');
 import snmp = require('net-snmp');
 import { decryptSecretValue } from '../security/secret-store';
 import { recordPollMetric } from '../infra/metrics';
+import { detectOltVendor } from './olt-vendors';
 
 const execFileAsync = promisify(execFile);
 
@@ -574,7 +575,8 @@ export async function oltTest(olt: OltRow) {
     const sysDescr = vals['.1.3.6.1.2.1.1.1.0'] || null;
     const sysName = vals['.1.3.6.1.2.1.1.5.0'] || null;
     const uptime = vals['.1.3.6.1.2.1.1.3.0'] || null;
-    return { ok: true, mode: 'snmp', sysDescr, sysName, uptime };
+    const vendorProfile = detectOltVendor({ vendor: olt.vendor, model: olt.model, sysDescr });
+    return { ok: true, mode: 'snmp', sysDescr, sysName, uptime, vendor_profile: vendorProfile };
   } catch (e: any) {
     recordPollMetric('olt', false, Date.now() - started);
     return { ok: false, mode: 'unreachable', error: e.message || String(e) };
@@ -652,13 +654,14 @@ export async function oltDiscoverOnus(olt: OltRow) {
           if (ld) (o as any).last_down_cause = `Last down: ${ld}`;
         }
       }
+      const vendorProfile = detectOltVendor({ vendor: olt.vendor, model: olt.model });
       const note = isVsol
         ? 'Discovered via IF-MIB (EPON ONU interfaces) with VSOL optical/MAC/distance/diag enrichment (best-effort).'
         : isBdcom
           ? 'Discovered via IF-MIB (EPON ONU interfaces) with BDCOM MAC/RX/TX/distance/diag/name enrichment (best-effort, vendor MIB).'
-          : 'Discovered via IF-MIB (EPON ONU interfaces)';
+          : `Discovered via IF-MIB (EPON ONU interfaces). Profile: ${vendorProfile.label} — ${vendorProfile.note}`;
       recordPollMetric('olt', true, Date.now() - started);
-      return { ok: true, mode: 'snmp', onus, note };
+      return { ok: true, mode: 'snmp', onus, note, vendor_profile: vendorProfile };
     }
 
     // Fallback: try vendor enterprise walks (best-effort)

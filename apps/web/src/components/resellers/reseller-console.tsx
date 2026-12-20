@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Wallet, Users, ArrowUpRight, ArrowDownLeft, Building2, CreditCard, BadgePercent, Globe } from 'lucide-react';
+import { RefreshCw, Wallet, Users, ArrowUpRight, ArrowDownLeft, Building2, CreditCard, BadgePercent, Globe, ArrowLeftRight, ScrollText } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 const money = (v:any) => `৳${Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
@@ -21,6 +21,9 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
   const [rechargeAmount, setRechargeAmount] = useState('');
   const [renewSubId, setRenewSubId] = useState('');
   const [renewMsg, setRenewMsg] = useState<string|null>(null);
+  const [statement, setStatement] = useState<any[]>([]);
+  const [transfers, setTransfers] = useState<any[]>([]);
+  const [transferForm, setTransferForm] = useState({ to_reseller_id:'', amount:'', note:'' });
 
   const isReseller = user?.role === 'RESELLER';
 
@@ -40,7 +43,15 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
           apiFetch<any>(`/api/resellers/${id}/subscribers`, {}, token).catch(()=>({data:[]})),
         ]);
         setDetail(d.data); setWallet(w.data); setSubs(s.data || []);
-      } else { setDetail(null); setWallet(null); setSubs([]); }
+        if (mode === 'wallet') {
+          const [st, tr] = await Promise.all([
+            apiFetch<any>(`/api/resellers/${id}/wallet/statement`, {}, token).catch(()=>({data:[]})),
+            apiFetch<any>(`/api/resellers/wallet-transfers`, {}, token).catch(()=>({data:[]})),
+          ]);
+          setStatement(st.data || []);
+          setTransfers((tr.data || []).filter((t:any)=> t.from_reseller_id===id || t.to_reseller_id===id));
+        }
+      } else { setDetail(null); setWallet(null); setSubs([]); setStatement([]); setTransfers([]); }
     } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
   }, [token, selectedId]);
 
@@ -69,6 +80,31 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
       await load();
     } catch(e:any){ setErr(e.message); }
   };
+
+  const submitTransfer = async () => {
+    if (!token || !selectedId || !transferForm.to_reseller_id) { setErr('Select the recipient reseller'); return; }
+    const amount = Number(transferForm.amount);
+    if (!(amount > 0)) { setErr('Enter a valid transfer amount'); return; }
+    setErr(null); setMsg(null);
+    try {
+      await apiFetch<any>('/api/resellers/wallet-transfers', { method:'POST', body: JSON.stringify({ from_reseller_id: selectedId, to_reseller_id: transferForm.to_reseller_id, amount, note: transferForm.note || null }) }, token);
+      setMsg(`Transfer of ${money(amount)} requested. It moves only after admin approval.`);
+      setTransferForm({ to_reseller_id:'', amount:'', note:'' });
+      await load();
+    } catch(e:any){ setErr(e.message); }
+  };
+
+  const decideTransfer = async (tid: string, approve: boolean) => {
+    if (!token) return;
+    setErr(null); setMsg(null);
+    try {
+      await apiFetch(`/api/resellers/wallet-transfers/${tid}/${approve ? 'approve' : 'reject'}`, { method:'POST' }, token);
+      setMsg(approve ? 'Transfer approved and wallet balances updated.' : 'Transfer rejected.');
+      await load();
+    } catch(e:any){ setErr(e.message); }
+  };
+
+  const isAdminLike = ['SUPER_ADMIN','BILLING_OPERATOR'].includes(String(user?.role || ''));
 
   const selected = detail || resellers.find(r=>r.id===selectedId) || null;
   const title = mode === 'wallet' ? 'Wallet & Recharge' : 'Renew Subscriber';
@@ -139,6 +175,44 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
                   </div>
                 </div>
               </div>
+            )}
+
+            {mode === 'wallet' && (
+              <>
+                <div className="card p-4">
+                  <h2 className="font-bold mb-3 flex items-center gap-2"><ScrollText className="w-4 h-4 text-primary"/>Wallet Statement</h2>
+                  <div className="overflow-auto max-h-[300px]">
+                    <table className="table table-hover text-xs"><thead className="text-muted-foreground uppercase sticky top-0 bg-card"><tr className="border-b border-border"><th className="text-left py-2 px-2">Date</th><th className="text-left py-2 px-2">Type</th><th className="text-left py-2 px-2">Description</th><th className="text-right py-2 px-2">Amount</th><th className="text-right py-2 px-2">Balance</th></tr></thead>
+                      <tbody>{[...statement].reverse().map((t:any)=>(
+                        <tr key={t.id} className="border-b border-border/50"><td className="py-2 px-2 text-muted-foreground whitespace-nowrap">{t.created_at ? new Date(t.created_at).toLocaleString() : '-'}</td><td className="py-2 px-2 font-medium">{t.type}</td><td className="py-2 px-2 text-muted-foreground max-w-[300px] truncate" title={t.description||''}>{t.description || '-'}</td><td className={`py-2 px-2 text-right font-semibold ${t.direction==='CREDIT'?'text-success':'text-danger'}`}>{t.direction==='CREDIT'?'+':'-'}{money(t.amount)}</td><td className="py-2 px-2 text-right">{money(t.balance_after)}</td></tr>
+                      ))}{!statement.length && <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">No statement entries yet.</td></tr>}</tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="card p-4 space-y-3">
+                  <h2 className="font-bold flex items-center gap-2"><ArrowLeftRight className="w-4 h-4 text-primary"/>Wallet Transfers (Settlement)</h2>
+                  <p className="text-xs text-muted-foreground">Move wallet balance to another reseller. The transfer is created PENDING and money moves only when a Super Admin / Billing Operator approves it.{selected?.auto_renew_enabled ? ` Auto-renew is ON for this reseller (within ${Number(selected.auto_renew_days_before || 0)} day(s) of expiry${Number(selected.allowed_renew_days || 0) > 0 ? `, max ${Number(selected.allowed_renew_days)}d` : ''}).` : ''}{selected?.sms_balance_enabled ? ` SMS balance: ${money(selected.sms_balance)} at ${money(selected.sms_unit_price)}/SMS.` : ''}</p>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
+                    <label className="block"><div className="form-label">To reseller</div>
+                      <select className="form-select w-full" value={transferForm.to_reseller_id} onChange={e=>setTransferForm({...transferForm,to_reseller_id:e.target.value})}>
+                        <option value="">Select recipient…</option>
+                        {resellers.filter(r=>r.id!==selectedId).map(r=><option key={r.id} value={r.id}>{r.name} ({r.code})</option>)}
+                      </select>
+                    </label>
+                    <label className="block"><div className="form-label">Amount (BDT)</div><input className="form-control" type="number" value={transferForm.amount} onChange={e=>setTransferForm({...transferForm,amount:e.target.value})} /></label>
+                    <label className="block"><div className="form-label">Note</div><input className="form-control" value={transferForm.note} onChange={e=>setTransferForm({...transferForm,note:e.target.value})} placeholder="Optional" /></label>
+                    <button onClick={submitTransfer} disabled={!transferForm.to_reseller_id || !(Number(transferForm.amount) > 0)} className="btn btn-primary w-full">Request Transfer</button>
+                  </div>
+                  <div className="overflow-auto max-h-[260px]">
+                    <table className="table table-hover text-xs"><thead className="text-muted-foreground uppercase sticky top-0 bg-card"><tr className="border-b border-border"><th className="text-left py-2 px-2">Date</th><th className="text-left py-2 px-2">From → To</th><th className="text-right py-2 px-2">Amount</th><th className="text-left py-2 px-2">Status</th><th className="text-left py-2 px-2"></th></tr></thead>
+                      <tbody>{transfers.map((t:any)=>(
+                        <tr key={t.id} className="border-b border-border/50"><td className="py-2 px-2 text-muted-foreground whitespace-nowrap">{t.created_at ? new Date(t.created_at).toLocaleString() : '-'}</td><td className="py-2 px-2">{t.from_name} → {t.to_name}<div className="text-muted-foreground">{t.note || ''}</div></td><td className="py-2 px-2 text-right font-semibold">{money(t.amount)}</td><td className="py-2 px-2"><span className={`badge ${t.status==='APPROVED'?'badge-success':t.status==='REJECTED'?'badge-danger':'badge-warning'}`}>{t.status}</span></td><td className="py-2 px-2">{isAdminLike && t.status==='PENDING' && <span className="flex gap-1"><button onClick={()=>decideTransfer(t.id,true)} className="btn btn-success btn-sm">Approve</button><button onClick={()=>decideTransfer(t.id,false)} className="btn btn-outline btn-sm">Reject</button></span>}</td></tr>
+                      ))}{!transfers.length && <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">No transfers yet.</td></tr>}</tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
             )}
 
             {mode === 'renew' && (

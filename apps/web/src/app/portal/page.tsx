@@ -13,6 +13,7 @@ import {
   Wifi, Receipt, CreditCard, Gauge, LogOut, RefreshCw, Download, User, LifeBuoy,
   BarChart3, Bell, KeyRound, Send, Package, FileText, Upload, Menu, X,
   ShieldCheck, AlertTriangle, CheckCircle2, ArrowRight, MonitorSmartphone, Eye, EyeOff, Activity,
+  BookOpen, Megaphone, Clapperboard,
 } from 'lucide-react';
 
 const fmtMoney = (v: any, symbol = '৳') => `${symbol}${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -95,6 +96,9 @@ const SECTION_COPY: Record<PortalTab, string> = {
   notifications: 'portal.section.notifications',
   speedtest: 'portal.section.speedtest',
   wifi: 'portal.section.wifi',
+  ledger: 'portal.section.ledger',
+  notices: 'portal.section.notices',
+  movies: 'portal.section.movies',
   profile: 'portal.section.profile',
 };
 
@@ -149,7 +153,9 @@ export default function CustomerPortalPage() {
   const [documents, setDocuments] = useState<any[]>([]);
   const [reuploadFor, setReuploadFor] = useState<string | null>(null);
   const [docMeta, setDocMeta] = useState({ document_number: '', issuer: '', expires_at: '' });
-  const [notifications, setNotifications] = useState<any>({ announcements: [], messages: [] });
+  const [notifications, setNotifications] = useState<any>({ announcements: [], messages: [], marquee: [] });
+  const [ledgerData, setLedgerData] = useState<any>(null);
+  const [movieServers, setMovieServers] = useState<any[]>([]);
   const tab = portalTabFromPathname(pathname);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -214,7 +220,7 @@ export default function CustomerPortalPage() {
       if (m?.brand?.company_name) setBrand(m.brand);
       const s = m.subscriber || {};
       setProfile({ phone: s.phone || '', email: s.email || '', address: s.address || '' });
-      const [inv, pay, gw, acsStatus, tix, usg, an, pkgs, docs, notifs, prefRes, liveRes, pmRes, sessRes] = await Promise.all([
+      const [inv, pay, gw, acsStatus, tix, usg, an, pkgs, docs, notifs, prefRes, liveRes, pmRes, sessRes, ledRes, movRes] = await Promise.all([
         pfetch('/api/portal/invoices', {}, tkn).catch(() => ({ data: [] })),
         pfetch('/api/portal/payments', {}, tkn).catch(() => ({ data: [] })),
         fetch(`${getApiBaseUrl()}/api/portal/gateways`).then(r => r.json()).catch(() => ({ data: [] })),
@@ -229,6 +235,8 @@ export default function CustomerPortalPage() {
         pfetch('/api/portal/live', {}, tkn).catch(() => ({ session: null, rate_available: false, error: 'live_unavailable' })),
         pfetch('/api/portal/payment-methods', {}, tkn).catch(() => ({ data: [] })),
         pfetch('/api/portal/sessions', {}, tkn).catch(() => ({ data: [], current_id: '' })),
+        pfetch('/api/portal/ledger', {}, tkn).catch(() => ({ data: null })),
+        pfetch('/api/portal/movie-servers', {}, tkn).catch(() => ({ data: [] })),
       ]);
       setInvoices(inv.data || []);
       setPayments(pay.data || []);
@@ -251,6 +259,8 @@ export default function CustomerPortalPage() {
       setLiveData(liveRes || null);
       setSavedMethods(pmRes.data || []);
       setSessions(sessRes.data || []);
+      setLedgerData(ledRes?.data || null);
+      setMovieServers(movRes?.data || []);
       if (liveRes.session) setLiveHistory(h => [...h.slice(-29), { t: Date.now(), rx: Number(liveRes.session.rx_bps || 0), tx: Number(liveRes.session.tx_bps || 0) }]);
     } catch (e: any) {
       setErr(e.message);
@@ -879,6 +889,9 @@ export default function CustomerPortalPage() {
     ['notifications', t('portal.notifications'), Bell],
     ['speedtest', t('portal.speedtest'), Gauge],
     ['wifi', t('portal.wifi'), Wifi],
+    ['ledger', t('portal.ledger'), BookOpen],
+    ['notices', t('portal.notices'), Megaphone],
+    ['movies', t('portal.movies'), Clapperboard],
     ['profile', t('portal.profile'), User],
   ];
   const current = tabs.find(([key]) => key === tab) || tabs[0];
@@ -905,8 +918,8 @@ export default function CustomerPortalPage() {
 
   const navGroups: Array<{ label: string; items: Array<[PortalTab, string, any]> }> = [
     { label: t('portal.nav.service'), items: [['overview', t('portal.overview'), Wifi], ['usage', t('portal.usage'), BarChart3], ['speedtest', t('portal.speedtest'), Gauge], ['wifi', t('portal.wifi'), MonitorSmartphone]] },
-    { label: t('portal.nav.billing'), items: [['invoices', t('portal.invoices'), Receipt], ['payments', t('portal.payments'), CreditCard], ['plans', t('portal.plans'), Package]] },
-    { label: t('portal.nav.account'), items: [['tickets', t('portal.tickets'), LifeBuoy], ['documents', t('portal.documents'), FileText], ['notifications', t('portal.notifications'), Bell], ['profile', t('portal.profile'), User]] },
+    { label: t('portal.nav.billing'), items: [['invoices', t('portal.invoices'), Receipt], ['payments', t('portal.payments'), CreditCard], ['ledger', t('portal.ledger'), BookOpen], ['plans', t('portal.plans'), Package]] },
+    { label: t('portal.nav.account'), items: [['tickets', t('portal.tickets'), LifeBuoy], ['documents', t('portal.documents'), FileText], ['notifications', t('portal.notifications'), Bell], ['notices', t('portal.notices'), Megaphone], ['movies', t('portal.movies'), Clapperboard], ['profile', t('portal.profile'), User]] },
   ];
 
   const dockItems: Array<[PortalTab, string, any]> = [
@@ -1040,6 +1053,16 @@ export default function CustomerPortalPage() {
                 <div className={styles.heroCountdown}>{sub.bandwidth_mbps ? `${sub.bandwidth_mbps} ${t('portal.units.mbps')} • ` : ''}{sub.connection_type || '-'}</div>
               </div>
             </section>
+            )}
+
+            {tab === 'overview' && Array.isArray(notifications?.marquee) && notifications.marquee.length > 0 && (
+              <div className="card px-4 py-2.5 mb-4 overflow-hidden" role="marquee" aria-label={t('portal.notices')}>
+                <div className="flex gap-10 whitespace-nowrap overflow-x-auto text-sm">
+                  {notifications.marquee.map((m: any, i: number) => (
+                    <span key={m.id || i} className="inline-flex items-center gap-2 shrink-0"><Megaphone className="w-3.5 h-3.5 text-warning" /><b>{m.title}:</b><span className="text-muted-foreground">{m.body}</span></span>
+                  ))}
+                </div>
+              </div>
             )}
 
             {tab === 'overview' && (<>
@@ -1464,6 +1487,64 @@ export default function CustomerPortalPage() {
                 <div key={m.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60"><div className="flex items-center justify-between gap-2"><div className="text-xs text-muted-foreground">{String(m.channel_type || '').toUpperCase()} • {String(m.provider || '')}</div><div className="text-[10px] px-2 py-0.5 rounded-full border border-border/60">{enumLabel(m.status, t)}</div></div>{m.subject && <div className="font-medium text-sm mt-1">{m.subject}</div>}<div className="text-sm mt-1 whitespace-pre-wrap">{m.body}</div><div className="text-xs text-muted-foreground mt-1">{fmtDateTime(m.sent_at || m.created_at, language)}</div></div>
               ))}{!(notifications.messages || []).length && <div className="empty-state">{t('portal.notifications.noMessages')}</div>}</div></div>
             </div>}
+
+            {tab === 'ledger' && (
+              <div className="card p-4 space-y-3">
+                <div className="flex flex-wrap gap-2 text-[11px]">
+                  <span className={`badge ${Number(ledgerData?.balance || 0) > 0 ? 'badge-warning' : 'badge-success'}`}>{t('portal.ledger.balance')}: {fmtMoney(ledgerData?.balance || 0)}</span>
+                  <span className="badge badge-secondary">{t('portal.ledger.due')}: {fmtMoney(ledgerData?.current_due ?? sub.current_due ?? 0)}</span>
+                  <span className="badge badge-secondary">{t('portal.ledger.advance')}: {fmtMoney(ledgerData?.excess_amount ?? sub.excess_amount ?? 0)}</span>
+                </div>
+                <div className="table-wrap overflow-auto max-h-[520px]">
+                  <table className="table table-hover min-w-[640px]">
+                    <thead className="sticky top-0 z-10"><tr><th className="px-3 py-2.5 text-left">{t('portal.ledger.date')}</th><th className="px-3 py-2.5 text-left">{t('portal.ledger.description')}</th><th className="px-3 py-2.5 text-right">{t('portal.ledger.debit')}</th><th className="px-3 py-2.5 text-right">{t('portal.ledger.credit')}</th><th className="px-3 py-2.5 text-right">{t('portal.ledger.balance')}</th></tr></thead>
+                    <tbody>
+                      {(ledgerData?.entries || []).map((e: any, i: number) => (
+                        <tr key={i} className="border-b border-border/50 text-[12px]">
+                          <td className="px-3 py-2 whitespace-nowrap">{fmtDate(e.date, language)}</td>
+                          <td className="px-3 py-2">{e.description}<div className="text-muted-foreground text-[10px] font-mono">{e.ref}</div></td>
+                          <td className="px-3 py-2 text-right tabular-nums">{Number(e.debit) ? fmtMoney(e.debit) : '-'}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-success">{Number(e.credit) ? fmtMoney(e.credit) : '-'}</td>
+                          <td className="px-3 py-2 text-right tabular-nums font-medium">{fmtMoney(e.balance)}</td>
+                        </tr>
+                      ))}
+                      {(!ledgerData?.entries || ledgerData.entries.length === 0) && <tr><td colSpan={5} className="px-3 py-8 text-center text-muted-foreground text-[12px]">{t('portal.ledger.none')}</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {tab === 'notices' && (
+              <div className="card p-4 space-y-3">
+                <h2 className="font-bold flex items-center gap-2"><Megaphone className="w-4 h-4 text-info" />{t('portal.notices')}</h2>
+                <div className="space-y-2">
+                  {displayAnnouncements.map((a: any, i: number) => (
+                    <div key={a.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60">
+                      <div className="flex items-center justify-between gap-2"><div className="font-medium text-sm">{a.title}{a.is_marquee ? ' 📣' : ''}</div>{a.created_at && <span className="text-[11px] text-muted-foreground">{fmtDate(a.created_at, language)}</span>}</div>
+                      <div className="text-sm mt-1 whitespace-pre-wrap">{a.body}</div>
+                    </div>
+                  ))}
+                  {!displayAnnouncements.length && <div className="empty-state">{t('portal.notifications.none')}</div>}
+                </div>
+              </div>
+            )}
+
+            {tab === 'movies' && (
+              <div className="card p-4 space-y-3">
+                <h2 className="font-bold flex items-center gap-2"><Clapperboard className="w-4 h-4 text-info" />{t('portal.movies')}</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {movieServers.map((m: any) => (
+                    <a key={m.id} href={m.url} target="_blank" rel="noopener noreferrer" className="p-4 rounded-xl bg-muted/30 border border-border/60 hover:border-primary/50 transition-colors">
+                      <div className="font-medium text-sm flex items-center gap-2"><Clapperboard className="w-4 h-4 text-primary" />{m.name}</div>
+                      <div className="text-[11px] text-muted-foreground mt-1">{m.category || '-'}</div>
+                      <div className="text-[11px] text-primary mt-2 truncate">{m.url}</div>
+                    </a>
+                  ))}
+                  {!movieServers.length && <div className="empty-state col-span-full">{t('portal.movies.empty')}</div>}
+                </div>
+              </div>
+            )}
 
             {tab === 'speedtest' && <div className="card p-4 space-y-4">
               <h2 className="font-bold flex items-center gap-2"><Gauge className="w-4 h-4 text-info" />{t('portal.speedtest.title')}</h2>

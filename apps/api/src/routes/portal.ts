@@ -8,7 +8,7 @@ import fs = require('fs');
 import { pool } from '../db';
 import { auditLog } from '../integrations/audit';
 import { asyncHandler } from './helpers';
-import { getInvoiceWithItems } from '../integrations/billing';
+import { getInvoiceWithItems, getSubscriberLedger } from '../integrations/billing';
 import { buildMonthlyQuota, getSubscriberMonthlyUsage, radiusSessionEndSql } from '../integrations/usage';
 import { renderSimpleInvoicePdf } from '../integrations/pdf';
 import { nextTicketNo } from '../utils/ticket-no';
@@ -163,7 +163,7 @@ async function loadPortalAnnouncements(resellerId?: string | null) {
   } catch {}
   try {
     const r = await pool.query(
-      `SELECT id, title, body, severity, created_at
+      `SELECT id, title, body, severity, is_marquee, created_at
        FROM portal_announcements
        WHERE is_active=true
          AND (starts_at IS NULL OR starts_at <= now())
@@ -696,6 +696,21 @@ router.get('/announcements', asyncHandler(async (_req, res) => {
   res.json({ ok: true, data: await loadPortalAnnouncements(null) });
 }));
 
+/** Customer running ledger (charges − payments with running balance). */
+router.get('/ledger', portalAuth, asyncHandler(async (req, res) => {
+  const ledger = await getSubscriberLedger(String((req as any).portal.sub));
+  res.json({ ok: true, data: ledger });
+}));
+
+/** Movie / streaming server links configured by staff. */
+router.get('/movie-servers', portalAuth, asyncHandler(async (_req, res) => {
+  const r = await pool.query(
+    `SELECT id, name, url, category FROM portal_movie_servers
+     WHERE is_active=true ORDER BY sort_order ASC, name ASC LIMIT 200`,
+  );
+  res.json({ ok: true, data: r.rows });
+}));
+
 
 
 router.get('/packages', portalAuth, asyncHandler(async (_req, res) => {
@@ -817,7 +832,7 @@ router.get('/notifications', portalAuth, asyncHandler(async (req, res) => {
     msgs = r.rows;
   } catch {}
   const ann = await loadPortalAnnouncements(sub.reseller_id);
-  res.json({ ok: true, announcements: ann, messages: msgs });
+  res.json({ ok: true, announcements: ann, marquee: ann.filter((a: any) => a.is_marquee), messages: msgs });
 }));
 
 router.get('/preferences', portalAuth, asyncHandler(async (req, res) => {

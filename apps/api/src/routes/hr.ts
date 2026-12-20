@@ -73,6 +73,87 @@ router.put('/leaves/:id', asyncHandler(async (req,res)=>{
   res.json({ok:true,data:r.rows[0]});
 }));
 
+/* ---- Self-service ("My HR"): any signed-in staff account linked to an
+ * employee record by email sees only its own salary/attendance. ---- */
+async function myEmployee(req:any){
+  const email = String((req as any).user?.email || '').toLowerCase();
+  if (!email) return null;
+  const r = await pool.query('SELECT * FROM hr_employees WHERE lower(email)=$1 ORDER BY created_at ASC LIMIT 1', [email]);
+  return r.rows[0] || null;
+}
+function requireMe(req:any,res:any){ if(!(req as any).user){ res.status(401).json({message:'Authentication required'}); return false; } return true; }
+
+router.get('/me', asyncHandler(async (req,res)=>{
+  if(!requireMe(req,res)) return;
+  const e = await myEmployee(req);
+  res.json({ ok:true, linked: !!e, data: e });
+}));
+
+router.get('/me/salary', asyncHandler(async (req,res)=>{
+  if(!requireMe(req,res)) return;
+  const e = await myEmployee(req);
+  if(!e) return res.status(404).json({message:'No employee record linked to this login (email match required)', linked:false});
+  const r = await pool.query(
+    `SELECT i.*, run.period_month, run.status AS run_status, run.posted_at
+     FROM hr_payroll_items i JOIN hr_payroll_runs run ON run.id=i.payroll_run_id
+     WHERE i.employee_id=$1 ORDER BY run.period_month DESC LIMIT 24`, [e.id]);
+  res.json({ ok:true, data:r.rows, employee:{ id:e.id, full_name:e.full_name, employee_code:e.employee_code, designation:e.designation, department:e.department, base_salary:e.base_salary } });
+}));
+
+router.get('/me/attendance', asyncHandler(async (req,res)=>{
+  if(!requireMe(req,res)) return;
+  const e = await myEmployee(req);
+  if(!e) return res.status(404).json({message:'No employee record linked to this login (email match required)', linked:false});
+  const { from,to } = req.query as any; const where:string[]=['employee_id=$1']; const params:any[]=[e.id];
+  if(from){ params.push(from); where.push(`att_date >= $${params.length}::date`); }
+  if(to){ params.push(to); where.push(`att_date <= $${params.length}::date`); }
+  const r = await pool.query(`SELECT * FROM hr_attendance WHERE ${where.join(' AND ')} ORDER BY att_date DESC LIMIT 500`, params);
+  res.json({ ok:true, data:r.rows });
+}));
+
+router.post('/me/attendance/check-in', asyncHandler(async (req,res)=>{
+  if(!requireMe(req,res)) return;
+  const e = await myEmployee(req);
+  if(!e) return res.status(404).json({message:'No employee record linked to this login (email match required)', linked:false});
+  const at = (req.body||{}).at || null;
+  const r = await pool.query(
+    `INSERT INTO hr_attendance(employee_id,att_date,status,check_in)
+     VALUES($1, (now() AT TIME ZONE 'Asia/Dhaka')::date, 'PRESENT', COALESCE($2::timestamptz, now()))
+     ON CONFLICT (employee_id, att_date) DO UPDATE SET check_in=COALESCE(hr_attendance.check_in, EXCLUDED.check_in), status='PRESENT'
+     RETURNING *`, [e.id, at]);
+  await auditLog({ ...reqActor(req), action:'HR_ATTENDANCE_CHECK_IN', entity_type:'hr_attendance', entity_id:r.rows[0].id, details:{employee_id:e.id} });
+  res.json({ ok:true, data:r.rows[0] });
+}));
+
+router.post('/me/attendance/check-out', asyncHandler(async (req,res)=>{
+  if(!requireMe(req,res)) return;
+  const e = await myEmployee(req);
+  if(!e) return res.status(404).json({message:'No employee record linked to this login (email match required)', linked:false});
+  const at = (req.body||{}).at || null;
+  const r = await pool.query(
+    `INSERT INTO hr_attendance(employee_id,att_date,status,check_out)
+     VALUES($1, (now() AT TIME ZONE 'Asia/Dhaka')::date, 'PRESENT', COALESCE($2::timestamptz, now()))
+     ON CONFLICT (employee_id, att_date) DO UPDATE SET check_out=EXCLUDED.check_out
+     RETURNING *`, [e.id, at]);
+  await auditLog({ ...reqActor(req), action:'HR_ATTENDANCE_CHECK_OUT', entity_type:'hr_attendance', entity_id:r.rows[0].id, details:{employee_id:e.id} });
+  res.json({ ok:true, data:r.rows[0] });
+}));
+
+router.get('/me/statement', asyncHandler(async (req,res)=>{
+  if(!requireMe(req,res)) return;
+  const e = await myEmployee(req);
+  if(!e) return res.status(404).json({message:'No employee record linked to this login (email match required)', linked:false});
+  const [salary, att, leaves] = await Promise.all([
+    pool.query(`SELECT run.period_month, i.net_pay, i.base_salary, i.commission, i.bonus, i.deductions, run.status AS run_status
+      FROM hr_payroll_items i JOIN hr_payroll_runs run ON run.id=i.payroll_run_id
+      WHERE i.employee_id=$1 ORDER BY run.period_month DESC LIMIT 12`, [e.id]),
+    pool.query(`SELECT status, COUNT(*)::int AS count FROM hr_attendance
+      WHERE employee_id=$1 AND att_date >= CURRENT_DATE - INTERVAL '30 days' GROUP BY status`, [e.id]),
+    pool.query(`SELECT leave_type, status, COUNT(*)::int AS count FROM hr_leaves WHERE employee_id=$1 GROUP BY leave_type, status ORDER BY leave_type`, [e.id]),
+  ]);
+  res.json({ ok:true, data:{ employee:{ id:e.id, full_name:e.full_name, employee_code:e.employee_code, designation:e.designation, department:e.department, joining_date:e.joining_date, base_salary:e.base_salary }, salary:salary.rows, attendance_30d:att.rows, leaves:leaves.rows } });
+}));
+
 async function calcCommission(employeeId:string, periodMonth:string){
   // best-effort: sum completed payments linked via field activities collections in period OR 0
   const r = await pool.query(`SELECT COALESCE(SUM(amount),0) as amt FROM field_activities WHERE employee_id=$1 AND activity_type='COLLECTION' AND status='DONE' AND to_char(COALESCE(completed_at,created_at),'YYYY-MM')=$2`, [employeeId, periodMonth]).catch(()=>({rows:[{amt:0}]}));

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Send, MessageSquare, Bot, Smartphone, FileText, Megaphone, Trash2, PlusCircle } from 'lucide-react';
+import { RefreshCw, Send, MessageSquare, Bot, Smartphone, FileText, Megaphone, Trash2, PlusCircle, Clapperboard, UsersRound, History } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
 
@@ -18,7 +18,14 @@ export default function MessagingPage() {
   const [msg, setMsg] = useState<string|null>(null);
   const [test, setTest] = useState<any>({ channel_id:'', to:'', body:'Test SMS from IzanDesk Gateway Tester.', variables:'{}' });
   const [sending, setSending] = useState(false);
-  const [annForm, setAnnForm] = useState<any>({ title:'', body:'', is_active: true, starts_at:'', ends_at:'' });
+  const [annForm, setAnnForm] = useState<any>({ title:'', body:'', is_active: true, is_marquee: false, starts_at:'', ends_at:'' });
+  const [queueStats, setQueueStats] = useState<any>({ SENT:0, FAILED:0, QUEUED:0, SIMULATED:0 });
+  const [queueStatus, setQueueStatus] = useState('');
+  const [movies, setMovies] = useState<AnyObj[]>([]);
+  const [movieForm, setMovieForm] = useState<any>({ name:'', url:'', category:'General', sort_order: 0 });
+  const [bulk, setBulk] = useState<any>({ template_name:'', channel_id:'', body:'Dear {{name}}, your due is {{due}} Taka. Please pay.', status:'', area_id:'', zone_id:'', package_name:'', due_only:false, expiring_days:'' });
+  const [bulkPreview, setBulkPreview] = useState<number|null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [annSaving, setAnnSaving] = useState(false);
   const [editingAnn, setEditingAnn] = useState<AnyObj|null>(null);
 
@@ -28,16 +35,18 @@ export default function MessagingPage() {
     if (!token) return;
     setLoading(true); setErr(null);
     try {
-      const [c,t,l,an] = await Promise.all([
+      const [c,t,l,an,qs,mv] = await Promise.all([
         apiFetch<any>('/api/messaging/channels', {}, token),
         apiFetch<any>('/api/messaging/templates', {}, token),
-        apiFetch<any>('/api/messaging/logs?limit=100', {}, token),
+        apiFetch<any>(queueStatus ? `/api/messaging/logs?limit=100&status=${queueStatus}` : '/api/messaging/logs?limit=100', {}, token),
         apiFetch<any>('/api/messaging/announcements', {}, token),
+        apiFetch<any>('/api/messaging/queue/stats', {}, token).catch(()=>({data:{}})),
+        apiFetch<any>('/api/messaging/movie-servers', {}, token).catch(()=>({data:[]})),
       ]);
-      setChannels(c.data || []); setTemplates(t.data || []); setLogs(l.data || []); setAnnouncements(an.data || []);
+      setChannels(c.data || []); setTemplates(t.data || []); setLogs(l.data || []); setAnnouncements(an.data || []); setQueueStats(qs.data || {}); setMovies(mv.data || []);
       if (!test.channel_id && (c.data||[]).length) setTest((v:any)=>({...v, channel_id: c.data[0].id}));
     } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
-  }, [token, test.channel_id]);
+  }, [token, test.channel_id, queueStatus]);
 
   useEffect(()=>{ load(); }, [load]);
 
@@ -51,6 +60,64 @@ export default function MessagingPage() {
       setMsg(`${r.result?.status || 'OK'}: ${r.result?.note || 'Message dispatched.'} (log ${r.log?.status || ''})`);
       await load();
     } catch(e:any){ setErr(e.message); } finally { setSending(false); }
+  };
+
+  const requeue = async (id: string) => {
+    if (!token) return;
+    setErr(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/messaging/logs/${id}/requeue`, { method:'POST' }, token);
+      setMsg(r.ok ? 'Message resent.' : `Resend failed: ${r.message || ''}`);
+      await load();
+    } catch(e:any){ setErr(e.message); }
+  };
+
+  const bulkFilters = () => ({
+    ...(bulk.status ? { status: bulk.status } : {}),
+    ...(bulk.package_name ? { package_name: bulk.package_name } : {}),
+    ...(bulk.due_only ? { due_only: true } : {}),
+    ...(bulk.expiring_days ? { expiring_days: Number(bulk.expiring_days) } : {}),
+  });
+
+  const previewBulk = async () => {
+    if (!token) return;
+    setErr(null);
+    try {
+      const r = await apiFetch<any>('/api/messaging/bulk/preview', { method:'POST', body: JSON.stringify({ filters: bulkFilters() }) }, token);
+      setBulkPreview(Number(r.data?.recipients || 0));
+    } catch(e:any){ setErr(e.message); }
+  };
+
+  const sendBulk = async () => {
+    if (!token) return;
+    setBulkBusy(true); setErr(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>('/api/messaging/bulk', { method:'POST', body: JSON.stringify({
+        ...(bulk.template_name ? { template_name: bulk.template_name } : { body: bulk.body }),
+        ...(bulk.channel_id ? { channel_id: bulk.channel_id } : {}),
+        filters: bulkFilters(),
+      }) }, token);
+      const d = r.data || {};
+      setMsg(`Bulk send complete: ${d.sent ?? 0} sent, ${d.failed ?? 0} failed, ${d.skipped_sms_balance ?? 0} skipped (SMS balance) of ${d.total ?? 0} recipients.`);
+      await load();
+    } catch(e:any){ setErr(e.message); } finally { setBulkBusy(false); }
+  };
+
+  const saveMovie = async () => {
+    if (!token || !movieForm.name.trim() || !movieForm.url.trim()) { setErr('Movie server name and URL are required.'); return; }
+    setErr(null); setMsg(null);
+    try {
+      await apiFetch('/api/messaging/movie-servers', { method:'POST', body: JSON.stringify({ name: movieForm.name.trim(), url: movieForm.url.trim(), category: movieForm.category || 'General', sort_order: Number(movieForm.sort_order || 0) }) }, token);
+      setMsg('Movie server added.');
+      setMovieForm({ name:'', url:'', category:'General', sort_order: 0 });
+      await load();
+    } catch(e:any){ setErr(e.message); }
+  };
+
+  const deleteMovie = async (id: string) => {
+    if (!token || !confirm('Delete this movie server?')) return;
+    try { await apiFetch(`/api/messaging/movie-servers/${id}`, { method:'DELETE' }, token); setMsg('Movie server deleted.'); await load(); }
+    catch(e:any){ setErr(e.message); }
   };
 
   const toggleChannel = async (ch:any) => {
@@ -70,6 +137,7 @@ export default function MessagingPage() {
         title: annForm.title.trim(),
         body: annForm.body.trim(),
         is_active: Boolean(annForm.is_active),
+        is_marquee: Boolean(annForm.is_marquee),
         starts_at: annForm.starts_at || null,
         ends_at: annForm.ends_at || null,
       };
@@ -80,7 +148,7 @@ export default function MessagingPage() {
         await apiFetch('/api/messaging/announcements', { method: 'POST', body: JSON.stringify(payload) }, token);
         setMsg('Announcement created.');
       }
-      setAnnForm({ title:'', body:'', is_active: true, starts_at:'', ends_at:'' });
+      setAnnForm({ title:'', body:'', is_active: true, is_marquee: false, starts_at:'', ends_at:'' });
       setEditingAnn(null);
       await load();
     } catch(e:any){ setErr(e.message); } finally { setAnnSaving(false); }
@@ -101,6 +169,7 @@ export default function MessagingPage() {
       title: ann.title || '',
       body: ann.body || '',
       is_active: ann.is_active !== false,
+      is_marquee: !!ann.is_marquee,
       starts_at: ann.starts_at ? ann.starts_at.slice(0,16) : '',
       ends_at: ann.ends_at ? ann.ends_at.slice(0,16) : '',
     });
@@ -162,12 +231,24 @@ export default function MessagingPage() {
           </div>
 
           <div className="card p-4">
-            <h2 className="card-title mb-3 flex items-center gap-2"><MessageSquare className="w-4 h-4 text-primary"/>Delivery Logs</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="card-title flex items-center gap-2"><History className="w-4 h-4 text-primary"/>Notification Queue &amp; Delivery Logs</h2>
+              <select className="form-select !w-auto !h-[30px] text-[11px]" value={queueStatus} onChange={e=>setQueueStatus(e.target.value)} title="Filter by status">
+                <option value="">All statuses</option><option value="SENT">Delivered (SENT)</option><option value="FAILED">Failed</option><option value="QUEUED">Queued</option><option value="SIMULATED">Simulated</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap gap-2 mb-3 text-[11px]">
+              <span className="badge badge-success">Delivered: {Number(queueStats.SENT || 0)}</span>
+              <span className={`badge ${Number(queueStats.FAILED || 0) > 0 ? 'badge-danger' : 'badge-secondary'}`}>Failed: {Number(queueStats.FAILED || 0)}</span>
+              <span className="badge badge-warning">Queued: {Number(queueStats.QUEUED || 0)}</span>
+              <span className="badge badge-secondary">Simulated: {Number(queueStats.SIMULATED || 0)}</span>
+              <span className="text-muted-foreground">(last 30 days; failed messages auto-retry up to 3 attempts)</span>
+            </div>
             <div className="table-wrap overflow-auto max-h-[320px]">
-              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Time</th><th className="px-3 py-2.5">Channel</th><th className="px-3 py-2.5">Recipient</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Message</th></tr></thead>
+              <table className="table table-hover min-w-[820px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Time</th><th className="px-3 py-2.5">Channel</th><th className="px-3 py-2.5">Recipient</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Attempts</th><th className="px-3 py-2.5">Message</th><th className="px-3 py-2.5"></th></tr></thead>
                 <tbody>{logs.map(l=>(
-                  <tr key={l.id} className="border-b border-border/50 align-top"><td className="px-3 py-2.5 text-[11px] text-muted-foreground whitespace-nowrap">{l.created_at ? new Date(l.created_at).toLocaleString() : '-'}</td><td className="px-3 py-2.5 text-[11px]">{l.channel_type}<div className="text-muted-foreground">{l.provider}</div></td><td className="px-3 py-2.5 text-[11px]">{l.recipient || '-'}</td><td className="px-3 py-2.5 text-[11px]"><span className={`badge ${['SENT','SIMULATED'].includes(String(l.status))?'badge-success':String(l.status)==='FAILED'?'badge-danger':'badge-secondary'}`}>{l.status}</span></td><td className="px-3 py-2.5 text-[11px] text-muted-foreground max-w-[360px] truncate" title={l.body||''}>{l.body}</td></tr>
-                ))}{!logs.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No messages sent yet.</td></tr>}</tbody>
+                  <tr key={l.id} className="border-b border-border/50 align-top"><td className="px-3 py-2.5 text-[11px] text-muted-foreground whitespace-nowrap">{l.created_at ? new Date(l.created_at).toLocaleString() : '-'}</td><td className="px-3 py-2.5 text-[11px]">{l.channel_type}<div className="text-muted-foreground">{l.provider}</div></td><td className="px-3 py-2.5 text-[11px]">{l.recipient || '-'}</td><td className="px-3 py-2.5 text-[11px]"><span className={`badge ${['SENT','SIMULATED'].includes(String(l.status))?'badge-success':String(l.status)==='FAILED'?'badge-danger':'badge-secondary'}`}>{l.status}</span>{l.error_message && <div className="text-danger text-[10px] max-w-[180px] truncate" title={l.error_message}>{l.error_message}</div>}</td><td className="px-3 py-2.5 text-[11px] tabular-nums">{Number(l.attempts || 1)}</td><td className="px-3 py-2.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={l.body||''}>{l.body}</td><td className="px-3 py-2.5 text-[11px]">{(String(l.status) === 'FAILED' || String(l.status) === 'QUEUED') && <button onClick={()=>requeue(l.id)} disabled={!canManage} className="btn btn-outline btn-sm">Requeue</button>}</td></tr>
+                ))}{!logs.length && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No messages in this status.</td></tr>}</tbody>
               </table>
             </div>
           </div>
@@ -194,6 +275,50 @@ export default function MessagingPage() {
             </label>
             <button onClick={sendTest} disabled={sending || (!test.channel_id)} className="btn btn-primary w-full"><Send className="w-4 h-4"/>{sending?'Sending...':'Dispatch Test Message'}</button>
             <div className="text-[11px] text-muted-foreground">Tip: pick a BD Local SMS channel (GreenWeb) or Twilio SMS channel to test SMS dispatch as per verification milestone.</div>
+          </div>
+
+          <div className="card p-4 space-y-3">
+            <h2 className="card-title"><UsersRound className="w-4 h-4 text-primary"/>Bulk SMS Campaign</h2>
+            <p className="text-xs text-muted-foreground">Send a template (per-customer variables like name/due are filled automatically) or a custom body with <span className="font-mono">{`{{name}}`}</span> placeholders. Reseller SMS balance is charged per send when enabled for that reseller.</p>
+            <label className="block text-sm"><div className="form-label">Template (optional)</div>
+              <select className="form-select" value={bulk.template_name} onChange={e=>setBulk({...bulk,template_name:e.target.value})}>
+                <option value="">Custom message body below</option>
+                {templates.map(t=><option key={t.id} value={t.name}>{t.name} ({t.channel_type})</option>)}
+              </select>
+            </label>
+            {!bulk.template_name && (
+              <label className="block text-sm"><div className="form-label">Message body</div>
+                <textarea className="form-control min-h-[80px]" value={bulk.body} onChange={e=>setBulk({...bulk,body:e.target.value})} />
+              </label>
+            )}
+            <label className="block text-sm"><div className="form-label">Channel (optional)</div>
+              <select className="form-select" value={bulk.channel_id} onChange={e=>setBulk({...bulk,channel_id:e.target.value})}>
+                <option value="">Default channel</option>
+                {channels.map(c=><option key={c.id} value={c.id}>{c.name} ({c.channel_type}/{c.provider})</option>)}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-sm"><div className="form-label">Status</div>
+                <select className="form-select" value={bulk.status} onChange={e=>setBulk({...bulk,status:e.target.value})}>
+                  <option value="">Any status</option>{['ACTIVE','PENDING','SUSPENDED','EXPIRED'].map(s=><option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm"><div className="form-label">Package</div>
+                <input className="form-control" value={bulk.package_name} onChange={e=>setBulk({...bulk,package_name:e.target.value})} placeholder="Package name" />
+              </label>
+              <label className="block text-sm"><div className="form-label">Expiring within (days)</div>
+                <input type="number" min="1" className="form-control" value={bulk.expiring_days} onChange={e=>setBulk({...bulk,expiring_days:e.target.value})} placeholder="e.g. 7" />
+              </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer select-none pt-5">
+                <input type="checkbox" className="form-checkbox" checked={bulk.due_only} onChange={e=>setBulk({...bulk,due_only:e.target.checked})} />
+                Only with due
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={previewBulk} disabled={!canManage} className="btn btn-outline flex-1">Preview recipients</button>
+              <button onClick={sendBulk} disabled={bulkBusy || !canManage || (!bulk.template_name && !bulk.body.trim())} className="btn btn-primary flex-1"><Send className="w-4 h-4"/>{bulkBusy ? 'Sending…' : 'Send Bulk'}</button>
+            </div>
+            {bulkPreview !== null && <div className="text-xs text-muted-foreground">Preview: {bulkPreview} recipient(s) with a phone number match these filters (capped at 500).</div>}
           </div>
 
           <div className="card p-4 space-y-2 text-sm">
@@ -281,15 +406,54 @@ export default function MessagingPage() {
                 <input type="checkbox" className="form-checkbox" checked={annForm.is_active} onChange={e=>setAnnForm({...annForm,is_active:e.target.checked})} />
                 Active (visible to subscribers immediately)
               </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                <input type="checkbox" className="form-checkbox" checked={annForm.is_marquee} onChange={e=>setAnnForm({...annForm,is_marquee:e.target.checked})} />
+                Marquee (scrolling strip on portal home)
+              </label>
             </div>
             <div className="flex items-center gap-2">
               <button onClick={saveAnnouncement} disabled={annSaving} className="btn btn-primary">
                 <Megaphone className="w-4 h-4"/>{annSaving ? 'Saving…' : editingAnn ? 'Update Announcement' : 'Create Announcement'}
               </button>
               {editingAnn && (
-                <button onClick={()=>{ setEditingAnn(null); setAnnForm({ title:'', body:'', is_active: true, starts_at:'', ends_at:'' }); }} className="btn btn-outline">Cancel</button>
+                <button onClick={()=>{ setEditingAnn(null); setAnnForm({ title:'', body:'', is_active: true, is_marquee: false, starts_at:'', ends_at:'' }); }} className="btn btn-outline">Cancel</button>
               )}
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* Portal Movie Servers */}
+      <div className="card p-4 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="card-title flex items-center gap-2"><Clapperboard className="w-4 h-4 text-primary"/>Portal Movie Servers</h2>
+          <span className="text-xs text-muted-foreground">Streaming links shown to subscribers in the portal “Movies” tab</span>
+        </div>
+        <div className="table-wrap overflow-auto max-h-[220px]">
+          <table className="table table-hover min-w-[640px]">
+            <thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Name</th><th className="px-3 py-2.5">Category</th><th className="px-3 py-2.5">URL</th><th className="px-3 py-2.5">Order</th><th className="px-3 py-2.5">Active</th><th className="px-3 py-2.5"></th></tr></thead>
+            <tbody>
+              {movies.map((m:any) => (
+                <tr key={m.id} className="border-b border-border/50 align-middle">
+                  <td className="px-3 py-2.5 text-[12px] font-medium">{m.name}</td>
+                  <td className="px-3 py-2.5 text-[11px]">{m.category}</td>
+                  <td className="px-3 py-2.5 text-[11px] text-muted-foreground max-w-[260px] truncate">{m.url}</td>
+                  <td className="px-3 py-2.5 text-[11px] tabular-nums">{m.sort_order}</td>
+                  <td className="px-3 py-2.5 text-[11px]"><span className={`badge ${m.is_active ? 'badge-success' : 'badge-secondary'}`}>{m.is_active ? 'Active' : 'Inactive'}</span></td>
+                  <td className="px-3 py-2.5"><button onClick={()=>deleteMovie(m.id)} disabled={!canManage} className="btn btn-sm py-0.5 px-2 text-[11px] text-danger border border-danger/30 hover:bg-danger/10"><Trash2 className="w-3 h-3"/></button></td>
+                </tr>
+              ))}
+              {!movies.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground text-[11px]">No movie servers yet. Add one below.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {canManage && (
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-2 items-end">
+            <label className="block text-sm md:col-span-2"><div className="form-label">Name</div><input className="form-control" value={movieForm.name} onChange={e=>setMovieForm({...movieForm,name:e.target.value})} placeholder="Server name" /></label>
+            <label className="block text-sm md:col-span-2"><div className="form-label">URL</div><input className="form-control" value={movieForm.url} onChange={e=>setMovieForm({...movieForm,url:e.target.value})} placeholder="http://…" /></label>
+            <label className="block text-sm"><div className="form-label">Category</div><input className="form-control" value={movieForm.category} onChange={e=>setMovieForm({...movieForm,category:e.target.value})} /></label>
+            <label className="block text-sm"><div className="form-label">Sort order</div><input type="number" className="form-control" value={movieForm.sort_order} onChange={e=>setMovieForm({...movieForm,sort_order:e.target.value})} /></label>
+            <button onClick={saveMovie} disabled={!movieForm.name.trim() || !movieForm.url.trim()} className="btn btn-primary"><PlusCircle className="w-4 h-4"/>Add Movie Server</button>
           </div>
         )}
       </div>

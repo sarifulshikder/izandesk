@@ -26,6 +26,30 @@ export default function HrPage() {
   const [leave, setLeave] = useState<any>({ employee_id:'', leave_type:'CASUAL', from_date: todayYmd(), to_date: todayYmd(), reason:'' });
   const [period, setPeriod] = useState<string>(new Date().toISOString().slice(0,7));
 
+  const [meStatement, setMeStatement] = useState<any>(null);
+  const [meAttendance, setMeAttendance] = useState<any[]>([]);
+  const [meLinked, setMeLinked] = useState<boolean | null>(null);
+
+  const loadMe = useCallback(async () => {
+    if (!token) return;
+    try {
+      const [st, att] = await Promise.all([
+        apiFetch<any>('/api/hr/me/statement', {}, token).catch(() => null),
+        apiFetch<any>('/api/hr/me/attendance', {}, token).catch(() => null),
+      ]);
+      if (st?.data) { setMeStatement(st.data); setMeLinked(true); }
+      else setMeLinked(false);
+      setMeAttendance(att?.data || []);
+    } catch { setMeLinked(false); }
+  }, [token]);
+  useEffect(()=>{ loadMe(); }, [loadMe]);
+
+  const meCheck = async (kind: 'check-in'|'check-out') => {
+    if(!token) return; setErr(null);
+    try { await apiFetch(`/api/hr/me/attendance/${kind}`, { method:'POST', body: JSON.stringify({}) }, token); setMsg(kind === 'check-in' ? 'Checked in' : 'Checked out'); await loadMe(); }
+    catch(e:any){ setErr(e.message); }
+  };
+
   const load = useCallback(async () => {
     if (!token) return; setLoading(true); setErr(null);
     try {
@@ -57,6 +81,41 @@ export default function HrPage() {
       </div>
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
+
+      {meLinked && meStatement && (
+        <div className="card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold">My HR — {meStatement.employee.full_name} <span className="text-muted-foreground text-xs font-normal">({meStatement.employee.employee_code} • {meStatement.employee.designation || '-'} • {meStatement.employee.department || '-'})</span></h2>
+            <div className="flex gap-2">
+              <button onClick={()=>meCheck('check-in')} className="btn btn-success btn-sm">Check In</button>
+              <button onClick={()=>meCheck('check-out')} className="btn btn-outline btn-sm">Check Out</button>
+              <button onClick={loadMe} className="btn btn-outline btn-sm">Refresh mine</button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
+            <div>
+              <div className="font-semibold mb-1">My Salary (recent)</div>
+              {(meStatement.salary || []).slice(0,6).map((s:any,i:number)=>(<div key={i} className="flex justify-between border-b border-border/40 py-1"><span>{s.period_month} <span className="text-muted-foreground">({s.run_status})</span></span><span className="font-medium tabular-nums">{money(s.net_pay)}</span></div>))}
+              {!(meStatement.salary || []).length && <div className="text-muted-foreground py-1">No salary records yet.</div>}
+              <div className="text-muted-foreground mt-1">Base: {money(meStatement.employee.base_salary)}</div>
+            </div>
+            <div>
+              <div className="font-semibold mb-1">My Attendance (last 30 days)</div>
+              {(meStatement.attendance_30d || []).map((a:any,i:number)=>(<div key={i} className="flex justify-between border-b border-border/40 py-1"><span>{a.status}</span><span className="font-medium tabular-nums">{a.count} day(s)</span></div>))}
+              {!(meStatement.attendance_30d || []).length && <div className="text-muted-foreground py-1">No attendance in the last 30 days.</div>}
+              <div className="mt-2 space-y-0.5 max-h-[110px] overflow-auto">
+                {meAttendance.slice(0,8).map((a:any)=>(<div key={a.id} className="flex justify-between text-muted-foreground"><span>{String(a.att_date).slice(0,10)} • {a.status}</span><span>{a.check_in ? new Date(a.check_in).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '-'} → {a.check_out ? new Date(a.check_out).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '-'}</span></div>))}
+              </div>
+            </div>
+            <div>
+              <div className="font-semibold mb-1">My Leaves</div>
+              {(meStatement.leaves || []).map((l:any,i:number)=>(<div key={i} className="flex justify-between border-b border-border/40 py-1"><span>{l.leave_type} <span className="text-muted-foreground">({l.status})</span></span><span className="font-medium tabular-nums">{l.count}</span></div>))}
+              {!(meStatement.leaves || []).length && <div className="text-muted-foreground py-1">No leave records.</div>}
+            </div>
+          </div>
+        </div>
+      )}
+      {meLinked === false && <div className="text-[11px] text-muted-foreground">My HR self-service: no employee record is linked to this login email yet — ask an admin to set your employee email to match your staff login.</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 space-y-5">

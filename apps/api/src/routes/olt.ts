@@ -7,6 +7,7 @@ import { syncOnuToInventory, syncAllLinkedOnusToInventory } from '../integration
 import { encryptSecretValue } from '../security/secret-store';
 import { getOnuOpticalHistory, recordOnuOpticalSamples } from '../integrations/telemetry-history';
 import { provisionOnu, rebootOnu, deauthorizeOnu, parsePonPort, type ProvisionTransport } from '../integrations/olt-provisioning';
+import { OLT_VENDOR_PROFILES } from '../integrations/olt-vendors';
 
 const router: Router = Router();
 
@@ -35,6 +36,11 @@ function opticalStatus(rx: number | null) {
   if (rx <= -25) return 'WARNING';
   return 'NORMAL';
 }
+
+/* Vendor profiles: detection hints + honest enrichment capability per vendor. */
+router.get('/vendors', asyncHandler(async (_req, res) => {
+  res.json({ ok: true, data: OLT_VENDOR_PROFILES });
+}));
 
 router.get('/olts', asyncHandler(async (_req, res) => {
   const r = await pool.query(`SELECT o.*, p.name as wg_peer_name, p.tunnel_ip as wg_peer_tunnel_ip, p.site_name as wg_peer_site

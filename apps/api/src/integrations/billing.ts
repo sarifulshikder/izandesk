@@ -20,7 +20,7 @@ type AnyObj = Record<string, any>;
  *  so filtering is not lost when a subscriber is speed-limited. */
 export function parentalProfileFor(sub: any, fupMbps?: number | null): string | null {
   if (!sub?.parental_control_enabled) return null;
-  if (['SUSPENDED', 'TERMINATED', 'EXPIRED'].includes(String(sub.status || '').toUpperCase())) return null;
+  if (['SUSPENDED', 'TERMINATED', 'EXPIRED', 'LEFT'].includes(String(sub.status || '').toUpperCase())) return null;
   if (sub.walled_garden) return null;
   if (['WALLED_GARDEN', 'ISOLATED', 'SUSPENDED'].includes(String(sub.suspension_stage || '').toUpperCase())) return null;
   return fupMbps ? `${PARENTAL_CONTROL_PROFILE}-fup-${Math.max(1, Math.round(Number(fupMbps) || 1))}m` : PARENTAL_CONTROL_PROFILE;
@@ -81,6 +81,52 @@ export async function recalcSubscriberDue(subscriberId: string) {
   return due;
 }
 
+/** Per-subscriber running ledger (charges − completed payments), oldest first.
+ *  Balance is amount owed: positive = due, negative = advance credit held.
+ *  Advance credit consumed at invoice generation is the same cash already
+ *  present as a payment entry, so invoice discounts are NOT separate entries
+ *  (that would double-count). Cancelled invoices are excluded. */
+export async function getSubscriberLedger(subscriberId: string) {
+  const [invR, payR, subR] = await Promise.all([
+    pool.query(`SELECT id, invoice_number, issue_date, created_at, total_amount, amount, tax, status, bill_month
+      FROM invoices WHERE subscriber_id=$1 AND status <> 'CANCELLED'
+      ORDER BY COALESCE(issue_date, created_at::date), created_at`, [subscriberId]),
+    pool.query(`SELECT id, payment_ref, amount, method, gateway, purpose, verified_at, created_at
+      FROM payments WHERE subscriber_id=$1 AND status='COMPLETED'
+      ORDER BY COALESCE(verified_at, created_at), created_at`, [subscriberId]),
+    pool.query(`SELECT current_due, excess_amount FROM subscribers WHERE id=$1`, [subscriberId]),
+  ]);
+  const raw: any[] = [];
+  for (const inv of invR.rows) raw.push({
+    date: inv.issue_date || inv.created_at, type: 'INVOICE', ref: inv.invoice_number || inv.id,
+    description: `Invoice ${inv.bill_month || ''} (${inv.status})`.trim(),
+    debit: Number(inv.total_amount ?? inv.amount ?? 0), credit: 0,
+  });
+  for (const p of payR.rows) raw.push({
+    date: p.verified_at || p.created_at, type: 'PAYMENT', ref: p.payment_ref || p.id,
+    description: `${p.method || p.gateway || 'Payment'}${p.purpose && p.purpose !== 'INVOICE_PAYMENT' ? ` · ${p.purpose}` : ''}`,
+    debit: 0, credit: Number(p.amount || 0),
+  });
+  raw.sort((a, b) => {
+    const da = new Date(a.date).getTime() || 0, db = new Date(b.date).getTime() || 0;
+    if (da !== db) return da - db;
+    // Charges post before same-day payments so the running balance reads naturally.
+    if (a.type !== b.type) return a.type === 'INVOICE' ? -1 : 1;
+    return String(a.ref).localeCompare(String(b.ref));
+  });
+  let balance = 0;
+  const entries = raw.map((e) => {
+    balance = +(balance + e.debit - e.credit).toFixed(2);
+    return { ...e, date: e.date ? new Date(e.date).toISOString() : null, balance };
+  });
+  return {
+    entries,
+    balance,
+    current_due: Number(subR.rows[0]?.current_due || 0),
+    excess_amount: Number(subR.rows[0]?.excess_amount || 0),
+  };
+}
+
 function computeProratedAmount(monthly: number, from: Date, to: Date) {
   const dim = daysInMonth(from);
   const dayStart = from.getUTCDate();
@@ -124,7 +170,7 @@ export async function generateInvoiceForSubscriber(sub: AnyObj, opts: { cycleDat
   // TERMINATED, created-EXPIRED and auto-discovered subscribers that the
   // batch run already excluded. These accounts are never monthly-billed.
   const subStatus = String(sub.status || '').toUpperCase();
-  if (subStatus === 'TERMINATED') return { skipped: true, reason: 'terminated subscriber', subscriber_id: sub.id };
+  if (subStatus === 'TERMINATED' || subStatus === 'LEFT') return { skipped: true, reason: `${subStatus.toLowerCase()} subscriber`, subscriber_id: sub.id };
   if (String(sub.suspension_source || '').toUpperCase() === 'CREATION') {
     return { skipped: true, reason: 'created-EXPIRED subscriber is billed only by recharge', subscriber_id: sub.id };
   }
@@ -247,7 +293,7 @@ export async function runBatchInvoicing(opts: { subscriber_ids?: string[]; cycle
   const cycleDate = parseCalendarDate(opts.cycleDate) || await getBusinessToday();
   let q = `SELECT s.* FROM subscribers s WHERE COALESCE(s.price_override,s.monthly_bill,0) > 0
     AND COALESCE((SELECT sbs.billing_mode FROM subscriber_billing_settings sbs WHERE sbs.subscriber_id=s.id),'POSTPAID')='POSTPAID'
-    AND s.status <> 'TERMINATED' AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION') AND COALESCE(s.auto_discovered,false)=false`;
+    AND s.status <> 'TERMINATED' AND s.status <> 'LEFT' AND s.deleted_at IS NULL AND NOT (s.status='EXPIRED' AND COALESCE(s.suspension_source,'')='CREATION') AND COALESCE(s.auto_discovered,false)=false`;
   const params: any[] = [];
   if (opts.subscriber_ids && opts.subscriber_ids.length) { params.push(opts.subscriber_ids); q += ` AND s.id = ANY($1::uuid[])`; }
   q += ` ORDER BY s.created_at ASC`;
@@ -483,7 +529,7 @@ export async function evaluateDuePolicies() {
   const graceDays = Number(policy.grace_days ?? 7);
   const subs = (await pool.query(`SELECT s.*, sbs.grace_days AS client_grace_days
     FROM subscribers s LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id
-    WHERE s.auto_suspend_enabled=true AND COALESCE(s.auto_discovered,false)=false AND s.status <> 'TERMINATED'
+    WHERE s.auto_suspend_enabled=true AND COALESCE(s.auto_discovered,false)=false AND s.status <> 'TERMINATED' AND s.status <> 'LEFT' AND s.deleted_at IS NULL
       -- Created-expired rows are activated only by a recorded recharge; the
       -- due sweep must not wall them or clear their CREATION guard.
       AND COALESCE(s.suspension_source,'') <> 'CREATION'
@@ -1343,7 +1389,7 @@ async function allocatePaymentToOpenInvoicesTx(client: any, subscriberId: string
 export async function renewSubscriber(subscriberId: string, opts: { amount?: number; method?: string; extendDays?: number; note?: string; recordPayment?: boolean; existingPaymentRef?: string; skipLedger?: boolean; skipAllocate?: boolean; purpose?: string; package_id?: string } = {}) {
   const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
   if (!sub) throw new Error('Subscriber not found');
-  if (String(sub.status).toUpperCase() === 'TERMINATED') throw new Error('Cannot renew a terminated subscriber');
+  if (['TERMINATED', 'LEFT'].includes(String(sub.status).toUpperCase())) throw new Error('Cannot renew a terminated subscriber');
   // Expiry is exactly what a renewal fixes: even a manual expiry must restore
   // access (and re-create the purged PPP secret) once renewed.
   const wasExpired = String(sub.status).toUpperCase() === 'EXPIRED';
@@ -1406,7 +1452,7 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
     await client.query('BEGIN');
     const locked = (await client.query('SELECT * FROM subscribers WHERE id=$1 FOR UPDATE', [subscriberId])).rows[0];
     if (!locked) throw new Error('Subscriber not found');
-    if (String(locked.status).toUpperCase() === 'TERMINATED') throw new Error('Cannot renew a terminated subscriber');
+    if (['TERMINATED', 'LEFT'].includes(String(locked.status).toUpperCase())) throw new Error('Cannot renew a terminated subscriber');
     if (String(locked.suspension_source || '').toUpperCase() === 'CREATION') {
       // Raced into created-EXPIRED after the pre-read: fall through to the strict path.
       await client.query('ROLLBACK');
@@ -2011,6 +2057,105 @@ export async function processEnforcementOutbox() {
   }
 }
 
+/** Reseller auto-renew sweep: for resellers with auto_renew_enabled, renew
+ *  subscribers whose validity expires within the configured window, paid
+ *  from the reseller wallet at the wholesale (price-book or margin) rate.
+ *  One transaction per subscriber; insufficient balance simply skips. */
+export async function runResellerAutoRenewSweep() {
+  const resellers = (await pool.query(
+    `SELECT * FROM resellers WHERE auto_renew_enabled=true AND status='ACTIVE'`,
+  ).catch(() => ({ rows: [] as any[] }))).rows;
+  let renewed = 0, skipped = 0;
+  for (const reseller of resellers) {
+    const daysBefore = Math.max(0, Math.min(90, Number(reseller.auto_renew_days_before ?? 3) || 0));
+    const allowed = Math.max(0, Number(reseller.allowed_renew_days || 0) || 0);
+    const windowDays = allowed > 0 ? Math.min(daysBefore, allowed) : daysBefore;
+    const subs = (await pool.query(
+      `SELECT id FROM subscribers
+       WHERE reseller_id=$1 AND deleted_at IS NULL AND status IN ('ACTIVE','EXPIRED')
+         AND COALESCE(suspension_source,'') <> 'MANUAL'
+         AND expiry_date IS NOT NULL AND expiry_date <= CURRENT_DATE + ($2::int * INTERVAL '1 day')
+       ORDER BY expiry_date ASC LIMIT 200`,
+      [reseller.id, windowDays],
+    ).catch(() => ({ rows: [] as any[] }))).rows;
+    for (const srow of subs) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const rr = (await client.query('SELECT * FROM resellers WHERE id=$1 FOR UPDATE', [reseller.id])).rows[0];
+        const sr = (await client.query('SELECT * FROM subscribers WHERE id=$1 FOR UPDATE', [srow.id])).rows[0];
+        if (!sr || !['ACTIVE', 'EXPIRED'].includes(String(sr.status || '').toUpperCase())) throw new Error('skip');
+        const pkg = sr.package_name
+          ? (await client.query('SELECT id, price, validity_value, validity_unit FROM bandwidth_packages WHERE name=$1 LIMIT 1', [sr.package_name])).rows[0] : null;
+        const retail = Number(pkg?.price || 0) > 0 ? Number(pkg.price) : Number(sr.monthly_bill || 0);
+        const custom = pkg?.id
+          ? (await client.query('SELECT wholesale_price FROM reseller_package_prices WHERE reseller_id=$1 AND package_id=$2 AND is_active=true LIMIT 1', [rr.id, pkg.id])).rows[0] : null;
+        let wholesale: number, marginPct: number;
+        if (custom && Number(custom.wholesale_price) >= 0) {
+          wholesale = +Number(custom.wholesale_price).toFixed(2);
+          marginPct = retail > 0 ? +Math.min(100, Math.max(0, (1 - wholesale / retail) * 100)).toFixed(2) : 0;
+        } else {
+          marginPct = Math.min(100, Math.max(0, Number(rr.buying_margin_percent || 0)));
+          wholesale = +(retail * (1 - marginPct / 100)).toFixed(2);
+        }
+        const charge = wholesale > 0 ? wholesale : retail;
+        if (!(charge > 0)) throw new Error('no billable package');
+        if (Number(rr.wallet_balance || 0) < charge) throw new Error('insufficient wallet balance');
+        // Allocate to open invoices (due_amount is authoritative).
+        let remaining = charge;
+        const open = (await client.query(`SELECT * FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE') AND GREATEST(due_amount,0)>0 ORDER BY COALESCE(due_date, issue_date, created_at) ASC FOR UPDATE`, [sr.id])).rows;
+        for (const inv of open) {
+          if (remaining <= 0) break;
+          const total = Number(inv.total_amount || inv.amount || 0);
+          const take = +Math.min(remaining, Math.max(0, Number(inv.due_amount || 0))).toFixed(2);
+          if (!(take > 0)) continue;
+          const paid = +Math.min(total, Number(inv.paid_amount || 0) + take).toFixed(2);
+          const dueAfter = +Math.max(0, Number(inv.due_amount || 0) - take).toFixed(2);
+          await client.query(`UPDATE invoices SET paid_amount=$2, due_amount=$3, status=$4, paid_at=CASE WHEN $4='PAID' THEN COALESCE(paid_at,now()) ELSE paid_at END, updated_at=now() WHERE id=$1`,
+            [inv.id, paid, dueAfter, dueAfter <= 0 ? 'PAID' : 'PARTIAL']);
+          remaining = +(remaining - take).toFixed(2);
+        }
+        const dueRes = (await client.query(`SELECT COALESCE(SUM(GREATEST(due_amount,0)),0)::numeric(12,2) AS due FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE')`, [sr.id])).rows[0];
+        const newDue = Number(dueRes?.due || 0);
+        const { newExpiry } = await computeNewExpiry(sr, pkg);
+        await client.query(`UPDATE subscribers SET current_due=$2::numeric, expiry_date=$3,
+          status=CASE WHEN $2::numeric<=0 THEN 'ACTIVE' ELSE status END,
+          suspension_stage=CASE WHEN $2::numeric<=0 THEN 'NONE' ELSE suspension_stage END,
+          suspension_source=CASE WHEN $2::numeric<=0 THEN 'NONE' ELSE suspension_source END,
+          walled_garden=CASE WHEN $2::numeric<=0 THEN false ELSE walled_garden END,
+          excess_amount=CASE WHEN $4::numeric>0 THEN COALESCE(excess_amount,0)+$4::numeric ELSE COALESCE(excess_amount,0) END,
+          updated_at=now() WHERE id=$1`,
+          [sr.id, newDue, newExpiry, remaining]);
+        const pref = `RAUTO-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        const payment = (await client.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, trx_id, payer_info, gateway_response, verified_at)
+          VALUES($1,NULL,$2::uuid,'RESELLER_WALLET','WALLET_DEDUCTION',$3::numeric,'BDT','COMPLETED',$4,$5::jsonb,$6::jsonb,now()) RETURNING *`,
+          [pref, sr.id, charge, pref, JSON.stringify({ reseller_id: rr.id, auto_renew: true }), JSON.stringify({ type: 'RESELLER_AUTO_RENEWAL', retail, marginPct, wholesale: charge })])).rows[0];
+        const newBal = +(Number(rr.wallet_balance || 0) - charge).toFixed(2);
+        await client.query('UPDATE resellers SET wallet_balance=$2::numeric, updated_at=now() WHERE id=$1', [rr.id, newBal]);
+        const wtx = (await client.query(`INSERT INTO reseller_wallet_transactions(reseller_id,type,direction,amount,balance_after,reference_type,reference_id,subscriber_id,description,metadata,created_by)
+          VALUES($1::uuid,'SUBSCRIBER_RENEWAL','DEBIT',$2::numeric,$3::numeric,'PAYMENT',$4,$5::uuid,$6,$7::jsonb,'auto-renew-sweep') RETURNING *`,
+          [rr.id, charge, newBal, payment.id, sr.id, `Auto-renewed ${sr.full_name || sr.client_code || sr.username} (retail ${retail}, margin ${marginPct}%, charged ${charge})`, JSON.stringify({ retail, marginPct, wholesale: charge, auto_renew: true })])).rows[0];
+        const ispShare = +(retail - charge).toFixed(2);
+        await client.query(`INSERT INTO reseller_share_entries(reseller_id, subscriber_id, payment_ref, wallet_transaction_id, retail_amount, partner_share, isp_share, margin_percent, package_name, period_month, metadata)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka'))::date,$10::jsonb)`,
+          [rr.id, sr.id, pref, wtx?.id || null, retail, charge, ispShare >= 0 ? ispShare : 0, marginPct, sr.package_name || null, JSON.stringify({ retail, marginPct, wholesale: charge, auto_renew: true })]).catch(() => null);
+        await client.query(`INSERT INTO reseller_notifications(reseller_id,kind,title,message,severity) VALUES($1,'PAYMENT','Auto-renewal',$2,'success')`,
+          [rr.id, `Auto-renewed ${sr.full_name || sr.client_code || sr.username} for ${charge} from wallet.`]).catch(() => null);
+        await client.query('COMMIT');
+        renewed++;
+        if (newDue <= 0 && String(sr.status || '').toUpperCase() === 'EXPIRED') {
+          await reactivateSubscriber(sr.id, `Reseller auto-renewal ${pref}`, { allowCreatedExpired: true }).catch(() => null);
+        }
+        await emitSubscriberEvent('SUBSCRIBER_RENEWED', sr.id, { amount: charge, method: 'RESELLER_WALLET_AUTO', payment_ref: pref, by: 'auto-renew-sweep' }).catch(() => null);
+      } catch (e: any) {
+        await client.query('ROLLBACK').catch(() => null);
+        if (e?.message !== 'skip') skipped++;
+      } finally { client.release(); }
+    }
+  }
+  return { ok: true, renewed, skipped };
+}
+
 export function startBillingScheduler() {
   // BullMQ-backed recurring jobs when Redis is available, with DB-locked setInterval fallback.
   const run = async () => {
@@ -2036,9 +2181,16 @@ export function startBillingScheduler() {
     } catch (e:any) { console.error('[EnforcementOutbox] worker failed', e.message); }
   };
 
+  const runAutoRenew = async () => {
+    try {
+      await withSchedulerRun('reseller-auto-renew-sweep', async () => await runResellerAutoRenewSweep());
+    } catch (e:any) { console.error('[ResellerAutoRenew] worker failed', e.message); }
+  };
+
   registerQueueHandler('billing', 'due-policy-sweep', run);
   registerQueueHandler('billing', 'enforcement-outbox', runOutbox);
   registerQueueHandler('billing', 'fup-enforcement-sweep', runFup);
+  registerQueueHandler('billing', 'reseller-auto-renew-sweep', runAutoRenew);
   registerQueueHandler('billing', 'reactivate-subscriber', async (job) => {
     const subId = String(job.data?.subscriberId || '');
     if (subId) return await reactivateSubscriber(subId, job.data?.reason || 'queued reactivation');
@@ -2060,6 +2212,7 @@ export function startBillingScheduler() {
     void scheduleRecurringJob('billing', 'sched:enforcement-outbox', 'enforcement-outbox', 30 * 1000);
     void scheduleRecurringJob('billing', 'sched:due-policy-sweep', 'due-policy-sweep', 60 * 1000);
     void scheduleRecurringJob('billing', 'sched:fup-sweep', 'fup-enforcement-sweep', 30 * 60 * 1000);
+    void scheduleRecurringJob('billing', 'sched:reseller-auto-renew', 'reseller-auto-renew-sweep', 60 * 60 * 1000);
     void scheduleRecurringJob('messaging', 'sched:messaging-sweep', 'messaging-sweep', 10 * 60 * 1000);
     return;
   }
@@ -2072,6 +2225,8 @@ export function startBillingScheduler() {
   setInterval(runMsg, 10 * 60 * 1000); // messaging summaries/reminders every 10 minutes
   setTimeout(runFup, 45000);
   setInterval(runFup, 30 * 60 * 1000); // FUP enforcement sweep
+  setTimeout(runAutoRenew, 90000);
+  setInterval(runAutoRenew, 60 * 60 * 1000); // reseller auto-renewals hourly
 }
 
 /** Normalize a phone number to its last 10 digits for payer matching. */

@@ -32,6 +32,7 @@ export default function Subscriber360Page() {
   const [comms, setComms] = useState<any[]>([]);
   const [kyc, setKyc] = useState<any>(null);
   const [telemetryHist, setTelemetryHist] = useState<any[]>([]);
+  const [ledger, setLedger] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   // recharge & activate (created-EXPIRED / expired)
@@ -54,6 +55,7 @@ export default function Subscriber360Page() {
         apiFetch<any>(`/api/subscribers/${id}/telemetry-history?hours=24`, {}, token).catch(()=>({data:[]})),
       ]);
       setD(sub); setFupLogs(fl?.data||[]); setHistory(hist?.data?.status_changes||[]); setEquipment(eq?.data||[]); setComms(cm?.data||[]); setKyc(kp?.data||null); setTelemetryHist(th?.data||[]);
+      try { const lg = await apiFetch<any>(`/api/subscribers/${id}/ledger`, {}, token); setLedger(lg?.data || null); } catch { setLedger(null); }
     } catch (e: any) { setErr(e.message || 'Failed to load subscriber'); }
     finally { setLoading(false); }
   }, [token, id]);
@@ -177,6 +179,35 @@ export default function Subscriber360Page() {
         ]}
         unit=" Mbps"
       />
+
+      {d.deleted_at && <div className="alert alert-danger text-xs">This subscriber is in Trash{ d.deleted_by ? ` (by ${d.deleted_by})` : '' }. Restore it from the subscribers list to use it again.</div>}
+      {String(d.status || '').toUpperCase() === 'LEFT' && <div className="alert alert-warning text-xs">This subscriber is marked LEFT (left the service) — excluded from invoicing and enforcement until undo-left.</div>}
+
+      <div className="card p-4">
+        <h2 className="font-bold mb-2 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Ledger</h2>
+        <div className="flex flex-wrap gap-2 text-[11px] mb-2">
+          <span className={`badge ${Number(ledger?.balance || 0) > 0 ? 'badge-warning' : 'badge-success'}`}>Balance: ৳{Number(ledger?.balance || 0).toLocaleString()}</span>
+          <span className="badge badge-secondary">Current due: ৳{Number(ledger?.current_due ?? d.current_due ?? 0).toLocaleString()}</span>
+          <span className="badge badge-secondary">Advance credit: ৳{Number(ledger?.excess_amount ?? d.excess_amount ?? 0).toLocaleString()}</span>
+        </div>
+        <div className="max-h-[300px] overflow-auto">
+          <table className="table table-hover min-w-[620px]">
+            <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-left">Date</th><th className="px-2 py-1.5 text-left">Description</th><th className="px-2 py-1.5 text-right">Debit</th><th className="px-2 py-1.5 text-right">Credit</th><th className="px-2 py-1.5 text-right">Balance</th></tr></thead>
+            <tbody>
+              {(ledger?.entries || []).slice().reverse().map((e: any, i: number) => (
+                <tr key={i} className="border-b border-border/50 text-[11px]">
+                  <td className="px-2 py-1.5 whitespace-nowrap">{e.date ? new Date(e.date).toLocaleDateString() : '-'}</td>
+                  <td className="px-2 py-1.5">{e.description}<div className="text-muted-foreground font-mono text-[10px]">{e.ref}</div></td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{Number(e.debit) ? `৳${Number(e.debit).toLocaleString()}` : '-'}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums text-success">{Number(e.credit) ? `৳${Number(e.credit).toLocaleString()}` : '-'}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums font-medium">{`৳${Number(e.balance).toLocaleString()}`}</td>
+                </tr>
+              ))}
+              {(!ledger?.entries || ledger.entries.length === 0) && <tr><td colSpan={5} className="px-2 py-6 text-center text-muted-foreground text-[11px]">No ledger entries yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {fupLogs.length > 0 && <div className="card p-4"><h2 className="font-bold mb-2">FUP Logs</h2><div className="space-y-2 max-h-[220px] overflow-auto">{fupLogs.map((f:any,i:number)=><div key={f.id||i} className="text-xs p-2 rounded border border-border bg-muted/20 flex justify-between gap-2"><span>{f.action || 'FUP'} {f.details?.reason ? `- ${f.details.reason}` : ''}</span><span className="text-muted-foreground">{fmtDate(f.created_at)}</span></div>)}</div></div>}
     </div>

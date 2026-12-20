@@ -280,7 +280,7 @@ export default function OltsPage() {
           <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold">{modal==='new'?'Add fiber cabinet (OLT)':'Edit fiber cabinet'}</h2><button onClick={()=>setModal(null)} className="p-2 rounded-lg hover:bg-muted" aria-label="Close"><X className="w-4 h-4" /></button></div>
           <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
             <F label="Name"><input className="form-control" value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})} /></F>
-            <F label="Vendor"><select className="form-select" value={form.vendor||'HUAWEI'} onChange={e=>setForm({...form,vendor:e.target.value})}><option>HUAWEI</option><option>BDCOM</option><option>ZTE</option><option>VSOL</option><option>CDATA</option><option>OTHER</option></select></F>
+            <F label="Vendor"><select className="form-select" value={form.vendor||'HUAWEI'} onChange={e=>setForm({...form,vendor:e.target.value})}><option>HUAWEI</option><option>BDCOM</option><option>ZTE</option><option>VSOL</option><option>CDATA</option><option>HSGQ</option><option>FIBERHOME</option><option>RAISCOM</option><option>OTHER</option></select></F>
             <F label="Model"><input className="form-control" value={form.model||''} onChange={e=>setForm({...form,model:e.target.value})} /></F>
             <F label="Network address (IP)"><input className="form-control" value={form.host||''} onChange={e=>setForm({...form,host:e.target.value})} /></F>
             <F label="SSH port (device login)"><input className="form-control" type="number" value={form.ssh_port||23} onChange={e=>setForm({...form,ssh_port:Number(e.target.value)})} /></F>

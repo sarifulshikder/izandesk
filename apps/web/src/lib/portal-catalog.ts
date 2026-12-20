@@ -381,6 +381,23 @@ portal.captive.completedPending|Payment completed ({status}), still activating�
 portal.captive.pendingPrompt|Payment is pending. Click below after finishing payment on the gateway.|পেমেন্ট পেন্ডিং আছে। গেটওয়েতে পরিশোধ শেষে নিচে ক্লিক করুন।
 portal.captive.recheck|Re-check Status|পুনরায় যাচাই করুন
 portal.captive.openCheckout|Open Payment Window|পেমেন্ট উইন্ডো খুলুন
+portal.ledger|Ledger|লেজার
+portal.ledger.balance|Ledger Balance|লেজার ব্যালেন্স
+portal.ledger.due|Current Due|বর্তমান বকেয়া
+portal.ledger.advance|Advance Credit|অগ্রিম জমা
+portal.ledger.date|Date|তারিখ
+portal.ledger.description|Description|বিবরণ
+portal.ledger.debit|Charges|চার্জ
+portal.ledger.credit|Payments|পেমেন্ট
+portal.ledger.none|No ledger entries yet.|এখনো কোনো লেজার এন্ট্রি নেই।
+portal.ledger.invoice|Invoice|ইনভয়েস
+portal.ledger.payment|Payment|পেমেন্ট
+portal.notices|Notices|নোটিশ
+portal.movies|Movies|মুভি
+portal.movies.empty|No movie servers are available right now.|এখন কোনো মুভি সার্ভার পাওয়া যাচ্ছে না।
+portal.section.ledger|Your running account ledger: every bill and payment with balance.|আপনার অ্যাকাউন্টের লেজার: প্রতিটি বিল ও পেমেন্টসহ ব্যালেন্স।
+portal.section.notices|Important notices from your ISP.|আপনার আইএসপি থেকে গুরুত্বপূর্ণ নোটিশ।
+portal.section.movies|Movie and streaming servers for subscribers.|সাবস্ক্রাইবারদের জন্য মুভি ও স্ট্রিমিং সার্ভার।
 `;
 
 export const PORTAL_CATALOG: Record<string, PortalEntry> = ROWS.trim()

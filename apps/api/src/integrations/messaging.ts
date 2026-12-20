@@ -154,10 +154,51 @@ export async function sendViaProvider(channel: any, payload: { to?: string|null;
 }
 
 export async function logMessage(row: any) {
-  const r = await pool.query(`INSERT INTO message_logs(channel_type,provider,channel_id,direction,recipient,subject,body,status,provider_message_id,related_type,related_id,payload,error_message,sent_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14) RETURNING *`,
+  const r = await pool.query(`INSERT INTO message_logs(channel_type,provider,channel_id,direction,recipient,subject,body,status,provider_message_id,related_type,related_id,payload,error_message,sent_at,attempts,last_attempt_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,1,now()) RETURNING *`,
     [row.channel_type,row.provider,row.channel_id||null,row.direction||'OUTBOUND',row.recipient||null,row.subject||null,row.body||null,row.status||'QUEUED',row.provider_message_id||null,row.related_type||null,row.related_id||null,JSON.stringify(row.payload||{}),row.error_message||null,row.sent_at||null]);
   return r.rows[0];
+}
+
+/** Reseller SMS balance gate. Enforcement is opt-in per reseller
+ *  (sms_balance_enabled + sms_unit_price > 0); other resellers send freely. */
+export async function resellerSmsGate(resellerId: string | null | undefined): Promise<{ enabled: boolean; price: number; ok: boolean }> {
+  if (!resellerId) return { enabled: false, price: 0, ok: true };
+  const r = await pool.query('SELECT sms_balance_enabled, sms_unit_price, sms_balance FROM resellers WHERE id=$1', [resellerId]).catch(() => ({ rows: [] as any[] }));
+  const row = r.rows[0];
+  const price = Number(row?.sms_unit_price || 0);
+  const enabled = !!row?.sms_balance_enabled && price > 0;
+  return { enabled, price, ok: !enabled || Number(row?.sms_balance || 0) >= price };
+}
+
+export async function chargeResellerSms(resellerId: string | null | undefined, price: number): Promise<boolean> {
+  if (!resellerId || !(price > 0)) return true;
+  const r = await pool.query(
+    `UPDATE resellers SET sms_balance=sms_balance-$2::numeric, updated_at=now()
+     WHERE id=$1 AND sms_balance_enabled=true AND sms_balance >= $2::numeric RETURNING id`,
+    [resellerId, price],
+  ).catch(() => ({ rows: [] as any[] }));
+  return !!r.rows[0];
+}
+
+/** Retry one queued log row in place (no duplicate log row): re-send the
+ *  stored rendered body through its channel and update attempts/status. */
+export async function retryMessageLog(logId: string) {
+  const row = (await pool.query('SELECT * FROM message_logs WHERE id=$1', [logId])).rows[0];
+  if (!row) throw new Error('Message log not found');
+  if (String(row.status || '').toUpperCase() === 'SENT') throw new Error('Message already sent');
+  const channel = await getChannel({ channel_id: row.channel_id || undefined, channel_type: row.channel_type || undefined, provider: row.provider || undefined });
+  if (!channel) throw new Error('Messaging channel not found');
+  const result = await sendViaProvider(channel, { to: row.recipient, subject: row.subject, body: row.body || '', meta: {} });
+  const ok = !!result.ok || result.status === 'SIMULATED';
+  const upd = await pool.query(
+    `UPDATE message_logs SET attempts=COALESCE(attempts,1)+1, last_attempt_at=now(),
+       status=$2, provider_message_id=COALESCE($3, provider_message_id),
+       error_message=$4, sent_at=CASE WHEN $5::boolean THEN COALESCE(sent_at, now()) ELSE sent_at END
+     WHERE id=$1 RETURNING *`,
+    [logId, result.status || (ok ? 'SENT' : 'FAILED'), result.provider_message_id || null, ok ? null : (result.error || result.note || 'Failed'), ok && result.status === 'SENT'],
+  ).catch(() => ({ rows: [] as any[] }));
+  return { ok, result, log: upd.rows[0] || row };
 }
 
 export async function getChannel(opts: { channel_id?: string; channel_type?: string; provider?: string }) {
@@ -228,11 +269,29 @@ export async function trySendTemplateToSubscriber(subscriberId: string, template
       due_date: extraVars.due_date,
       pdf_url: extraVars.pdf_url || '',
     };
-    return await dispatchMessage({ template_name: templateName, channel_type: channelPref?.channel_type, provider: channelPref?.provider, to, variables: vars, related_type: 'SUBSCRIBER', related_id: subscriberId, requireEnabled: false });
+    const gate = await resellerSmsGate(s.reseller_id);
+    if (!gate.ok) return { ok: false, skipped: 'insufficient_sms_balance', result: null, log: null };
+    const out: any = await dispatchMessage({ template_name: templateName, channel_type: channelPref?.channel_type, provider: channelPref?.provider, to, variables: vars, related_type: 'SUBSCRIBER', related_id: subscriberId, requireEnabled: false });
+    if (gate.enabled && out?.ok) await chargeResellerSms(s.reseller_id, gate.price);
+    return out;
   } catch { return null; }
 }
 
 export async function runMessagingSchedulerSweep() {
+  // Notification queue auto-retry: failed outbound messages with attempts < 3
+  // are retried in place (bounded per sweep; manual requeue is uncapped).
+  try {
+    const due = (await pool.query(
+      `SELECT id FROM message_logs
+       WHERE status='FAILED' AND direction='OUTBOUND' AND COALESCE(attempts,1) < 3
+         AND created_at < now() - INTERVAL '5 minutes'
+       ORDER BY created_at ASC LIMIT 10`,
+    ).catch(() => ({ rows: [] as any[] }))).rows;
+    for (const row of due) {
+      await retryMessageLog(row.id).catch(() => null);
+    }
+  } catch {}
+
   // Send daily revenue summary to enabled Telegram/NOC channels if not sent today (best-effort)
   try {
     const channels = (await pool.query(`SELECT * FROM messaging_channels WHERE enabled=true AND (provider='TELEGRAM_BOT' OR channel_type='TELEGRAM')`)).rows;

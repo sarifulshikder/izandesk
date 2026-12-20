@@ -87,9 +87,9 @@ router.post('/', asyncHandler(async (req, res) => {
   // Prevent duplicate codes/subdomains — white-label routing resolves resellers by these values.
   const dup = await pool.query('SELECT id FROM resellers WHERE lower(code)=lower($1) OR ($2::text IS NOT NULL AND lower(subdomain)=lower($2)) LIMIT 1', [String(code), b.subdomain ? String(b.subdomain).toLowerCase().trim() : null]);
   if (dup.rows[0]) return res.status(409).json({ message: 'A reseller with this code or subdomain already exists' });
-  const r = await pool.query(`INSERT INTO resellers(code,name,company_name,tier,parent_reseller_id,email,phone,subdomain,custom_domain,brand_name,logo_url,primary_color,secondary_color,portal_title,status,wallet_balance,credit_limit,commission_percent,buying_margin_percent,address,notes)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
-    [code,b.name,b.company_name||null,b.tier||'STANDARD',b.parent_reseller_id||null,b.email||null,b.phone||null,b.subdomain?String(b.subdomain).toLowerCase().trim():null,b.custom_domain||null,b.brand_name||b.company_name||b.name,b.logo_url||null,b.primary_color||null,b.secondary_color||null,b.portal_title||`${b.name} Portal`,b.status||'ACTIVE',Number(b.wallet_balance||0),Number(b.credit_limit||0),Number(b.commission_percent||0),Number(b.buying_margin_percent||0),b.address||null,b.notes||null]);
+  const r = await pool.query(`INSERT INTO resellers(code,name,company_name,tier,parent_reseller_id,email,phone,subdomain,custom_domain,brand_name,logo_url,primary_color,secondary_color,portal_title,status,wallet_balance,credit_limit,commission_percent,buying_margin_percent,address,notes,auto_renew_enabled,auto_renew_days_before,allowed_renew_days,sms_balance,sms_unit_price,sms_balance_enabled)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) RETURNING *`,
+    [code,b.name,b.company_name||null,b.tier||'STANDARD',b.parent_reseller_id||null,b.email||null,b.phone||null,b.subdomain?String(b.subdomain).toLowerCase().trim():null,b.custom_domain||null,b.brand_name||b.company_name||b.name,b.logo_url||null,b.primary_color||null,b.secondary_color||null,b.portal_title||`${b.name} Portal`,b.status||'ACTIVE',Number(b.wallet_balance||0),Number(b.credit_limit||0),Number(b.commission_percent||0),Number(b.buying_margin_percent||0),b.address||null,b.notes||null,!!b.auto_renew_enabled,Math.max(0,Number(b.auto_renew_days_before ?? 3)||0),Math.max(0,Number(b.allowed_renew_days||0)||0),Number(b.sms_balance||0),Number(b.sms_unit_price||0),!!b.sms_balance_enabled]);
   res.status(201).json({ data: r.rows[0] });
 }));
 
@@ -101,8 +101,12 @@ router.put('/:id', asyncHandler(async (req, res) => {
   if (!validPercent(b.commission_percent) || !validPercent(b.buying_margin_percent)) {
     return res.status(400).json({ message: 'commission_percent and buying_margin_percent must be between 0 and 100' });
   }
-  const r = await pool.query(`UPDATE resellers SET name=COALESCE($1,name), company_name=$2, tier=COALESCE($3,tier), parent_reseller_id=$4, email=$5, phone=$6, subdomain=$7, custom_domain=$8, brand_name=COALESCE($9,brand_name), logo_url=COALESCE($10,logo_url), primary_color=COALESCE($11,primary_color), secondary_color=COALESCE($12,secondary_color), portal_title=COALESCE($13,portal_title), status=COALESCE($14,status), credit_limit=COALESCE($15,credit_limit), commission_percent=COALESCE($16,commission_percent), buying_margin_percent=COALESCE($17,buying_margin_percent), address=$18, notes=$19, updated_at=now() WHERE id=$20 RETURNING *`,
-    [b.name,b.company_name||null,b.tier,b.parent_reseller_id||null,b.email||null,b.phone||null,b.subdomain?String(b.subdomain).toLowerCase().trim():null,b.custom_domain||null,b.brand_name||null,b.logo_url||null,b.primary_color||null,b.secondary_color||null,b.portal_title||null,b.status,b.credit_limit,b.commission_percent,b.buying_margin_percent,b.address||null,b.notes||null,req.params.id]);
+  const r = await pool.query(`UPDATE resellers SET name=COALESCE($1,name), company_name=$2, tier=COALESCE($3,tier), parent_reseller_id=$4, email=$5, phone=$6, subdomain=$7, custom_domain=$8, brand_name=COALESCE($9,brand_name), logo_url=COALESCE($10,logo_url), primary_color=COALESCE($11,primary_color), secondary_color=COALESCE($12,secondary_color), portal_title=COALESCE($13,portal_title), status=COALESCE($14,status), credit_limit=COALESCE($15,credit_limit), commission_percent=COALESCE($16,commission_percent), buying_margin_percent=COALESCE($17,buying_margin_percent), address=$18, notes=$19,
+    auto_renew_enabled=COALESCE($21,auto_renew_enabled), auto_renew_days_before=COALESCE($22,auto_renew_days_before), allowed_renew_days=COALESCE($23,allowed_renew_days),
+    sms_balance=COALESCE($24,sms_balance), sms_unit_price=COALESCE($25,sms_unit_price), sms_balance_enabled=COALESCE($26,sms_balance_enabled),
+    updated_at=now() WHERE id=$20 RETURNING *`,
+    [b.name,b.company_name||null,b.tier,b.parent_reseller_id||null,b.email||null,b.phone||null,b.subdomain?String(b.subdomain).toLowerCase().trim():null,b.custom_domain||null,b.brand_name||null,b.logo_url||null,b.primary_color||null,b.secondary_color||null,b.portal_title||null,b.status,b.credit_limit,b.commission_percent,b.buying_margin_percent,b.address||null,b.notes||null,req.params.id,
+     typeof b.auto_renew_enabled==='boolean'?b.auto_renew_enabled:null, b.auto_renew_days_before!=null?Math.max(0,Number(b.auto_renew_days_before)||0):null, b.allowed_renew_days!=null?Math.max(0,Number(b.allowed_renew_days)||0):null, b.sms_balance!=null?Number(b.sms_balance):null, b.sms_unit_price!=null?Number(b.sms_unit_price):null, typeof b.sms_balance_enabled==='boolean'?b.sms_balance_enabled:null]);
   if (!r.rows[0]) return res.status(404).json({ message: 'Reseller not found' });
   res.json({ data: r.rows[0] });
 }));
@@ -163,6 +167,28 @@ router.delete('/:id/package-prices/:packageId', asyncHandler(async (req, res) =>
   );
   if (!r.rows[0]) return res.status(404).json({ message: 'No price override for this package' });
   res.json({ ok: true });
+}));
+
+/* Wallet transfers list (registered before /:id so the literal segment wins). */
+router.get('/wallet-transfers', asyncHandler(async (req, res) => {
+  const user = getUser(req);
+  const where: string[] = [];
+  const params: any[] = [];
+  if (req.query.status) { params.push(String(req.query.status).toUpperCase()); where.push(`t.status=$${params.length}`); }
+  if (user.role === 'RESELLER') {
+    const rid = await resolveResellerIdForUser(req);
+    if (!rid) return res.status(403).json({ message: 'Forbidden' });
+    params.push(rid); where.push(`(t.from_reseller_id=$${params.length} OR t.to_reseller_id=$${params.length})`);
+  } else if (!isAdminLike(user.role)) {
+    return res.status(403).json({ message: 'Insufficient permissions' });
+  }
+  const rows = (await pool.query(
+    `SELECT t.*, f.name AS from_name, f.code AS from_code, tt.name AS to_name, tt.code AS to_code
+     FROM wallet_transfers t
+     JOIN resellers f ON f.id=t.from_reseller_id JOIN resellers tt ON tt.id=t.to_reseller_id
+     ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY t.created_at DESC LIMIT 200`, params,
+  )).rows;
+  res.json({ ok: true, data: rows });
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
@@ -1540,6 +1566,101 @@ async function decideTopup(req: any, res: any, approve: boolean) {
 }
 router.post('/:id/wallet/topups/:tid/approve', asyncHandler(async (req, res) => { await decideTopup(req, res, true); }));
 router.post('/:id/wallet/topups/:tid/reject', asyncHandler(async (req, res) => { await decideTopup(req, res, false); }));
+
+/* Wallet statement: chronological ledger with the recorded balance_after. */
+router.get('/:id/wallet/statement', asyncHandler(async (req, res) => {
+  if (!(await ensureResellerAccess(req, res, req.params.id))) return;
+  const where: string[] = ['reseller_id=$1'];
+  const params: any[] = [req.params.id];
+  if (req.query.from) { params.push(req.query.from); where.push(`created_at >= $${params.length}::date`); }
+  if (req.query.to) { params.push(req.query.to); where.push(`created_at < ($${params.length}::date + INTERVAL '1 day')`); }
+  const rows = (await pool.query(
+    `SELECT * FROM reseller_wallet_transactions WHERE ${where.join(' AND ')} ORDER BY created_at ASC LIMIT 1000`, params,
+  )).rows;
+  const bal = (await pool.query('SELECT wallet_balance FROM resellers WHERE id=$1', [req.params.id])).rows[0];
+  res.json({ ok: true, data: rows, balance: Number(bal?.wallet_balance || 0) });
+}));
+
+/* Wallet-to-wallet settlement between resellers (request → approve → move).
+ * Money moves only on approval, inside one transaction with both wallets
+ * locked; every leg lands in reseller_wallet_transactions. */
+router.post('/wallet-transfers', asyncHandler(async (req, res) => {
+  const user = getUser(req);
+  const b = req.body || {};
+  const fromId = String(b.from_reseller_id || '');
+  const toId = String(b.to_reseller_id || '');
+  const amount = Number(b.amount || 0);
+  if (!fromId || !toId || fromId === toId) return res.status(400).json({ message: 'from_reseller_id and a different to_reseller_id are required' });
+  if (!(amount > 0)) return res.status(400).json({ message: 'amount must be > 0' });
+  if (user.role === 'RESELLER') {
+    const rid = await resolveResellerIdForUser(req);
+    if (!rid || rid !== fromId) return res.status(403).json({ message: 'Resellers can only transfer from their own wallet' });
+  } else if (!['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(user.role)) {
+    return res.status(403).json({ message: 'Insufficient permissions' });
+  }
+  const both = await pool.query('SELECT id, status FROM resellers WHERE id = ANY($1::uuid[])', [[fromId, toId]]);
+  if (both.rows.length !== 2) return res.status(404).json({ message: 'Reseller not found' });
+  if (both.rows.some((r: any) => String(r.status).toUpperCase() !== 'ACTIVE')) return res.status(400).json({ message: 'Both resellers must be ACTIVE' });
+  const r = (await pool.query(
+    `INSERT INTO wallet_transfers(from_reseller_id,to_reseller_id,amount,note,requested_by) VALUES($1,$2,$3,$4,$5) RETURNING *`,
+    [fromId, toId, amount, b.note || null, user.email || user.id || 'system'],
+  )).rows[0];
+  res.status(201).json({ ok: true, data: r });
+}));
+
+async function decideTransfer(req: any, res: any, approve: boolean) {
+  if (!['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(getUser(req).role))) {
+    return res.status(403).json({ message: 'Insufficient permissions' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const t = (await client.query('SELECT * FROM wallet_transfers WHERE id=$1 FOR UPDATE', [req.params.tid])).rows[0];
+    if (!t) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Transfer not found' }); }
+    if (String(t.status) !== 'PENDING') { await client.query('ROLLBACK'); return res.status(400).json({ message: 'Transfer already processed' }); }
+    const actor = getUser(req).email || 'admin';
+    if (!approve) {
+      await client.query(`UPDATE wallet_transfers SET status='REJECTED', decided_by=$2, decided_at=now(), updated_at=now() WHERE id=$1`, [t.id, actor]);
+      await client.query('COMMIT');
+      return res.json({ ok: true });
+    }
+    // Lock both wallets in id order to avoid deadlocks between opposite transfers.
+    const ids = [String(t.from_reseller_id), String(t.to_reseller_id)].sort();
+    const locked = new Map<string, any>();
+    for (const id of ids) {
+      const row = (await client.query('SELECT * FROM resellers WHERE id=$1 FOR UPDATE', [id])).rows[0];
+      if (!row) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Reseller not found' }); }
+      locked.set(id, row);
+    }
+    const from = locked.get(String(t.from_reseller_id));
+    const to = locked.get(String(t.to_reseller_id));
+    const amount = Number(t.amount);
+    if (Number(from.wallet_balance || 0) < amount) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: `Insufficient sender wallet balance. Required ${amount}, available ${Number(from.wallet_balance || 0)}` });
+    }
+    const toBal = +(Number(to.wallet_balance || 0) + amount).toFixed(2);
+    const limit = Number(to.credit_limit || 0);
+    if (limit > 0 && toBal > limit) { await client.query('ROLLBACK'); return res.status(400).json({ message: `Transfer would exceed recipient credit limit (${limit})` }); }
+    const fromBal = +(Number(from.wallet_balance || 0) - amount).toFixed(2);
+    await client.query('UPDATE resellers SET wallet_balance=$2, updated_at=now() WHERE id=$1', [from.id, fromBal]);
+    await client.query('UPDATE resellers SET wallet_balance=$2, updated_at=now() WHERE id=$1', [to.id, toBal]);
+    await client.query(`INSERT INTO reseller_wallet_transactions(reseller_id,type,direction,amount,balance_after,reference_type,reference_id,description,metadata,created_by)
+      VALUES($1,'WALLET_TRANSFER','DEBIT',$2,$3,'TRANSFER',$4,$5,$6::jsonb,$7)`,
+      [from.id, amount, fromBal, t.id, `Transfer to ${to.name} (${to.code})`, JSON.stringify({ to_reseller_id: to.id }), actor]);
+    await client.query(`INSERT INTO reseller_wallet_transactions(reseller_id,type,direction,amount,balance_after,reference_type,reference_id,description,metadata,created_by)
+      VALUES($1,'WALLET_TRANSFER','CREDIT',$2,$3,'TRANSFER',$4,$5,$6::jsonb,$7)`,
+      [to.id, amount, toBal, t.id, `Transfer from ${from.name} (${from.code})`, JSON.stringify({ from_reseller_id: from.id }), actor]);
+    await client.query(`UPDATE wallet_transfers SET status='APPROVED', decided_by=$2, decided_at=now(), updated_at=now() WHERE id=$1`, [t.id, actor]);
+    await client.query(`INSERT INTO reseller_notifications(reseller_id,kind,title,message,severity) VALUES($1,'PAYMENT','Wallet transfer sent',$2,'info'),($3,'PAYMENT','Wallet transfer received',$4,'success')`,
+      [from.id, `${moneyLike(amount)} sent to ${to.name}.`, to.id, `${moneyLike(amount)} received from ${from.name}.`]);
+    await client.query('COMMIT');
+    res.json({ ok: true });
+  } catch (e: any) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
+}
+router.post('/wallet-transfers/:tid/approve', asyncHandler(async (req, res) => { await decideTransfer(req, res, true); }));
+router.post('/wallet-transfers/:tid/reject', asyncHandler(async (req, res) => { await decideTransfer(req, res, false); }));
 
 // ---- Real XLSX export ------------------------------------------------------
 router.get('/:id/export/xlsx', asyncHandler(async (req, res) => {
