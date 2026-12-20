@@ -554,7 +554,7 @@ export async function getLatestHotspotPurchase(macRaw: string) {
   if (!mac) return null;
   const r = await pool.query(
     `SELECT hp.payment_ref, hp.status, hp.amount, hp.voucher_id, hp.created_at,
-            v.code AS voucher_code, v.expires_at AS voucher_expires_at, v.package_name,
+            v.code AS voucher_code, v.status AS voucher_status, v.expires_at AS voucher_expires_at, v.package_name,
             (SELECT s.status FROM hotspot_sessions s
               WHERE s.mac_address=hp.mac_address AND s.voucher_id=hp.voucher_id
               ORDER BY s.started_at DESC LIMIT 1) AS session_state
@@ -568,7 +568,13 @@ export async function getLatestHotspotPurchase(macRaw: string) {
   if (!row) return null;
   const paid = String(row.status).toUpperCase() === 'PAID';
   const loginDone = String(row.session_state || '').toUpperCase() === 'ACTIVE';
-  if (paid && !loginDone) {
+  // Only offer auto-login when the minted voucher is still usable — a
+  // cancelled/expired voucher (or a missing one) must never trigger the
+  // "payment received, press connect" flow that dead-ends in a 401.
+  const vStatus = String(row.voucher_status || '').toUpperCase();
+  const voucherUsable = !!row.voucher_code && (vStatus === 'ACTIVE' || vStatus === 'AVAILABLE' || vStatus === 'SOLD');
+  const offerLogin = paid && !loginDone && voucherUsable;
+  if (offerLogin) {
     // Self-heal the pass-through while a completed purchase still awaits login.
     void ensurePaymentPassthrough([]).catch(() => {});
   }
@@ -576,8 +582,9 @@ export async function getLatestHotspotPurchase(macRaw: string) {
     ok: true,
     status: row.status,
     paid,
-    auto_login: paid && !loginDone && !!row.voucher_code,
-    voucher_code: paid && !loginDone ? row.voucher_code : null,
+    auto_login: offerLogin,
+    voucher_code: offerLogin ? row.voucher_code : null,
+    voucher_status: row.voucher_status || null,
     voucher_expires_at: row.voucher_expires_at || null,
     profile: row.package_name || null,
     amount: Number(row.amount || 0),

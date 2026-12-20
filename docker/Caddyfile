@@ -19,6 +19,15 @@ http://{$CADDY_SITE_ADDRESS:localhost}, http://:80 {
 		redir * http://{$CADDY_SITE_ADDRESS:localhost}/walled-garden 302
 	}
 
+	# Captive HTML pages must NEVER be cached by phone WebViews: a stale
+	# captive page is the #1 cause of "portal looks broken after an update".
+	# Hashed /_next/* assets stay cacheable (content-hashed, immutable).
+	@captiveHtml path /hotspot-login* /expired* /walled-garden*
+	handle @captiveHtml {
+		header +Cache-Control "no-store, max-age=0, must-revalidate"
+		reverse_proxy {$CADDY_UPSTREAM:http://host.docker.internal:3000}
+	}
+
 	handle @captivePaths {
 		reverse_proxy {$CADDY_UPSTREAM:http://host.docker.internal:3000}
 	}

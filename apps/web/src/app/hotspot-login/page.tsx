@@ -123,9 +123,11 @@ export default function HotspotLoginPage() {
         if (lr.ok && ld?.login?.username && ld?.login?.password) {
           completeRouterLogin(ld.login);
         } else {
+          // Sign-in did not complete: show the REAL reason + the code as a
+          // fallback — never claim success the customer cannot act on.
           setMode('voucher');
           setCode(String(p.voucher_code));
-          setDone('Payment received. Press Connect to go online.');
+          setError(ld?.message || 'Could not complete sign-in automatically — press Connect to continue.');
         }
       } catch { /* offline/hiccup: the customer can still sign in manually */ }
     })();
@@ -182,12 +184,13 @@ export default function HotspotLoginPage() {
               return;
             }
             throw new Error(ld?.message || 'Auto sign-in failed');
-          } catch {
+          } catch (e: any) {
             if (pollStop.current) return;
-            // Fallback: show the code on the Voucher tab so the customer can tap Connect.
+            // Payment IS confirmed — but the auto sign-in did not complete.
+            // Show the real reason and prefill the code so Connect works.
             setMode('voucher');
             setCode(String(d.voucher_code));
-            setDone('Payment received! Press Connect to go online.');
+            setError(e?.message || 'Could not complete sign-in automatically — press Connect to continue.');
             return;
           }
         }

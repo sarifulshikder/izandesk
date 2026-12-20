@@ -58,6 +58,29 @@ apply_template_forward() {
   iptables -t nat -C POSTROUTING -d ${web} -p tcp --dport 3000 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ${web} -p tcp --dport 3000 -j MASQUERADE || true
 }
 
+apply_sni_relay_forward() {
+  # Steer unauthenticated hotspot tcp/443 (router DNATs it to 10.77.0.1:8443)
+  # into the izandesk SNI relay container. Same self-healing pattern as the
+  # RADIUS/template forwards: resolve by name, drop stale rules, re-add.
+  local relay rule
+  relay=$(getent hosts izandesk-hsproxy 2>/dev/null | awk '{print $1}' | head -1 || true)
+  [ -z "$relay" ] && return 0
+  while IFS= read -r rule; do
+    [ -n "$rule" ] && eval "iptables -t nat ${rule/-A /-D }" 2>/dev/null || true
+  done < <(iptables -t nat -S PREROUTING 2>/dev/null | grep -E -- "-d 10\.77\.0\.1/32 -i ${IFACE} -p tcp -m tcp --dport 8443 -j DNAT" | grep -v -- "--to-destination ${relay}:8443" || true)
+  while IFS= read -r rule; do
+    [ -n "$rule" ] && eval "iptables -t nat ${rule/-A /-D }" 2>/dev/null || true
+  done < <(iptables -t nat -S POSTROUTING 2>/dev/null | grep -E -- '-d [0-9.]+/32 -p tcp -m tcp --dport 8443 -j MASQUERADE' | grep -v -- "-d ${relay}/32" || true)
+  iptables -t nat -C PREROUTING -i "$IFACE" -d 10.77.0.1 -p tcp --dport 8443 -j DNAT --to-destination ${relay}:8443 2>/dev/null || iptables -t nat -A PREROUTING -i "$IFACE" -d 10.77.0.1 -p tcp --dport 8443 -j DNAT --to-destination ${relay}:8443 || true
+  iptables -t nat -C POSTROUTING -d ${relay} -p tcp --dport 8443 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -d ${relay} -p tcp --dport 8443 -j MASQUERADE || true
+  # PMTU insurance: relayed TLS sessions carry the CLIENT's negotiated MSS
+  # (wifi ~1460) which exceeds the tunnel MTU (wg0 ~1420). Without clamping,
+  # DF-marked large segments black-hole at wg0 — and MASQUERADE hides the
+  # source so no ICMP frag-needed ever returns. Clamp both SYN directions to
+  # 1360 so every segment fits the tunnel regardless of the DF bit.
+  iptables -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1360 2>/dev/null || iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1360 || true
+}
+
 apply_tunnel_nat() {
   # Allow other containers (e.g. API) to reach tunnel peers/OLT mgmt subnets via wg-hub
   iptables -t nat -C POSTROUTING -o "$IFACE" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o "$IFACE" -j MASQUERADE || true
@@ -87,6 +110,7 @@ apply_conf() {
   apply_olt_routes || true
   apply_radius_forward || true
   apply_template_forward || true
+  apply_sni_relay_forward || true
   apply_tunnel_nat || true
 }
 
@@ -102,6 +126,7 @@ while true; do
   apply_olt_routes || true
   apply_radius_forward || true
   apply_template_forward || true
+  apply_sni_relay_forward || true
   apply_tunnel_nat || true
   write_status || true
 done
