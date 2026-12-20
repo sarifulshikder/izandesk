@@ -152,10 +152,37 @@ export interface ProvisionResult {
  * same device refreshes one user instead of stacking duplicates. Bound to the
  * device MAC so the credentials cannot be reused from another phone.
  */
+
+const HOTSPOT_DEFAULT_PROFILE = (process.env.HOTSPOT_DEFAULT_PROFILE || 'hs888').trim() || 'hs888';
+let hotspotProfileCache: { at: number; names: Set<string> } | null = null;
+
+/**
+ * A voucher/portal-user whose profile does not exist on the router would
+ * hard-fail with "input does not match any value of profile" (502 at the
+ * customer). Resolve against the router's real profile list (cached 5 min)
+ * and fall back to the default hotspot profile instead — staff data hygiene
+ * must not brick a paying customer's sign-in.
+ */
+async function resolveExistingProfile(api: any, wanted: string): Promise<string> {
+  const w = String(wanted || '').trim();
+  if (!w) return HOTSPOT_DEFAULT_PROFILE;
+  try {
+    if (!hotspotProfileCache || Date.now() - hotspotProfileCache.at > 300_000) {
+      const rows = await rosPrint(api, '/ip/hotspot/user/profile/print');
+      hotspotProfileCache = { at: Date.now(), names: new Set(rows.map((r: any) => String(r.name))) };
+    }
+    if (hotspotProfileCache.names.has(w)) return w;
+    logger.warn({ wanted: w, fallback: HOTSPOT_DEFAULT_PROFILE }, '[HotspotPortal] profile missing on router; falling back to default');
+    return hotspotProfileCache.names.has(HOTSPOT_DEFAULT_PROFILE) ? HOTSPOT_DEFAULT_PROFILE : w;
+  } catch {
+    return w; // router read failed: let the router's own verdict decide
+  }
+}
+
 export async function provisionHotspotSession(opts: {
   router: any; mac: string; profile: string; label: string; expiresAt?: string | null;
 }): Promise<ProvisionResult> {
-  const { router, profile, label } = opts;
+  const { router, label } = opts;
   const mac = normalizeMac(opts.mac);
   if (!router) return { ok: false, error: 'No enabled MikroTik router is registered to provision hotspot access' };
   if (!/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(mac)) return { ok: false, error: 'A valid client MAC address is required' };
@@ -164,6 +191,7 @@ export async function provisionHotspotSession(opts: {
   const api = await acquireMikrotikApi(router, 'API');
   let ok = false;
   try {
+    const profile = await resolveExistingProfile(api, opts.profile);
     const existing: any[] = await rosPrint(api, '/ip/hotspot/user/print', [`?name=${username}`]);
     const comment = `IzanDesk:${label}${opts.expiresAt ? ` until ${opts.expiresAt}` : ''}`;
     if (existing.length) {

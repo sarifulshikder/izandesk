@@ -5,6 +5,7 @@ import crypto = require('crypto');
 import { auditLog, reqActor } from '../integrations/audit';
 import { resellerScope } from './subscriber-scope';
 import { hashPortalPin } from '../integrations/hotspot-portal';
+import { HOTSPOT_PACKAGE_PROFILE } from '../integrations/hotspot-purchase';
 
 const router: Router = Router();
 
@@ -67,7 +68,12 @@ router.post('/vouchers/generate', asyncHandler(async (req,res)=>{
     const code = b.prefix ? `${b.prefix}${makeCode()}` : makeCode();
     const r=await pool.query(`INSERT INTO hotspot_vouchers(batch_no,code,plan_name,package_name,price,duration_hours,data_limit_mb,status,reseller_id,notes)
       VALUES($1,$2,$3,$4,$5,$6,$7,'AVAILABLE',$8,$9) RETURNING *`,
-      [batch, code, b.plan_name||null, b.package_name||null, Number(b.price||0), b.duration_hours?Number(b.duration_hours):null, b.data_limit_mb?Number(b.data_limit_mb):null, b.reseller_id||null, b.notes||null]);
+      // package_name drives the ROUTER hotspot profile at redeem time. The
+      // staff UI has no package field, so default to the hotspot profile —
+      // an empty value used to derive the profile from plan_name (e.g.
+      // "1 Day") and hard-fail provisioning with "input does not match any
+      // value of profile".
+      [batch, code, b.plan_name||null, String(b.package_name||'').trim() || HOTSPOT_PACKAGE_PROFILE, Number(b.price||0), b.duration_hours?Number(b.duration_hours):null, b.data_limit_mb?Number(b.data_limit_mb):null, b.reseller_id||null, b.notes||null]);
     rows.push(r.rows[0]);
   }
   await auditLog({ ...reqActor(req), action:'HOTSPOT_VOUCHERS_GENERATE', entity_type:'hotspot_batch', entity_id:batch, details:{count,batch} });
