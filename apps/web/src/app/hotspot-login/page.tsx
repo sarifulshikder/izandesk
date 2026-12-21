@@ -66,6 +66,9 @@ export default function HotspotLoginPage() {
     setDst(String(q.get('dst') || '').trim());
     const purchaseRef = String(q.get('purchase') || q.get('payment_ref') || '').trim();
     const bkashStatus = String(q.get('bkash') || '').trim().toLowerCase();
+    // Deep-link into a tab (e.g. the status page's Renew button uses ?tab=buy).
+    const tabParam = String(q.get('tab') || '').trim().toLowerCase();
+    if (tabParam === 'buy' || tabParam === 'mobile') setMode(tabParam);
     const failed = ['failed', 'cancelled', 'cancel', 'error'].includes(bkashStatus);
     if (purchaseRef && failed) {
       // The gateway bounced us back with a non-success status: the payment did
@@ -88,6 +91,16 @@ export default function HotspotLoginPage() {
   const brandName = brand?.company_name || 'IzanDesk';
   const supportPhone = String(brand?.company_phone || '');
   const currencySymbol = String(brand?.currency_symbol || '৳');
+
+  /** After a successful server-side login the device is online: go straight to
+   *  the premium status page (carrying mac + original destination when present). */
+  const goToStatus = useCallback(() => {
+    const params = new URLSearchParams();
+    if (mac) params.set('mac', mac);
+    if (dst) params.set('dst', dst);
+    const qs = params.toString();
+    window.location.href = `/hotspot-status${qs ? `?${qs}` : ''}`;
+  }, [mac, dst]);
 
   /** Complete the MikroTik HTTP login by auto-submitting the provisioned credentials. */
   const completeRouterLogin = useCallback((login: { username: string; password: string }) => {
@@ -173,9 +186,10 @@ export default function HotspotLoginPage() {
         const d = await res.json().catch(() => ({}));
         if (stopped) return;
         if (res.ok && d?.connected) {
+          // Online: straight to the premium status page.
           setConnectWait(null);
           setPayWait(null);
-          setDone('Connected! You are online — you can close this page.');
+          goToStatus();
           return;
         }
         if (res.ok && d?.needs_wifi) {
@@ -198,7 +212,7 @@ export default function HotspotLoginPage() {
     };
     void tick();
     return () => { stopped = true; };
-  }, [connectWait, mac]);
+  }, [connectWait, mac, goToStatus]);
 
   /** Poll the purchase status after a gateway redirect; on PAID, hand off to the
    *  /connect flow above. The voucher code is never exposed to the page. */
@@ -293,8 +307,8 @@ export default function HotspotLoginPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.message || `Sign-in failed (${res.status})`);
       if (data?.connected) {
-        // Server-side /ip/hotspot/active/login succeeded — the phone is online.
-        setDone('Signed in — you are online. You can close this page.');
+        // Server-side /ip/hotspot/active/login succeeded — go to the premium status page.
+        goToStatus();
       } else if (data?.login?.username && data?.login?.password) {
         // Fallback: the server could not log the device in directly, so submit the
         // MikroTik HTTP login form. Only works on the plain-HTTP captive portal

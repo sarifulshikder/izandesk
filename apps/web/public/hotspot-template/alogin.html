@@ -1,34 +1,58 @@
 <!doctype html>
 <html lang="en">
-
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="refresh" content="2; url=$(link-redirect)">
-    <meta http-equiv="pragma" content="no-cache">
-    <meta http-equiv="expires" content="-1">
-    <title>Internet hotspot - Redirect</title>
-    <link rel="stylesheet" href="css/style.css">
-    <script>
-        function startClock() {
-            $(if popup == 'true')
-            open('$(link-status)', 'hotspot_status', 'toolbar=0,location=0,directories=0,status=0,menubars=0,resizable=1,width=290,height=200');
-        $(endif)
-        location.href = unescape('$(link-redirect-esc)');
-        }
-
-    </script> 
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="pragma" content="no-cache">
+<meta http-equiv="expires" content="-1">
+<title>Wi-Fi — Signed in</title>
+<!--
+  Post-login landing (RouterOS serves this after the form-login fallback).
+  Forwards to the IzanDesk premium status page carrying the device MAC and the
+  original destination (when known) so the user can continue where they left off.
+-->
+<meta http-equiv="refresh" content="1; url=https://izandesk.duckdns.org/hotspot-status?mac=$(mac)">
+<script>
+  function startClock() {
+    $(if popup == 'true')
+    open('$(link-status)', 'hotspot_status', 'toolbar=0,location=0,directories=0,status=0,menubars=0,resizable=1,width=290,height=200');
+    $(endif)
+    var url = 'https://izandesk.duckdns.org/hotspot-status?mac=' + encodeURIComponent('$(mac)');
+    var dst = '$(link-orig-esc)';
+    if (dst) url += '&dst=' + dst;
+    location.replace(url);
+  }
+</script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #eef2f7; color: #0f172a; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .card { width: 100%; max-width: 420px; background: #fff; border-radius: 24px; overflow: hidden; box-shadow: 0 20px 50px rgba(15,23,42,.15); text-align: center; }
+  .hero { background: linear-gradient(135deg, #6366f1, #8b93f8); color: #fff; padding: 30px 20px 24px; }
+  .hero .icon { width: 56px; height: 56px; margin: 0 auto 10px; border-radius: 16px; background: rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; font-size: 26px; }
+  .hero .eyebrow { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: rgba(255,255,255,.8); font-weight: 600; }
+  .hero h1 { font-size: 22px; margin-top: 4px; }
+  .body { padding: 22px 24px 26px; }
+  .body p { color: #64748b; font-size: 14px; }
+  .btn { display: block; width: 100%; text-align: center; padding: 13px; border-radius: 14px; font-size: 15px; font-weight: 600; text-decoration: none; margin-top: 14px; }
+  .btn-primary { background: #6366f1; color: #fff; }
+  .btn-ghost { color: #6366f1; }
+  .spin { width: 22px; height: 22px; margin: 16px auto 0; border-radius: 50%; border: 3px solid #e2e8f0; border-top-color: #6366f1; animation: sp 0.8s linear infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+</style>
 </head>
-
 <body onLoad="startClock()">
-    <div class="ie-fixMinHeight">
-        <div class="main">
-            <div class="wrap">
-                <h1>You are logged in</h1>
-                <p class="info">If nothing happens, click <a href="$(link-redirect)">here</a></p>
-            </div>
-        </div>
+  <div class="card">
+    <div class="hero">
+      <div class="icon">&#128225;</div>
+      <div class="eyebrow">IzanDesk · Wi-Fi</div>
+      <h1>Signed in</h1>
     </div>
+    <div class="body">
+      <p>You're connected. Opening your status page…</p>
+      <div class="spin"></div>
+      <a class="btn btn-primary" href="https://izandesk.duckdns.org/hotspot-status?mac=$(mac)">Open my status page</a>
+      <a class="btn btn-ghost" href="$(link-redirect)">Continue to your page instead</a>
+    </div>
+  </div>
 </body>
-
 </html>

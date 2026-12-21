@@ -8,6 +8,8 @@ import {
   resolveHotspotRouter, provisionHotspotSession, disconnectHotspotMac, removeHotspotUser,
   recordHotspotSession, directLoginHotspotClient,
 } from '../integrations/hotspot-portal';
+import { acquireMikrotikApi, releaseMikrotikApi } from '../integrations/mikrotik-manager';
+import { rosPrint } from '../integrations/mikrotik';
 import {
   listHotspotPackages, startHotspotPurchase, getHotspotPurchaseStatus, completeHotspotPurchase,
   getLatestHotspotPurchase, connectHotspotPurchase,
@@ -117,7 +119,9 @@ router.post('/login', asyncHandler(async (req, res) => {
   });
 }));
 
-/** Session status for a MAC (public; only the caller's own session). */
+/** Session status for a MAC (public; only the caller's own session). Enriched
+ *  best-effort with LIVE router counters (uptime, bytes, time-left) for the
+ *  premium status page; falls back to the DB row alone when the router read fails. */
 router.get('/session', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, readLimiter))) return;
   res.setHeader('Cache-Control', 'no-store');
@@ -125,12 +129,45 @@ router.get('/session', asyncHandler(async (req, res) => {
   const ip = callerIp(req);
   if (!mac) return res.json({ ok: true, authenticated: false });
   const r = await pool.query(
-    `SELECT auth_type,label,plan_name,profile,started_at,expires_at,bytes_in,bytes_out
+    `SELECT auth_type,label,plan_name,profile,started_at,expires_at,bytes_in,bytes_out,router_username
        FROM hotspot_sessions WHERE status='ACTIVE' AND mac_address=$1 AND (expires_at IS NULL OR expires_at > now())
       ORDER BY started_at DESC LIMIT 1`, [mac]);
   const s = r.rows[0];
   if (!s) return res.json({ ok: true, authenticated: false, ip });
-  res.json({ ok: true, authenticated: true, ip, session: s });
+
+  let live: any = null;
+  try {
+    const rt = await resolveHotspotRouter();
+    if (rt) {
+      const api = await acquireMikrotikApi(rt, 'API');
+      let ok = false;
+      try {
+        const rows: any[] = await rosPrint(api, '/ip/hotspot/active/print', [`?mac-address=${mac.toUpperCase()}`]).catch(() => []);
+        // Match strictly by normalized MAC — never fall back to another user's row.
+        const row = rows.find((a: any) => normalizeMac(String(a['mac-address'] || '')) === mac);
+        if (row) {
+          ok = true;
+          // RouterOS: bytes-in = received FROM client (upload), bytes-out = sent TO client (download).
+          live = {
+            uptime: String(row.uptime || ''),
+            idle_time: String(row['idle-time'] || ''),
+            session_time_left: String(row['session-time-left'] || ''),
+            bytes_up: Number(row['bytes-in'] || 0),
+            bytes_down: Number(row['bytes-out'] || 0),
+            address: String(row.address || ''),
+            login_by: String(row['login-by'] || ''),
+          };
+        }
+      } finally { await releaseMikrotikApi(rt, api, ok, 'API'); }
+    }
+  } catch { /* live enrichment is best-effort */ }
+
+  const { router_username, ...session } = s as any;
+  res.json({
+    ok: true, authenticated: true, ip, session,
+    user_label: s.label || null,
+    live,
+  });
 }));
 
 /** Log the caller's own session out (disconnect + remove the router user). */
