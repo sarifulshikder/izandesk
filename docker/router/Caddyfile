@@ -1,0 +1,11 @@
+{
+	auto_https disable_redirects
+}
+
+# Pilot / LAN front door: everything to the Next.js web server (which rewrites
+# /api/* to the loopback API). The captive-portal HTTPS vhost logic from
+# docker/Caddyfile is added at cutover time (see README).
+:80 {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+}

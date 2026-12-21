@@ -16,6 +16,11 @@ allowBuilds:
   # build (and alpine images have no toolchain); explicit false keeps
   # `pnpm install` from failing with ERR_PNPM_IGNORED_BUILDS.
   cpu-features: false
+  # Same for ssh2 itself (its install script only builds the optional native
+  # accelerator). Without this, fresh installs fail with
+  # ERR_PNPM_IGNORED_BUILDS; existing deployments masked it via the persisted
+  # node_modules volume.
+  ssh2: false
 minimumReleaseAgeExclude:
   - lucide-react@1.73.0
   - postcss@8.5.33
