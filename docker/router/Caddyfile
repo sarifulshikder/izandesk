@@ -1,11 +1,15 @@
 {
-	auto_https disable_redirects
+	admin off
 }
 
-# Pilot / LAN front door: everything to the Next.js web server (which rewrites
-# /api/* to the loopback API). The captive-portal HTTPS vhost logic from
-# docker/Caddyfile is added at cutover time (see README).
+izandesk.duckdns.org {
+	encode gzip zstd
+	reverse_proxy /api/* 127.0.0.1:4000
+	reverse_proxy /* 127.0.0.1:3000
+}
+
 :80 {
-	encode zstd gzip
-	reverse_proxy 127.0.0.1:3000
+	encode gzip zstd
+	reverse_proxy /api/* 127.0.0.1:4000
+	reverse_proxy /* 127.0.0.1:3000
 }
