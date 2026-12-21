@@ -126,7 +126,7 @@ services:
       NUX_SYNC_USER: ${NUX_SYNC_USER:-}
       NUX_SYNC_PASS: ${NUX_SYNC_PASS:-}
       # Captive-portal template provisioning (Hotspot > Portal page).
-      HOTSPOT_TEMPLATE_URL: ${HOTSPOT_TEMPLATE_URL:-http://10.77.0.1:8080}
+      HOTSPOT_TEMPLATE_URL: ${HOTSPOT_TEMPLATE_URL:-http://10.77.0.1}
       HOTSPOT_TEMPLATE_ROUTER_DIR: ${HOTSPOT_TEMPLATE_ROUTER_DIR:-disk1/hspot-izan}
       HOTSPOT_TEMPLATE_SERVER: ${HOTSPOT_TEMPLATE_SERVER:-hs888}
     # Lets the container reach host-published services (e.g. a standalone
@@ -362,21 +362,10 @@ services:
       - ./wg-hub/config:/etc/wireguard
       - /lib/modules:/lib/modules:ro
 
-  # Hotspot SNI relay: the router steers unauthenticated hotspot tcp/443 here
-  # (via wg-hub DNAT 10.77.0.1:8443). Only allow-listed payment/portal domains
-  # are spliced through; everything else is reset. SNI-based because CloudFront
-  # rotates edge IPs per resolver path — an IP allow-list can never match what
-  # the client's DNS hands out. TLS stays end-to-end (certs remain valid).
-  hsproxy:
-    image: node:24-alpine
-    container_name: izandesk-hsproxy
-    restart: unless-stopped
-    environment:
-      HS_RELAY_PORT: "8443"
-      HS_RELAY_ALLOW: ${HS_RELAY_ALLOW:-.bkash.com,.bkash.net,.bka.sh,.bka.net,izandesk.duckdns.org,wifi.izan.zone,izan.zone}
-    volumes:
-      - ./hsproxy/relay.js:/app/relay.js:ro
-    command: ["node", "/app/relay.js"]
+  # NOTE: the former hotspot SNI relay (izandesk-hsproxy) was retired.
+  # Unauthenticated HTTPS is now handled natively by RouterOS: the hotspot
+  # wproxy (tcp/64875) matches walled-garden hosts by TLS SNI and splices allowed
+  # payment hosts through end-to-end. See ensureHotspotWalledGarden in the API.
 
 volumes:
   pgdata:

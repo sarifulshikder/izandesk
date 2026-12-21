@@ -16,10 +16,12 @@
   -->
   <script>
     (function () {
-      // Use HTTP for captive-portal flow: the client may not trust/complete
-      // HTTPS interception before sign-in, and the page needs to POST back to
-      // the hotspot gateway over HTTP (same-scheme avoids mixed-content/CSP).
-      var base = 'http://izandesk.duckdns.org/hotspot-login';
+      // Private portal origin reached over the WireGuard tunnel hub: an
+      // unauthenticated client is walled-garden allowed to 10.77.0.1:80, so the
+      // sign-in page loads with no DNS / public-internet dependency. Plain HTTP
+      // avoids captive-browser HTTPS-interception + mixed-content issues; the
+      // actual MikroTik login is done server-side, so no form POST is required.
+      var base = 'http://10.77.0.1/hotspot-login';
       var q = [];
       q.push('mac=' + encodeURIComponent('$(mac)'));
       q.push('ip=' + encodeURIComponent('$(ip)'));

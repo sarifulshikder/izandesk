@@ -52,6 +52,9 @@ export default function HotspotLoginPage() {
   const [packagesError, setPackagesError] = useState<string | null>(null);
   const [buying, setBuying] = useState<string | null>(null);
   const [payWait, setPayWait] = useState<string | null>(null); // payment_ref awaiting gateway confirmation
+  // payment_ref we are finishing server-side via /connect. While set, an effect
+  // calls /connect and retries while the phone is off the Wi-Fi (needs_wifi).
+  const [connectWait, setConnectWait] = useState<string | null>(null);
 
   const pollStop = useRef(false);
 
@@ -62,7 +65,16 @@ export default function HotspotLoginPage() {
     setLoginUrl(String(q.get('login_url') || q.get('loginUrl') || '').trim());
     setDst(String(q.get('dst') || '').trim());
     const purchaseRef = String(q.get('purchase') || q.get('payment_ref') || '').trim();
-    if (purchaseRef) {
+    const bkashStatus = String(q.get('bkash') || '').trim().toLowerCase();
+    const failed = ['failed', 'cancelled', 'cancel', 'error'].includes(bkashStatus);
+    if (purchaseRef && failed) {
+      // The gateway bounced us back with a non-success status: the payment did
+      // not go through. Do not poll — show the real outcome and let them retry.
+      setMode('buy');
+      setError(bkashStatus === 'cancelled' || bkashStatus === 'cancel'
+        ? 'The payment was cancelled. Nothing was charged — you can try again.'
+        : 'The payment was not completed. Nothing was charged — please try again.');
+    } else if (purchaseRef) {
       // Returned from the payment gateway: wait for the verified status.
       setMode('buy');
       setPayWait(purchaseRef.startsWith('HOTSPOT-') ? purchaseRef : null);
@@ -103,35 +115,23 @@ export default function HotspotLoginPage() {
   // so a signed-in customer never sees it again on later loads.
   const triedAutoConnect = useRef(false);
   useEffect(() => {
-    if (!mac || payWait || triedAutoConnect.current) return;
+    if (!mac || payWait || connectWait || triedAutoConnect.current) return;
     triedAutoConnect.current = true;
     (async () => {
       try {
         const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/purchase-latest?mac=${encodeURIComponent(mac)}`, { cache: 'no-store' });
         const d = await res.json().catch(() => ({}));
         const p = d?.purchase;
-        if (!res.ok || !p?.auto_login || !p?.voucher_code) return;
+        if (!res.ok || !p?.auto_login || !p?.payment_ref) return;
+        // A PAID purchase is still waiting to be logged in: finish it hands-free
+        // via /connect (server-side /ip/hotspot/active/login). No voucher code is
+        // ever shown or typed by the customer.
         setMode('buy');
         setDone('Payment found — connecting you automatically…');
-        const lr = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          cache: 'no-store',
-          body: JSON.stringify({ mode: 'voucher', code: String(p.voucher_code), mac }),
-        });
-        const ld = await lr.json().catch(() => ({}));
-        if (lr.ok && ld?.login?.username && ld?.login?.password) {
-          completeRouterLogin(ld.login);
-        } else {
-          // Sign-in did not complete: show the REAL reason + the code as a
-          // fallback — never claim success the customer cannot act on.
-          setMode('voucher');
-          setCode(String(p.voucher_code));
-          setError(ld?.message || 'Could not complete sign-in automatically — press Connect to continue.');
-        }
+        setConnectWait(String(p.payment_ref));
       } catch { /* offline/hiccup: the customer can still sign in manually */ }
     })();
-  }, [mac, payWait, completeRouterLogin]);
+  }, [mac, payWait, connectWait]);
 
   const loadPackages = useCallback(async () => {
     if (packagesLoaded || buying) return;
@@ -152,8 +152,56 @@ export default function HotspotLoginPage() {
     if (mode === 'buy' && !packagesLoaded && !payWait) void loadPackages();
   }, [mode, packagesLoaded, payWait, loadPackages]);
 
-  /** Poll the purchase status after a gateway redirect; on PAID, mint the
-   *  auto-login with the voucher code the server issued. */
+  /** Finish a PAID purchase server-side: call /connect (MikroTik
+   *  /ip/hotspot/active/login). If the phone is not on the Wi-Fi yet (mobile
+   *  data during the bKash app switch) the API answers needs_wifi; keep retrying
+   *  until the device rejoins, so the customer is connected hands-free. */
+  useEffect(() => {
+    if (!connectWait || !mac) return;
+    let stopped = false;
+    let attempts = 0;
+    const tick = async () => {
+      if (stopped) return;
+      attempts++;
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/connect`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({ mac, payment_ref: connectWait }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (stopped) return;
+        if (res.ok && d?.connected) {
+          setConnectWait(null);
+          setPayWait(null);
+          setDone('Connected! You are online — you can close this page.');
+          return;
+        }
+        if (res.ok && d?.needs_wifi) {
+          setDone('Payment received. Reconnect to this Wi-Fi to finish — this page will connect you automatically.');
+        } else {
+          setDone(null);
+          setError(d?.message || 'Could not complete the purchase automatically. Please contact support with your reference.');
+          setConnectWait(null);
+          return;
+        }
+      } catch {
+        if (stopped) return;
+        setDone('Payment received. Reconnect to this Wi-Fi to finish — this page will connect you automatically.');
+      }
+      if (!stopped && attempts < 60) window.setTimeout(() => void tick(), 4000);
+      else if (!stopped) {
+        setError('Still waiting for the Wi-Fi connection. Please reconnect to the Wi-Fi and reopen the login page.');
+        setConnectWait(null);
+      }
+    };
+    void tick();
+    return () => { stopped = true; };
+  }, [connectWait, mac]);
+
+  /** Poll the purchase status after a gateway redirect; on PAID, hand off to the
+   *  /connect flow above. The voucher code is never exposed to the page. */
   useEffect(() => {
     if (!payWait || !mac) return;
     pollStop.current = false;
@@ -167,34 +215,13 @@ export default function HotspotLoginPage() {
         );
         const d = await res.json().catch(() => ({}));
         if (pollStop.current) return;
-        if (res.ok && d?.status === 'PAID' && d?.voucher_code) {
+        if (res.ok && d?.paid) {
+          // Payment confirmed: finish the login server-side via /connect.
           setPayWait(null);
-          setDone('Payment received! Connecting you to the internet…');
-          try {
-            const lr = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/login`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              cache: 'no-store',
-              body: JSON.stringify({ mode: 'voucher', code: d.voucher_code, mac }),
-            });
-            const ld = await lr.json().catch(() => ({}));
-            if (pollStop.current) return;
-            if (lr.ok && ld?.login?.username && ld?.login?.password) {
-              completeRouterLogin(ld.login);
-              return;
-            }
-            throw new Error(ld?.message || 'Auto sign-in failed');
-          } catch (e: any) {
-            if (pollStop.current) return;
-            // Payment IS confirmed — but the auto sign-in did not complete.
-            // Show the real reason and prefill the code so Connect works.
-            setMode('voucher');
-            setCode(String(d.voucher_code));
-            setError(e?.message || 'Could not complete sign-in automatically — press Connect to continue.');
-            return;
-          }
+          setConnectWait(payWait);
+          return;
         }
-        if (res.ok && d?.status === 'FAILED') {
+        if (res.ok && (d?.status === 'FAILED' || d?.status === 'EXPIRED')) {
           setPayWait(null);
           setError('The payment was not completed. Nothing was charged — please try again.');
           return;
@@ -209,7 +236,7 @@ export default function HotspotLoginPage() {
     };
     void tick();
     return () => { pollStop.current = true; };
-  }, [payWait, mac, completeRouterLogin]);
+  }, [payWait, mac]);
 
   /** Start an online purchase: open the bKash tokenized checkout for a package. */
   const buy = async (p: Pkg) => {
@@ -265,9 +292,17 @@ export default function HotspotLoginPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.message || `Sign-in failed (${res.status})`);
-      if (data?.login?.username && data?.login?.password) {
+      if (data?.connected) {
+        // Server-side /ip/hotspot/active/login succeeded — the phone is online.
+        setDone('Signed in — you are online. You can close this page.');
+      } else if (data?.login?.username && data?.login?.password) {
+        // Fallback: the server could not log the device in directly, so submit the
+        // MikroTik HTTP login form. Only works on the plain-HTTP captive portal
+        // (the public HTTPS portal's CSP blocks cross-origin form POSTs).
         setDone('Signed in — connecting you to the internet…');
         completeRouterLogin(data.login);
+      } else if (data?.needs_wifi) {
+        setDone('Signed in. Reconnect to the Wi-Fi if you are not online yet.');
       } else {
         setDone('Signed in. You may now close this page.');
       }

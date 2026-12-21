@@ -6,11 +6,11 @@ import { pool } from '../db';
 import {
   PortalAuthResult, normalizeMac, validateVoucherForLogin, validateMobilePinForLogin,
   resolveHotspotRouter, provisionHotspotSession, disconnectHotspotMac, removeHotspotUser,
-  recordHotspotSession,
+  recordHotspotSession, directLoginHotspotClient,
 } from '../integrations/hotspot-portal';
 import {
   listHotspotPackages, startHotspotPurchase, getHotspotPurchaseStatus, completeHotspotPurchase,
-  getLatestHotspotPurchase,
+  getLatestHotspotPurchase, connectHotspotPurchase,
 } from '../integrations/hotspot-purchase';
 
 /**
@@ -29,6 +29,7 @@ const router: Router = Router();
 const loginLimiter = createRateLimiter('hotspot-portal-login', 12, 60_000);
 const readLimiter = createRateLimiter('hotspot-portal-read', 90, 60_000);
 const purchaseLimiter = createRateLimiter('hotspot-portal-purchase', 8, 60_000);
+const connectLimiter = createRateLimiter('hotspot-portal-connect', 40, 60_000);
 
 function reqHost(req: any): string {
   return String(req?.headers?.['x-forwarded-host'] || req?.get?.('host') || '').split(',')[0].trim();
@@ -77,21 +78,41 @@ router.post('/login', asyncHandler(async (req, res) => {
   const prov = await provisionHotspotSession({ router: rt, mac, profile: auth.profile, label: auth.label, expiresAt: auth.expires_at });
   if (!prov.ok) return res.status(502).json({ message: prov.error });
 
+  // Preferred path: log the device in server-side via /ip/hotspot/active/login
+  // (phpNuxBill method). No browser form POST, so no captive-portal CSP /
+  // mixed-content issues and it works across the 10.77.0.1 portal origin.
+  const direct = await directLoginHotspotClient({
+    router: rt, mac, username: prov.router_username, password: prov.password,
+    preferredServer: process.env.HOTSPOT_TEMPLATE_SERVER || 'hs888',
+  });
+
   const sessionId = await recordHotspotSession({
     auth_type: auth.auth_type,
     voucher_id: auth.auth_type === 'VOUCHER' ? auth.voucher_id : null,
     portal_user_id: auth.auth_type === 'MOBILE' ? auth.portal_user_id : null,
-    router_id: rt?.id || null, router_username: prov.router_username, mac, ip,
+    router_id: rt?.id || null, router_username: prov.router_username, mac, ip: direct.ip || ip,
     phone: auth.auth_type === 'MOBILE' ? auth.phone : null,
     label: auth.label, profile: prov.profile, plan_name: auth.plan_name, expires_at: auth.expires_at,
+    status: direct.connected ? 'ACTIVE' : 'ASSIGNED',
   });
   if (auth.auth_type === 'VOUCHER') {
     await pool.query('UPDATE hotspot_vouchers SET mac_address=$2 WHERE id=$1', [auth.voucher_id, mac]).catch(() => {});
   }
+
+  if (direct.connected) {
+    return res.json({
+      ok: true, connected: true, session_id: sessionId, auth_type: auth.auth_type,
+      plan_name: auth.plan_name, profile: prov.profile, expires_at: auth.expires_at, ip: direct.ip || null,
+    });
+  }
+  // Direct login could not complete (device not on the Wi-Fi yet, or the router
+  // refused). Hand back the ephemeral, MAC-bound credentials so the page can fall
+  // back to the MikroTik HTTP login form; the captive page only uses this on the
+  // plain-HTTP portal where a form POST is allowed.
   res.json({
-    ok: true, session_id: sessionId, auth_type: auth.auth_type,
+    ok: true, connected: false, needs_wifi: !!direct.needs_wifi, session_id: sessionId, auth_type: auth.auth_type,
     plan_name: auth.plan_name, profile: prov.profile, expires_at: auth.expires_at,
-    // Ephemeral, MAC-bound router credentials for the page to complete the MikroTik login.
+    message: direct.error || undefined,
     login: { username: prov.router_username, password: prov.password, mac, profile: prov.profile },
   });
 }));
@@ -179,13 +200,46 @@ router.get('/purchase-latest', asyncHandler(async (req, res) => {
 }));
 
 /** Purchase status for the owning MAC (public; polled by the login page after
- *  the gateway redirect). Returns the minted voucher code once PAID. */
+ *  the gateway redirect). The voucher code is NEVER returned here — once PAID the
+ *  page calls /connect, which logs the device in server-side. */
 router.get('/purchase-status', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, readLimiter))) return;
   res.setHeader('Cache-Control', 'no-store');
   const out = await getHotspotPurchaseStatus(String(req.query.mac || ''), String(req.query.ref || req.query.purchase || ''));
   if (!out) return res.status(404).json({ message: 'Purchase not found' });
   res.json(out);
+}));
+
+/**
+ * Complete a PAID hotspot purchase by logging the device in server-side.
+ * Body: { mac, payment_ref }. This is the hands-free finish of the Buy flow: the
+ * bKash callback minted the voucher + pre-provisioned the router user; here we
+ * re-provision (to obtain a fresh password) and call /ip/hotspot/active/login.
+ *
+ * Returns:
+ *   { ok:true, connected:true }               — device is online.
+ *   { ok:true, connected:false, needs_wifi }  — paid, but the phone is not on the
+ *     Wi-Fi (mobile data / app switch). The page waits for the reconnect.
+ *   { ok:false, message }                     — not paid / expired / router error.
+ */
+router.post('/connect', asyncHandler(async (req, res) => {
+  if (!(await throttle(req, res, connectLimiter))) return;
+  res.setHeader('Cache-Control', 'no-store');
+  const b = req.body || {};
+  const mac = normalizeMac(String(b.mac || ''));
+  const paymentRef = String(b.payment_ref || b.paymentRef || b.purchase || '').trim();
+  if (!mac || mac === 'unknown') return res.status(400).json({ ok: false, message: 'Client MAC address is required' });
+  if (!paymentRef) return res.status(400).json({ ok: false, message: 'payment_ref is required' });
+  try {
+    const out = await connectHotspotPurchase(mac, paymentRef);
+    if (!out.ok) {
+      const status = out.code === 'not_paid' ? 409 : out.code === 'expired' ? 410 : 502;
+      return res.status(status).json(out);
+    }
+    res.json(out);
+  } catch (e: any) {
+    res.status(502).json({ ok: false, message: e?.message || 'Could not complete the purchase' });
+  }
 }));
 
 /**

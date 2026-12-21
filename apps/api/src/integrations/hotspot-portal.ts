@@ -240,6 +240,125 @@ export async function disconnectHotspotMac(router: any, mac: string): Promise<vo
   } catch { /* best-effort */ } finally { await releaseMikrotikApi(router, api, ok, 'API'); }
 }
 
+/** MAC in the uppercase colon form RouterOS renders in the host/active tables. */
+function routerMac(mac: string): string {
+  return normalizeMac(mac).toUpperCase();
+}
+
+/** True for a valid 6-octet MAC in colon form. */
+function isValidMac(mac: string): boolean {
+  return /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(mac);
+}
+
+/** A device row from `/ip/hotspot/host` (every device the hotspot sees, authed or not). */
+export interface HotspotHost {
+  id: string;
+  mac: string;          // normalized lowercase colon form
+  address: string;      // IP the device currently uses
+  toAddress: string;    // IP the hotspot translates the device to (may equal address)
+  server: string;       // hotspot server name (e.g. hs888)
+  authorized: boolean;  // already logged in
+  bypassed: boolean;    // bypassed via an IP binding
+}
+
+function mapHostRow(h: any): HotspotHost {
+  return {
+    id: String(h['.id'] || ''),
+    mac: normalizeMac(String(h['mac-address'] || '')),
+    address: String(h.address || ''),
+    toAddress: String(h['to-address'] || ''),
+    server: String(h.server || ''),
+    authorized: String(h.authorized || '').toLowerCase() === 'true' || h.authorized === true,
+    bypassed: String(h.bypassed || '').toLowerCase() === 'true' || h.bypassed === true,
+  };
+}
+
+/**
+ * Find a device in the hotspot host table by MAC. Unlike `/ip/hotspot/active`
+ * (logged-in sessions only), the host table lists EVERY device the hotspot sees,
+ * including unauthenticated ones — which is exactly what `/ip/hotspot/active/login`
+ * requires. When the same MAC appears on several servers we prefer `preferredServer`,
+ * then a non-bypassed entry, then one that is not already authorized.
+ */
+export async function findHotspotHostByMac(api: any, macRaw: string, preferredServer?: string): Promise<HotspotHost | null> {
+  const mac = normalizeMac(macRaw);
+  if (!isValidMac(mac)) return null;
+  const rows: any[] = await rosPrint(api, '/ip/hotspot/host/print');
+  const matches = rows.map(mapHostRow).filter((h) => h.mac === mac);
+  if (!matches.length) return null;
+  const pref = String(preferredServer || '').trim().toLowerCase();
+  const score = (h: HotspotHost) =>
+    (pref && h.server.toLowerCase() === pref ? 0 : 1) + (h.bypassed ? 2 : 0) + (h.authorized ? 4 : 0);
+  matches.sort((a, b) => score(a) - score(b));
+  return matches[0];
+}
+
+export interface DirectLoginResult {
+  ok: boolean;
+  connected: boolean;
+  /** True when the device is not on the Wi-Fi at all (e.g. the phone is on mobile
+   *  data after the bKash app switch) — not an error, just not yet possible. */
+  needs_wifi?: boolean;
+  already_connected?: boolean;
+  error?: string;
+  ip?: string;
+  server?: string;
+}
+
+/**
+ * Log a connected device in SERVER-SIDE via `/ip/hotspot/active/login` — the same
+ * method phpNuxBill uses. This avoids the browser form POST entirely, so it is
+ * immune to captive-portal CSP / mixed-content blocks and works when the portal
+ * origin (e.g. http://10.77.0.1) differs from the router login URL. The device
+ * must be present in the hotspot host table, i.e. actually associated with the
+ * Wi-Fi; if it is not (phone on mobile data, page closed) we return `needs_wifi`
+ * so the caller can wait for the reconnect instead of reporting a hard failure.
+ */
+export async function directLoginHotspotClient(opts: {
+  router: any; mac: string; username: string; password: string; preferredServer?: string;
+}): Promise<DirectLoginResult> {
+  const { router } = opts;
+  const mac = normalizeMac(opts.mac);
+  if (!router) return { ok: false, connected: false, error: 'No enabled MikroTik router is registered' };
+  if (!isValidMac(mac)) return { ok: false, connected: false, error: 'A valid client MAC address is required' };
+  if (!opts.username || !opts.password) return { ok: false, connected: false, error: 'Missing router credentials' };
+  const api = await acquireMikrotikApi(router, 'API').catch(() => null);
+  if (!api) return { ok: false, connected: false, error: 'Router API unavailable' };
+  let ok = false;
+  try {
+    // Already online? mac-cookie auto-login may have beaten us to it. Scan the
+    // active table in JS (case-insensitive MAC match) rather than trusting a
+    // filter that could be case-sensitive.
+    const activeRows: any[] = await rosPrint(api, '/ip/hotspot/active/print').catch(() => []);
+    const active = activeRows.filter((a: any) => normalizeMac(String(a['mac-address'] || '')) === mac);
+    if (active.length) {
+      ok = true;
+      return { ok: true, connected: true, already_connected: true, ip: String(active[0].address || ''), server: String(active[0].server || '') };
+    }
+    const host = await findHotspotHostByMac(api, mac, opts.preferredServer);
+    if (!host) {
+      // Not associated with the hotspot: mobile data / page closed. Not an error.
+      return { ok: true, connected: false, needs_wifi: true };
+    }
+    const ip = host.toAddress || host.address;
+    if (!ip) return { ok: false, connected: false, error: 'Hotspot host has no IP address yet — retry in a moment', ip };
+    try {
+      await api.write('/ip/hotspot/active/login', [
+        `=user=${opts.username}`, `=password=${opts.password}`, `=ip=${ip}`, `=mac-address=${routerMac(mac)}`,
+      ]);
+      ok = true;
+      return { ok: true, connected: true, ip, server: host.server };
+    } catch (e: any) {
+      const msg = String(e?.message || e || '');
+      if (/already/i.test(msg)) { ok = true; return { ok: true, connected: true, already_connected: true, ip, server: host.server }; }
+      logger.warn({ mac, ip, err: msg }, '[HotspotPortal] active/login failed');
+      return { ok: false, connected: false, error: `Router rejected the login: ${msg}`, ip, server: host.server };
+    }
+  } finally {
+    await releaseMikrotikApi(router, api, ok, 'API');
+  }
+}
+
 /** Record (or refresh) a portal session row after a successful login. */
 export async function recordHotspotSession(a: {
   auth_type: 'VOUCHER' | 'MOBILE'; voucher_id?: string | null; portal_user_id?: string | null;

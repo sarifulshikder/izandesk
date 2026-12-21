@@ -27,7 +27,7 @@
 import crypto = require('crypto');
 import { pool } from '../db';
 import { getKernel } from '../kernel/kernel-instance';
-import { resolveHotspotRouter, normalizeMac, provisionHotspotSession, recordHotspotSession } from './hotspot-portal';
+import { resolveHotspotRouter, normalizeMac, provisionHotspotSession, recordHotspotSession, directLoginHotspotClient } from './hotspot-portal';
 import { acquireMikrotikApi, releaseMikrotikApi } from './mikrotik-manager';
 import { rosPrint } from './mikrotik';
 import { addValidity } from './settings';
@@ -39,10 +39,21 @@ import { logger } from '../infra/logger';
  *  never leak into the Wi-Fi Buy tab). */
 export const HOTSPOT_PACKAGE_PROFILE = (process.env.HOTSPOT_PACKAGE_PROFILE || 'hs888').trim() || 'hs888';
 
-/** Address list + rule tag for the gateway pass-through (bKash checkout +
- *  portal callback must be reachable while the client is still unauthenticated). */
+/** LEGACY address-list + rule tag for the old IP-based gateway pass-through.
+ *  Kept only so existing admin UI / cleanup tooling can reference it; the live
+ *  flow now uses native MikroTik walled-garden entries (see below). */
 export const PAY_LIST = 'izn-pay-allow';
 export const PAY_TAG = 'IzanDesk-HotspotPay';
+
+/** Comment prefix for walled-garden entries IzanDesk owns. The manager only
+ *  adds/removes entries carrying this prefix, so phpNuxBill (or manual) entries
+ *  are never touched. */
+export const WG_TAG = 'IzanDesk:walled-garden';
+/** Private portal origin served to unauthenticated clients over plain HTTP.
+ *  The hub DNATs 10.77.0.1:80 -> izandesk-web:3000 and a single native
+ *  /ip/hotspot/walled-garden/ip rule lets unauth clients reach it. */
+export const HOTSPOT_PORTAL_IP = (process.env.HOTSPOT_PORTAL_IP || '10.77.0.1').trim() || '10.77.0.1';
+export const HOTSPOT_PORTAL_PORT = Number(process.env.HOTSPOT_PORTAL_PORT || 80) || 80;
 
 function httpError(status: number, message: string) {
   return Object.assign(new Error(message), { status });
@@ -89,202 +100,149 @@ export async function listHotspotPackages() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Router pass-through: let UNAUTHENTICATED hotspot clients reach the  */
-/* payment gateway (HTTPS) and the portal callback, instead of the    */
-/* hotspot hijack/reset. Managed entirely by izandesk, idempotent.    */
+/* Native hotspot walled-garden: let UNAUTHENTICATED clients reach the */
+/* payment gateway + the portal, instead of the hotspot hijack/reset. */
+/* RouterOS matches /ip/hotspot/walled-garden by host name for BOTH    */
+/* HTTP and HTTPS (HTTPS via TLS SNI), so rotating CDN edge IPs are    */
+/* handled natively — no DNS resolution, address lists or firewall     */
+/* rule ordering. Managed entirely by izandesk, idempotent.            */
 /* ------------------------------------------------------------------ */
 
-async function resolveIpv4(hosts: string[]): Promise<string[]> {
-  const dns = await import('node:dns');
-  const out: string[] = [];
-  for (const h of hosts) {
-    const host = String(h || '').trim().toLowerCase();
-    if (!host) continue;
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) { if (!out.includes(host)) out.push(host); continue; }
-    // Gateways sit behind CDNs with multiple rotating A records: resolve ALL
-    // of them (one retry on a transient resolver failure) so the pass-through
-    // covers every edge the customer's browser may land on.
-    let addrs: string[] = [];
-    for (let attempt = 0; attempt < 2 && !addrs.length; attempt++) {
-      try {
-        const all = await dns.promises.lookup(host, { family: 4, all: true });
-        addrs = all.map((a) => a.address);
-      } catch {
-        if (attempt === 0) await new Promise((r) => setTimeout(r, 750));
-      }
-    }
-    if (!addrs.length) logger.warn({ host }, '[HotspotPurchase] hostname did not resolve; pass-through may be incomplete');
-    for (const a of addrs) if (!out.includes(a)) out.push(a);
-  }
-  return out;
-}
-
-/** Gateway hosts that are ALWAYS pushed (besides the dynamic checkout host):
- *  the tokenized-checkout document hosts (sandbox + live) and the customer
- *  validation API the checkout page's JS calls after load — discovered by
- *  probing the sandbox checkout bundles. Override/extend via HOTSPOT_PAY_HOSTS
- *  (comma-separated). When switching to LIVE, re-verify the validation host
- *  (it may differ from the sandbox one) with the same probe. */
-const DEFAULT_PAY_HOSTS = [
+/** Hosts that must ALWAYS be reachable for unauthenticated clients. Probed from
+ *  the live payment.bkash.com document + its JS bundle: the checkout page loads
+ *  Turnstile (challenges.cloudflare.com), the customer-validation API
+ *  (tc-customer-validation.pgw-tc.pay.bka.sh), FingerprintJS (m1.openfpcdn.io)
+ *  and Google Fonts. Wildcards cover subdomains; the bare domain is added too
+ *  because RouterOS `*.x.com` does not match the apex `x.com`. Extend via
+ *  HOTSPOT_PAY_HOSTS (comma-separated). */
+const DEFAULT_WG_HOSTS = [
+  // bKash tokenized checkout (live + sandbox) and its API hosts.
+  'bkash.com', '*.bkash.com',
   'sandbox.payment.bkash.com',
   'payment.bkash.com',
-  // Customer-validation APIs the checkout page's JS calls (probed from the
-  // page bundles): sandbox uses sbpgw-tc, LIVE uses pgw-tc — keep both so a
-  // mode switch never breaks the pass-through.
-  'tc-customer-validation.sbpgw-tc.pay.bka.sh',
-  'tc-customer-validation.pgw-tc.pay.bka.sh',
+  'bka.sh', '*.bka.sh',
   'tokenized.pay.bka.sh',
+  'tc-customer-validation.pgw-tc.pay.bka.sh',
+  'tc-customer-validation.sbpgw-tc.pay.bka.sh',
+  // Cloudflare Turnstile + captcha the checkout page loads.
+  'challenges.cloudflare.com', '*.challenges.cloudflare.com',
+  'ca.cloudflarecaptcha.com',
+  // FingerprintJS device fingerprint the checkout page loads.
+  'm1.openfpcdn.io',
+  // bKash page assets (nice-to-have; keeps the checkout from stalling).
+  'fonts.googleapis.com', 'fonts.gstatic.com',
+  // Our own portal + gateway callback/return host (public HTTPS).
+  'izandesk.duckdns.org',
+  // Hotspot DNS name used by the router login fallback.
+  'wifi.izan.zone',
 ];
 
-/** Hostnames that must stay reachable for unauthenticated hotspot clients:
- *  the gateway checkout host of recent purchases + the portal callback host. */
+/** Hostnames the walled-garden must allow for unauthenticated clients: the fixed
+ *  set + anything from HOTSPOT_PAY_HOSTS + the portal/callab origins + the
+ *  dynamic checkout host of recent purchases. IP literals are skipped (they
+ *  belong in /ip/hotspot/walled-garden/ip, not the host list). */
 export function paymentPassthroughHosts(extra: string[] = []): string[] {
-  const hosts = new Set<string>(DEFAULT_PAY_HOSTS);
-  for (const e of String(process.env.HOTSPOT_PAY_HOSTS || '').split(',')) {
-    const s = e.trim();
-    if (s) hosts.add(s.toLowerCase());
-  }
+  const hosts = new Set<string>(DEFAULT_WG_HOSTS);
+  const add = (s: string) => {
+    const h = String(s || '').trim().toLowerCase();
+    if (!h) return;
+    // Skip bare IPs here — the host walled-garden matches names, not addresses.
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return;
+    hosts.add(h);
+  };
+  for (const e of String(process.env.HOTSPOT_PAY_HOSTS || '').split(',')) add(e);
   for (const e of extra) {
     const s = String(e || '').trim();
     if (!s) continue;
-    try { const u = new URL(s); if (u.hostname) hosts.add(u.hostname.toLowerCase()); }
-    catch { if (/^[a-z0-9.-]+$/i.test(s)) hosts.add(s.toLowerCase()); } // bare hostname
+    try { const u = new URL(s); if (u.hostname) add(u.hostname); }
+    catch { if (/^[a-z0-9.*-]+$/i.test(s)) add(s); } // bare hostname / wildcard
   }
-  for (const env of [process.env.PUBLIC_BASE_URL, process.env.PORTAL_URL]) {
-    try { const u = new URL(String(env || '')); if (u.hostname) hosts.add(u.hostname); } catch {}
+  for (const env of [process.env.PUBLIC_BASE_URL, process.env.PORTAL_URL, process.env.CAPTIVE_PORTAL_BASE_URL]) {
+    try { const u = new URL(String(env || '')); if (u.hostname) add(u.hostname); } catch {}
   }
-  hosts.add('izandesk.duckdns.org');
   return [...hosts];
 }
 
-interface PassthroughRuleSpec {
-  chain: string;
-  comment: string;
-  params: string[];
-  /** Marks a rule that must sit ABOVE the dynamic hotspot jump for its chain. */
-  anchor: (r: any) => boolean;
-}
-
-const PASSTHROUGH_RULES: PassthroughRuleSpec[] = [
-  {
-    // dstnat: stop the hotspot redirect for gateway traffic (before the dynamic
-    // `jump-target=hotspot` rule, otherwise the redirect wins).
-    chain: 'dstnat', comment: `${PAY_TAG}:allow-443`,
-    params: ['=chain=dstnat', '=action=accept', '=protocol=tcp', '=dst-port=443', `=dst-address-list=${PAY_LIST}`],
-    anchor: (r) => String(r.chain || '') === 'dstnat' && String(r['jump-target'] || '') === 'hotspot',
-  },
-  {
-    // forward out: client -> gateway (before the dynamic hs-unauth jump that rejects).
-    chain: 'forward', comment: `${PAY_TAG}:forward-out`,
-    params: ['=chain=forward', '=action=accept', '=protocol=tcp', '=dst-port=443', `=dst-address-list=${PAY_LIST}`],
-    anchor: (r) => String(r.chain || '') === 'forward' && String(r['jump-target'] || '') === 'hs-unauth' && /from-client/.test(String(r.hotspot || '')),
-  },
-  {
-    // forward return: gateway -> client responses (established) for the same jump.
-    chain: 'forward', comment: `${PAY_TAG}:forward-ret`,
-    params: ['=chain=forward', '=action=accept', '=protocol=tcp', `=src-address-list=${PAY_LIST}`, '=connection-state=established,related'],
-    anchor: (r) => String(r.chain || '') === 'forward' && String(r['jump-target'] || '') === 'hs-unauth' && /from-client/.test(String(r.hotspot || '')),
-  },
-];
-
 /**
- * Ensure unauthenticated hotspot clients can reach `hostnames` (resolved to
- * IPv4) on tcp/443: address-list entries + ordered accept rules. Safe to call
- * on every purchase and from the refresh job; self-heals rule order after a
- * router reboot recreates the dynamic hotspot rules.
+ * Ensure unauthenticated hotspot clients can reach the payment gateway and the
+ * portal, using NATIVE MikroTik walled-garden entries:
+ *   - `/ip/hotspot/walled-garden` host entries (action=allow, dst-host) — matched
+ *     by name for HTTP and HTTPS (SNI), so rotating CDN IPs are handled natively.
+ *   - one `/ip/hotspot/walled-garden/ip` entry (action=accept, tcp 10.77.0.1:80)
+ *     for the private portal origin.
+ * Only entries carrying the IzanDesk WG_TAG comment are managed, so phpNuxBill
+ * or manual entries are never touched. Safe to call on every purchase and from
+ * the refresh job; idempotent.
  */
-export async function ensurePaymentPassthrough(hostnames: string[]): Promise<{ ok: boolean; ips?: string[]; error?: string }> {
+export async function ensureHotspotWalledGarden(hostnames: string[] = []): Promise<{ ok: boolean; hosts?: string[]; error?: string }> {
   const router = await resolveHotspotRouter();
   if (!router) return { ok: false, error: 'No enabled MikroTik router registered' };
   const hosts = paymentPassthroughHosts(hostnames);
-  const ips = await resolveIpv4(hosts);
   const api = await acquireMikrotikApi(router, 'API').catch(() => null);
   if (!api) return { ok: false, error: 'Router API unavailable' };
   let ok = false;
   try {
-    // 1) Address list: diff managed entries against the desired IP set.
-    const entries: any[] = await rosPrint(api, '/ip/firewall/address-list/print', [`?list=${PAY_LIST}`]);
-    const managed = entries.filter((e: any) => String(e.comment || '').startsWith(PAY_TAG));
-    const desired = new Set(ips);
-    for (const e of managed) {
-      if (!desired.has(String(e.address))) await api.write('/ip/firewall/address-list/remove', [`=.id=${e['.id']}`]).catch(() => {});
+    // 1) Host entries: /ip/hotspot/walled-garden (default action=allow).
+    const existing: any[] = await rosPrint(api, '/ip/hotspot/walled-garden/print').catch(() => []);
+    const owned = existing.filter((e: any) => String(e.comment || '').startsWith(WG_TAG));
+    const have = new Set(owned.map((e: any) => String(e['dst-host'] || '').toLowerCase()));
+    for (const h of hosts) {
+      const hl = h.toLowerCase();
+      if (have.has(hl)) continue;
+      await api.write('/ip/hotspot/walled-garden/add', [`=dst-host=${h}`, `=comment=${WG_TAG}:pay`])
+        .catch((e: any) => logger.warn({ host: h, err: e?.message }, '[HotspotPurchase] walled-garden host add failed'));
     }
-    for (const ip of ips) {
-      if (!managed.some((e: any) => String(e.address) === ip)) {
-        await api.write('/ip/firewall/address-list/add', [`=list=${PAY_LIST}`, `=address=${ip}`, `=comment=${PAY_TAG}:auto`, `=timeout=1d`])
-          .catch((e: any) => logger.warn({ ip, err: e?.message }, '[HotspotPurchase] address-list add failed'));
-      }
-    }
-
-    // 2) Rules: create if missing (placed ABOVE the dynamic hotspot anchor from
-    //    the start); re-place them if a router reboot recreated the dynamic
-    //    hotspot rules below the static ones.
-    for (const spec of PASSTHROUGH_RULES) {
-      const all: any[] = spec.chain === 'dstnat'
-        ? await rosPrint(api, '/ip/firewall/nat/print')
-        : await rosPrint(api, '/ip/firewall/filter/print');
-      const table = spec.chain === 'dstnat' ? '/ip/firewall/nat' : '/ip/firewall/filter';
-      const anchorIdx = all.findIndex((r: any) => spec.anchor(r));
-      const anchor = anchorIdx >= 0 ? all[anchorIdx] : null;
-      const placeParams = anchor && anchor['.id'] ? [`=place-before=${anchor['.id']}`] : [];
-      const rule = all.find((r: any) => String(r.comment || '') === spec.comment && String(r.chain || '') === spec.chain);
-      const ruleIdx = rule ? all.findIndex((r: any) => r['.id'] === rule['.id']) : -1;
-      if (!rule) {
-        await api.write(`${table}/add`, [...spec.params, `=comment=${spec.comment}`, ...placeParams])
-          .catch((e: any) => logger.warn({ comment: spec.comment, err: e?.message }, '[HotspotPurchase] rule add failed'));
-      } else if (anchor && ruleIdx >= 0 && ruleIdx > anchorIdx) {
-        // Order broke (dynamic rules were recreated below the static rule):
-        // remove + re-add placed before the anchor.
-        await api.write(`${table}/remove`, [`=.id=${rule['.id']}`]).catch(() => {});
-        await api.write(`${table}/add`, [...spec.params, `=comment=${spec.comment}`, ...placeParams])
-          .catch((e: any) => logger.warn({ comment: spec.comment, err: e?.message }, '[HotspotPurchase] rule re-place failed'));
-      }
+    // 2) Portal IP entry: /ip/hotspot/walled-garden/ip (action=accept, tcp :80).
+    const ipEntries: any[] = await rosPrint(api, '/ip/hotspot/walled-garden/ip/print').catch(() => []);
+    const ipOwned = ipEntries.filter((e: any) => String(e.comment || '').startsWith(WG_TAG));
+    const ipHave = ipOwned.some((e: any) =>
+      String(e['dst-address'] || '').split('/')[0] === HOTSPOT_PORTAL_IP && Number(e['dst-port'] || 0) === HOTSPOT_PORTAL_PORT);
+    if (!ipHave) {
+      await api.write('/ip/hotspot/walled-garden/ip/add', [
+        '=action=accept', '=protocol=tcp', `=dst-address=${HOTSPOT_PORTAL_IP}`, `=dst-port=${HOTSPOT_PORTAL_PORT}`,
+        `=comment=${WG_TAG}:portal-ip`,
+      ]).catch((e: any) => logger.warn({ err: e?.message }, '[HotspotPurchase] walled-garden portal-ip add failed'));
     }
     ok = true;
-    return { ok: true, ips };
+    return { ok: true, hosts };
   } catch (e: any) {
-    logger.error({ err: e?.message || String(e) }, '[HotspotPurchase] passthrough ensure failed');
+    logger.error({ err: e?.message || String(e) }, '[HotspotPurchase] walled-garden ensure failed');
     return { ok: false, error: e?.message || String(e) };
   } finally {
     await releaseMikrotikApi(router, api, ok, 'API');
   }
 }
 
-/** Periodic self-heal: re-push pass-through for hosts of recent PENDING
- *  purchases (covers router reboots recreating dynamic hotspot rules). */
+/** Periodic self-heal: re-assert the walled-garden for hosts of recent PENDING
+ *  purchases (covers a router reset/reboot that wipes walled-garden entries). */
 export async function runHotspotPassthroughRefresh(): Promise<void> {
   const r = await pool.query(
     `SELECT DISTINCT checkout_url FROM hotspot_purchases
       WHERE status='PENDING' AND created_at > now() - interval '6 hours' AND checkout_url IS NOT NULL`,
   ).catch(() => ({ rows: [] as any[] }));
   const extra = (r.rows || []).map((x: any) => String(x.checkout_url)).filter(Boolean);
-  const res = await ensurePaymentPassthrough(extra);
-  if (!res.ok) logger.warn({ error: res.error }, '[HotspotPurchase] passthrough refresh skipped');
+  const res = await ensureHotspotWalledGarden(extra);
+  if (!res.ok) logger.warn({ error: res.error }, '[HotspotPurchase] walled-garden refresh skipped');
 }
 
 /* ------------------------------------------------------------------ */
 /* Purchase lifecycle                                                  */
 /* ------------------------------------------------------------------ */
 
-/** Origin allowlist for the post-payment return URL. The voucher code is never
- *  placed in the URL, but a poisoned redirect could still leak the payment ref,
- *  so only known portal hosts are accepted. */
-function safePortalOrigin(requestOrigin?: string | null): string {
-  const allowed = new Set<string>();
-  for (const env of [process.env.PUBLIC_BASE_URL, process.env.PORTAL_URL]) {
-    try { allowed.add(new URL(String(env || '')).origin); } catch {}
+/** Public HTTPS origin for the post-payment return URL. The phone may be on
+ *  mobile data (bKash app switch) or have roamed off the Wi-Fi during checkout,
+ *  so a private portal origin would be unreachable there; the public host is also
+ *  in the walled garden, so it still works while unauthenticated on the Wi-Fi.
+ *  Only known/public portal hosts are used — never the request's raw Host. */
+function publicPortalOrigin(): string {
+  for (const env of [process.env.PUBLIC_BASE_URL, process.env.PORTAL_URL, process.env.CAPTIVE_PORTAL_BASE_URL]) {
+    try {
+      const o = new URL(String(env || '')).origin;
+      if (/^https:\/\//i.test(o)) return o;
+    } catch {}
   }
-  allowed.add('https://izandesk.duckdns.org');
-  allowed.add('http://izandesk.duckdns.org');
-  try {
-    if (requestOrigin) {
-      const o = new URL(String(requestOrigin)).origin;
-      // The captive page is served over plain HTTP through the hotspot proxy;
-      // accept the request's own origin when it is a portal-ish host.
-      if (/^https?:\/\/(izandesk\.duckdns\.org|wifi\.izan\.zone)(:\d+)?$/i.test(String(requestOrigin))) return o;
-    }
-  } catch {}
-  return [...allowed][0] || 'https://izandesk.duckdns.org';
+  // Fall back to the canonical public host over HTTPS.
+  return 'https://izandesk.duckdns.org';
 }
 
 function checkoutHostOf(url: string | null | undefined): string | null {
@@ -322,7 +280,7 @@ export async function startHotspotPurchase(input: {
   login_url?: string | null; dst?: string | null;
 }): Promise<{
   ok: true; payment_ref: string; amount: number; currency: string; gateway: string; mode: string;
-  simulated: boolean; checkout_url: string | null; passthrough_warning?: string;
+  simulated: boolean; checkout_url: string | null; walled_garden_warning?: string; passthrough_warning?: string;
   package: { id: string; name: string; price: number; validity: string };
 }> {
   const mac = normalizeMac(input.mac);
@@ -380,13 +338,14 @@ export async function startHotspotPurchase(input: {
   const simulateAllowed = mode === 'SANDBOX' && (process.env.NODE_ENV !== 'production' || /^(1|true|yes)$/i.test(String(process.env.PORTAL_SANDBOX_CHECKOUT || process.env.ALLOW_SANDBOX_CHECKOUT || '')));
 
   const payment_ref = `HOTSPOT-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-  const origin = safePortalOrigin(input.requestOrigin);
-  // Plain-HTTP portal return: the phone is unauthenticated and the walled
-  // garden serves izandesk over HTTP; https would need the pass-through up first.
-  const httpOrigin = origin.startsWith('https://') ? origin.replace(/^https:/, 'http:') : origin;
+  // Post-payment return goes to the PUBLIC HTTPS portal (see publicPortalOrigin):
+  // the phone may be on mobile data after the bKash app switch, where a private
+  // 10.77.0.1 origin would be unreachable. The public host is walled-garden
+  // allowed, so it also works while the phone is still unauthenticated on Wi-Fi.
+  const publicOrigin = publicPortalOrigin();
   const lu = safeLoginTarget(input.login_url);
   const ds = safeLoginTarget(input.dst);
-  const returnUrl = `${httpOrigin}/hotspot-login?mac=${encodeURIComponent(mac)}&purchase=${encodeURIComponent(payment_ref)}`
+  const returnUrl = `${publicOrigin}/hotspot-login?mac=${encodeURIComponent(mac)}&purchase=${encodeURIComponent(payment_ref)}`
     + (lu ? `&login_url=${encodeURIComponent(lu)}` : '') + (ds ? `&dst=${encodeURIComponent(ds)}` : '');
 
   // PENDING payment row FIRST (binds the payment_ref to any provider callback
@@ -418,9 +377,13 @@ export async function startHotspotPurchase(input: {
     try {
       checkout = await plugin.createCheckoutSession({
         amount, paymentRef: payment_ref, currency: 'BDT',
-        // payerReference: the device MAC doubles as the walk-in reference;
-        // bKash only requires a <=20 char string.
-        subscriber: { phone: mac.replace(/:/g, ''), client_code: mac, username: mac },
+        // payerReference: bKash expects a MOBILE-NUMBER-shaped reference here.
+        // The device MAC is not usable for that, and the plugin's own fallback
+        // would be the (non-numeric) payment_ref — send a syntactically valid
+        // BD placeholder instead. The unique per-transaction reference is
+        // merchantInvoiceNumber (payment_ref), which bKash keys callbacks on.
+        // TODO: collect the customer's bKash number in the Buy UI and use it.
+        subscriber: { phone: '01700000000' },
         returnUrl,
         mode, config: cfg?.config || {}, credentials: cfg?.credentials || {}, webhookSecret: cfg?.webhook_secret || null,
         metadata: { purpose: 'HOTSPOT_VOUCHER', package_id: pkg.id, package_name: pkg.name, mac },
@@ -443,27 +406,29 @@ export async function startHotspotPurchase(input: {
     [payment_ref, checkoutUrl, JSON.stringify({ paymentID: checkout?.paymentID || null, simulated, checkout_host: checkoutHost })]).catch(() => {});
   await pool.query(`UPDATE hotspot_purchases SET checkout_url=$2, updated_at=now() WHERE payment_ref=$1`, [payment_ref, checkoutUrl]).catch(() => {});
 
-  // Make the gateway + portal callback reachable for this still-unauthenticated
-  // client. Best-effort: a failure does not block the checkout (the refresh job
-  // and purchase-status polling re-push), but the page gets a warning hint.
-  let passthroughWarning: string | undefined;
-  const pt = await ensurePaymentPassthrough(checkoutHost ? [checkoutHost] : []);
-  if (!pt.ok) {
-    passthroughWarning = `Network access for the payment page is still being prepared (${pt.error || 'router unreachable'}). If bKash does not load, wait a few seconds and try again.`;
-    logger.warn({ payment_ref, error: pt.error }, '[HotspotPurchase] passthrough not ready');
+  // Make the gateway + portal reachable for this still-unauthenticated client via
+  // native walled-garden entries. Best-effort: a failure does not block the
+  // checkout (the refresh job and purchase-status polling re-assert), but the
+  // page gets a warning hint.
+  let walledGardenWarning: string | undefined;
+  const wg = await ensureHotspotWalledGarden(checkoutHost ? [checkoutHost] : []);
+  if (!wg.ok) {
+    walledGardenWarning = `Network access for the payment page is still being prepared (${wg.error || 'router unreachable'}). If bKash does not load, wait a few seconds and try again.`;
+    logger.warn({ payment_ref, error: wg.error }, '[HotspotPurchase] walled-garden not ready');
   }
 
   return {
     ok: true, payment_ref, amount, currency: 'BDT', gateway, mode, simulated,
-    checkout_url: checkoutUrl, passthrough_warning: passthroughWarning,
+    checkout_url: checkoutUrl, walled_garden_warning: walledGardenWarning, passthrough_warning: walledGardenWarning,
     package: { id: pkg.id, name: pkg.name, price: amount, validity: validityLabel(pkg) },
   };
 }
 
-async function nextVoucherCode(): Promise<string> {
+type QueryRunner = { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> };
+async function nextVoucherCode(runner: QueryRunner = pool): Promise<string> {
   for (let i = 0; i < 8; i++) {
     const code = `HZ${crypto.randomBytes(5).toString('hex').toUpperCase()}`; // HZ = hotspot online purchase
-    const exists = await pool.query('SELECT 1 FROM hotspot_vouchers WHERE code=$1', [code]);
+    const exists = await runner.query('SELECT 1 FROM hotspot_vouchers WHERE code=$1', [code]);
     if (!exists.rows.length) return code;
   }
   throw httpError(500, 'Could not generate a unique voucher code');
@@ -476,47 +441,85 @@ async function nextVoucherCode(): Promise<string> {
  * Called from the bKash callback route after bKash `execute` verified the money.
  */
 export async function completeHotspotPurchase(pr: any, exec: any, payerNumber?: string | null): Promise<{ voucher_code?: string; provisioned?: boolean; error?: string }> {
-  const purR = await pool.query('SELECT * FROM hotspot_purchases WHERE payment_ref=$1 ORDER BY created_at DESC LIMIT 1', [pr.payment_ref]);
-  const purchase = purR.rows[0];
-  if (!purchase) return { error: `No hotspot purchase for ${pr.payment_ref}` };
-  if (String(purchase.status).toUpperCase() === 'PAID') {
-    const v = purchase.voucher_id ? (await pool.query('SELECT code FROM hotspot_vouchers WHERE id=$1', [purchase.voucher_id])).rows[0] : null;
-    return { voucher_code: v?.code, provisioned: true };
-  }
-  const mac = normalizeMac(String(pr.gateway_response?.mac || purchase.mac_address || ''));
-  if (!mac) return { error: 'Purchase has no client MAC' };
-  const pkg = purchase.package_id ? (await pool.query('SELECT * FROM bandwidth_packages WHERE id=$1', [purchase.package_id])).rows[0] : null;
-  const profile = String(pkg?.profile_name || HOTSPOT_PACKAGE_PROFILE).trim() || HOTSPOT_PACKAGE_PROFILE;
-
   const trxId = exec?.trxID || exec?.trxId || exec?.transactionId || null;
-  const code = await nextVoucherCode();
-  const hours = validityToHours(pkg);
-  const expires = pkg
-    ? addValidity(new Date(), Math.max(1, Math.floor(Number(pkg.validity_value) || 1)), String(pkg.validity_unit || 'DAYS'))
-    : new Date(Date.now() + (hours || 24) * 3600_000);
-  const voucher = (await pool.query(
-    `INSERT INTO hotspot_vouchers(batch_no, code, plan_name, package_name, price, duration_hours, status, activated_at, expires_at, mac_address, notes)
-     VALUES('HOTSPOT-ONLINE',$1,$2,$3,$4,$5,'ACTIVE',now(),$6,$7,$8) RETURNING id`,
-    [code, pkg?.name || null, profile, Number(purchase.amount || pr.amount || 0), hours, expires.toISOString(), mac,
-     `bKash purchase ${pr.payment_ref}${trxId ? ` (trx ${trxId})` : ''}`],
-  )).rows[0];
+
+  // Critical section in ONE transaction with a row lock on the purchase: two
+  // concurrent gateway callbacks (browser retry / provider retry) can never mint
+  // two vouchers or mark the purchase PAID twice. Router provisioning stays
+  // outside (best-effort) so a slow/unreachable router never holds the lock.
+  const client = await pool.connect();
+  let voucherId: string;
+  let code: string;
+  let mac: string;
+  let profile: string;
+  let expiresIso: string;
+  let planName: string | null = null;
+  try {
+    await client.query('BEGIN');
+    const purR = await client.query('SELECT * FROM hotspot_purchases WHERE payment_ref=$1 ORDER BY created_at DESC LIMIT 1 FOR UPDATE', [pr.payment_ref]);
+    const purchase = purR.rows[0];
+    if (!purchase) { await client.query('ROLLBACK'); return { error: `No hotspot purchase for ${pr.payment_ref}` }; }
+    if (String(purchase.status).toUpperCase() === 'PAID') {
+      await client.query('COMMIT');
+      const v = purchase.voucher_id ? (await pool.query('SELECT code FROM hotspot_vouchers WHERE id=$1', [purchase.voucher_id])).rows[0] : null;
+      return { voucher_code: v?.code, provisioned: true };
+    }
+    mac = normalizeMac(String(pr.gateway_response?.mac || purchase.mac_address || ''));
+    if (!mac) { await client.query('ROLLBACK'); return { error: 'Purchase has no client MAC' }; }
+    const pkg = purchase.package_id ? (await client.query('SELECT * FROM bandwidth_packages WHERE id=$1', [purchase.package_id])).rows[0] : null;
+    profile = String(pkg?.profile_name || HOTSPOT_PACKAGE_PROFILE).trim() || HOTSPOT_PACKAGE_PROFILE;
+    planName = pkg?.name || null;
+
+    code = await nextVoucherCode(client);
+    const hours = validityToHours(pkg);
+    const expires = pkg
+      ? addValidity(new Date(), Math.max(1, Math.floor(Number(pkg.validity_value) || 1)), String(pkg.validity_unit || 'DAYS'))
+      : new Date(Date.now() + (hours || 24) * 3600_000);
+    expiresIso = expires.toISOString();
+    const voucher = (await client.query(
+      `INSERT INTO hotspot_vouchers(batch_no, code, plan_name, package_name, price, duration_hours, status, activated_at, expires_at, mac_address, notes)
+       VALUES('HOTSPOT-ONLINE',$1,$2,$3,$4,$5,'ACTIVE',now(),$6,$7,$8) RETURNING id`,
+      [code, planName, profile, Number(purchase.amount || pr.amount || 0), hours, expiresIso, mac,
+       `bKash purchase ${pr.payment_ref}${trxId ? ` (trx ${trxId})` : ''}`],
+    )).rows[0];
+    voucherId = voucher.id;
+
+    // Provisioning is recorded AFTER commit below; here we only flip the money +
+    // purchase state so the voucher exists exactly once.
+    await client.query(
+      `UPDATE payments SET status='COMPLETED', trx_id=COALESCE($2,trx_id), payer_number=COALESCE($3,payer_number), verified_at=now(),
+         gateway_response=COALESCE(gateway_response,'{}'::jsonb) || $4::jsonb, updated_at=now()
+       WHERE payment_ref=$1`,
+      [pr.payment_ref, trxId, payerNumber || null,
+       JSON.stringify({ paymentID: pr.gateway_response?.paymentID || null, trxID: trxId, hotspot_completed_at: new Date().toISOString() })]);
+    await client.query(
+      `UPDATE hotspot_purchases SET status='PAID', voucher_id=$2, trx_id=COALESCE($3,trx_id), payer_number=COALESCE($4,payer_number), updated_at=now()
+       WHERE id=$1`,
+      [purchase.id, voucherId, trxId, payerNumber || null]);
+    await client.query('COMMIT');
+  } catch (e: any) {
+    try { await client.query('ROLLBACK'); } catch { /* already closed */ }
+    logger.error({ payment_ref: pr.payment_ref, err: e?.message || String(e) }, '[HotspotPurchase] completion transaction failed');
+    return { error: e?.message || String(e) };
+  } finally {
+    client.release();
+  }
 
   // Pre-provision the MAC-bound router user so the phone auto-connects without
   // typing anything. Best-effort: if the router is briefly unreachable the
-  // voucher still works from the sign-in page (login provisions on demand).
+  // voucher still works from the sign-in page (/connect re-provisions on demand).
   let provisioned = false;
   try {
     const router = await resolveHotspotRouter();
-    const prov = await provisionHotspotSession({ router, mac, profile, label: `Voucher ${code}`, expiresAt: expires.toISOString() });
+    const prov = await provisionHotspotSession({ router, mac, profile, label: `Voucher ${code}`, expiresAt: expiresIso });
     if (prov.ok) {
       provisioned = true;
-      // ASSIGNED: voucher minted + router user created, but the HTTP login has
-      // not happened yet. The login page flips it to ACTIVE on first login —
-      // and a page load with this state auto-connects the phone hands-free.
+      // ASSIGNED: voucher minted + router user created, but the login has not
+      // happened yet. /connect (or a portal page load) flips it to ACTIVE.
       await recordHotspotSession({
-        auth_type: 'VOUCHER', voucher_id: voucher.id, router_id: router?.id || null,
+        auth_type: 'VOUCHER', voucher_id: voucherId, router_id: router?.id || null,
         router_username: prov.router_username, mac, label: `Voucher ${code}`,
-        profile: prov.profile, plan_name: pkg?.name || null, expires_at: expires.toISOString(),
+        profile: prov.profile, plan_name: planName, expires_at: expiresIso,
         status: 'ASSIGNED',
       });
     } else {
@@ -526,16 +529,10 @@ export async function completeHotspotPurchase(pr: any, exec: any, payerNumber?: 
     logger.warn({ payment_ref: pr.payment_ref, err: e?.message }, '[HotspotPurchase] pre-provision error; voucher usable via sign-in page');
   }
 
+  // Record whether provisioning succeeded on the payment row (informational).
   await pool.query(
-    `UPDATE payments SET status='COMPLETED', trx_id=COALESCE($2,trx_id), payer_number=COALESCE($3,payer_number), verified_at=now(),
-       gateway_response=COALESCE(gateway_response,'{}'::jsonb) || $4::jsonb, updated_at=now()
-     WHERE payment_ref=$1`,
-    [pr.payment_ref, trxId, payerNumber || null,
-     JSON.stringify({ paymentID: pr.gateway_response?.paymentID || null, trxID: trxId, hotspot_completed_at: new Date().toISOString(), provisioned })]);
-  await pool.query(
-    `UPDATE hotspot_purchases SET status='PAID', voucher_id=$2, trx_id=COALESCE($3,trx_id), payer_number=COALESCE($4,payer_number), updated_at=now()
-     WHERE id=$1`,
-    [purchase.id, voucher.id, trxId, payerNumber || null]);
+    `UPDATE payments SET gateway_response=COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE payment_ref=$1`,
+    [pr.payment_ref, JSON.stringify({ provisioned })]).catch(() => {});
 
   logger.info({ payment_ref: pr.payment_ref, code, mac, provisioned }, '[HotspotPurchase] purchase completed');
   return { voucher_code: code, provisioned };
@@ -544,17 +541,17 @@ export async function completeHotspotPurchase(pr: any, exec: any, payerNumber?: 
 /**
  * Latest purchase for a MAC — used by the login page ON LOAD (no ?purchase=
  * return): if the customer already paid (e.g. the payment finished while the
- * page was closed / the phone locked) but never completed the HTTP login, the
- * page auto-connects with the minted voucher code. The code is only handed out
- * while the session is still ASSIGNED (login not done yet), so a logged-in
- * customer never re-exposes it on later page loads.
+ * page was closed / the phone locked) but was never logged in, the page calls
+ * /connect with the payment_ref to finish hands-free. The voucher code is NEVER
+ * returned here (a MAC is not a secret); /connect re-provisions + logs in
+ * server-side, so the customer never needs to see or type the code.
  */
 export async function getLatestHotspotPurchase(macRaw: string) {
   const mac = normalizeMac(String(macRaw || ''));
   if (!mac) return null;
   const r = await pool.query(
     `SELECT hp.payment_ref, hp.status, hp.amount, hp.voucher_id, hp.created_at,
-            v.code AS voucher_code, v.status AS voucher_status, v.expires_at AS voucher_expires_at, v.package_name,
+            v.status AS voucher_status, v.expires_at AS voucher_expires_at, v.package_name,
             (SELECT s.status FROM hotspot_sessions s
               WHERE s.mac_address=hp.mac_address AND s.voucher_id=hp.voucher_id
               ORDER BY s.started_at DESC LIMIT 1) AS session_state
@@ -572,18 +569,19 @@ export async function getLatestHotspotPurchase(macRaw: string) {
   // cancelled/expired voucher (or a missing one) must never trigger the
   // "payment received, press connect" flow that dead-ends in a 401.
   const vStatus = String(row.voucher_status || '').toUpperCase();
-  const voucherUsable = !!row.voucher_code && (vStatus === 'ACTIVE' || vStatus === 'AVAILABLE' || vStatus === 'SOLD');
+  const notExpired = !row.voucher_expires_at || new Date(row.voucher_expires_at).getTime() > Date.now();
+  const voucherUsable = !!row.voucher_id && (vStatus === 'ACTIVE' || vStatus === 'AVAILABLE' || vStatus === 'SOLD') && notExpired;
   const offerLogin = paid && !loginDone && voucherUsable;
   if (offerLogin) {
-    // Self-heal the pass-through while a completed purchase still awaits login.
-    void ensurePaymentPassthrough([]).catch(() => {});
+    // Self-heal the walled garden while a completed purchase still awaits login.
+    void ensureHotspotWalledGarden([]).catch(() => {});
   }
   return {
     ok: true,
+    payment_ref: row.payment_ref,
     status: row.status,
     paid,
     auto_login: offerLogin,
-    voucher_code: offerLogin ? row.voucher_code : null,
     voucher_status: row.voucher_status || null,
     voucher_expires_at: row.voucher_expires_at || null,
     profile: row.package_name || null,
@@ -594,15 +592,19 @@ export async function getLatestHotspotPurchase(macRaw: string) {
 }
 
 /** Poll for a purchase by (mac, payment_ref). The mac binds the caller to the
- *  purchase; the voucher code is only ever returned to the owning MAC. */
+ *  purchase. The voucher code is NEVER returned; once PAID the page calls
+ *  /connect, which logs the device in server-side. */
 export async function getHotspotPurchaseStatus(macRaw: string, ref: string) {
   const mac = normalizeMac(String(macRaw || ''));
   const paymentRef = String(ref || '').trim();
   if (!mac || !paymentRef) return null;
   const r = await pool.query(
-    `SELECT hp.status, hp.amount, hp.trx_id, hp.checkout_url, hp.created_at, hp.updated_at,
-            v.code AS voucher_code, v.expires_at AS voucher_expires_at, v.package_name,
-            p.status AS payment_status
+    `SELECT hp.status, hp.amount, hp.trx_id, hp.checkout_url, hp.created_at, hp.updated_at, hp.voucher_id,
+            v.expires_at AS voucher_expires_at, v.package_name,
+            p.status AS payment_status,
+            (SELECT s.status FROM hotspot_sessions s
+              WHERE s.mac_address=hp.mac_address AND s.voucher_id=hp.voucher_id
+              ORDER BY s.started_at DESC LIMIT 1) AS session_state
        FROM hotspot_purchases hp
        LEFT JOIN hotspot_vouchers v ON v.id=hp.voucher_id
        LEFT JOIN payments p ON p.payment_ref=hp.payment_ref
@@ -611,20 +613,100 @@ export async function getHotspotPurchaseStatus(macRaw: string, ref: string) {
   );
   const row = r.rows[0];
   if (!row) return null;
-  // Self-heal: while a purchase is still pending, keep the pass-through fresh
+  // Self-heal: while a purchase is still pending, keep the walled garden fresh
   // (cheap + idempotent; covers a router reboot between purchase and payment).
   if (String(row.status).toUpperCase() === 'PENDING') {
-    void ensurePaymentPassthrough(checkoutHostOf(row.checkout_url) ? [checkoutHostOf(row.checkout_url)!] : []).catch(() => {});
+    void ensureHotspotWalledGarden(checkoutHostOf(row.checkout_url) ? [checkoutHostOf(row.checkout_url)!] : []).catch(() => {});
   }
+  const status = String(row.status || '').toUpperCase();
   return {
     ok: true,
     status: row.status,
+    paid: status === 'PAID',
     amount: Number(row.amount || 0),
     currency: 'BDT',
     trx_id: row.trx_id,
-    voucher_code: row.voucher_code || null,
     voucher_expires_at: row.voucher_expires_at || null,
     profile: row.package_name || null,
+    session_state: row.session_state || null,
     created_at: row.created_at,
   };
+}
+
+/**
+ * Finish a PAID hotspot purchase: re-provision the MAC-bound router user (which
+ * also self-heals a missing user / rotates the password) and log the device in
+ * server-side via /ip/hotspot/active/login. Returns:
+ *   { ok:true, connected:true }               — device is online.
+ *   { ok:true, connected:false, needs_wifi }  — paid, device not on the Wi-Fi.
+ *   { ok:false, code, message }               — not paid / expired / error.
+ * Never returns the voucher code. Idempotent: an already-connected device is a
+ * success (already_connected).
+ */
+export async function connectHotspotPurchase(macRaw: string, paymentRefRaw: string): Promise<{
+  ok: boolean; connected?: boolean; needs_wifi?: boolean; already_connected?: boolean;
+  code?: string; message?: string; session_id?: string; profile?: string; plan_name?: string | null; expires_at?: string | null;
+}> {
+  const mac = normalizeMac(String(macRaw || ''));
+  const paymentRef = String(paymentRefRaw || '').trim();
+  if (!mac || !/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(mac)) return { ok: false, code: 'bad_mac', message: 'A valid client MAC address is required' };
+  if (!paymentRef) return { ok: false, code: 'bad_ref', message: 'payment_ref is required' };
+
+  const r = await pool.query(
+    `SELECT hp.id, hp.mac_address, hp.status, hp.package_id, hp.voucher_id, hp.amount,
+            v.code AS voucher_code, v.status AS voucher_status, v.expires_at AS voucher_expires_at,
+            v.package_name AS voucher_package, bp.name AS package_name, bp.profile_name AS package_profile,
+            (SELECT s.id FROM hotspot_sessions s
+              WHERE s.mac_address=hp.mac_address AND s.voucher_id=hp.voucher_id
+              ORDER BY s.started_at DESC LIMIT 1) AS session_id
+       FROM hotspot_purchases hp
+       LEFT JOIN hotspot_vouchers v ON v.id=hp.voucher_id
+       LEFT JOIN bandwidth_packages bp ON bp.id=hp.package_id
+      WHERE hp.payment_ref=$1 AND hp.mac_address=$2`,
+    [paymentRef, mac],
+  );
+  const row = r.rows[0];
+  if (!row) return { ok: false, code: 'not_found', message: 'Purchase not found' };
+  if (String(row.status).toUpperCase() !== 'PAID') {
+    return { ok: false, code: 'not_paid', message: 'This purchase is not paid yet' };
+  }
+  if (!row.voucher_id) return { ok: false, code: 'no_voucher', message: 'No voucher was issued for this purchase — contact support' };
+  const vStatus = String(row.voucher_status || '').toUpperCase();
+  if (vStatus === 'CANCELLED') return { ok: false, code: 'cancelled', message: 'This voucher has been cancelled' };
+  if (row.voucher_expires_at && new Date(row.voucher_expires_at).getTime() <= Date.now()) {
+    return { ok: false, code: 'expired', message: 'This voucher has expired — contact support' };
+  }
+
+  const router = await resolveHotspotRouter();
+  if (!router) return { ok: false, code: 'no_router', message: 'No router is registered to provision hotspot access' };
+  const profile = String(row.package_profile || HOTSPOT_PACKAGE_PROFILE).trim() || HOTSPOT_PACKAGE_PROFILE;
+  const expiresAt = row.voucher_expires_at ? new Date(row.voucher_expires_at).toISOString() : null;
+
+  // Re-provision: rotates the password we need for active/login and self-heals a
+  // router user that went missing (reboot / manual removal).
+  const prov = await provisionHotspotSession({ router, mac, profile, label: `Voucher ${row.voucher_code || paymentRef}`, expiresAt });
+  if (!prov.ok) return { ok: false, code: 'provision_failed', message: prov.error || 'Could not provision the router user' };
+
+  const direct = await directLoginHotspotClient({
+    router, mac, username: prov.router_username, password: prov.password,
+    preferredServer: process.env.HOTSPOT_TEMPLATE_SERVER || 'hs888',
+  });
+
+  const sessionId = await recordHotspotSession({
+    auth_type: 'VOUCHER', voucher_id: row.voucher_id, router_id: router.id || null,
+    router_username: prov.router_username, mac, ip: direct.ip || null,
+    label: `Voucher ${row.voucher_code || paymentRef}`, profile: prov.profile,
+    plan_name: row.package_name || row.voucher_package || null, expires_at: expiresAt,
+    status: direct.connected ? 'ACTIVE' : 'ASSIGNED',
+  });
+
+  if (direct.connected) {
+    return { ok: true, connected: true, already_connected: !!direct.already_connected, session_id: sessionId, profile: prov.profile, plan_name: row.package_name || row.voucher_package || null, expires_at: expiresAt };
+  }
+  if (direct.needs_wifi) {
+    // Paid, but the phone is not on the Wi-Fi (mobile data / app switch). Keep the
+    // session ASSIGNED; the page retries /connect once the device rejoins.
+    return { ok: true, connected: false, needs_wifi: true, session_id: sessionId, profile: prov.profile, expires_at: expiresAt };
+  }
+  return { ok: false, code: 'login_failed', message: direct.error || 'Could not log the device in — please retry' };
 }

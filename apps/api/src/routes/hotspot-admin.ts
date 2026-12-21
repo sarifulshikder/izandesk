@@ -41,7 +41,7 @@ function guard(req: any, res: any, roles: string[] = ADMIN_ROLES) {
 const TEMPLATE_LOCAL_DIR = process.env.HOTSPOT_TEMPLATE_LOCAL_DIR || '/app/apps/web/public/hotspot-template';
 const TEMPLATE_ROUTER_DIR = process.env.HOTSPOT_TEMPLATE_ROUTER_DIR || 'disk1/hspot-izan';
 const TEMPLATE_SERVER = process.env.HOTSPOT_TEMPLATE_SERVER || 'hs888';
-const TEMPLATE_BASE_URL = (process.env.HOTSPOT_TEMPLATE_URL || 'http://10.77.0.1:8080').replace(/\/$/, '');
+const TEMPLATE_BASE_URL = (process.env.HOTSPOT_TEMPLATE_URL || 'http://10.77.0.1').replace(/\/$/, '');
 
 /**
  * rosPrint with a hard timeout. node-routeros can leave a filtered print
@@ -497,7 +497,12 @@ router.get('/template-status', asyncHandler(async (req, res) => {
     ok: true,
     local_dir: TEMPLATE_LOCAL_DIR, router_dir: TEMPLATE_ROUTER_DIR, server: TEMPLATE_SERVER, fetch_base: TEMPLATE_BASE_URL,
     files: files.map((f) => {
-      const localSize = (() => { try { return fs.statSync(path.join(TEMPLATE_LOCAL_DIR, f)).size; } catch { return 0; } })();
+      // RouterOS reports text-file sizes in CHARACTERS, so compare against the
+      // local content length (not byte size) or UTF-8 files would look stale forever.
+      const localSize = (() => {
+        try { return fs.readFileSync(path.join(TEMPLATE_LOCAL_DIR, f), 'utf8').length; }
+        catch { try { return fs.statSync(path.join(TEMPLATE_LOCAL_DIR, f)).size; } catch { return 0; } }
+      })();
       const remote = routerMap.get(f);
       return { name: f, local_size: localSize, router_size: remote === undefined ? null : remote, in_sync: remote !== undefined && remote >= localSize };
     }),
@@ -516,7 +521,10 @@ router.post('/template-sync', asyncHandler(async (req, res) => {
   // Dedicated connection (mirrors mikrotik-manager's makeApi): a /tool/fetch
   // to an unreachable URL stalls its API session, so a hung fetch abandons the
   // connection and the next file gets a fresh one (pooled connections must
-  // never be poisoned by a fetch).
+  // never be poisoned by a fetch). Files are written primarily with
+  // /file/add + /file/set(contents=...), which works for least-privilege
+  // "write"-group API users where /tool/fetch file-open is denied; /tool/fetch
+  // remains as a fallback for exotic setups.
   const { RouterOSAPI } = require('node-routeros');
   const { decryptSecretValue } = require('../security/secret-store');
   const connect = async () => {
@@ -542,21 +550,35 @@ router.post('/template-sync', asyncHandler(async (req, res) => {
     api = await connect();
     for (const f of files) {
       const dst = `${TEMPLATE_ROUTER_DIR}/${f}`;
-      const localSize = (() => { try { return fs.statSync(path.join(TEMPLATE_LOCAL_DIR, f)).size; } catch { return 0; } })();
+      // Content + character length (RouterOS text sizes are in characters).
+      let content = '';
+      try { content = fs.readFileSync(path.join(TEMPLATE_LOCAL_DIR, f), 'utf8'); } catch { content = ''; }
+      const localSize = content.length;
       try {
         const existing = await filePrint(dst);
         const remSize = existing.length ? Number(existing[0].size || 0) : -1;
         if (!force && remSize >= localSize && remSize > 0) { results.push({ name: f, status: 'skipped', size: remSize }); continue; }
         for (const e2 of existing) { try { await api.write('/file/remove', [`=.id=${e2['.id']}`]); } catch { } }
-        await Promise.race([
-          api.write('/tool/fetch', [`=url=${TEMPLATE_BASE_URL}/hotspot-template/${encodeURIComponent(f)}`, `=dst-path=${dst}`]),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('fetch timeout (gateway unreachable?)')), 12000)),
-        ]);
+        let via = 'api';
+        try {
+          // Primary: create + set contents (works for write-group API users).
+          const addRes: any = await api.write('/file/add', [`=name=${dst}`]);
+          const newId = Array.isArray(addRes) ? addRes[0]?.ret : addRes?.ret;
+          if (!newId) throw new Error('file/add returned no id');
+          await api.write('/file/set', [`=.id=${newId}`, `=contents=${content}`]);
+        } catch (apiErr) {
+          // Fallback: /tool/fetch download (needs a user allowed to open files).
+          via = 'fetch';
+          await Promise.race([
+            api.write('/tool/fetch', [`=url=${TEMPLATE_BASE_URL}/hotspot-template/${encodeURIComponent(f)}`, `=dst-path=${dst}`]),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('fetch timeout (gateway unreachable?)')), 12000)),
+          ]);
+        }
         await new Promise((rr) => setTimeout(rr, 400));
         const after = await filePrint(dst);
         const newSize = after.length ? Number(after[0].size || 0) : 0;
-        results.push({ name: f, status: newSize > 0 ? 'fetched' : 'failed', size: newSize });
-        if (newSize <= 0) throw new Error('file missing after fetch');
+        results.push({ name: f, status: newSize > 0 ? 'fetched' : 'failed', size: newSize, via });
+        if (newSize <= 0) throw new Error('file missing after write');
       } catch (e: any) {
         const msg = String(e?.message || e);
         results.push({ name: f, status: 'failed', error: msg });

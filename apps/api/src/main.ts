@@ -862,10 +862,13 @@ async function bootstrap() {
     // of queue state so expiry is enforced even if Redis/BullMQ is down.
     setInterval(() => { void runHotspotSessionSweep().catch(() => {}); }, 60_000).unref();
 
-    // Online-purchase pass-through self-heal: a router reboot recreates the
-    // dynamic hotspot firewall rules and can orphan the static accept rules
-    // for pending bKash checkouts. Re-push them for recent PENDING purchases.
-    setInterval(() => { void runHotspotPassthroughRefresh().catch(() => {}); }, 10 * 60_000).unref();
+    // Hotspot walled-garden self-heal: assert the native walled-garden entries
+    // (bKash checkout hosts + the private portal IP) so unauthenticated clients
+    // can reach the payment page and the portal. Runs shortly after boot and then
+    // every 10 min (covers a router reset/reboot that wipes walled-garden).
+    const wgRefresh = () => { void runHotspotPassthroughRefresh().catch(() => {}); };
+    setTimeout(wgRefresh, 5_000).unref?.();
+    setInterval(wgRefresh, 10 * 60_000).unref();
 
     // Legacy phpNuxBill subscription sync: keep hotspot expiry dates matching
     // the legacy panel until IzanDesk fully takes over enforcement. First run
