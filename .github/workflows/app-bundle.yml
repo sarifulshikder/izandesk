@@ -31,6 +31,17 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      - name: Stage standalone web assets
+        run: |
+          set -euo pipefail
+          # The Next.js standalone server serves static/public from INSIDE the
+          # standalone dir. Mirror the image build so the extracted bundle has
+          # the chunks the standalone server actually reads (otherwise updated
+          # pages reference chunk files that 404 and the UI sticks on loading).
+          mkdir -p apps/web/.next/standalone/apps/web/.next/static apps/web/.next/standalone/apps/web/public
+          cp -R apps/web/.next/static/. apps/web/.next/standalone/apps/web/.next/static/
+          cp -R apps/web/public/. apps/web/.next/standalone/apps/web/public/
+
       - name: Create bundle
         run: |
           set -euo pipefail
