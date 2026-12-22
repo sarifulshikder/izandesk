@@ -7,23 +7,15 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import {
   LogIn, User, Lock, Moon, Sun, ShieldCheck, Activity, RadioTower, Sparkles,
-  ArrowUpRight, CheckCircle2, Network, Eye, EyeOff, ChevronDown, Users, UserCog,
+  ArrowUpRight, CheckCircle2, Network, Eye, EyeOff, Users, UserCog,
 } from 'lucide-react';
-
-const demoAccounts = [
-  { email: 'admin@izandesk.com', password: 'admin123', label: 'Super Admin' },
-  { email: 'noc@izandesk.com', password: 'noc123', label: 'NOC Engineer' },
-  { email: 'billing@izandesk.com', password: 'billing123', label: 'Billing Operator' },
-  { email: 'tech@izandesk.com', password: 'tech123', label: 'Technician' },
-  { email: 'reseller@cybernet.bd', password: 'reseller123', label: 'Reseller' },
-];
 
 export function LoginScreen() {
   const { login, verifyMfa, mfaRequired, mfaEnrollmentRequired, mfaEnrollment, loading, error, theme, toggleTheme } = useAuth();
   const router = useRouter();
   const [role, setRole] = useState<'admin' | 'customer'>('admin');
-  const [email, setEmail] = useState('admin@izandesk.com');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [code, setCode] = useState('');
@@ -32,7 +24,6 @@ export function LoginScreen() {
   const [showCustomerPassword, setShowCustomerPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [showDemo, setShowDemo] = useState(false);
 
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -329,32 +320,7 @@ export function LoginScreen() {
             </div>
           </div>
 
-          {role === 'admin' && (
-            <div className="mt-3.5 card overflow-hidden">
-              <button type="button" onClick={() => setShowDemo(v => !v)} className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-muted/40 transition-colors">
-                <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Demo accounts · click to fill</span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="badge badge-secondary">RBAC</span>
-                  <ChevronDown className={`w-3.5 h-3.5 text-muted-foreground transition-transform ${showDemo ? 'rotate-180' : ''}`} />
-                </span>
-              </button>
-              {showDemo && (
-                <div className="p-2 pt-0 grid grid-cols-1 sm:grid-cols-2 gap-1 border-t border-border">
-                  {demoAccounts.map((acc) => (
-                    <button
-                      key={acc.email}
-                      type="button"
-                      onClick={() => { setEmail(acc.email); setPassword(acc.password); setShowDemo(false); }}
-                      className="text-left px-2.5 py-2 rounded-lg border border-transparent hover:border-border hover:bg-muted/60 transition-colors group"
-                    >
-                      <div className="text-[11px] font-semibold text-foreground group-hover:text-primary transition-colors">{acc.label}</div>
-                      <div className="text-[9.5px] text-muted-foreground truncate">{acc.email}</div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+
 
           <div className="flex items-center justify-between text-[9.5px] text-muted-foreground mt-4 px-1">
             <span>© 2026 IzanDesk ERP</span>
