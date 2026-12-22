@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { createClient } from 'redis';
 import fs = require('fs');
 import path = require('path');
+import os = require('os');
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { LITE_MODE } from '../config/runtime';
@@ -592,6 +593,114 @@ router.post('/rotate-secrets', asyncHandler(async (req, res) => {
     errors: report.errors,
     kyc,
   });
+}));
+
+const APP_ROOT = process.env.APP_ROOT || '/app';
+const UPDATE_REPO = process.env.UPDATE_GITHUB_REPO || 'sarifulshikder/izandesk';
+
+function canSelfUpdate() {
+  // Only meaningful inside the router appliance (supervisord + /app mount).
+  return fs.existsSync('/etc/supervisor/supervisord.conf') && fs.existsSync(APP_ROOT);
+}
+
+async function latestGithubCommit(ref = 'master') {
+  const url = `https://api.github.com/repos/${UPDATE_REPO}/commits/${encodeURIComponent(ref)}`;
+  const r = await fetch(url, { headers: { 'accept': 'application/vnd.github+json', 'user-agent': 'izandesk-updater' } } as any);
+  if (!r.ok) throw new Error(`GitHub API ${r.status}`);
+  const j: any = await r.json();
+  return { sha: String(j.sha || ''), message: String(j.commit?.message || '').split('\n')[0], date: j.commit?.committer?.date || null, url: j.html_url || null };
+}
+
+router.get('/update', asyncHandler(async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  let pkg: any = {};
+  try { pkg = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')); } catch {}
+  let currentCommit: string | null = null;
+  for (const p of [path.join(APP_ROOT, '.git-commit'), path.join(APP_ROOT, 'VERSION')]) {
+    try { if (fs.existsSync(p)) { currentCommit = fs.readFileSync(p, 'utf8').trim() || currentCommit; break; } } catch {}
+  }
+  let latest: any = null;
+  let latestError: string | null = null;
+  try { latest = await latestGithubCommit(String(req.query.ref || 'master')); } catch (e: any) { latestError = String(e?.message || e); }
+  res.json({
+    ok: true,
+    can_self_update: canSelfUpdate(),
+    app_root: APP_ROOT,
+    repo: UPDATE_REPO,
+    version: pkg.version || null,
+    current_commit: currentCommit,
+    latest,
+    latest_error: latestError,
+    note: 'Applies a prebuilt app bundle tar.gz over /app (preserving node_modules) then restarts services. Image/base updates remain a manual tar import.',
+  });
+}));
+
+router.post('/update/apply', asyncHandler(async (req, res) => {
+  const user = (req as any).user;
+  if (!user || String(user.role) !== 'SUPER_ADMIN') return res.status(403).json({ ok: false, message: 'Self-update requires SUPER_ADMIN' });
+  if (!await stepUpSatisfied(req, user)) return res.status(403).json({ ok: false, message: 'MFA step-up required', step_up_required: true });
+  if (!canSelfUpdate()) return res.status(400).json({ ok: false, message: 'Self-update is only available on the router appliance (supervisord + /app mount).' });
+
+  const bundleUrl = String(req.body?.url || '').trim();
+  if (!bundleUrl) return res.status(400).json({ ok: false, message: 'url is required (https URL to a prebuilt app bundle .tar.gz)' });
+  let u: URL;
+  try { u = new URL(bundleUrl); } catch { return res.status(400).json({ ok: false, message: 'Invalid url' }); }
+  if (!['https:', 'http:'].includes(u.protocol)) return res.status(400).json({ ok: false, message: 'Only http/https urls are allowed' });
+
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'iz-update-'));
+  const tarPath = path.join(work, 'bundle.tar.gz');
+  const extractDir = path.join(work, 'extract');
+  fs.mkdirSync(extractDir, { recursive: true });
+  try {
+    const r = await fetch(bundleUrl, { headers: { 'user-agent': 'izandesk-updater' }, redirect: 'follow' } as any);
+    if (!r.ok) throw new Error(`Download failed: HTTP ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 100) throw new Error('Downloaded file too small');
+    fs.writeFileSync(tarPath, buf);
+
+    // extract
+    const ex = await run('tar', ['-xzf', tarPath, '-C', extractDir], 120000);
+    if (!ex.ok) throw new Error(`Extract failed: ${ex.stderr || ex.stdout}`);
+
+    // determine source root (allow bundle to contain a single top-level dir)
+    let src = extractDir;
+    const entries = fs.readdirSync(extractDir).filter(n => n !== '.' && n !== '..');
+    if (entries.length === 1) {
+      const maybe = path.join(extractDir, entries[0]);
+      try { if (fs.statSync(maybe).isDirectory()) src = maybe; } catch {}
+    }
+    if (!fs.existsSync(path.join(src, 'apps')) && !fs.existsSync(path.join(src, 'package.json'))) {
+      throw new Error('Bundle does not look like an IzanDesk app root (missing apps/ or package.json)');
+    }
+
+    // copy over /app preserving node_modules and runtime data
+    const copy = await run('sh', ['-lc', `
+set -e
+SRC="$1"; DST="$2"
+# preserve node_modules and runtime dirs
+mkdir -p "$DST"
+tar -C "$SRC" \
+  --exclude='./node_modules' \
+  --exclude='./apps/api/node_modules' \
+  --exclude='./apps/web/node_modules' \
+  --exclude='./apps/api/uploads' \
+  --exclude='./data' \
+  -cf - . | tar -C "$DST" -xf -
+echo "$3" > "$DST/.git-commit" || true
+` , '--', src, APP_ROOT, String(req.body?.ref || req.body?.commit || '').slice(0, 120)], 180000);
+    if (!copy.ok) throw new Error(`Copy failed: ${copy.stderr || copy.stdout}`);
+
+    await auditLog({ ...reqActor(req), action: 'SYSTEM_SELF_UPDATE_APPLY', entity_type: 'system', details: { url: bundleUrl, ref: req.body?.ref || null } }).catch(() => {});
+
+    // restart services (async-ish; response may be cut)
+    setTimeout(() => {
+      try { execFile('supervisorctl', ['restart', 'api', 'web', 'caddy'], { timeout: 30000 }, () => {}); } catch {}
+    }, 500);
+
+    res.json({ ok: true, message: 'Update applied. Services are restarting.', app_root: APP_ROOT, url: bundleUrl });
+  } finally {
+    try { fs.rmSync(work, { recursive: true, force: true }); } catch {}
+  }
 }));
 
 export default router;
