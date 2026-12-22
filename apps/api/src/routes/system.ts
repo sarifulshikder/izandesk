@@ -622,6 +622,7 @@ router.get('/update', asyncHandler(async (req, res) => {
   let latest: any = null;
   let latestError: string | null = null;
   try { latest = await latestGithubCommit(String(req.query.ref || 'master')); } catch (e: any) { latestError = String(e?.message || e); }
+  const bundleUrlDefault = process.env.UPDATE_BUNDLE_URL || `https://github.com/${UPDATE_REPO}/releases/download/app-latest/izandesk-app-bundle.tar.gz`;
   res.json({
     ok: true,
     can_self_update: canSelfUpdate(),
@@ -631,6 +632,7 @@ router.get('/update', asyncHandler(async (req, res) => {
     current_commit: currentCommit,
     latest,
     latest_error: latestError,
+    bundle_url_default: bundleUrlDefault,
     note: 'Applies a prebuilt app bundle tar.gz over /app (preserving node_modules) then restarts services. Image/base updates remain a manual tar import.',
   });
 }));

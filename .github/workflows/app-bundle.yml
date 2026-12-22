@@ -1,0 +1,68 @@
+name: Build App Bundle
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Create bundle
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          echo "$SHA" > .git-commit
+          mkdir -p out
+          tar -czf out/izandesk-app-bundle.tar.gz \
+            --exclude='./node_modules' \
+            --exclude='./apps/*/node_modules' \
+            --exclude='./apps/api/uploads' \
+            --exclude='./data' \
+            --exclude='./.git' \
+            --exclude='./out' \
+            --exclude='./tmp' \
+            --exclude='./backups' \
+            --exclude='./*.tar' \
+            --exclude='./*.tar.gz' \
+            .
+          sha256sum out/izandesk-app-bundle.tar.gz > out/izandesk-app-bundle.sha256
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Publish latest bundle release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-latest
+          name: IzanDesk App Bundle (latest)
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          generate_release_notes: false
+          body: |
+            Automated app bundle for IzanDesk admin-panel self-update.
+            Built from master commit ${{ github.sha }}.
+          files: |
+            out/izandesk-app-bundle.tar.gz
+            out/izandesk-app-bundle.sha256

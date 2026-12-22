@@ -537,8 +537,10 @@ export async function evaluateDuePolicies() {
     FROM subscribers s LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id
     WHERE s.auto_suspend_enabled=true AND COALESCE(s.auto_discovered,false)=false AND s.status <> 'TERMINATED' AND s.status <> 'LEFT' AND s.deleted_at IS NULL
       -- Created-expired rows are activated only by a recorded recharge; the
-      -- due sweep must not wall them or clear their CREATION guard.
-      AND COALESCE(s.suspension_source,'') <> 'CREATION'
+      -- due sweep must not wall them or clear their CREATION guard. Keep this
+      -- guard for non-ACTIVE rows, but never skip ACTIVE rows that are past
+      -- validity (imported/legacy rows can carry CREATION source).
+      AND NOT (COALESCE(s.suspension_source,'') = 'CREATION' AND UPPER(COALESCE(s.status,'')) <> 'ACTIVE')
       -- Manual suspensions belong to a human decision. The sweep used to be
       -- able to clear them (stale stage, paid invoice), silently restoring a
       -- customer an operator had deliberately blocked.

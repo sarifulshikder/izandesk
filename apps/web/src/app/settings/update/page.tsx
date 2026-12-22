@@ -17,7 +17,11 @@ export default function SystemUpdatePage() {
   const load = async () => {
     if (!token) return;
     setLoading(true); setErr(null);
-    try { setStatus(await apiFetch<any>('/api/system/update', {}, token)); }
+    try {
+      const s = await apiFetch<any>('/api/system/update', {}, token);
+      setStatus(s);
+      if (!url.trim() && s?.bundle_url_default) setUrl(String(s.bundle_url_default));
+    }
     catch (e: any) { setErr(e?.message || 'Failed to load update status'); }
     finally { setLoading(false); }
   };
