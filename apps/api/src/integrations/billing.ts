@@ -426,7 +426,13 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
           // Captive notice: make sure the router has the NAT redirect rules for
           // the captive list (dstnat tcp/80 → portal notice page), and put the
           // subscriber's session IP into the list when known. Idempotent.
-          const base = String(process.env.CAPTIVE_PORTAL_BASE_URL || String(process.env.WALLED_GARDEN_PORTAL_URL || 'https://izandesk.duckdns.org').replace(/\/[^/]*$/, '')).replace(/\/+$/, '');
+          const base = (() => {
+            const explicit = String(process.env.CAPTIVE_PORTAL_BASE_URL || process.env.PUBLIC_BASE_URL || process.env.WEB_ORIGIN || '').trim().replace(/\/+$/, '');
+            if (explicit) return explicit;
+            const wg = String(process.env.WALLED_GARDEN_PORTAL_URL || '').trim();
+            if (wg) { try { return new URL(wg).origin; } catch { return wg.replace(/\/+$/, ''); } }
+            return 'https://izandesk.duckdns.org';
+          })();
           const page = desired.captive === 'expired' ? '/expired' : '/walled-garden';
           results.captive_redirect = await mikrotikProvisionWalledGardenRedirect(router, {
             addressList: captiveList,

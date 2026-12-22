@@ -9,6 +9,9 @@ izandesk.duckdns.org {
 }
 
 :80 {
+	@captive not host izandesk.duckdns.org
+	redir @captive http://izandesk.duckdns.org/expired 302
+
 	encode gzip zstd
 	reverse_proxy /api/* 127.0.0.1:4000
 	reverse_proxy /* 127.0.0.1:3000
