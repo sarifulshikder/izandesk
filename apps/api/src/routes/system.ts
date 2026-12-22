@@ -688,7 +688,25 @@ tar -C "$SRC" \
   --exclude='./apps/api/uploads' \
   --exclude='./data' \
   -cf - . | tar -C "$DST" -xf -
-echo "$3" > "$DST/.git-commit" || true
+# commit marker: prefer the one shipped inside the bundle, else the caller's ref
+if [ -f "$SRC/.git-commit" ]; then
+  cat "$SRC/.git-commit" > "$DST/.git-commit" 2>/dev/null || true
+else
+  echo "$3" > "$DST/.git-commit" || true
+fi
+# Next.js standalone server serves static/public from INSIDE the standalone
+# dir (the image build copies them there). Refresh them from the fresh build
+# so the served HTML and the on-disk chunks stay in sync (otherwise the new
+# page references chunk files that do not exist -> 404 -> stuck loading UI).
+WEB="$DST/apps/web"
+if [ -d "$WEB/.next/static" ]; then
+  mkdir -p "$WEB/.next/standalone/apps/web/.next/static"
+  cp -R "$WEB/.next/static/." "$WEB/.next/standalone/apps/web/.next/static/" 2>/dev/null || true
+fi
+if [ -d "$WEB/public" ]; then
+  mkdir -p "$WEB/.next/standalone/apps/web/public"
+  cp -R "$WEB/public/." "$WEB/.next/standalone/apps/web/public/" 2>/dev/null || true
+fi
 ` , '--', src, APP_ROOT, String(req.body?.ref || req.body?.commit || '').slice(0, 120)], 180000);
     if (!copy.ok) throw new Error(`Copy failed: ${copy.stderr || copy.stdout}`);
 
