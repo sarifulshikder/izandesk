@@ -447,7 +447,8 @@ function buildFilters(req: any, bizToday: string) {
   const q = str(req.query.q).toLowerCase();
   const status = str(req.query.status);
   const type = str(req.query.type || req.query.subscriber_type);
-  const connectionType = str(req.query.connection_type);
+  const connectionTypeRaw = str(req.query.connection_type);
+  const connectionType = (connectionTypeRaw || 'NOT_HOTSPOT').toUpperCase() === 'ALL' ? '' : (connectionTypeRaw || 'NOT_HOTSPOT');
   const zoneId = str(req.query.zone_id);
   const areaId = str(req.query.area_id);
   const resellerId = str(req.query.reseller_id);

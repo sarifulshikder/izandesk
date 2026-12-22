@@ -303,23 +303,40 @@ router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
   res.json({ ok: true, applied });
 }));
 
-// Expiry event: mark EXPIRED and enforce on the network. For ROUTER-mode
-// subscribers this removes them from the MikroTik /ppp/secret and kills their
-// /ppp/active sessions; for RADIUS mode the radcheck entry is disabled and a
-// PoD (DISCONNECT) is sent to the NAS.
+// Expiry event: mark EXPIRED and enforce on the network.
+// Default (portal mode): keep PPPoE connectable but restricted to the expired
+// captive portal (/expired) so the customer sees the expiry notice and can pay
+// online. Reversible by payment/renewal.
+// hard=true (terminate/purge): remove from MikroTik PPP secret/active (no connect).
 router.post('/subscribers/:id/expire', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const b = req.body || {};
   const reason = b.reason || 'Manual expiry';
-  // Source POLICY (not MANUAL): expiry must be reversible by payment/renewal —
-  // a MANUAL source would make reactivateSubscriber() skip the restore.
-  await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='ISOLATED', walled_garden=false, suspension_reason=$2, suspension_source='POLICY', updated_at=now() WHERE id=$1`, [req.params.id, reason]);
-  const applied = await applyProvisioningState(req.params.id, { status: 'EXPIRED', stage: 'ISOLATED', walled_garden: false, reason, sendCoa: true, coaAction: 'DISCONNECT' });
-  await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_EXPIRE','ISOLATED',$2,$3::jsonb,$4)`,
-    [req.params.id, reason, JSON.stringify({ applied: applied?.results || null }), (req as any).user?.email || 'user']);
-  await emitSubscriberEvent('SUBSCRIBER_EXPIRED', req.params.id, { reason, source: 'manual_expire' }).catch(() => null);
-  res.json({ ok: true, applied });
+  const hard = b.hard === true || String(b.mode || '').toLowerCase() === 'purge';
+
+  if (hard) {
+    // Hard purge / terminate: remove credentials from router. Source POLICY keeps
+    // reactivation possible on payment/renewal (secret re-synced).
+    await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='ISOLATED', walled_garden=false, suspension_reason=$2, suspension_source='POLICY', updated_at=now() WHERE id=$1`, [req.params.id, reason]);
+    const applied = await applyProvisioningState(req.params.id, { status: 'EXPIRED', stage: 'ISOLATED', walled_garden: false, reason, sendCoa: true, coaAction: 'DISCONNECT' });
+    await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_EXPIRE','ISOLATED',$2,$3::jsonb,$4)`,
+      [req.params.id, reason, JSON.stringify({ hard: true, applied: applied?.results || null }), (req as any).user?.email || 'user']);
+    await emitSubscriberEvent('SUBSCRIBER_EXPIRED', req.params.id, { reason, source: 'manual_expire_hard' }).catch(() => null);
+    return res.json({ ok: true, mode: 'purge', applied });
+  }
+
+  // Portal mode (default): walled-garden expired captive — connectable, redirected to /expired.
+  await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='WALLED_GARDEN', walled_garden=true, suspension_reason=$2, suspension_source='POLICY', updated_at=now() WHERE id=$1`, [req.params.id, reason]);
+  const applied = await applyProvisioningState(req.params.id, {
+    status: 'EXPIRED', stage: 'WALLED_GARDEN', walled_garden: true, reason,
+    sendCoa: true, coaAction: 'COA', profileOverride: 'izn-walled-garden', coaRateLimit: '2M/2M',
+    addressList: 'izn-expired', captive: 'expired',
+  });
+  await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_EXPIRE','WALLED_GARDEN',$2,$3::jsonb,$4)`,
+    [req.params.id, reason, JSON.stringify({ hard: false, captive: 'expired', applied: applied?.results || null }), (req as any).user?.email || 'user']);
+  await emitSubscriberEvent('SUBSCRIBER_EXPIRED', req.params.id, { reason, source: 'manual_expire_portal' }).catch(() => null);
+  res.json({ ok: true, mode: 'portal', applied });
 }));
 
 router.post('/payments/sms/ingest', asyncHandler(async (req, res) => {
