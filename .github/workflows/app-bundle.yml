@@ -18,14 +18,15 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.0
+          run_install: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: pnpm
+          cache: 'pnpm'
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts || pnpm install --ignore-scripts
+        run: pnpm install --no-frozen-lockfile
 
       - name: Build
         run: pnpm run build
@@ -52,7 +53,6 @@ jobs:
             --exclude='./phpnuxbill*' \
             .
           sha256sum out/izandesk-app-bundle.tar.gz > out/izandesk-app-bundle.sha256
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: Publish latest bundle release
         uses: softprops/action-gh-release@v2
@@ -61,7 +61,6 @@ jobs:
           name: IzanDesk App Bundle (latest)
           prerelease: true
           make_latest: false
-          overwrite_files: true
           generate_release_notes: false
           body: |
             Automated app bundle for IzanDesk admin-panel self-update.
