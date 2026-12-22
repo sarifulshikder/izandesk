@@ -563,7 +563,9 @@ export async function evaluateDuePolicies() {
     // 00:00 on the due date itself. Date-only strings are compared in the
     // business timezone via expiryBoundaryYmd.
     const validityExpired = dueYmd ? today > dueYmd : false;
-    if (!due || (!(currentDue > 0) && !validityExpired)) {
+    const daysToDue = due ? diffDays(due, new Date(`${today}T00:00:00Z`)) : 0;
+    const inWarningWindow = !!due && daysToDue <= warnBefore && daysToDue >= 0;
+    if (!due || (!(currentDue > 0) && !validityExpired && !inWarningWindow)) {
       // no dues and validity not expired: if previously warned/grace/walled but not manually suspended, clear stage
       if (!validityExpired && ['WARNING','GRACE','WALLED_GARDEN'].includes(String(ref.suspension_stage || 'NONE')) && !['SUSPENDED', 'EXPIRED'].includes(String(ref.status || ''))) {
         await pool.query(`UPDATE subscribers SET suspension_stage='NONE', grace_until=NULL, walled_garden=false, suspension_reason=NULL, suspension_source='NONE', updated_at=now() WHERE id=$1`, [s.id]);
@@ -571,7 +573,6 @@ export async function evaluateDuePolicies() {
       }
       continue;
     }
-    const daysToDue = due ? diffDays(due, new Date(today)) : 0;
     let targetStage = String(ref.suspension_stage || s.suspension_stage || 'NONE');
     let targetStatus = String(ref.status || s.status || 'ACTIVE');
     let walled = !!(ref.walled_garden ?? s.walled_garden);
