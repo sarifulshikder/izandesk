@@ -22,6 +22,7 @@ export default function SubscribersPage() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [type, setType] = useState('');
+  const [connectionType, setConnectionType] = useState('NOT_HOTSPOT');
   const [areaFilter, setAreaFilter] = useState('');
   const [zoneFilter, setZoneFilter] = useState('');
   const [areas, setAreas] = useState<any[]>([]);
@@ -148,6 +149,7 @@ export default function SubscribersPage() {
       if (q) params.set('q', q);
       if (status) params.set('status', status);
       if (type) params.set('type', type);
+      if (connectionType) params.set('connection_type', connectionType);
       if (areaFilter) params.set('area_id', areaFilter);
       if (zoneFilter) params.set('zone_id', zoneFilter);
       if (dueOnly) params.set('due', '1');
@@ -170,7 +172,7 @@ export default function SubscribersPage() {
       } catch { setOnlineIds(new Set()); /* stale Online badges must not survive a failed fetch */ }
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
-  }, [token, q, status, type, areaFilter, zoneFilter, dueOnly, trashOnly, validityExpired, expiringDays, expiringTomorrow, needsConfirmation]);
+  }, [token, q, status, type, connectionType, areaFilter, zoneFilter, dueOnly, trashOnly, validityExpired, expiringDays, expiringTomorrow, needsConfirmation]);
 
   useEffect(() => { loadRefs(); }, [loadRefs]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
@@ -683,7 +685,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
         )}
       </div>
 
-      <div className="card p-3 grid grid-cols-1 md:grid-cols-4 gap-2.5">
+      <div className="card p-3 grid grid-cols-1 md:grid-cols-5 gap-2.5">
         <div className="md:col-span-2 input-icon">
           <Search />
           <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search name, client code, username, phone, email, MAC or IP…" className="form-control w-full"/>
@@ -695,6 +697,13 @@ This account was found automatically on a router (it is not billed yet). Confirm
         <select value={type} onChange={e=>setType(e.target.value)} className="form-select">
           <option value="">All Types</option>
           {['HOME','CORPORATE','HOTSPOT'].map(s=><option key={s} value={s}>{s}</option>)}
+        </select>
+        <select value={connectionType} onChange={e=>setConnectionType(e.target.value)} className="form-select">
+          <option value="NOT_HOTSPOT">PPPoE / Non-Hotspot</option>
+          <option value="PPPOE">PPPoE</option>
+          <option value="HOTSPOT">Hotspot</option>
+          <option value="STATIC">Static</option>
+          <option value="">All Connections</option>
         </select>
       </div>
 
@@ -721,7 +730,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
                   <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="p-0"><TableSkeleton rows={6} cols={clientView === 'detailed' ? 8 : 5} /></td></tr>
                 ) : rows.length === 0 ? (
                   <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="p-0">
-                    <EmptyState icon={<Inbox className="w-4 h-4" />} title="No subscribers found" description={q || status || type || areaFilter || zoneFilter || dueOnly || validityExpired || needsConfirmation ? 'Try adjusting your filters or search.' : 'Add a subscriber to start managing clients, billing, and provisioning.'} action={!q && !status && !type && !areaFilter && !zoneFilter && !dueOnly && !validityExpired && !needsConfirmation ? { label: 'Add Subscriber', onClick: openCreate } : { label: 'Clear filters', onClick: () => { setQ(''); setStatus(''); setType(''); setAreaFilter(''); setZoneFilter(''); setDueOnly(false); setExpiringDays(null); setExpiringTomorrow(false); setValidityExpired(false); setNeedsConfirmation(false); }, variant: 'outline' }} />
+                    <EmptyState icon={<Inbox className="w-4 h-4" />} title="No subscribers found" description={q || status || type || connectionType !== 'NOT_HOTSPOT' || areaFilter || zoneFilter || dueOnly || validityExpired || needsConfirmation ? 'Try adjusting your filters or search.' : 'Add a subscriber to start managing clients, billing, and provisioning.'} action={!q && !status && !type && connectionType === 'NOT_HOTSPOT' && !areaFilter && !zoneFilter && !dueOnly && !validityExpired && !needsConfirmation ? { label: 'Add Subscriber', onClick: openCreate } : { label: 'Clear filters', onClick: () => { setQ(''); setStatus(''); setType(''); setConnectionType('NOT_HOTSPOT'); setAreaFilter(''); setZoneFilter(''); setDueOnly(false); setExpiringDays(null); setExpiringTomorrow(false); setValidityExpired(false); setNeedsConfirmation(false); }, variant: 'outline' }} />
                   </td></tr>
                 ) : rows.map(r => (
                   <tr

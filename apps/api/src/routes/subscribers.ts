@@ -447,6 +447,7 @@ function buildFilters(req: any, bizToday: string) {
   const q = str(req.query.q).toLowerCase();
   const status = str(req.query.status);
   const type = str(req.query.type || req.query.subscriber_type);
+  const connectionType = str(req.query.connection_type);
   const zoneId = str(req.query.zone_id);
   const areaId = str(req.query.area_id);
   const resellerId = str(req.query.reseller_id);
@@ -480,6 +481,10 @@ function buildFilters(req: any, bizToday: string) {
     }
   }
   if (type) { params.push(type); where.push(`s.subscriber_type = $${params.length}`); }
+  if (connectionType) {
+    if (connectionType.toUpperCase() === 'NOT_HOTSPOT') where.push(`UPPER(COALESCE(s.connection_type,'')) <> 'HOTSPOT'`);
+    else { params.push(connectionType.toUpperCase()); where.push(`UPPER(s.connection_type) = $${params.length}`); }
+  }
   if (zoneId) { params.push(zoneId); where.push(`s.zone_id = $${params.length}`); }
   if (areaId) { params.push(areaId); where.push(`s.area_id = $${params.length}`); }
   if (resellerId) { params.push(resellerId); where.push(`s.reseller_id = $${params.length}`); }
