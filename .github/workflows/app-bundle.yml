@@ -17,7 +17,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 9.15.4
+          version: 10.28.0
 
       - uses: actions/setup-node@v4
         with:
@@ -40,6 +40,8 @@ jobs:
             --exclude='./node_modules' \
             --exclude='./apps/*/node_modules' \
             --exclude='./apps/api/uploads' \
+            --exclude='./apps/web/.next/cache' \
+            --exclude='./apps/web/.next/dev' \
             --exclude='./data' \
             --exclude='./.git' \
             --exclude='./out' \
@@ -47,6 +49,7 @@ jobs:
             --exclude='./backups' \
             --exclude='./*.tar' \
             --exclude='./*.tar.gz' \
+            --exclude='./phpnuxbill*' \
             .
           sha256sum out/izandesk-app-bundle.tar.gz > out/izandesk-app-bundle.sha256
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
