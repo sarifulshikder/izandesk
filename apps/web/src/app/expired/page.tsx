@@ -187,31 +187,6 @@ export default function ExpiredNoticePage() {
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
 
-  const buyPackage = async (gateway: string) => {
-    if (!token) { setErr(t('portal.captive.signInTitle')); return; }
-    const pkg = (visiblePackages.length ? visiblePackages : packages).find((p: any) => p.id === selectedPackageId) || packages.find((p: any) => p.id === selectedPackageId);
-    if (!pkg) { setErr(t('portal.captive.choosePackage')); return; }
-    if (!(Number(pkg.price) > 0)) { setErr(t('portal.plans.noGateway')); return; }
-    setBusy(true); setErr(null); setMsg(null); setPaymentStatus(null); setCheckoutRef(null); setCheckoutUrl(null);
-    try {
-      const r = await cfetch<any>(`/api/captive/packages/${encodeURIComponent(pkg.id)}/checkout`, {
-        method: 'POST',
-        body: JSON.stringify({ gateway, method: 'captive', metadata: { source: 'CAPTIVE_EXPIRY_PAGE' }, return_url: `${window.location.origin}/expired` }),
-      }, token);
-      const ref = r.payment_ref || r.payment?.payment_ref;
-      if (!ref) throw new Error(t('portal.payment.noReference'));
-      const url = r.paymentUrl || r.url || r.checkout?.paymentUrl || r.checkout?.url || r.checkout_url || r.payment?.checkout_url || null;
-      if (url) {
-        const win = window.open(url, '_blank', 'noopener,noreferrer');
-        if (!win) setMsg(t('portal.captive.pendingPrompt'));
-        setCheckoutUrl(url);
-      }
-      setCheckoutRef(ref);
-      setMsg(r.simulated
-        ? t('portal.payment.sandbox', { label: pkg.name, ref })
-        : t('portal.payment.opened', { label: pkg.name, ref }));
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
-  };
 
   const payInvoiceOrAdvance = async (gateway: string) => {
     if (!token) { setErr(t('portal.captive.signInTitle')); return; }
@@ -276,12 +251,66 @@ export default function ExpiredNoticePage() {
   const showPackages = visiblePackages.length ? visiblePackages : packages;
 
   useEffect(() => {
+    const currentId = view?.package?.id ? String(view.package.id) : '';
+    if (currentId) {
+      setSelectedPackageId((prev) => (prev === currentId ? prev : currentId));
+      return;
+    }
+    const pname = String(sub?.package_name || '').trim().toLowerCase();
+    if (pname && packages.length) {
+      const match = packages.find((p: any) => String(p.name || '').trim().toLowerCase() === pname);
+      if (match?.id) { setSelectedPackageId((prev) => (String(prev) === String(match.id) ? prev : String(match.id))); return; }
+    }
+    const list = visiblePackages.length ? visiblePackages : packages;
+    if (!selectedPackageId && list.length === 1 && list[0]?.id) {
+      setSelectedPackageId(String(list[0].id));
+    }
+  }, [view?.package?.id, sub?.package_name, packages, visiblePackages, selectedPackageId]);
+
+  useEffect(() => {
     if (!selectedPackageId) return;
-    const list = visiblePackages.length ? visiblePackages : packages; const ok = list.some((p: any) => p.id === selectedPackageId);
-    if (!ok) setSelectedPackageId('');
-  }, [selectedPackageId, visiblePackages]);
+    const list = visiblePackages.length ? visiblePackages : packages;
+    const ok = list.some((p: any) => String(p.id) === String(selectedPackageId));
+    const isCurrent = String(view?.package?.id || '') === String(selectedPackageId);
+    if (!ok && !isCurrent) setSelectedPackageId('');
+  }, [selectedPackageId, visiblePackages, packages, view?.package?.id]);
 
   const displayPackages = visiblePackages.length ? visiblePackages : packages;
+
+  const selectedPackage = React.useMemo(() => {
+    const list = visiblePackages.length ? visiblePackages : packages;
+    return list.find((p: any) => String(p.id) === String(selectedPackageId))
+      || packages.find((p: any) => String(p.id) === String(selectedPackageId))
+      || (view?.package && String(view.package.id) === String(selectedPackageId) ? view.package : null)
+      || null;
+  }, [visiblePackages, packages, selectedPackageId, view?.package]);
+
+  const buyPackage = async (gateway: string) => {
+    if (!token) { setErr(t('portal.captive.signInTitle')); return; }
+    const pkg = selectedPackage || view?.package;
+    if (!pkg?.id) { setErr(t('portal.captive.choosePackage')); return; }
+    if (!(Number(pkg.price) > 0)) { setErr(t('portal.plans.noGateway')); return; }
+    setBusy(true); setErr(null); setMsg(null); setPaymentStatus(null); setCheckoutRef(null); setCheckoutUrl(null);
+    try {
+      const r = await cfetch<any>(`/api/captive/packages/${encodeURIComponent(pkg.id)}/checkout`, {
+        method: 'POST',
+        body: JSON.stringify({ gateway, method: 'captive', metadata: { source: 'CAPTIVE_EXPIRY_PAGE' }, return_url: `${window.location.origin}/expired` }),
+      }, token);
+      const ref = r.payment_ref || r.payment?.payment_ref;
+      if (!ref) throw new Error(t('portal.payment.noReference'));
+      const url = r.paymentUrl || r.url || r.checkout?.paymentUrl || r.checkout?.url || r.checkout_url || r.payment?.checkout_url || null;
+      if (url) {
+        const win = window.open(url, '_blank', 'noopener,noreferrer');
+        if (!win) setMsg(t('portal.captive.pendingPrompt'));
+        setCheckoutUrl(url);
+      }
+      setCheckoutRef(ref);
+      setMsg(r.simulated
+        ? t('portal.payment.sandbox', { label: pkg.name, ref })
+        : t('portal.payment.opened', { label: pkg.name, ref }));
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-sky-50 via-background to-background dark:from-slate-950 dark:via-background text-foreground p-4 sm:p-6">
@@ -402,48 +431,58 @@ export default function ExpiredNoticePage() {
             <div className="space-y-3">
               <div>
                 <div className="text-base font-semibold">{language === 'bn' ? 'অনলাইনে পে করুন' : 'Pay online'}</div>
-                <p className="text-xs text-muted-foreground mt-1">{language === 'bn' ? 'প্যাকেজ সিলেক্ট করে পেমেন্ট করুন। পেমেন্ট সফল হলে ইন্টারনেট আবার চালু হবে।' : 'Select a package and pay. Service will be restored after payment confirmation.'}</p>
+                <p className="text-xs text-muted-foreground mt-1">{language === 'bn' ? 'আপনার বর্তমান প্যাকেজ সিলেক্ট করা আছে। পেমেন্ট সফল হলে ইন্টারনেট আবার চালু হবে।' : 'Your current package is selected. Service will be restored after payment confirmation.'}</p>
               </div>
 
-              {displayPackages.length ? (
-                <div className="space-y-2">
-                  {displayPackages.map((p: any) => {
-                    const selected = selectedPackageId === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setSelectedPackageId(p.id)}
-                        data-testid={`captive-package-${p.id}`}
-                        className={`w-full text-left rounded-2xl border p-4 transition ${selected ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border bg-background hover:bg-muted/20'}`}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <div className="font-semibold">{p.name}</div>
-                            <div className="text-xs text-muted-foreground mt-0.5">{p.download_mbps}/{p.upload_mbps} Mbps • {validityLabel(p)}</div>
+              {(() => {
+                const currentPkg = selectedPackage || (view?.package?.id ? view.package : null);
+                const list = currentPkg ? [currentPkg] : displayPackages;
+                if (!list.length) return <p className="text-[12px] text-muted-foreground">{t('portal.captive.noPackages')}</p>;
+                const canPick = !currentPkg && displayPackages.length > 1;
+                return (
+                  <div className="space-y-2">
+                    {list.map((p: any) => {
+                      const selected = String(selectedPackageId || '') === String(p.id) || (!!currentPkg && String(currentPkg.id) === String(p.id));
+                      const Tag: any = canPick ? 'button' : 'div';
+                      return (
+                        <Tag
+                          key={p.id}
+                          type={canPick ? 'button' : undefined}
+                          onClick={canPick ? () => setSelectedPackageId(String(p.id)) : undefined}
+                          data-testid={`captive-package-${p.id}`}
+                          className={`w-full text-left rounded-2xl border p-4 ${selected ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border bg-background'} ${canPick ? 'hover:bg-muted/20 transition cursor-pointer' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <div className="text-[11px] text-muted-foreground mb-0.5">{currentPkg ? (language === 'bn' ? 'আপনার প্যাকেজ' : 'Your package') : (language === 'bn' ? 'প্যাকেজ' : 'Package')}</div>
+                              <div className="font-semibold">{p.name}</div>
+                              <div className="text-xs text-muted-foreground mt-0.5">{p.download_mbps}/{p.upload_mbps} Mbps • {validityLabel(p)}</div>
+                            </div>
+                            <div className="text-right">
+                              <div className="font-bold text-primary">{fmtMoney(p.price, sym)}</div>
+                              {selected && <div className="text-[10px] text-primary font-medium">{language === 'bn' ? 'নির্বাচিত' : 'Selected'}</div>}
+                            </div>
                           </div>
-                          <div className="text-right">
-                            <div className="font-bold text-primary">{fmtMoney(p.price, sym)}</div>
-                            {selected && <div className="text-[10px] text-primary font-medium">{language === 'bn' ? 'নির্বাচিত' : 'Selected'}</div>}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="text-[12px] text-muted-foreground">{t('portal.captive.noPackages')}</p>
-              )}
+                        </Tag>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
-              {displayPackages.length > 0 && gateways.length > 0 && (
+              {((selectedPackage || view?.package?.id) ? true : displayPackages.length > 0) && gateways.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                  {gateways.slice(0, 4).map((g: any) => (
+                  {[...gateways].sort((a: any, b: any) => {
+                    const ga = String(a.gateway || '').toLowerCase() === 'bkash' ? 0 : 1;
+                    const gb = String(b.gateway || '').toLowerCase() === 'bkash' ? 0 : 1;
+                    return ga - gb;
+                  }).slice(0, 4).map((g: any) => (
                     <button
                       key={g.gateway}
                       type="button"
                       className="btn btn-primary justify-center"
                       onClick={() => void buyPackage(g.gateway)}
-                      disabled={busy || polling || !selectedPackageId}
+                      disabled={busy || polling || !(selectedPackage || view?.package?.id || selectedPackageId)}
                       data-testid={`captive-buy-package-${g.gateway}`}
                     >
                       <CreditCard className="w-4 h-4" />
@@ -452,7 +491,7 @@ export default function ExpiredNoticePage() {
                   ))}
                 </div>
               )}
-              {!selectedPackageId && displayPackages.length > 0 && <p className="text-[11px] text-muted-foreground">{language === 'bn' ? 'আগে একটি প্যাকেজ সিলেক্ট করুন।' : t('portal.captive.choosePackage')}</p>}
+              {!selectedPackage && !view?.package?.id && displayPackages.length > 0 && <p className="text-[11px] text-muted-foreground">{language === 'bn' ? 'প্যাকেজ লোড হচ্ছে...' : t('portal.captive.choosePackage')}</p>}
             </div>
 
             <div className="rounded-2xl border border-border bg-muted/10 p-4 space-y-2">
