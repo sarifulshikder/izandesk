@@ -1493,9 +1493,11 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
       // PACKAGE_PURCHASE is prepaid entitlement: it may activate even when
       // unrelated invoice dues remain (collections behaviour is unchanged).
       // A paid validity purchase restores expired/blocked access, but it must
-      // not silently undo an explicit staff/manual suspension.
-      const manuallySuspended = String(locked.suspension_source || '').toUpperCase() === 'MANUAL'
-        || /^manual/i.test(String(locked.suspension_reason || ''));
+      // not silently undo an explicit staff/manual suspension of a SUSPENDED
+      // account. A manually expired (or expired-status) subscriber is restored
+      // by an explicit paid renewal/reactivation.
+      const manuallySuspended = String(locked.status).toUpperCase() === 'SUSPENDED'
+        && (String(locked.suspension_source || '').toUpperCase() === 'MANUAL' || /^manual/i.test(String(locked.suspension_reason || '')));
       activated = (due <= 0 || packagePurchase) && (charged || String(locked.status).toUpperCase() === 'EXPIRED') && !manuallySuspended;
       const provisioning = { status: 'ACTIVE', stage: SUSPENSION_STAGES.NONE, walled_garden: false, reason: `Admin renewal ${payment_ref}`, sendCoa: true, coaAction: 'COA' as const };
       await client.query(
