@@ -405,8 +405,9 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
     // Unified validity rule (same as admin recharge): max(current expiry, today) + package validity.
     const computed = await computeNewExpiry(sub, pkgRow);
     expiryDate = computed.newExpiry;
-    await client.query(`UPDATE subscribers SET current_due=$2::numeric, expiry_date=$3, status=CASE WHEN $2::numeric <= 0 THEN 'ACTIVE' ELSE status END, suspension_stage=CASE WHEN $2::numeric <= 0 THEN 'NONE' ELSE suspension_stage END, suspension_source=CASE WHEN $2::numeric <= 0 THEN 'NONE' ELSE suspension_source END, walled_garden=CASE WHEN $2::numeric <= 0 THEN false ELSE walled_garden END, updated_at=now() WHERE id=$1`,
-      [sub.id, newSubDue, expiryDate]);
+    const expiryAt = (computed as any).newExpiryAt || null;
+    await client.query(`UPDATE subscribers SET current_due=$2::numeric, expiry_date=$3, expiry_at=$4::timestamptz, status=CASE WHEN $2::numeric <= 0 THEN 'ACTIVE' ELSE status END, suspension_stage=CASE WHEN $2::numeric <= 0 THEN 'NONE' ELSE suspension_stage END, suspension_source=CASE WHEN $2::numeric <= 0 THEN 'NONE' ELSE suspension_source END, walled_garden=CASE WHEN $2::numeric <= 0 THEN false ELSE walled_garden END, updated_at=now() WHERE id=$1`,
+      [sub.id, newSubDue, expiryDate, expiryAt]);
 
     pref = `RWAL-${Date.now()}-${Math.floor(Math.random()*1000)}`;
     payment = (await client.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, trx_id, payer_info, gateway_response, verified_at)

@@ -552,7 +552,7 @@ export async function evaluateDuePolicies() {
     // Read the due date AFTER recalc from a fresh row (the old `earliest_due`
     // snapshot selected alongside `s` could be a day behind for just-paid /
     // just-generated invoices). Keep subscriber fields authoritative.
-    const ref = (await pool.query(`SELECT s.id, s.username, s.status, s.suspension_stage, s.walled_garden, s.expiry_date, s.due_date, s.grace_until, s.suspension_reason, s.current_due,
+    const ref = (await pool.query(`SELECT s.id, s.username, s.status, s.suspension_stage, s.walled_garden, s.expiry_date, s.expiry_at, s.due_date, s.grace_until, s.suspension_reason, s.current_due,
       (SELECT MIN(i.due_date)::date FROM invoices i WHERE i.subscriber_id=s.id AND i.status IN ('UNPAID','PARTIAL','OVERDUE')) AS current_earliest_due
       FROM subscribers s WHERE s.id=$1`, [s.id])).rows[0] || s;
     const dueYmd = expiryBoundaryYmd(ref.current_earliest_due || ref.due_date || ref.expiry_date || s.due_date || s.expiry_date, tz);
@@ -562,7 +562,12 @@ export async function evaluateDuePolicies() {
     // The due date is still a service day: restrict only AFTER it, never at
     // 00:00 on the due date itself. Date-only strings are compared in the
     // business timezone via expiryBoundaryYmd.
-    const validityExpired = dueYmd ? today > dueYmd : false;
+    // Exact clock-time cutoff: when expiry_at is set, use the timestamp.
+    const expiryAtRaw = (ref as any).expiry_at ?? (s as any).expiry_at;
+    const expiryAt = expiryAtRaw ? new Date(expiryAtRaw) : null;
+    const validityExpired = (expiryAt && !Number.isNaN(expiryAt.getTime()))
+      ? now.getTime() >= expiryAt.getTime()
+      : (dueYmd ? today > dueYmd : false);
     const daysToDue = due ? diffDays(due, new Date(`${today}T00:00:00Z`)) : 0;
     const inWarningWindow = !!due && daysToDue <= warnBefore && daysToDue >= 0;
     if (!due || (!(currentDue > 0) && !validityExpired && !inWarningWindow)) {
@@ -595,7 +600,9 @@ export async function evaluateDuePolicies() {
     if (daysOverdue > 0) {
       // overdue/validity expired (day after the due date): grace -> walled garden/isolation -> expired
       if (!graceUntil) graceUntil = addDays(due as Date, effectiveGraceDays);
-      if (daysOverdue <= effectiveGraceDays) {
+      const graceDeadlineYmd = ymd(graceUntil);
+      const stillInGrace = graceDeadlineYmd ? today <= graceDeadlineYmd : (daysOverdue <= effectiveGraceDays);
+      if (stillInGrace) {
         if (!['ISOLATED','SUSPENDED','WALLED_GARDEN'].includes(targetStage)) {
           targetStage = policy.enable_walled_garden ? SUSPENSION_STAGES.WALLED_GARDEN : SUSPENSION_STAGES.GRACE;
           walled = !!policy.enable_walled_garden;
@@ -791,7 +798,7 @@ export async function grantGracePeriod(subscriberId: string, days: number, reaso
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage=$2, walled_garden=$3, grace_until=$4::date, suspension_reason=$5, suspension_source='MANUAL', updated_at=now() WHERE id=$1`,
+    await client.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage=$2, walled_garden=$3, grace_until=$4::date, suspension_reason=$5, suspension_source='GRACE_PROMISE', updated_at=now() WHERE id=$1`,
       [subscriberId, stage, walled, graceUntil, `${reason} (${n} day(s), until ${graceUntil})`]);
     await enqueueEnforcement(subscriberId, provisioning, client);
     await client.query('COMMIT');
@@ -1224,11 +1231,14 @@ export async function recordPaymentAndReactivate(input: Parameters<typeof record
 /** Unified validity rule (shared by admin recharge + reseller wallet renewal):
  *  new expiry = max(current expiry, today) + package validity_value/unit
  *  (or +extendDays; package CALENDAR_MONTH default; business timezone). */
-export async function computeNewExpiry(sub: any, pkg: any, extendDaysIn?: number): Promise<{ newExpiry: string; oldExpiry: string | null; extendLabel: string }> {
+export async function computeNewExpiry(sub: any, pkg: any, extendDaysIn?: number): Promise<{ newExpiry: string; oldExpiry: string | null; extendLabel: string; newExpiryAt: string }> {
   const unit = String(pkg?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
   const val = Math.max(1, Number(pkg?.validity_value || 1));
+  const now = new Date();
   const today = await getBusinessToday();
   const cur = parseCalendarDate(sub?.expiry_date);
+  const curAtRaw = sub?.expiry_at ? new Date(sub.expiry_at) : null;
+  const curAt = (curAtRaw && !Number.isNaN(curAtRaw.getTime())) ? curAtRaw : null;
   // Extend from the later of today and the current expiry, using pure
   // calendar-date arithmetic so DST/host-timezone never shifts the day.
   // Exception: if the subscriber was within a granted grace window (manual or
@@ -1244,7 +1254,17 @@ export async function computeNewExpiry(sub: any, pkg: any, extendDaysIn?: number
   else if (unit === 'DAYS') { exp = addCalendarDays(base, val); extendLabel = `+${val} day(s)`; }
   else if (unit === 'MONTHS') { exp = addValidity(base, val, 'MONTHS'); extendLabel = `+${val} month(s)`; }
   else { exp = addValidity(base, 1, 'CALENDAR_MONTH'); extendLabel = '+1 calendar month'; }
-  return { newExpiry: calendarYmd(exp), oldExpiry: cur ? calendarYmd(cur) : null, extendLabel };
+
+  // Exact clock-time cutoff: keep the wall-clock time.
+  // - extending a still-future expiry: keep existing expiry_at time
+  // - renewing within grace: keep original expiry_at time (or current time)
+  // - fresh renewal/activation: use current time
+  const preserveTime = (cur && calendarYmd(cur) > calendarYmd(today))
+    ? (curAt || now)
+    : (withinGrace ? (curAt || now) : now);
+  const expAt = new Date(exp);
+  expAt.setHours(preserveTime.getHours(), preserveTime.getMinutes(), preserveTime.getSeconds(), preserveTime.getMilliseconds());
+  return { newExpiry: calendarYmd(exp), oldExpiry: cur ? calendarYmd(cur) : null, extendLabel, newExpiryAt: expAt.toISOString() };
 }
 
 /** Business-timezone expiry boundary. `expiry_date`/`due_date` are stored as
@@ -1328,7 +1348,7 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
   const pkgPrice = Number(pkg?.price || 0);
   let amount = pkgPrice > 0 ? pkgPrice : Number(pre.monthly_bill || 0);
   if (!(amount > 0)) throw new Error('A recorded payment >= package price is required to reactivate a created-EXPIRED subscriber');
-  const { newExpiry, oldExpiry, extendLabel } = await computeNewExpiry(pre, pkg);
+  const { newExpiry, oldExpiry, extendLabel, newExpiryAt } = await computeNewExpiry(pre, pkg);
   // An existingPaymentRef always means "reuse the recorded payment" unless the
   // caller explicitly opts out; skipPaymentInsert is the compatibility flag.
   const skipPaymentInsert = !!opts.existingPaymentRef && opts.skipPaymentInsert !== false;
@@ -1373,10 +1393,10 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
     // payments (skipPaymentInsert=true) already received their excess credit
     // in recordPaymentAndReactivate's money transaction — never add it twice.
     await client.query(`UPDATE subscribers SET status='ACTIVE', suspension_stage='NONE', walled_garden=false, suspension_source='NONE', suspension_reason=NULL, grace_until=NULL,
-       expiry_date=$2, old_expiry_date=$3, due_date=$2, next_bill_date=$2,
+       expiry_date=$2, old_expiry_date=$3, expiry_at=$6::timestamptz, due_date=$2, next_bill_date=$2,
        excess_amount=COALESCE(excess_amount,0)+CASE WHEN $4::boolean THEN $5::numeric ELSE 0 END,
        updated_at=now() WHERE id=$1`,
-      [subscriberId, newExpiry, oldExpiry, !skipPaymentInsert, amount]);
+      [subscriberId, newExpiry, oldExpiry, !skipPaymentInsert, amount, newExpiryAt || null]);
     if (!skipPaymentInsert && payment) {
       await client.query('UPDATE payments SET advance_credit_applied=$2::numeric, updated_at=now() WHERE id=$1 AND COALESCE(advance_credit_applied,0)=0',
         [payment.id, amount]);
@@ -1451,7 +1471,7 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
     const bought = (await pool.query('SELECT price, validity_value, validity_unit FROM bandwidth_packages WHERE id=$1 LIMIT 1', [opts.package_id]).catch(() => ({ rows: [] as any[] }))).rows[0];
     if (bought) pkg = bought;
   }
-  const { newExpiry, oldExpiry, extendLabel } = await computeNewExpiry(sub, pkg, opts.extendDays);
+  const { newExpiry, oldExpiry, extendLabel, newExpiryAt } = await computeNewExpiry(sub, pkg, opts.extendDays);
   const packagePurchase = String(opts.purpose || '').toUpperCase() === 'PACKAGE_PURCHASE';
   // A reused gateway payment already exists; activateCreatedExpired must verify
   // and reuse it instead of inserting a second synthetic COMPLETED payment.
@@ -1538,7 +1558,7 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
       activated = (due <= 0 || packagePurchase) && (charged || String(locked.status).toUpperCase() === 'EXPIRED') && !manuallySuspended;
       const provisioning = { status: 'ACTIVE', stage: SUSPENSION_STAGES.NONE, walled_garden: false, reason: `Admin renewal ${payment_ref}`, sendCoa: true, coaAction: 'COA' as const };
       await client.query(
-        `UPDATE subscribers SET expiry_date=$2, old_expiry_date=$3, current_due=$4::numeric,
+        `UPDATE subscribers SET expiry_date=$2, old_expiry_date=$3, expiry_at=$8::timestamptz, current_due=$4::numeric,
            due_date=CASE WHEN $5::boolean AND NOT $6::boolean THEN $2::date ELSE due_date END,
            status=CASE WHEN $5::boolean THEN 'ACTIVE' ELSE status END,
            suspension_stage=CASE WHEN $5::boolean THEN 'NONE' ELSE suspension_stage END,
@@ -1548,7 +1568,7 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
            grace_until=CASE WHEN $5::boolean THEN NULL ELSE grace_until END,
            excess_amount=CASE WHEN $7::numeric > 0 THEN COALESCE(excess_amount,0)+$7::numeric ELSE COALESCE(excess_amount,0) END,
            updated_at=now() WHERE id=$1`,
-        [subscriberId, newExpiry, oldExpiry, due, activated, packagePurchase, creditRemainder],
+        [subscriberId, newExpiry, oldExpiry, due, activated, packagePurchase, creditRemainder, newExpiryAt || null],
       );
       if (activated) await enqueueEnforcement(subscriberId, provisioning, client);
       if (charged && payment && !opts.skipLedger) {
@@ -2165,15 +2185,15 @@ export async function runResellerAutoRenewSweep() {
         }
         const dueRes = (await client.query(`SELECT COALESCE(SUM(GREATEST(due_amount,0)),0)::numeric(12,2) AS due FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE')`, [sr.id])).rows[0];
         const newDue = Number(dueRes?.due || 0);
-        const { newExpiry } = await computeNewExpiry(sr, pkg);
-        await client.query(`UPDATE subscribers SET current_due=$2::numeric, expiry_date=$3,
+        const { newExpiry, newExpiryAt } = await computeNewExpiry(sr, pkg);
+        await client.query(`UPDATE subscribers SET current_due=$2::numeric, expiry_date=$3, expiry_at=$5::timestamptz,
           status=CASE WHEN $2::numeric<=0 THEN 'ACTIVE' ELSE status END,
           suspension_stage=CASE WHEN $2::numeric<=0 THEN 'NONE' ELSE suspension_stage END,
           suspension_source=CASE WHEN $2::numeric<=0 THEN 'NONE' ELSE suspension_source END,
           walled_garden=CASE WHEN $2::numeric<=0 THEN false ELSE walled_garden END,
           excess_amount=CASE WHEN $4::numeric>0 THEN COALESCE(excess_amount,0)+$4::numeric ELSE COALESCE(excess_amount,0) END,
           updated_at=now() WHERE id=$1`,
-          [sr.id, newDue, newExpiry, remaining]);
+          [sr.id, newDue, newExpiry, remaining, newExpiryAt || null]);
         const pref = `RAUTO-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
         const payment = (await client.query(`INSERT INTO payments(payment_ref, invoice_id, subscriber_id, gateway, method, amount, currency, status, trx_id, payer_info, gateway_response, verified_at)
           VALUES($1,NULL,$2::uuid,'RESELLER_WALLET','WALLET_DEDUCTION',$3::numeric,'BDT','COMPLETED',$4,$5::jsonb,$6::jsonb,now()) RETURNING *`,
