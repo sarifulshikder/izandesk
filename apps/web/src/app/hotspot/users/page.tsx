@@ -279,7 +279,7 @@ export default function HotspotUsers() {
                 <input className="form-control" type="password" autoComplete="new-password" placeholder={creating ? 'Leave blank to generate' : 'New password'} value={editing.password || ''} onChange={(e) => setEditing({ ...editing, password: e.target.value })} />
               </label>
               <label className="space-y-1">
-                <span className="text-xs text-muted-foreground">Profile *</span>
+                <span className="text-xs text-muted-foreground">Profile / Package *</span>
                 {profiles.length > 0 ? (
                   <select className="form-control" value={editing.profile || ''} onChange={(e) => setEditing({ ...editing, profile: e.target.value })}>
                     <option value="">Select profile…</option>
