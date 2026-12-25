@@ -55,6 +55,7 @@ export default function SystemUpdatePage() {
         </div>
         {status ? (
           <div className="text-sm space-y-1">
+            <div><span className="text-gray-500">Status:</span> {status.update_state === 'latest' ? <span className="text-green-700 font-medium">Latest version</span> : status.update_state === 'update_available' ? <span className="text-amber-700 font-medium">Update available</span> : <span className="text-gray-600">Version unknown</span>}</div>
             <div><span className="text-gray-500">Version:</span> {status.version || '-'}</div>
             <div><span className="text-gray-500">Current commit:</span> <span className="font-mono text-xs">{status.current_commit || '-'}</span></div>
             <div><span className="text-gray-500">Repo:</span> {status.repo}</div>
