@@ -28,6 +28,26 @@ const validityLabel = (p: any) => {
   return '1 calendar month';
 };
 
+function WifiIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+      <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+      <path d="M12 20h.01" />
+    </svg>
+  );
+}
+
+function InfoRow({ icon, label, value, valueClass = '' }: { icon: React.ReactNode; label: string; value: React.ReactNode; valueClass?: string }) {
+  return (
+    <div className="rounded-xl border border-border/70 bg-background/60 px-3 py-2">
+      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mb-0.5">{icon}<span>{label}</span></div>
+      <div className={`text-[13px] font-medium break-words ${valueClass}`}>{value}</div>
+    </div>
+  );
+}
+
 export default function ExpiredNoticePage() {
   const t = useT();
   const [brand, setBrand] = useState<any>(null);
@@ -227,269 +247,296 @@ export default function ExpiredNoticePage() {
   const paymentState = String(paymentStatus?.payment?.status || '').toUpperCase();
   const paymentNs = String(paymentStatus?.subscriber?.normalized_state || '').toUpperCase();
   const advanceCredit = Number(view?.advance_credit || sub?.advance_credit || 0);
+  const isPppoe = String(sub?.connection_type || view?.subscriber?.connection_type || '').toUpperCase() === 'PPPOE';
+  const headline = expired ? t('portal.captive.titleExpired') : t('portal.captive.titleWalledGarden');
+  const statusTone = expired ? 'text-red-600 bg-red-50 border-red-200 dark:bg-red-950/30 dark:border-red-900/40 dark:text-red-300' : 'text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-950/30 dark:border-amber-900/40 dark:text-amber-300';
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-xl card overflow-hidden">
-        <div className="px-6 py-5 border-b border-border bg-card-cap/60 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-danger/10 text-danger border border-danger/20">
-            <AlertTriangle className="w-5 h-5" />
-          </span>
-          <div className="flex-1 min-w-0">
-            <span className="page-eyebrow">{t('portal.captive.signInTitle')} · {brand?.company_name || 'ISP'}</span>
-            <h1 className="text-[17px] font-bold text-foreground">
-              {expired ? t('portal.captive.titleExpired') : t('portal.captive.titleWalledGarden')}
-            </h1>
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-100 via-background to-background dark:from-slate-950 dark:via-background text-foreground p-4 sm:p-6">
+      <div className="mx-auto w-full max-w-5xl space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-11 w-11 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
+              <WifiIcon />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold tracking-wide uppercase text-muted-foreground">{brand?.company_name || 'ISP'}</div>
+              <div className="text-sm text-muted-foreground truncate">{t('portal.captive.signInTitle')}</div>
+            </div>
           </div>
           <LanguageToggle />
         </div>
 
-        <div className="p-6 space-y-4">
-          <p className="text-[13px] text-muted-foreground leading-relaxed">{t('portal.captive.subtitle')}</p>
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+          <div className="lg:col-span-2 space-y-4">
+            <div className="card overflow-hidden">
+              <div className={`px-5 py-4 border-b ${expired ? 'bg-red-50/70 dark:bg-red-950/20 border-red-200/60 dark:border-red-900/30' : 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200/60 dark:border-amber-900/30'}`}>
+                <div className="flex items-start gap-3">
+                  <span className={`mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl border ${statusTone}`}>
+                    <AlertTriangle className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <div className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold mb-2 ${statusTone}`}>
+                      {expired ? (isPppoe ? 'PPPoE Service Expired' : 'Service Expired') : 'Service Restricted'}
+                    </div>
+                    <h1 className="text-xl font-bold leading-tight">{headline}</h1>
+                    <p className="text-[13px] text-muted-foreground mt-1 leading-relaxed">
+                      {isPppoe
+                        ? 'Your PPPoE internet access is paused because the validity/payment is not active. Pay or renew below to restore service.'
+                        : t('portal.captive.subtitle')}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
-          {sub && (
-            <div className="rounded-xl border border-border bg-muted/30 p-4 space-y-2 text-[13px]" data-testid="captive-account-summary">
-              <div className="flex items-center gap-2 font-semibold">
-                <User className="w-4 h-4 text-info" />
-                {sub.full_name || t('portal.captive.accountLabel')}
-                <span className="text-xs text-muted-foreground font-normal">{sub.client_code}{sub.username ? ` · ${sub.username}` : ''}</span>
+              <div className="p-5 space-y-4">
+                {sub ? (
+                  <div className="rounded-2xl border border-border bg-muted/20 p-4 space-y-3 text-[13px]" data-testid="captive-account-summary">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="font-semibold text-base">{sub.full_name || t('portal.captive.accountLabel')}</div>
+                        <div className="text-xs text-muted-foreground mt-0.5">{sub.client_code}{sub.username ? ` · ${sub.username}` : ''}</div>
+                      </div>
+                      <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusTone}`}>{state}</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <InfoRow icon={<Package className="w-4 h-4" />} label="Package" value={`${sub.package_name || '—'}${view?.package ? ` (${view.package.download_mbps}/${view.package.upload_mbps} Mbps)` : ''}`} />
+                      <InfoRow icon={<Clock3 className="w-4 h-4" />} label={t('portal.captive.expiryLabel')} value={fmtDate(sub.expiry_date)} valueClass={expired ? 'text-red-600 dark:text-red-400 font-semibold' : ''} />
+                      <InfoRow icon={<CreditCard className="w-4 h-4" />} label={due > 0 ? t('portal.captive.balanceDueLabel') : 'Monthly bill'} value={due > 0 ? fmtMoney(due, sym) : (sub.monthly_bill ? fmtMoney(sub.monthly_bill, sym) : '—')} valueClass={due > 0 ? 'text-red-600 dark:text-red-400 font-semibold' : ''} />
+                      <InfoRow icon={<User className="w-4 h-4" />} label="Connection" value={isPppoe ? 'PPPoE' : (String(sub?.connection_type || 'Internet').toUpperCase() || 'Internet')} />
+                    </div>
+                    {view?.due_invoice?.invoice_number && (
+                      <div className="text-xs text-muted-foreground">Invoice: <span className="font-medium text-foreground">{view.due_invoice.invoice_number}</span> · Due {fmtMoney(view.due_invoice.due_amount, sym)}</div>
+                    )}
+                    {advanceCredit > 0 && (
+                      <div className="text-xs text-emerald-700 dark:text-emerald-400">{t('portal.captive.advanceCreditLabel')}: {fmtMoney(advanceCredit, sym)}</div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => { setToken(null); sessionStorage.removeItem('captive_token'); setView(null); setMsg(null); setErr(null); }}
+                    >
+                      {t('portal.captive.signOut')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-border p-4 space-y-3">
+                    <div>
+                      <div className="text-[14px] font-semibold">{t('portal.captive.signInTitle')}</div>
+                      <p className="text-[12px] text-muted-foreground mt-1">Sign in with your PPPoE/client ID and password to see your account and pay.</p>
+                    </div>
+                    <label className="block">
+                      <div className="form-label">{t('portal.captive.usernamePlaceholder')}</div>
+                      <input
+                        className="form-control"
+                        placeholder={t('portal.captive.usernamePlaceholder')}
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') void resolve(); }}
+                      />
+                    </label>
+                    <label className="block">
+                      <div className="form-label">{t('portal.captive.passwordPlaceholder')}</div>
+                      <input
+                        type="password"
+                        className="form-control"
+                        placeholder={t('portal.captive.passwordPlaceholder')}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') void resolve(); }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-primary w-full"
+                      onClick={() => void resolve()}
+                      disabled={busy || !identifier.trim()}
+                    >
+                      <Search className="w-4 h-4" />
+                      {busy ? t('portal.captive.checking') : t('portal.captive.checkBalance')}
+                    </button>
+                    <p className="text-[11px] text-muted-foreground">{t('portal.captive.walledHint')}</p>
+                  </div>
+                )}
+
+                {err && <div className="alert alert-danger text-[12px]">{err}</div>}
+                {msg && <div className="alert alert-primary text-[12px]">{msg}</div>}
+
+                {checkoutRef && (
+                  <div className="rounded-2xl border border-border bg-muted/20 p-4 space-y-2 text-[12px]" data-testid="captive-payment-status">
+                    <div className="font-semibold">{t('portal.captive.paymentTitle')} · {checkoutRef}</div>
+                    {paymentStatus?.payment && (
+                      <div className="text-muted-foreground">
+                        {paymentStatus.payment.status} • {fmtMoney(paymentStatus.payment.amount, sym)} • {String(paymentStatus.payment.purpose || '').replaceAll('_', ' ')}
+                        {paymentStatus.payment.trx_id ? ` • ${paymentStatus.payment.trx_id}` : ''}
+                      </div>
+                    )}
+                    {paymentStatus?.subscriber && (
+                      <div className="text-muted-foreground">
+                        {t('portal.captive.statusLabel')}: {paymentStatus.subscriber.normalized_state} • {t('portal.captive.expiryLabel')}: {fmtDate(paymentStatus.subscriber.expiry_date)}
+                      </div>
+                    )}
+                    {polling && <div className="text-muted-foreground">{t('portal.captive.verifyRedirect')}</div>}
+                    {checkoutUrl && paymentState !== 'COMPLETED' && (
+                      <a href={checkoutUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm inline-flex items-center gap-1.5">
+                        <ExternalLink className="w-3.5 h-3.5" />{t('portal.captive.openCheckout')}
+                      </a>
+                    )}
+                    {!polling && (
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => void refreshView(token)} disabled={busy}>
+                        <RefreshCw className="w-3.5 h-3.5" />{t('portal.captive.recheck')}
+                      </button>
+                    )}
+                    {paymentState === 'COMPLETED' && paymentNs === 'ACTIVE' && (
+                      <div className="alert alert-success !py-2 mt-2 flex items-start gap-2">
+                        <CheckCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                        <span>{t('portal.captive.activated')} {t('portal.captive.expiryLabel')}: <b>{fmtDate(paymentStatus?.subscriber?.expiry_date)}</b></span>
+                      </div>
+                    )}
+                    {paymentState === 'COMPLETED' && paymentNs !== 'ACTIVE' && (
+                      <div className="alert alert-warning !py-2 mt-2">
+                        {t('portal.captive.completedPending', { status: paymentNs || paymentStatus?.subscriber?.status || '' })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 p-4 text-[12px] text-muted-foreground space-y-1">
+                  <div className="font-medium text-foreground">After payment</div>
+                  <div>1. Complete the payment in the gateway window.</div>
+                  <div>2. Wait for confirmation here (it checks automatically).</div>
+                  <div>3. {isPppoe ? 'If internet does not return automatically, reconnect your PPPoE/router (power off/on or reconnect).' : 'Reconnect your device/Wi-Fi if needed.'}</div>
+                </div>
               </div>
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <Package className="w-4 h-4" />
-                {sub.package_name || '—'}
-                {view?.package?.price != null ? ` · ${fmtMoney(view.package.price, sym)}` : (sub.monthly_bill ? ` · ${fmtMoney(sub.monthly_bill, sym)}` : '')}
-                {view?.package ? ` · ${view.package.download_mbps}/${view.package.upload_mbps} Mbps` : ''}
+            </div>
+          </div>
+
+          <div className="lg:col-span-3 space-y-4">
+            {!gateways.length && (
+              <div className="alert alert-warning text-[12px]" data-testid="captive-no-gateway">
+                {t('portal.captive.noGateways')}
               </div>
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <Clock3 className="w-4 h-4" />
-                {t('portal.captive.statusLabel')}: <b className="text-foreground">{state}</b>
-                {typeof sub.days_remaining === 'number' && (
-                  <span> • {sub.days_remaining > 0 ? `${sub.days_remaining}d` : t('portal.noDaysRemaining')}</span>
+            )}
+
+            <div className="card p-5 space-y-4">
+              <div>
+                <div className="text-base font-semibold flex items-center gap-2"><Package className="w-4 h-4 text-primary" />Renew package / pay online</div>
+                <p className="text-[12px] text-muted-foreground mt-1">Choose a package and pay to reactivate your service.</p>
+              </div>
+
+              {packages.length ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {packages.map((p: any) => {
+                    const selected = selectedPackageId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setSelectedPackageId(p.id)}
+                        data-testid={`captive-package-${p.id}`}
+                        className={`text-left rounded-2xl border p-4 transition ${selected ? 'border-primary bg-primary/5 shadow-sm ring-1 ring-primary/30' : 'border-border bg-card hover:bg-muted/30'}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-semibold text-[14px]">{p.name}</div>
+                          {selected && <span className="text-[10px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-full">Selected</span>}
+                        </div>
+                        <div className="mt-2 text-[13px]"><span className="font-bold">{fmtMoney(p.price, sym)}</span> <span className="text-muted-foreground">• {validityLabel(p)}</span></div>
+                        <div className="text-[12px] text-muted-foreground mt-1">{p.download_mbps}/{p.upload_mbps} Mbps</div>
+                        {p.description && <div className="text-[11px] text-muted-foreground mt-2">{p.description}</div>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[12px] text-muted-foreground">{t('portal.captive.noPackages')}</p>
+              )}
+
+              {packages.length > 0 && gateways.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {gateways.slice(0, 5).map((g: any) => (
+                    <button
+                      key={g.gateway}
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void buyPackage(g.gateway)}
+                      disabled={busy || polling || !selectedPackageId}
+                      data-testid={`captive-buy-package-${g.gateway}`}
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      {selectedPackageId ? `Pay with ${String(g.label || g.gateway).toUpperCase()}` : t('portal.captive.choosePackage')}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="text-[11px] text-muted-foreground">{t('portal.invoices.confirmHint')}</p>
+            </div>
+
+            <div className="card p-5 space-y-3">
+              <div className="text-base font-semibold flex items-center gap-2"><CreditCard className="w-4 h-4 text-success" />{t('portal.captive.orPayAdvance')}</div>
+              <p className="text-[12px] text-muted-foreground">Pay your due invoice or an advance amount for this account.</p>
+              {gateways.length ? (
+                <div className="flex flex-wrap gap-2">
+                  {gateways.slice(0, 5).map((g: any) => (
+                    <button
+                      key={g.gateway}
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => void payInvoiceOrAdvance(g.gateway)}
+                      disabled={busy || polling}
+                    >
+                      {String(g.label || g.gateway).toUpperCase()}{view?.due_invoice ? ` • ${fmtMoney(view.due_invoice.due_amount, sym)}` : ''}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[12px] text-muted-foreground">{t('portal.captive.noGateways')}</p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="card p-5 space-y-3">
+                <div className="text-[14px] font-semibold flex items-center gap-2"><Phone className="w-4 h-4 text-info" />{t('portal.help.title')}</div>
+                <div className="flex flex-wrap gap-2 text-[12px]">
+                  {phone && <a className="btn btn-outline btn-sm" href={`tel:${phone}`}><Phone className="w-3.5 h-3.5" />{phone}</a>}
+                  {whatsapp && <a className="btn btn-outline btn-sm" href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer"><MessageCircle className="w-3.5 h-3.5" />WhatsApp</a>}
+                  {email && <a className="btn btn-outline btn-sm" href={`mailto:${email}`}><Mail className="w-3.5 h-3.5" />{email}</a>}
+                  {!phone && !whatsapp && !email && <span className="text-muted-foreground">Contact your ISP for support.</span>}
+                </div>
+                {brand?.support_hours && <p className="text-[11px] text-muted-foreground">{brand.support_hours}</p>}
+              </div>
+
+              <div className="card p-5 space-y-3">
+                <div className="text-[14px] font-semibold flex items-center gap-2"><LifeBuoy className="w-4 h-4 text-warning" />{t('portal.tickets.create')}</div>
+                {ticketDone ? (
+                  <div className="alert alert-success text-[12px] flex items-center gap-2">
+                    <CheckCircle className="w-4 h-4" />{t('portal.tickets.submitted')} · {ticketDone}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <input className="form-control" placeholder={t('portal.tickets.subject')} value={ticket.subject} onChange={(e) => setTicket({ ...ticket, subject: e.target.value })} />
+                    <textarea className="form-control" rows={2} placeholder={t('portal.tickets.description')} value={ticket.description} onChange={(e) => setTicket({ ...ticket, description: e.target.value })} />
+                    <div className="flex gap-2">
+                      <input className="form-control flex-1" placeholder={t('portal.profile.phone')} value={ticket.phone} onChange={(e) => setTicket({ ...ticket, phone: e.target.value })} />
+                      <button type="button" className="btn btn-outline" onClick={() => void submitTicket()} disabled={busy || !ticket.subject.trim()}>{t('portal.tickets.submit')}</button>
+                    </div>
+                  </div>
                 )}
               </div>
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <Clock3 className="w-4 h-4" />
-                {t('portal.captive.expiryLabel')}: <b className="text-foreground">{fmtDate(sub.expiry_date)}</b>
-                {expired && <span className="text-danger font-semibold"> ({t('portal.captive.titleExpired')})</span>}
-              </div>
-              {due > 0 && (
-                <div className="flex items-center gap-2 text-danger font-semibold">
-                  <CreditCard className="w-4 h-4" />
-                  {t('portal.captive.balanceDueLabel')}: {fmtMoney(due, sym)}
-                  {view?.due_invoice?.invoice_number ? ` (${view.due_invoice.invoice_number})` : ''}
-                </div>
-              )}
-              {!due && view?.due_invoice && Number(view.due_invoice.due_amount || 0) > 0 && (
-                <div className="flex items-center gap-2 text-danger font-semibold">
-                  <CreditCard className="w-4 h-4" />
-                  {t('portal.captive.dueLabel')}: {fmtMoney(view.due_invoice.due_amount, sym)} ({view.due_invoice.invoice_number})
-                </div>
-              )}
-              {advanceCredit > 0 && (
-                <div className="flex items-center gap-2 text-success text-xs">
-                  <CreditCard className="w-4 h-4" />
-                  {t('portal.captive.advanceCreditLabel')}: {fmtMoney(advanceCredit, sym)}
-                </div>
-              )}
-              <button
-                type="button"
-                className="btn btn-outline btn-sm mt-1"
-                onClick={() => { setToken(null); sessionStorage.removeItem('captive_token'); setView(null); setMsg(null); setErr(null); }}
-              >
-                {t('portal.captive.signOut')}
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <a href="/portal" className="btn btn-outline btn-sm"><ExternalLink className="w-3.5 h-3.5" />{t('portal.captive.openPortal')}</a>
+              <a href="/portal/pay-now" className="btn btn-primary btn-sm"><CreditCard className="w-3.5 h-3.5" />{t('portal.captive.payDueNow')}</a>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => { void loadSession(); void refreshView(); }} disabled={busy}>
+                <RefreshCw className="w-3.5 h-3.5" />{t('portal.captive.recheck')}
               </button>
             </div>
-          )}
-
-          {!view && (
-            <div className="rounded-xl border border-border p-4 space-y-3">
-              <div className="text-[13px] font-medium">{t('portal.captive.signInTitle')}</div>
-              <label className="block">
-                <div className="form-label">{t('portal.captive.usernamePlaceholder')}</div>
-                <input
-                  className="form-control"
-                  placeholder={t('portal.captive.usernamePlaceholder')}
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') void resolve(); }}
-                />
-              </label>
-              <label className="block">
-                <div className="form-label">{t('portal.captive.passwordPlaceholder')}</div>
-                <input
-                  type="password"
-                  className="form-control"
-                  placeholder={t('portal.captive.passwordPlaceholder')}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') void resolve(); }}
-                />
-              </label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="btn btn-primary flex-1"
-                  onClick={() => void resolve()}
-                  disabled={busy || !identifier.trim()}
-                >
-                  <Search className="w-4 h-4" />
-                  {busy ? t('portal.captive.checking') : t('portal.captive.checkBalance')}
-                </button>
-              </div>
-              <p className="text-[11px] text-muted-foreground">{t('portal.captive.walledHint')}</p>
-            </div>
-          )}
-
-          {err && <div className="alert alert-danger text-[12px]">{err}</div>}
-          {msg && <div className="alert alert-primary text-[12px]">{msg}</div>}
-
-          {checkoutRef && (
-            <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2 text-[12px]" data-testid="captive-payment-status">
-              <div className="font-semibold">{t('portal.captive.paymentTitle')} · {checkoutRef}</div>
-              {paymentStatus?.payment && (
-                <div className="text-muted-foreground">
-                  {paymentStatus.payment.status} • {fmtMoney(paymentStatus.payment.amount, sym)} • {String(paymentStatus.payment.purpose || '').replaceAll('_', ' ')}
-                  {paymentStatus.payment.trx_id ? ` • ${paymentStatus.payment.trx_id}` : ''}
-                </div>
-              )}
-              {paymentStatus?.subscriber && (
-                <div className="text-muted-foreground">
-                  {t('portal.captive.statusLabel')}: {paymentStatus.subscriber.normalized_state} • {t('portal.captive.expiryLabel')}: {fmtDate(paymentStatus.subscriber.expiry_date)}
-                </div>
-              )}
-              {polling && <div className="text-muted-foreground">{t('portal.captive.verifyRedirect')}</div>}
-              {checkoutUrl && paymentState !== 'COMPLETED' && (
-                <a href={checkoutUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm inline-flex items-center gap-1.5">
-                  <ExternalLink className="w-3.5 h-3.5" />{t('portal.captive.openCheckout')}
-                </a>
-              )}
-              {!polling && (
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => void refreshView(token)} disabled={busy}>
-                  <RefreshCw className="w-3.5 h-3.5" />{t('portal.captive.recheck')}
-                </button>
-              )}
-              {paymentState === 'COMPLETED' && paymentNs === 'ACTIVE' && (
-                <div className="alert alert-success !py-2 mt-2 flex items-start gap-2">
-                  <CheckCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                  <span>{t('portal.captive.activated')} {t('portal.captive.expiryLabel')}: <b>{fmtDate(paymentStatus?.subscriber?.expiry_date)}</b></span>
-                </div>
-              )}
-              {paymentState === 'COMPLETED' && paymentNs !== 'ACTIVE' && (
-                <div className="alert alert-warning !py-2 mt-2">
-                  {t('portal.captive.completedPending', { status: paymentNs || paymentStatus?.subscriber?.status || '' })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {!gateways.length && (
-            <div className="alert alert-warning text-[12px]" data-testid="captive-no-gateway">
-              {t('portal.captive.noGateways')}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <div className="text-[13px] font-semibold flex items-center gap-2"><Package className="w-4 h-4 text-info" />{t('portal.captive.choosePackage')}</div>
-            <p className="text-[11px] text-muted-foreground">{t('portal.invoices.confirmHint')}</p>
-            {packages.length ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {packages.map((p: any) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setSelectedPackageId(p.id)}
-                    data-testid={`captive-package-${p.id}`}
-                    className={`text-left rounded-xl border p-3 ${selectedPackageId === p.id ? 'border-primary bg-primary/5' : 'border-border bg-muted/20 hover:bg-muted/40'}`}
-                  >
-                    <div className="font-semibold text-[13px]">{p.name}</div>
-                    <div className="text-[12px] text-foreground">{p.download_mbps}/{p.upload_mbps} Mbps • <b>{fmtMoney(p.price, sym)}</b> • {validityLabel(p)}</div>
-                    {p.description && <div className="text-[10px] text-muted-foreground mt-1">{p.description}</div>}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[12px] text-muted-foreground">{t('portal.captive.noPackages')}</p>
-            )}
-            {packages.length > 0 && gateways.length > 0 && (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {gateways.slice(0, 5).map((g: any) => (
-                  <button
-                    key={g.gateway}
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => void buyPackage(g.gateway)}
-                    disabled={busy || polling || !selectedPackageId}
-                    data-testid={`captive-buy-package-${g.gateway}`}
-                  >
-                    {selectedPackageId ? t('portal.plans.buyThis') : t('portal.captive.choosePackage')} • {String(g.label || g.gateway).toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
-
-          <div className="space-y-2 border-t border-border pt-3">
-            <div className="text-[13px] font-semibold flex items-center gap-2"><CreditCard className="w-4 h-4 text-success" />{t('portal.captive.orPayAdvance')}</div>
-            {gateways.length ? (
-              <div className="flex flex-wrap gap-2">
-                {gateways.slice(0, 5).map((g: any) => (
-                  <button
-                    key={g.gateway}
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => void payInvoiceOrAdvance(g.gateway)}
-                    disabled={busy || polling}
-                  >
-                    {String(g.label || g.gateway).toUpperCase()}{view?.due_invoice ? ` • ${fmtMoney(view.due_invoice.due_amount, sym)}` : ''}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[12px] text-muted-foreground">{t('portal.captive.noGateways')}</p>
-            )}
-            <p className="text-[11px] text-muted-foreground">{t('portal.invoices.confirmHint')}</p>
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-[13px] font-semibold flex items-center gap-2"><Phone className="w-4 h-4 text-info" />{t('portal.help.title')}</div>
-            <div className="flex flex-wrap gap-2 text-[12px]">
-              {phone && <a className="btn btn-outline btn-sm" href={`tel:${phone}`}><Phone className="w-3.5 h-3.5" />{phone}</a>}
-              {whatsapp && <a className="btn btn-outline btn-sm" href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer"><MessageCircle className="w-3.5 h-3.5" />WhatsApp</a>}
-              {email && <a className="btn btn-outline btn-sm" href={`mailto:${email}`}><Mail className="w-3.5 h-3.5" />{email}</a>}
-            </div>
-            {brand?.support_hours && <p className="text-[11px] text-muted-foreground">{brand.support_hours}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-[13px] font-semibold flex items-center gap-2"><LifeBuoy className="w-4 h-4 text-warning" />{t('portal.tickets.create')}</div>
-            {ticketDone ? (
-              <div className="alert alert-success text-[12px] flex items-center gap-2">
-                <CheckCircle className="w-4 h-4" />{t('portal.tickets.submitted')} · {ticketDone}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <input className="form-control" placeholder={t('portal.tickets.subject')} value={ticket.subject} onChange={(e) => setTicket({ ...ticket, subject: e.target.value })} />
-                <textarea className="form-control" rows={2} placeholder={t('portal.tickets.description')} value={ticket.description} onChange={(e) => setTicket({ ...ticket, description: e.target.value })} />
-                <div className="flex gap-2">
-                  <input className="form-control flex-1" placeholder={t('portal.profile.phone')} value={ticket.phone} onChange={(e) => setTicket({ ...ticket, phone: e.target.value })} />
-                  <button type="button" className="btn btn-outline" onClick={() => void submitTicket()} disabled={busy || !ticket.subject.trim()}>{t('portal.tickets.submit')}</button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap gap-2 pt-1 border-t border-border">
-            <a href="/portal" className="btn btn-outline btn-sm"><ExternalLink className="w-3.5 h-3.5" />{t('portal.captive.openPortal')}</a>
-            <a href="/portal/pay-now" className="btn btn-primary btn-sm"><CreditCard className="w-3.5 h-3.5" />{t('portal.captive.payDueNow')}</a>
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => { void loadSession(); void refreshView(); }} disabled={busy}>
-              <RefreshCw className="w-3.5 h-3.5" />{t('portal.captive.recheck')}
-            </button>
-          </div>
-
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
-            {t('portal.captive.walledHint')}
-          </p>
         </div>
+
+        <p className="text-[11px] text-muted-foreground text-center px-4">
+          {t('portal.captive.walledHint')}
+        </p>
       </div>
     </div>
   );
