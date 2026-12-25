@@ -41,6 +41,8 @@ export default function Subscriber360Page() {
   const [rechargeMethod, setRechargeMethod] = useState('CASH');
   const [graceDays, setGraceDays] = useState('2');
   const [graceBusy, setGraceBusy] = useState(false);
+  const [expiryEdit, setExpiryEdit] = useState('');
+  const [expiryBusy, setExpiryBusy] = useState(false);
   const canRechargeAdmin = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role || ''));
 
   const load = useCallback(async () => {
@@ -57,6 +59,14 @@ export default function Subscriber360Page() {
         apiFetch<any>(`/api/subscribers/${id}/telemetry-history?hours=24`, {}, token).catch(()=>({data:[]})),
       ]);
       setD(sub); setFupLogs(fl?.data||[]); setHistory(hist?.data?.status_changes||[]); setEquipment(eq?.data||[]); setComms(cm?.data||[]); setKyc(kp?.data||null); setTelemetryHist(th?.data||[]);
+      const ea = sub?.expiry_at ? new Date(sub.expiry_at) : null;
+      if (ea && !Number.isNaN(ea.getTime())) {
+        const pad=(n:number)=>String(n).padStart(2,'0');
+        const local = `${ea.getFullYear()}-${pad(ea.getMonth()+1)}-${pad(ea.getDate())}T${pad(ea.getHours())}:${pad(ea.getMinutes())}`;
+        setExpiryEdit((prev)=>prev || local);
+      } else if (sub?.expiry_date) {
+        setExpiryEdit((prev)=>prev || `${String(sub.expiry_date).slice(0,10)}T23:59`);
+      }
       try { const lg = await apiFetch<any>(`/api/subscribers/${id}/ledger`, {}, token); setLedger(lg?.data || null); } catch { setLedger(null); }
     } catch (e: any) { setErr(e.message || 'Failed to load subscriber'); }
     finally { setLoading(false); }
@@ -85,6 +95,18 @@ export default function Subscriber360Page() {
       await load();
     } catch (e: any) { setErr(e.message || 'Failed to grant grace'); }
     finally { setGraceBusy(false); }
+  };
+
+  const saveExpiry = async () => {
+    if (!token || !id) return;
+    if (!expiryEdit) { setErr('Pick an expiry date and time.'); return; }
+    setExpiryBusy(true); setRechargeMsg(null); setErr(null);
+    try {
+      const r = await apiFetch<any>(`/api/billing/subscribers/${id}/set-expiry`, { method: 'POST', body: JSON.stringify({ expiry_at: expiryEdit }) }, token);
+      setRechargeMsg(`Validity updated. Expiry: ${String(r.expiry_at || r.expiry_date || '').replace('T', ' ').slice(0, 19)} (${r.is_future ? 'ACTIVE' : 'EXPIRED'}).`);
+      await load();
+    } catch (e: any) { setErr(e.message || 'Failed to update expiry'); }
+    finally { setExpiryBusy(false); }
   };
 
   if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading subscriber 360° view...</div>;
@@ -150,6 +172,21 @@ export default function Subscriber360Page() {
               <div className="text-xs text-muted-foreground">Gives temporary walled-garden/captive-portal access until the grace date. If unpaid after grace, auto-expiry applies. If paid within grace, renewal keeps the original validity period.</div>
             </div>
           )}
+        </div>
+      )}
+
+      {canRechargeAdmin && (
+        <div className="card p-4 border">
+          <h2 className="font-bold">Adjust validity</h2>
+          <div className="text-xs text-muted-foreground mt-1">Manually set expiry date &amp; time (works even if the subscriber already has a valid package/expiry).</div>
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <div>
+              <div className="text-xs text-muted-foreground mb-1">Expiry (date &amp; time)</div>
+              <input className="form-control" type="datetime-local" value={expiryEdit} onChange={e=>setExpiryEdit(e.target.value)} />
+            </div>
+            <button onClick={saveExpiry} disabled={expiryBusy} className="btn btn-primary">{expiryBusy ? 'Saving…' : 'Set expiry'}</button>
+            <div className="text-xs text-muted-foreground">Future time = activates subscriber. Past time = expires subscriber.</div>
+          </div>
         </div>
       )}
       {rechargeMsg && <div className="alert alert-success text-xs">{rechargeMsg}</div>}

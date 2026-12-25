@@ -584,6 +584,57 @@ router.post('/subscribers/:id/grant-grace', asyncHandler(async (req, res) => {
   res.json(result);
 }));
 
+router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const b = (req.body || {}) as any;
+  const raw = String(b.expiry_at || b.expiryAt || '').trim();
+  if (!raw) return res.status(400).json({ message: 'expiry_at is required (ISO datetime or YYYY-MM-DDTHH:mm)' });
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return res.status(400).json({ message: 'expiry_at is invalid' });
+  const reason = String(b.reason || 'Manual validity adjustment').slice(0, 200);
+  const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
+  if (['TERMINATED', 'LEFT'].includes(String(sub.status || '').toUpperCase())) return res.status(400).json({ message: 'Cannot adjust expiry for a terminated subscriber' });
+
+  const now = new Date();
+  const expiryAt = dt.toISOString();
+  const expiryDate = expiryAt.slice(0, 10); // UTC date; also store exact timestamp in expiry_at
+  // Use local date from the parsed value for date column by formatting in server locale is unreliable; compute from provided string if looks like local datetime.
+  const localDateMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  const expiryDateLocal = localDateMatch ? localDateMatch[1] : expiryDate;
+  const isFuture = dt.getTime() > now.getTime();
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE subscribers SET old_expiry_date=expiry_date, expiry_date=$2::date, expiry_at=$3::timestamptz,
+         status=CASE WHEN $4::boolean THEN 'ACTIVE' ELSE 'EXPIRED' END,
+         suspension_stage=CASE WHEN $4::boolean THEN 'NONE' ELSE 'WALLED_GARDEN' END,
+         walled_garden=CASE WHEN $4::boolean THEN false ELSE true END,
+         suspension_source=CASE WHEN $4::boolean THEN 'NONE' ELSE 'MANUAL' END,
+         suspension_reason=CASE WHEN $4::boolean THEN NULL ELSE $5 END,
+         grace_until=NULL, updated_at=now()
+       WHERE id=$1`,
+      [req.params.id, expiryDateLocal, expiryAt, isFuture, `${reason} (manual expiry set)`]
+    );
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  const applied = await applyProvisioningState(req.params.id, isFuture
+    ? { status: 'ACTIVE', stage: 'NONE', walled_garden: false, reason, sendCoa: true, coaAction: 'COA' }
+    : { status: 'EXPIRED', stage: 'WALLED_GARDEN', walled_garden: true, reason: `${reason} (manual expiry set)`, sendCoa: true, coaAction: 'COA' }
+  ).catch((e: any) => ({ ok: false, error: e?.message || String(e) }));
+  await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_EXPIRY_SET', entity_type: 'subscriber', entity_id: req.params.id, details: { expiry_at: expiryAt, expiry_date: expiryDateLocal, is_future: isFuture, reason } }).catch(() => {});
+  const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  res.json({ ok: true, expiry_at: expiryAt, expiry_date: expiryDateLocal, is_future: isFuture, applied, subscriber: fresh });
+}));
+
 router.get('/gateways', asyncHandler(async (_req, res) => {
   const cfg = (await pool.query('SELECT gateway, enabled, mode, config, updated_at, (credentials IS NOT NULL AND credentials <> \'{}\'::jsonb) as has_credentials FROM payment_gateway_configs ORDER BY gateway')).rows;
   const kernel = getKernel();
