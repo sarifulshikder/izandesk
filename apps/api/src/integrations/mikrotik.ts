@@ -510,8 +510,12 @@ export async function mikrotikListHotspotUsers(r: RouterRow) {
     disabled: toBool(x.disabled),
     limit_uptime: String(x['limit-uptime'] || x.limit_uptime || ''),
     limit_bytes_total: String(x['limit-bytes-total'] || x.limit_bytes_total || ''),
+    limit_bytes_in: String(x['limit-bytes-in'] || x.limit_bytes_in || ''),
+    limit_bytes_out: String(x['limit-bytes-out'] || x.limit_bytes_out || ''),
     mac_address: String(x['mac-address'] || x.mac_address || ''),
     server: String(x.server || ''),
+    email: String(x.email || ''),
+    address: String(x.address || ''),
   });
   if (mode === 'REST') {
     const o = rosOpts(r, 'REST') as any;

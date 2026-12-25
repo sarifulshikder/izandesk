@@ -92,9 +92,10 @@ export default function HotspotUsers() {
     }
   };
 
+  const emptyForm = () => ({ name: '', password: '', profile: packageProfile, comment: '', mac_address: '', server: 'all', limit_uptime: '', limit_bytes_total: '', email: '', address: '' });
   const openCreate = () => {
     setCreating(true);
-    setEditing({ name: '', password: '', profile: packageProfile, comment: '', mac_address: '' });
+    setEditing(emptyForm());
   };
   const save = async () => {
     if (!editing || saving) return;
@@ -102,6 +103,11 @@ export default function HotspotUsers() {
       profile: String(editing.profile || '').trim(),
       comment: editing.comment || '',
       mac_address: String(editing.mac_address || '').trim() || undefined,
+      server: String(editing.server || '').trim() || undefined,
+      limit_uptime: String(editing.limit_uptime || '').trim() || undefined,
+      limit_bytes_total: String(editing.limit_bytes_total || '').trim() || undefined,
+      email: String(editing.email || '').trim() || undefined,
+      address: String(editing.address || '').trim() || undefined,
     };
     if (editing.password) body.password = editing.password;
     if (creating) body.name = String(editing.name || '').trim();
@@ -242,20 +248,68 @@ export default function HotspotUsers() {
       </div>
 
       {editing && (
-        <div className="card p-4 space-y-3 border-primary/40">
-          <h2 className="font-bold">{creating ? 'New router user' : `Edit ${editing.origName || editing.name}`}</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-sm">
-            <input className="form-control" aria-label="Username" placeholder="Username" value={editing.name} disabled={!creating} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-            <input className="form-control" aria-label="Password" type="password" autoComplete="new-password" placeholder={creating ? 'Password (blank = generate random)' : 'New password (blank = keep)'} value={editing.password || ''} onChange={(e) => setEditing({ ...editing, password: e.target.value })} />
-            <input className="form-control" aria-label="Router profile" placeholder={`Profile (e.g. ${packageProfile})`} value={editing.profile || ''} onChange={(e) => setEditing({ ...editing, profile: e.target.value })} />
-            <input className="form-control" aria-label="MAC address" placeholder="MAC address (optional)" value={editing.mac_address || ''} onChange={(e) => setEditing({ ...editing, mac_address: e.target.value })} />
-            <input className="form-control md:col-span-2" aria-label="Comment" placeholder="Comment" value={editing.comment || ''} onChange={(e) => setEditing({ ...editing, comment: e.target.value })} />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!saving) { setEditing(null); setCreating(false); } }} />
+          <div role="dialog" aria-modal="true" aria-label={creating ? 'New router user' : 'Edit router user'} className="relative w-full max-w-2xl card p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold">{creating ? 'New Hotspot User' : `Edit ${editing.origName || editing.name}`}</h2>
+                <p className="text-xs text-muted-foreground mt-1">MikroTik hotspot user. Common fields: username, password, profile, MAC binding, limits.</p>
+              </div>
+              <button type="button" onClick={() => { if (!saving) { setEditing(null); setCreating(false); } }} className="btn btn-outline btn-sm" aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Username *</span>
+                <input className="form-control" placeholder="Username / phone / voucher code" value={editing.name} disabled={!creating} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Password {creating ? '(blank = auto-generate)' : '(blank = keep current)'}</span>
+                <input className="form-control" type="password" autoComplete="new-password" placeholder={creating ? 'Leave blank to generate' : 'New password'} value={editing.password || ''} onChange={(e) => setEditing({ ...editing, password: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Profile *</span>
+                <input className="form-control" placeholder={`e.g. ${packageProfile}`} value={editing.profile || ''} onChange={(e) => setEditing({ ...editing, profile: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Server</span>
+                <input className="form-control" placeholder="all (default)" value={editing.server || ''} onChange={(e) => setEditing({ ...editing, server: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">MAC address (bind device)</span>
+                <input className="form-control font-mono" placeholder="00:11:22:33:44:55 (optional)" value={editing.mac_address || ''} onChange={(e) => setEditing({ ...editing, mac_address: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Static IP (one-to-one NAT)</span>
+                <input className="form-control font-mono" placeholder="Optional" value={editing.address || ''} onChange={(e) => setEditing({ ...editing, address: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Limit uptime</span>
+                <input className="form-control" placeholder="e.g. 1d / 2h / 30m (0 = unlimited)" value={editing.limit_uptime || ''} onChange={(e) => setEditing({ ...editing, limit_uptime: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Limit bytes total</span>
+                <input className="form-control" placeholder="Bytes, e.g. 1073741824 (0 = unlimited)" value={editing.limit_bytes_total || ''} onChange={(e) => setEditing({ ...editing, limit_bytes_total: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Email</span>
+                <input className="form-control" placeholder="Optional" value={editing.email || ''} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
+              </label>
+              <label className="space-y-1 md:col-span-2">
+                <span className="text-xs text-muted-foreground">Comment</span>
+                <input className="form-control" placeholder="Note / customer name / room / purpose" value={editing.comment || ''} onChange={(e) => setEditing({ ...editing, comment: e.target.value })} />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div className="text-xs text-muted-foreground">{creating ? 'Tip: leave password blank to generate a secure random password (shown once).' : 'Leave password blank to keep the current password.'}</div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => { setEditing(null); setCreating(false); }} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
+                <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : (creating ? 'Create user' : 'Save changes')}</button>
+              </div>
+            </div>
           </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : 'Save'}</button>
-            <button type="button" onClick={() => { setEditing(null); setCreating(false); }} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
-          </div>
-          {creating && <div className="text-xs text-muted-foreground">Leave password blank and IzanDesk generates one, shown once after creation.</div>}
         </div>
       )}
 

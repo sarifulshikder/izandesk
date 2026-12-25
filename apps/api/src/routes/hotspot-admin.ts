@@ -309,6 +309,34 @@ router.get('/router-users', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: out, total: out.length, package_profile: HOTSPOT_PACKAGE_PROFILE });
 }));
 
+function badRequest(message: string) { return Object.assign(new Error(message), { status: 400 }); }
+function cleanBytesLimit(v: any): string | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const s = String(v).trim();
+  if (!/^\d+$/.test(s)) throw badRequest('Byte limit must be a whole number (bytes)');
+  if (s.length > 18) throw badRequest('Byte limit is too large');
+  return s;
+}
+function cleanServer(v: any): string | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const s = String(v).trim();
+  if (!/^[A-Za-z0-9_.\- ]{1,64}$/.test(s)) throw badRequest('Invalid server name');
+  return s;
+}
+function cleanEmail(v: any): string | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const s = String(v).trim();
+  if (s.length > 128 || /[\r\n\0]/.test(s)) throw badRequest('Invalid email');
+  if (s && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) throw badRequest('Invalid email');
+  return s || undefined;
+}
+function cleanIp(v: any): string | undefined {
+  if (v === undefined || v === null || v === '') return undefined;
+  const s = String(v).trim();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(s)) throw badRequest('Invalid IP address');
+  return s;
+}
+
 router.post('/router-users', asyncHandler(async (req, res) => {
   if (!guard(req, res, ROUTER_WRITE_ROLES)) return;
   const b = req.body || {};
@@ -319,6 +347,12 @@ router.post('/router-users', asyncHandler(async (req, res) => {
   const mac = validMacOrThrow(b.mac_address);
   const comment = cleanValue(b.comment, 200);
   const limitUptime = validRouterTime(b.limit_uptime);
+  const limitBytesTotal = cleanBytesLimit(b.limit_bytes_total);
+  const limitBytesIn = cleanBytesLimit(b.limit_bytes_in);
+  const limitBytesOut = cleanBytesLimit(b.limit_bytes_out);
+  const server = cleanServer(b.server);
+  const email = cleanEmail(b.email);
+  const address = cleanIp(b.address);
   const rawPassword = b.password === undefined || b.password === null ? '' : String(b.password);
   if (rawPassword.length > 128 || /[\r\n\0]/.test(rawPassword)) return res.status(400).json({ message: 'Invalid password' });
   const generated = !rawPassword;
@@ -333,6 +367,12 @@ router.post('/router-users', asyncHandler(async (req, res) => {
     if (mac) params.push(`=mac-address=${mac}`);
     if (b.disabled) params.push('=disabled=yes');
     if (limitUptime) params.push(`=limit-uptime=${limitUptime}`);
+    if (limitBytesTotal) params.push(`=limit-bytes-total=${limitBytesTotal}`);
+    if (limitBytesIn) params.push(`=limit-bytes-in=${limitBytesIn}`);
+    if (limitBytesOut) params.push(`=limit-bytes-out=${limitBytesOut}`);
+    if (server) params.push(`=server=${server}`);
+    if (email) params.push(`=email=${email}`);
+    if (address) params.push(`=address=${address}`);
     const created = await api.write('/ip/hotspot/user/add', params);
     ok = true;
     await auditLog({ ...reqActor(req), action: 'HOTSPOT_USER_CREATE', entity_type: 'hotspot_user', entity_id: name, details: { profile } });
@@ -367,7 +407,13 @@ router.put('/router-users/:name', asyncHandler(async (req, res) => {
       if (m) params.push(`=mac-address=${m}`);
     }
     if (b.disabled !== undefined) params.push(b.disabled ? '=disabled=yes' : '=disabled=no');
-    if (b.limit_uptime !== undefined) { const t = validRouterTime(b.limit_uptime); if (t) params.push(`=limit-uptime=${t}`); }
+    if (b.limit_uptime !== undefined) { const t = validRouterTime(b.limit_uptime); if (t) params.push(`=limit-uptime=${t}`); else if (String(b.limit_uptime).trim() === '' || String(b.limit_uptime) === '0') params.push('=limit-uptime=0s'); }
+    if (b.limit_bytes_total !== undefined) { const v = cleanBytesLimit(b.limit_bytes_total); params.push(`=limit-bytes-total=${v || '0'}`); }
+    if (b.limit_bytes_in !== undefined) { const v = cleanBytesLimit(b.limit_bytes_in); params.push(`=limit-bytes-in=${v || '0'}`); }
+    if (b.limit_bytes_out !== undefined) { const v = cleanBytesLimit(b.limit_bytes_out); params.push(`=limit-bytes-out=${v || '0'}`); }
+    if (b.server !== undefined) { const v = cleanServer(b.server); params.push(`=server=${v || 'all'}`); }
+    if (b.email !== undefined) { const v = cleanEmail(b.email); params.push(`=email=${v || ''}`); }
+    if (b.address !== undefined) { const v = cleanIp(b.address); params.push(`=address=${v || '0.0.0.0'}`); }
     if (params.length > 1) await api.write('/ip/hotspot/user/set', params);
     ok = true;
     await auditLog({ ...reqActor(req), action: 'HOTSPOT_USER_UPDATE', entity_type: 'hotspot_user', entity_id: name, details: { fields: Object.keys(b) } });
