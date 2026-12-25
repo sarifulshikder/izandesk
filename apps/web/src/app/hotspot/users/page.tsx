@@ -98,16 +98,19 @@ export default function HotspotUsers() {
   };
   const save = async () => {
     if (!editing || saving) return;
-    setErr(null); setMsg(null); setSaving(true);
     const body: any = {
       profile: String(editing.profile || '').trim(),
       comment: editing.comment || '',
       mac_address: String(editing.mac_address || '').trim() || undefined,
     };
     if (editing.password) body.password = editing.password;
+    if (creating) body.name = String(editing.name || '').trim();
+    if (creating && !body.name) { setErr('Username is required.'); return; }
+    if (!body.profile) { setErr('Profile is required.'); return; }
+    if (body.mac_address && !/^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$/.test(body.mac_address)) { setErr('MAC address is invalid.'); return; }
+    setErr(null); setMsg(null); setSaving(true);
     try {
       if (creating) {
-        body.name = String(editing.name || '').trim();
         const res = await apiFetch<any>('/api/hotspot/router-users', { method: 'POST', body: JSON.stringify(body) }, token);
         if (res?.generated_password) {
           setCreatedPassword({ name: body.name, password: String(res.generated_password) });
