@@ -30,6 +30,19 @@ export default function HotspotPortalUsers() {
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
   const canEdit = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role));
 
+  const hotspotPackages = React.useMemo(() => {
+    const hp = String(packProfile || '').toLowerCase();
+    const filtered = packages.filter((p:any) => {
+      const pn = String(p.profile_name || '').toLowerCase();
+      if (!pn) return false;
+      if (hp && pn === hp) return true;
+      // fallback: include packages that match known hotspot router profiles
+      if (profiles.some((rp:any) => String(rp.name||'').toLowerCase() === pn)) return true;
+      return false;
+    });
+    return filtered.length ? filtered : packages.filter((p:any) => String(p.profile_name || '').toLowerCase() === hp);
+  }, [packages, packProfile, profiles]);
+
   const load = useCallback(async () => {
     if (!token) return;
     setErr(null); setLoading(true);
@@ -253,7 +266,7 @@ export default function HotspotPortalUsers() {
                   });
                 }}>
                   <option value="">Select package…</option>
-                  {packages.map((p:any) => <option key={p.id} value={p.id}>{p.name} ({p.validity_value} {String(p.validity_unit||'').toLowerCase()})</option>)}
+                  {hotspotPackages.map((p:any) => <option key={p.id} value={p.id}>{p.name} ({p.validity_value} {String(p.validity_unit||'').toLowerCase()})</option>)}
                   {form.package_id && !packages.some((p:any)=>String(p.id)===String(form.package_id)) && <option value={form.package_id}>Current package</option>}
                 </select>
                 <span className="text-[11px] text-muted-foreground">Auto-sets router profile, plan, and expiry from package validity.</span>
@@ -324,7 +337,7 @@ export default function HotspotPortalUsers() {
                   });
                 }}>
                   <option value="">Select package…</option>
-                  {packages.map((p:any) => <option key={p.id} value={p.id}>{p.name} ({p.validity_value} {String(p.validity_unit||'').toLowerCase()})</option>)}
+                  {hotspotPackages.map((p:any) => <option key={p.id} value={p.id}>{p.name} ({p.validity_value} {String(p.validity_unit||'').toLowerCase()})</option>)}
                 </select>
               </label>
               <label className="space-y-1">
