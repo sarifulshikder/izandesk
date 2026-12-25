@@ -31,7 +31,6 @@ export default function HotspotOverview() {
 
   const tiles = [
     { href: '/hotspot/live', icon: Activity, title: 'Live Sessions', desc: 'Who is online right now, traffic, disconnect' },
-    { href: '/hotspot/users', icon: Users, title: 'Hotspot Users', desc: 'Router users, expiry overlay, bulk actions' },
     { href: '/hotspot/subscriptions', icon: Database, title: 'Subscriptions (Legacy)', desc: 'phpNuxBill expiries, sync & track takeover' },
     { href: '/hotspot/vouchers', icon: Ticket, title: 'Vouchers', desc: 'Generate batches, sell, activate, expire' },
     { href: '/hotspot/purchases', icon: CreditCard, title: 'Online Purchases', desc: 'bKash checkout sales & auto-provisioned passes' },

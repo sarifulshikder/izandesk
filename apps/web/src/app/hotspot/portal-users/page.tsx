@@ -5,7 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { fromLocalDateTimeInput, toLocalDateTimeInput, useDebouncedValue } from '@/lib/hotspot';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Smartphone, RefreshCw, Plus, Trash2, Pencil, KeyRound, Search } from 'lucide-react';
+import { Smartphone, RefreshCw, Plus, Trash2, Pencil, KeyRound, Search, X } from 'lucide-react';
 
 /** Hotspot portal registry: staff-issued mobile number + static PIN accounts
  *  that sign in on the Wi-Fi captive portal. PINs are bcrypt-hashed, never shown. */
@@ -22,6 +22,8 @@ export default function HotspotPortalUsers() {
   const [removing, setRemoving] = useState<any | null>(null);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [packProfile, setPackProfile] = useState('hs888');
+  const [profiles, setProfiles] = useState<any[]>([]);
+  const [packages, setPackages] = useState<any[]>([]);
   const [form, setForm] = useState<any | null>(null); // null = closed, {id?} = new/edit
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
   const canEdit = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role));
@@ -41,7 +43,30 @@ export default function HotspotPortalUsers() {
   }, [token, dq, statusFilter]);
   useEffect(() => { void load(); }, [load]);
 
-  const openCreate = () => setForm({ phone: '', name: '', pin: '', profile: packProfile, plan_name: '', status: 'ACTIVE', notes: '', valid_until: '', _validLocal: '' });
+  useEffect(() => {
+    if (!token) return;
+    apiFetch<any>('/api/hotspot/servers', {}, token).then((r) => {
+      setProfiles(Array.isArray(r?.profiles) ? r.profiles : []);
+    }).catch(() => {});
+    apiFetch<any>('/api/network/packages', {}, token).then((r) => {
+      const list = Array.isArray(r?.data) ? r.data : [];
+      setPackages(list);
+    }).catch(() => {});
+  }, [token]);
+
+  const addPackageValidity = (pkg: any) => {
+    const now = new Date();
+    const v = Math.max(1, Number(pkg?.validity_value || 1));
+    const unit = String(pkg?.validity_unit || 'DAYS').toUpperCase();
+    const dt = new Date(now);
+    if (unit === 'HOURS') dt.setHours(dt.getHours() + v);
+    else if (unit === 'MONTHS') dt.setMonth(dt.getMonth() + v);
+    else dt.setDate(dt.getDate() + v); // DAYS / default
+    const pad = (n:number)=>String(n).padStart(2,'0');
+    return `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  };
+
+  const openCreate = () => setForm({ phone: '', name: '', pin: '', profile: packProfile, plan_name: '', status: 'ACTIVE', notes: '', valid_until: '', _validLocal: '', package_id: '' });
   const openEdit = (u: any) => setForm({ ...u, pin: '', valid_until: u.valid_until || '', _validLocal: toLocalDateTimeInput(u.valid_until) });
 
   const save = async () => {
@@ -144,26 +169,89 @@ export default function HotspotPortalUsers() {
       </div>
 
       {form && (
-        <div className="card p-4 space-y-3 border-primary/40">
-          <h2 className="font-bold flex items-center gap-2"><KeyRound className="w-4 h-4 text-primary" /> {form.id ? `Edit ${form.phone}` : 'New portal user'}</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-sm">
-            <input className="form-control" aria-label="Mobile number" placeholder="Mobile number (01XXXXXXXXX)" inputMode="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-            <input className="form-control" aria-label="Name" placeholder="Name (optional)" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <input className="form-control" aria-label="PIN" type="password" autoComplete="new-password" placeholder={form.id ? 'New PIN (blank = keep)' : 'PIN (6-32 characters)'} value={form.pin || ''} onChange={(e) => setForm({ ...form, pin: e.target.value })} />
-            <input className="form-control" aria-label="Router profile" placeholder={`Router profile (e.g. ${packProfile})`} value={form.profile || ''} onChange={(e) => setForm({ ...form, profile: e.target.value })} />
-            <input className="form-control" aria-label="Plan name" placeholder="Plan name" value={form.plan_name || ''} onChange={(e) => setForm({ ...form, plan_name: e.target.value })} />
-            <select className="form-select" aria-label="Status" value={form.status || 'ACTIVE'} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-              <option value="ACTIVE">ACTIVE</option><option value="SUSPENDED">SUSPENDED</option>
-            </select>
-            <label className="block md:col-span-2">
-              <span className="text-[11px] text-muted-foreground">Valid until (optional, Asia/Dhaka)</span>
-              <input className="form-control mt-0.5" aria-label="Valid until" type="datetime-local" value={form._validLocal || ''} onChange={(e) => setForm({ ...form, _validLocal: e.target.value })} />
-            </label>
-            <input className="form-control" aria-label="Notes" placeholder="Notes" value={form.notes || ''} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : 'Save'}</button>
-            <button type="button" onClick={() => setForm(null)} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!saving) setForm(null); }} />
+          <div role="dialog" aria-modal="true" aria-label={form.id ? 'Edit portal user' : 'New portal user'} className="relative w-full max-w-2xl card p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-primary" /> {form.id ? `Edit ${form.phone}` : 'New portal user'}</h2>
+                <p className="text-xs text-muted-foreground mt-1">Captive-portal account (mobile + PIN). PIN is stored as a bcrypt hash.</p>
+              </div>
+              <button type="button" onClick={() => { if (!saving) setForm(null); }} className="btn btn-outline btn-sm" aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Mobile number *</span>
+                <input className="form-control" placeholder="01XXXXXXXXX" inputMode="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Name</span>
+                <input className="form-control" placeholder="Customer name (optional)" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">PIN {form.id ? '(blank = keep)' : '*'}</span>
+                <input className="form-control" type="password" autoComplete="new-password" placeholder={form.id ? 'New PIN (optional)' : '6-32 characters'} value={form.pin || ''} onChange={(e) => setForm({ ...form, pin: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Package (auto-fills validity)</span>
+                <select className="form-control" value={form.package_id || ''} onChange={(e) => {
+                  const id = e.target.value;
+                  const pkg = packages.find((x:any)=>String(x.id)===String(id));
+                  if (!pkg) { setForm({ ...form, package_id: '' }); return; }
+                  setForm({
+                    ...form,
+                    package_id: id,
+                    profile: String(pkg.profile_name || pkg.name || form.profile || packProfile),
+                    plan_name: String(pkg.name || form.plan_name || ''),
+                    _validLocal: addPackageValidity(pkg),
+                  });
+                }}>
+                  <option value="">Select package (optional)…</option>
+                  {packages.map((p:any) => <option key={p.id} value={p.id}>{p.name} ({p.validity_value} {String(p.validity_unit||'').toLowerCase()})</option>)}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Router profile / package *</span>
+                {profiles.length > 0 ? (
+                  <select className="form-control" value={form.profile || packProfile} onChange={(e) => setForm({ ...form, profile: e.target.value })}>
+                    <option value="">Select profile…</option>
+                    {profiles.map((p: any) => <option key={p.name} value={p.name}>{p.name}{p.rate_limit ? ` (${p.rate_limit})` : ''}</option>)}
+                    {form.profile && !profiles.some((p:any)=>p.name===form.profile) && <option value={form.profile}>{form.profile} (current)</option>}
+                  </select>
+                ) : (
+                  <input className="form-control" placeholder={`e.g. ${packProfile}`} value={form.profile || ''} onChange={(e) => setForm({ ...form, profile: e.target.value })} />
+                )}
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Plan name</span>
+                <input className="form-control" placeholder="Display plan name (optional)" value={form.plan_name || ''} onChange={(e) => setForm({ ...form, plan_name: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Status</span>
+                <select className="form-select" value={form.status || 'ACTIVE'} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="SUSPENDED">SUSPENDED</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Valid until (optional)</span>
+                <input className="form-control" type="datetime-local" value={form._validLocal || ''} onChange={(e) => setForm({ ...form, _validLocal: e.target.value })} />
+                <span className="text-[11px] text-muted-foreground">Local time; stored as exact timestamp.</span>
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Notes</span>
+                <input className="form-control" placeholder="Optional notes" value={form.notes || ''} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div className="text-xs text-muted-foreground">User signs in on captive portal with phone + PIN.</div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setForm(null)} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
+                <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : (form.id ? 'Save changes' : 'Create user')}</button>
+              </div>
+            </div>
           </div>
         </div>
       )}

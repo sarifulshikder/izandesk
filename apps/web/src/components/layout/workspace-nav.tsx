@@ -102,7 +102,6 @@ const WORKSPACES: Workspace[] = [
     tabs: [
       { label: 'Overview', href: '/hotspot', exact: true },
       { label: 'Live Sessions', href: '/hotspot/live', exact: true },
-      { label: 'Hotspot Users', href: '/hotspot/users', exact: true },
       { label: 'Vouchers', href: '/hotspot/vouchers', exact: true },
       { label: 'Online Purchases', href: '/hotspot/purchases', exact: true },
     ],

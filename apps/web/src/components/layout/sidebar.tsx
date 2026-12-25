@@ -322,7 +322,6 @@ export function Sidebar() {
       items: [
         { name: 'Overview', href: '/hotspot', icon: LayoutDashboard },
         { name: 'Live Sessions', href: '/hotspot/live', icon: Activity },
-        { name: 'Hotspot Users', href: '/hotspot/users', icon: Users },
         { name: 'Subscriptions (Legacy)', href: '/hotspot/subscriptions', icon: Database },
         { name: 'Vouchers', href: '/hotspot/vouchers', icon: Ticket },
         { name: 'Online Purchases', href: '/hotspot/purchases', icon: CreditCard },
