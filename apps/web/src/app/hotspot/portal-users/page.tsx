@@ -3,48 +3,82 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Smartphone, RefreshCw, Plus, Trash2, Pencil, KeyRound } from 'lucide-react';
+import { fromLocalDateTimeInput, toLocalDateTimeInput, useDebouncedValue } from '@/lib/hotspot';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Smartphone, RefreshCw, Plus, Trash2, Pencil, KeyRound, Search } from 'lucide-react';
 
 /** Hotspot portal registry: staff-issued mobile number + static PIN accounts
  *  that sign in on the Wi-Fi captive portal. PINs are bcrypt-hashed, never shown. */
 export default function HotspotPortalUsers() {
   const { token, user } = useAuth();
   const [rows, setRows] = useState<any[]>([]);
+  const [q, setQ] = useState('');
+  const dq = useDebouncedValue(q, 300);
+  const [statusFilter, setStatusFilter] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState<any | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [packProfile, setPackProfile] = useState('hs888');
   const [form, setForm] = useState<any | null>(null); // null = closed, {id?} = new/edit
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
   const canEdit = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role));
 
   const load = useCallback(async () => {
     if (!token) return;
-    setErr(null);
+    setErr(null); setLoading(true);
     try {
-      const r = await apiFetch<any>('/api/hotspot/users', {}, token);
+      const params = new URLSearchParams();
+      if (dq) params.set('q', dq);
+      if (statusFilter) params.set('status', statusFilter);
+      const r = await apiFetch<any>(`/api/hotspot/users${params.toString() ? `?${params.toString()}` : ''}`, {}, token);
       setRows(r.data || []);
-    } catch (e: any) { setErr(e.message); }
-  }, [token]);
+      if (r.package_profile) setPackProfile(String(r.package_profile));
+    } catch (e: any) { setErr(e?.message || 'Could not load portal users'); }
+    finally { setLoading(false); }
+  }, [token, dq, statusFilter]);
   useEffect(() => { void load(); }, [load]);
 
+  const openCreate = () => setForm({ phone: '', name: '', pin: '', profile: packProfile, plan_name: '', status: 'ACTIVE', notes: '', valid_until: '', _validLocal: '' });
+  const openEdit = (u: any) => setForm({ ...u, pin: '', valid_until: u.valid_until || '', _validLocal: toLocalDateTimeInput(u.valid_until) });
+
   const save = async () => {
-    if (!form) return;
+    if (!form || saving) return;
     setErr(null); setMsg(null);
+    const phone = String(form.phone || '').replace(/[\s-]/g, '');
+    if (!/^\+?\d{10,15}$/.test(phone)) { setErr('Phone must be a valid mobile number (10-15 digits).'); return; }
+    const pin = String(form.pin || '');
+    if (!form.id && !pin) { setErr('PIN is required for a new portal user.'); return; }
+    if (pin && (pin.length < 6 || pin.length > 32)) { setErr('PIN must be 6-32 characters.'); return; }
+    const profile = String(form.profile || packProfile).trim();
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(profile)) { setErr('Profile must be 1-64 characters (letters, numbers, _ . -).'); return; }
+    const validUntil = form._validLocal ? fromLocalDateTimeInput(form._validLocal) : null;
+    if (form._validLocal && !validUntil) { setErr('Valid until is not a valid date/time.'); return; }
+    setSaving(true);
     try {
       if (form.id) {
-        const body: any = { phone: form.phone, name: form.name, profile: form.profile, plan_name: form.plan_name, status: form.status, valid_until: form.valid_until || null, notes: form.notes };
-        if (form.pin) body.pin = form.pin;
+        const body: any = { phone, name: form.name || null, profile, plan_name: form.plan_name || null, status: form.status || 'ACTIVE', valid_until: validUntil, notes: form.notes || null };
+        if (pin) body.pin = pin;
         await apiFetch(`/api/hotspot/users/${form.id}`, { method: 'PUT', body: JSON.stringify(body) }, token);
         setMsg('Portal user updated');
       } else {
-        await apiFetch('/api/hotspot/users', { method: 'POST', body: JSON.stringify({ phone: form.phone, pin: form.pin, name: form.name, profile: form.profile, plan_name: form.plan_name }) }, token);
-        setMsg(`Portal user ${form.phone} added`);
+        await apiFetch('/api/hotspot/users', { method: 'POST', body: JSON.stringify({ phone, pin, name: form.name || null, profile, plan_name: form.plan_name || null, status: form.status || 'ACTIVE', valid_until: validUntil, notes: form.notes || null }) }, token);
+        setMsg(`Portal user ${phone} added`);
       }
       setForm(null); await load();
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setErr(e?.message || 'Could not save portal user'); }
+    finally { setSaving(false); }
   };
-  const remove = async (r: any) => {
-    if (!token || !confirm(`Delete portal user ${r.phone}? Their active sessions keep working until expiry.`)) return;
-    try { await apiFetch(`/api/hotspot/users/${r.id}`, { method: 'DELETE' }, token); setMsg('Deleted'); await load(); } catch (e: any) { setErr(e.message); }
+  const remove = async () => {
+    if (!token || !removing) return;
+    setRemoveBusy(true); setErr(null); setMsg(null);
+    try {
+      await apiFetch(`/api/hotspot/users/${removing.id}`, { method: 'DELETE' }, token);
+      setMsg('Portal user deleted'); setRemoving(null); await load();
+    } catch (e: any) { setErr(e?.message || 'Could not delete portal user'); }
+    finally { setRemoveBusy(false); }
   };
 
   return (
@@ -56,15 +90,26 @@ export default function HotspotPortalUsers() {
           <p className="page-subtitle">Mobile number + PIN accounts for the Wi-Fi captive portal (staff, regulars, resold access). PINs are stored only as bcrypt hashes.</p>
         </div>
         <div className="page-actions">
-          {canManage && <button onClick={() => setForm({ phone: '', name: '', pin: '', profile: 'hs888', plan_name: '', status: 'ACTIVE', valid_until: '', notes: '' })} className="btn btn-primary"><Plus className="w-4 h-4" /> Add User</button>}
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4" /> Refresh</button>
+          {canManage && <button type="button" onClick={openCreate} className="btn btn-primary"><Plus className="w-4 h-4" /> Add User</button>}
+          <button type="button" onClick={() => void load()} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
         </div>
       </div>
 
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="card p-4">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <div className="relative">
+            <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" aria-hidden="true" />
+            <input className="form-control pl-9 w-64" placeholder="Search phone / name…" aria-label="Search portal users" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <select className="form-select w-40" aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="SUSPENDED">SUSPENDED</option>
+          </select>
+        </div>
         <div className="table-wrap overflow-auto max-h-[620px]">
           <table className="table table-hover text-[11px]">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
@@ -75,6 +120,7 @@ export default function HotspotPortalUsers() {
               </tr>
             </thead>
             <tbody>
+              {loading && !rows.length && <tr><td colSpan={9} className="px-3 py-10 text-center text-muted-foreground">Loading portal users…</td></tr>}
               {rows.map((u) => (
                 <tr key={u.id} className="border-b border-border/50">
                   <td className="px-3 py-2 font-mono font-semibold">{u.phone}</td>
@@ -82,16 +128,16 @@ export default function HotspotPortalUsers() {
                   <td className="px-3 py-2">{u.profile}</td>
                   <td className="px-3 py-2">{u.plan_name || '—'}</td>
                   <td className="px-3 py-2"><span className={`badge ${String(u.status).toUpperCase() === 'ACTIVE' ? 'badge-success' : 'badge-secondary'}`}>{u.status}</span></td>
-                  <td className="px-3 py-2 text-muted-foreground">{u.valid_until ? new Date(u.valid_until).toLocaleDateString() : '—'}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{u.valid_until ? new Date(u.valid_until).toLocaleString() : '—'}</td>
                   <td className="px-3 py-2 text-muted-foreground">{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'never'}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{u.active_sessions || 0}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
-                    {canEdit && <button onClick={() => setForm({ ...u, pin: '' })} className="btn btn-outline btn-sm mr-1" title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}
-                    {canManage && <button onClick={() => remove(u)} className="btn btn-outline btn-sm text-red-500" title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>}
+                    {canEdit && <button type="button" onClick={() => openEdit(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Edit portal user ${u.phone}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}
+                    {canManage && <button type="button" onClick={() => setRemoving(u)} className="btn btn-outline btn-sm text-red-500" aria-label={`Delete portal user ${u.phone}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>}
                   </td>
                 </tr>
               ))}
-              {!rows.length && <tr><td colSpan={9} className="px-3 py-10 text-center text-muted-foreground">No portal users yet.</td></tr>}
+              {!loading && !rows.length && <tr><td colSpan={9} className="px-3 py-10 text-center text-muted-foreground">{dq || statusFilter ? 'No portal users match these filters.' : 'No portal users yet.'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -101,23 +147,36 @@ export default function HotspotPortalUsers() {
         <div className="card p-4 space-y-3 border-primary/40">
           <h2 className="font-bold flex items-center gap-2"><KeyRound className="w-4 h-4 text-primary" /> {form.id ? `Edit ${form.phone}` : 'New portal user'}</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-sm">
-            <input className="form-control" placeholder="Mobile number (01XXXXXXXXX)" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-            <input className="form-control" placeholder="Name (optional)" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <input className="form-control" placeholder={form.id ? 'New PIN (blank = keep)' : 'PIN (4-32 characters)'} value={form.pin || ''} onChange={(e) => setForm({ ...form, pin: e.target.value })} />
-            <input className="form-control" placeholder="Router profile" value={form.profile || 'hs888'} onChange={(e) => setForm({ ...form, profile: e.target.value })} />
-            <input className="form-control" placeholder="Plan name" value={form.plan_name || ''} onChange={(e) => setForm({ ...form, plan_name: e.target.value })} />
-            <select className="form-select" value={form.status || 'ACTIVE'} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+            <input className="form-control" aria-label="Mobile number" placeholder="Mobile number (01XXXXXXXXX)" inputMode="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            <input className="form-control" aria-label="Name" placeholder="Name (optional)" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <input className="form-control" aria-label="PIN" type="password" autoComplete="new-password" placeholder={form.id ? 'New PIN (blank = keep)' : 'PIN (6-32 characters)'} value={form.pin || ''} onChange={(e) => setForm({ ...form, pin: e.target.value })} />
+            <input className="form-control" aria-label="Router profile" placeholder={`Router profile (e.g. ${packProfile})`} value={form.profile || ''} onChange={(e) => setForm({ ...form, profile: e.target.value })} />
+            <input className="form-control" aria-label="Plan name" placeholder="Plan name" value={form.plan_name || ''} onChange={(e) => setForm({ ...form, plan_name: e.target.value })} />
+            <select className="form-select" aria-label="Status" value={form.status || 'ACTIVE'} onChange={(e) => setForm({ ...form, status: e.target.value })}>
               <option value="ACTIVE">ACTIVE</option><option value="SUSPENDED">SUSPENDED</option>
             </select>
-            <input className="form-control md:col-span-2" type="datetime-local" value={form.valid_until ? String(form.valid_until).slice(0, 16) : ''} onChange={(e) => setForm({ ...form, valid_until: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
-            <input className="form-control" placeholder="Notes" value={form.notes || ''} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+            <label className="block md:col-span-2">
+              <span className="text-[11px] text-muted-foreground">Valid until (optional, Asia/Dhaka)</span>
+              <input className="form-control mt-0.5" aria-label="Valid until" type="datetime-local" value={form._validLocal || ''} onChange={(e) => setForm({ ...form, _validLocal: e.target.value })} />
+            </label>
+            <input className="form-control" aria-label="Notes" placeholder="Notes" value={form.notes || ''} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </div>
           <div className="flex gap-2">
-            <button onClick={save} className="btn btn-primary btn-sm">Save</button>
-            <button onClick={() => setForm(null)} className="btn btn-outline btn-sm">Cancel</button>
+            <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : 'Save'}</button>
+            <button type="button" onClick={() => setForm(null)} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!removing}
+        title={removing ? `Delete portal user ${removing.phone}?` : ''}
+        message="Their active sessions keep working until expiry, but they will not be able to sign in again."
+        confirmLabel="Delete portal user"
+        busy={removeBusy}
+        onCancel={() => { if (!removeBusy) setRemoving(null); }}
+        onConfirm={remove}
+      />
     </div>
   );
 }

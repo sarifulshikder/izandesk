@@ -1,5 +1,5 @@
 /**
- * Legacy phpNuxBill sync — "IDC Network" admin panel (http://103.112.150.52:9992).
+ * Legacy phpNuxBill sync — "IDC Network" admin panel.
  *
  * The ISP's existing Wi-Fi customers live in the legacy panel: hotspot users
  * (username = phone number) with their subscription expiry dates. This module
@@ -10,17 +10,15 @@
  *
  * Read-only against the legacy panel (list + view pages only; never posts
  * changes). Idempotent; safe to run on a schedule (every 6h) or from the admin
- * UI (Hotspot > Subscriptions > Sync).
+ * UI (Hotspot > Subscriptions > Sync). The sync runs as a single background
+ * job with an in-process mutex and progress state (GET /subscriptions/sync/status).
  *
  * Credentials come from env: NUX_SYNC_URL / NUX_SYNC_USER / NUX_SYNC_PASS.
+ * NUX_SYNC_URL must be HTTPS unless NUX_SYNC_ALLOW_HTTP=true is set explicitly.
  * Panel times are Asia/Dhaka (UTC+6, no DST) and are stored as UTC.
  */
 import { pool } from '../db';
 import { logger } from '../infra/logger';
-
-const NUX_URL = (process.env.NUX_SYNC_URL || 'http://103.112.150.52:9992').replace(/\/$/, '');
-const NUX_USER = process.env.NUX_SYNC_USER || '';
-const NUX_PASS = process.env.NUX_SYNC_PASS || '';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -36,6 +34,16 @@ export interface NuxSyncResult {
   errors?: string[];
   message?: string;
   duration_ms?: number;
+}
+
+export interface NuxSyncState {
+  running: boolean;
+  started_at?: string | null;
+  finished_at?: string | null;
+  phase?: string | null;
+  processed?: number;
+  total?: number;
+  last_result?: NuxSyncResult | null;
 }
 
 interface NuxCustomer {
@@ -57,7 +65,7 @@ function stripTags(c: string): string {
 }
 
 /** "20 May 2026 07:48" (Asia/Dhaka) -> UTC ISO string, or null. */
-function parseNuxDate(s: string): string | null {
+export function parseNuxDate(s: string): string | null {
   const m = /(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(s || '');
   if (!m) return null;
   const mo = MONTHS[m[2]];
@@ -67,8 +75,58 @@ function parseNuxDate(s: string): string | null {
   return new Date(dt).toISOString();
 }
 
+/** Parse a phpNuxBill customer list page into rows (pure; unit-testable). */
+export function parseNuxListHtml(html: string): NuxCustomer[] {
+  const out: NuxCustomer[] = [];
+  const trRe = /<tr[^>]*>([\s\S]*?)<\/tr>/g;
+  let tr: RegExpExecArray | null;
+  while ((tr = trRe.exec(html)) !== null) {
+    const row = tr[1];
+    const vid = /customers\/view\/(\d+)/.exec(row)?.[1];
+    if (!vid) continue;
+    const cells = [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((m) => stripTags(m[1]));
+    if (cells.length < 6) continue;
+    const svc = cells.find((c) => SVC_WORDS.has(c)) || '';
+    const st = cells.find((c) => STATUS_WORDS.has(c)) || '';
+    out.push({ nux_id: vid, username: cells[1] || '', full_name: cells[4] || '', service: svc, status: st });
+  }
+  return out;
+}
+
+/** Extract the latest expiry + plan row from a customer view page (pure). */
+export function parseNuxCustomerHtml(html: string): { expires_on: string | null; row: string[] } {
+  let best: { expires: string; row: string[] } | null = null;
+  const trRe = /<tr[^>]*>([\s\S]*?)<\/tr>/g;
+  let tr: RegExpExecArray | null;
+  while ((tr = trRe.exec(html)) !== null) {
+    const cells = [...tr[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((m) => stripTags(m[1]));
+    const dateCells = cells.filter((x) => /\d{1,2}\s+[A-Za-z]{3}/.test(x));
+    if (!dateCells.length) continue;
+    const labels = cells.filter((x) => x && !/\d{1,2}\s+[A-Za-z]{3}/.test(x));
+    if (!labels.length) continue;
+    const exp = parseNuxDate(dateCells[dateCells.length - 1]);
+    if (exp && (!best || exp > best.expires)) best = { expires: exp, row: cells.filter(Boolean).slice(0, 8) };
+  }
+  if (!best) {
+    const all = [...html.matchAll(/\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}(?:\s+\d{1,2}:\d{2})?/g)]
+      .map((m) => parseNuxDate(m[0])).filter(Boolean) as string[];
+    if (all.length) best = { expires: all.sort()[all.length - 1], row: [] };
+  }
+  return { expires_on: best?.expires || null, row: best?.row || [] };
+}
+
+function nuxConfig() {
+  return {
+    url: String(process.env.NUX_SYNC_URL || '').trim().replace(/\/$/, ''),
+    user: String(process.env.NUX_SYNC_USER || ''),
+    pass: String(process.env.NUX_SYNC_PASS || ''),
+    allowHttp: /^(1|true|yes)$/i.test(String(process.env.NUX_SYNC_ALLOW_HTTP || '')),
+  };
+}
+
 class NuxClient {
   private cookie = '';
+  constructor(private baseUrl: string, private user: string, private pass: string) {}
 
   private async req(url: string, init: RequestInit = {}, tries = 3): Promise<string> {
     let lastErr: any = null;
@@ -91,82 +149,63 @@ class NuxClient {
   }
 
   async login(): Promise<void> {
-    if (!NUX_USER || !NUX_PASS) throw new Error('NUX_SYNC_USER / NUX_SYNC_PASS are not configured');
-    const html = await this.req(`${NUX_URL}/admin/`);
+    if (!this.user || !this.pass) throw new Error('NUX_SYNC_USER / NUX_SYNC_PASS are not configured');
+    const html = await this.req(`${this.baseUrl}/admin/`);
     const csrf = /name="csrf_token" value="([a-f0-9]+)"/.exec(html)?.[1];
     if (!csrf) throw new Error('Legacy panel login page did not expose a csrf token (is NUX_SYNC_URL correct?)');
-    const body = new URLSearchParams({ csrf_token: csrf, username: NUX_USER, password: NUX_PASS }).toString();
-    const out = await this.req(`${NUX_URL}/?_route=admin/post`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    const body = new URLSearchParams({ csrf_token: csrf, username: this.user, password: this.pass }).toString();
+    const out = await this.req(`${this.baseUrl}/?_route=admin/post`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
     if (!/Success|dashboard/i.test(out)) throw new Error('Legacy panel login failed (check NUX_SYNC_USER / NUX_SYNC_PASS)');
   }
 
-  async listAllCustomers(): Promise<NuxCustomer[]> {
+  async listAllCustomers(onProgress?: (n: number) => void): Promise<NuxCustomer[]> {
     const byId = new Map<string, NuxCustomer>();
     for (const filt of ['Active', 'Banned', 'Disabled', 'Inactive', 'Limited', 'Suspended']) {
       for (let p = 0; p < 40; p++) {
-        const url = `${NUX_URL}/?_route=customers/list&search=&order=username&filter=${encodeURIComponent(filt)}&orderby=asc&p=${p}`;
+        const url = `${this.baseUrl}/?_route=customers/list&search=&order=username&filter=${encodeURIComponent(filt)}&orderby=asc&p=${p}`;
         const html = await this.req(url);
-        const rows = this.parseList(html);
+        const rows = parseNuxListHtml(html);
         if (!rows.length) break;
         for (const r of rows) if (!byId.has(r.nux_id)) byId.set(r.nux_id, r);
+        onProgress?.(byId.size);
         await sleep(300);
       }
     }
     return [...byId.values()];
   }
 
-  private parseList(html: string): NuxCustomer[] {
-    const out: NuxCustomer[] = [];
-    const trRe = /<tr[^>]*>([\s\S]*?)<\/tr>/g;
-    let tr: RegExpExecArray | null;
-    while ((tr = trRe.exec(html)) !== null) {
-      const row = tr[1];
-      const vid = /customers\/view\/(\d+)/.exec(row)?.[1];
-      if (!vid) continue;
-      const cells = [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((m) => stripTags(m[1]));
-      if (cells.length < 6) continue;
-      const svc = cells.find((c) => SVC_WORDS.has(c)) || '';
-      const st = cells.find((c) => STATUS_WORDS.has(c)) || '';
-      out.push({ nux_id: vid, username: cells[1] || '', full_name: cells[4] || '', service: svc, status: st });
-    }
-    return out;
-  }
-
   async viewCustomer(c: NuxCustomer): Promise<NuxCustomer> {
-    const html = await this.req(`${NUX_URL}/?_route=customers/view/${c.nux_id}`);
-    // Invoice/subscription rows: find the row whose cells include a date and a
-    // non-date label; the LAST date cell is "Expires On". Multiple renewals may
-    // exist — the max expiry wins.
-    let best: { expires: string; row: string[] } | null = null;
-    const trRe = /<tr[^>]*>([\s\S]*?)<\/tr>/g;
-    let tr: RegExpExecArray | null;
-    while ((tr = trRe.exec(html)) !== null) {
-      const cells = [...tr[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((m) => stripTags(m[1]));
-      const dateCells = cells.filter((x) => /\d{1,2}\s+[A-Za-z]{3}/.test(x));
-      if (!dateCells.length) continue;
-      const labels = cells.filter((x) => x && !/\d{1,2}\s+[A-Za-z]{3}/.test(x));
-      if (!labels.length) continue;
-      const exp = parseNuxDate(dateCells[dateCells.length - 1]);
-      if (exp && (!best || exp > best.expires)) best = { expires: exp, row: cells.filter(Boolean).slice(0, 8) };
-    }
-    if (!best) {
-      const all = [...html.matchAll(/\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}(?:\s+\d{1,2}:\d{2})?/g)]
-        .map((m) => parseNuxDate(m[0])).filter(Boolean) as string[];
-      if (all.length) best = { expires: all.sort()[all.length - 1], row: [] };
-    }
-    return { ...c, expires_on: best?.expires || null, plan_row: best?.row || [] };
+    const html = await this.req(`${this.baseUrl}/?_route=customers/view/${c.nux_id}`);
+    const parsed = parseNuxCustomerHtml(html);
+    return { ...c, expires_on: parsed.expires_on, plan_row: parsed.row };
   }
 }
 
-/** Scrape the legacy panel and upsert hotspot subscriptions. */
-export async function runLegacyNuxSync(): Promise<NuxSyncResult> {
+let inFlight: Promise<NuxSyncResult> | null = null;
+let state: NuxSyncState = { running: false, started_at: null, finished_at: null, phase: null, processed: 0, total: 0, last_result: null };
+
+export function getLegacyNuxSyncState(): NuxSyncState {
+  return { ...state, last_result: state.last_result ? { ...state.last_result } : null };
+}
+
+function setState(patch: Partial<NuxSyncState>) { state = { ...state, ...patch }; }
+
+async function performLegacyNuxSync(): Promise<NuxSyncResult> {
   const t0 = Date.now();
   const errors: string[] = [];
+  const cfg = nuxConfig();
   try {
-    const client = new NuxClient();
+    if (!cfg.url) throw new Error('NUX_SYNC_URL is not configured');
+    if (!/^https:\/\//i.test(cfg.url) && !cfg.allowHttp) {
+      throw new Error('NUX_SYNC_URL must use https:// (set NUX_SYNC_ALLOW_HTTP=true only for a trusted private tunnel)');
+    }
+    setState({ phase: 'logging-in', processed: 0, total: 0 });
+    const client = new NuxClient(cfg.url, cfg.user, cfg.pass);
     await client.login();
-    const all = await client.listAllCustomers();
+    setState({ phase: 'listing-customers' });
+    const all = await client.listAllCustomers((n) => setState({ processed: n }));
     const hot = all.filter((c) => c.service === 'Hotspot');
+    setState({ phase: 'reading-customers', processed: 0, total: hot.length });
     let imported = 0, updated = 0;
     const detailed: NuxCustomer[] = [];
     for (let i = 0; i < hot.length; i++) {
@@ -176,8 +215,10 @@ export async function runLegacyNuxSync(): Promise<NuxSyncResult> {
         errors.push(`${hot[i].username}: ${e?.message || e}`);
         detailed.push(hot[i]);
       }
+      setState({ processed: i + 1 });
       if (i % 10 === 0) await sleep(350);
     }
+    setState({ phase: 'importing' });
     for (const r of detailed) {
       if (!r.username) continue;
       const pr = r.plan_row || [];
@@ -203,13 +244,43 @@ export async function runLegacyNuxSync(): Promise<NuxSyncResult> {
          FROM hotspot_subscriptions`,
     );
     logger.info({ total: all.length, hotspot: hot.length, imported, updated }, '[LegacyNuxSync] hotspot subscriptions synced');
-    return {
-      ok: true, url: NUX_URL, total_customers: all.length, hotspot_customers: hot.length,
+    const result: NuxSyncResult = {
+      ok: true, url: cfg.url, total_customers: all.length, hotspot_customers: hot.length,
       imported, updated, future_expiry: stat.rows[0]?.future || 0, expired: stat.rows[0]?.past || 0,
       errors: errors.slice(0, 10), duration_ms: Date.now() - t0,
     };
+    setState({ phase: 'done', finished_at: new Date().toISOString(), last_result: result });
+    return result;
   } catch (e: any) {
     logger.error({ err: e?.message }, '[LegacyNuxSync] sync failed');
-    return { ok: false, message: e?.message || String(e), errors, duration_ms: Date.now() - t0 };
+    const result: NuxSyncResult = { ok: false, message: e?.message || String(e), errors, duration_ms: Date.now() - t0 };
+    setState({ phase: 'failed', finished_at: new Date().toISOString(), last_result: result });
+    return result;
   }
+}
+
+function launch(): Promise<NuxSyncResult> {
+  setState({ running: true, started_at: new Date().toISOString(), finished_at: null, phase: 'starting', processed: 0, total: 0 });
+  const p = performLegacyNuxSync().finally(() => {
+    inFlight = null;
+    setState({ running: false, finished_at: new Date().toISOString() });
+  });
+  inFlight = p;
+  return p;
+}
+
+/**
+ * Start the legacy sync in the background (admin UI + scheduler). Returns the
+ * current state immediately; poll getLegacyNuxSyncState() for completion.
+ */
+export function startLegacyNuxSync(): NuxSyncState & { started: boolean } {
+  if (inFlight) return { ...getLegacyNuxSyncState(), started: false };
+  void launch().catch(() => {});
+  return { ...getLegacyNuxSyncState(), started: true };
+}
+
+/** Scrape the legacy panel and upsert hotspot subscriptions (awaits result). */
+export async function runLegacyNuxSync(): Promise<NuxSyncResult & { running?: boolean }> {
+  if (inFlight) return { ok: false, message: 'A legacy sync is already running', running: true };
+  return launch();
 }

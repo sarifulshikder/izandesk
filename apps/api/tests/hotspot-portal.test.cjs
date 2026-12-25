@@ -71,17 +71,36 @@ async function voucherTests() {
     check('voucher: expired row marked EXPIRED', fake.calls.some((c) => has(c, "SET status='EXPIRED'")));
   } finally { fake.restore(); }
 
+  // Unsold stock (AVAILABLE) must not be redeemable
+  fake = makeDb([
+    { when: (c) => has(c, 'FROM hotspot_vouchers'), return: { rows: [{ id: 'v0', code: 'FREE', status: 'AVAILABLE', activated_at: null, expires_at: null, duration_hours: 24, package_name: 'hs888' }] } },
+  ]);
+  try {
+    const r = await hp.validateVoucherForLogin('FREE');
+    check('voucher: unsold AVAILABLE stock rejected', r.ok === false && r.code === 'voucher_not_active');
+  } finally { fake.restore(); }
+
+  // Manually expired (EXPIRED status, even without expires_at) is rejected
+  fake = makeDb([
+    { when: (c) => has(c, 'FROM hotspot_vouchers'), return: { rows: [{ id: 'v5', code: 'MANUAL', status: 'EXPIRED', activated_at: null, expires_at: null, duration_hours: 24, package_name: 'hs888' }] } },
+  ]);
+  try {
+    const r = await hp.validateVoucherForLogin('MANUAL');
+    check('voucher: manually expired rejected', r.ok === false && r.code === 'expired_voucher');
+  } finally { fake.restore(); }
+
   // First use activates and starts the validity window
   fake = makeDb([
-    { when: (c) => has(c, 'FROM hotspot_vouchers'), return: { rows: [{ id: 'v1', code: 'ABC', status: 'AVAILABLE', activated_at: null, expires_at: null, duration_hours: 24, package_name: 'hs888', plan_name: '1 Day' }] } },
+    { when: (c) => has(c, 'FROM hotspot_vouchers'), return: { rows: [{ id: 'v1', code: 'ABC', status: 'SOLD', activated_at: null, expires_at: null, duration_hours: 24, package_name: 'hs888', plan_name: '1 Day' }] } },
     { when: (c) => has(c, "SET status='ACTIVE'"), return: { rows: [] } },
   ]);
   try {
     const r = await hp.validateVoucherForLogin('ABC');
     check('voucher: first use accepted', r.ok === true && r.auth_type === 'VOUCHER' && r.voucher_id === 'v1');
     check('voucher: first use profile from package', r.profile === 'hs888');
+    check('voucher: session label never contains the code', typeof r.label === 'string' && !r.label.includes('ABC'));
     const act = fake.calls.find((c) => has(c, "SET status='ACTIVE'"));
-    check('voucher: first use stamps activation + expiry', !!act && has(act, 'activated_at=now()'));
+    check('voucher: first use stamps activation + expiry', !!act && has(act, 'activated_at=now()') && has(act, "status='SOLD'"));
   } finally { fake.restore(); }
 
   // Reusable until expiry: already-active, still valid -> allowed, no re-activation

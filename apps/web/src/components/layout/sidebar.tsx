@@ -386,7 +386,9 @@ export function Sidebar() {
     },
   ];
 
-  const groups = isReseller ? resellerGroups : sidebarGroups;
+  // Hotspot management is staff-only (matches API ADMIN_ROLES).
+  const hotspotAllowed = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role || ''));
+  const groups = (isReseller ? resellerGroups : sidebarGroups).filter((g) => g.label !== 'Hotspot' || hotspotAllowed);
 
   return (
     <>

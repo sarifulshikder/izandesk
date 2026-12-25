@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
+import { safeLoginTarget, savePortalToken } from '@/lib/hotspot';
 import { Wifi, Ticket, Smartphone, Loader2, CheckCircle2, AlertCircle, CreditCard, ShieldCheck } from 'lucide-react';
 
 /**
@@ -16,8 +17,8 @@ import { Wifi, Ticket, Smartphone, Loader2, CheckCircle2, AlertCircle, CreditCar
  *   1) signs in with a voucher code or a mobile number + PIN, or
  *   2) buys a pass online (Buy tab): IzanDesk opens a bKash tokenized checkout
  *      for the package price; after the verified gateway callback the page
- *      polls /purchase-status, receives the minted voucher code and completes
- *      the MikroTik HTTP login automatically (device goes online hands-free).
+ *      polls /purchase-status and calls /connect, which provisions and logs the
+ *      device in server-side (the voucher code is never exposed to the page).
  *
  * The gateway redirect lands back here with ?purchase=<payment_ref> (plus the
  * original mac/login_url/dst), which triggers the status polling + auto-login.
@@ -55,6 +56,7 @@ export default function HotspotLoginPage() {
   // payment_ref we are finishing server-side via /connect. While set, an effect
   // calls /connect and retries while the phone is off the Wi-Fi (needs_wifi).
   const [connectWait, setConnectWait] = useState<string | null>(null);
+  const [payerPhone, setPayerPhone] = useState('');
 
   const pollStop = useRef(false);
 
@@ -62,8 +64,9 @@ export default function HotspotLoginPage() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     setMac(String(q.get('mac') || '').trim());
-    setLoginUrl(String(q.get('login_url') || q.get('loginUrl') || '').trim());
-    setDst(String(q.get('dst') || '').trim());
+    // Query params are attacker-controlled: only keep safe http(s) targets.
+    setLoginUrl(safeLoginTarget(q.get('login_url') || q.get('loginUrl')));
+    setDst(safeLoginTarget(q.get('dst')));
     const purchaseRef = String(q.get('purchase') || q.get('payment_ref') || '').trim();
     const bkashStatus = String(q.get('bkash') || '').trim().toLowerCase();
     // Deep-link into a tab (e.g. the status page's Renew button uses ?tab=buy).
@@ -104,7 +107,7 @@ export default function HotspotLoginPage() {
 
   /** Complete the MikroTik HTTP login by auto-submitting the provisioned credentials. */
   const completeRouterLogin = useCallback((login: { username: string; password: string }) => {
-    const target = loginUrl || 'http://172.31.0.1/login';
+    const target = safeLoginTarget(loginUrl) || 'http://172.31.0.1/login';
     const form = document.createElement('form');
     form.method = 'POST';
     form.action = target;
@@ -116,16 +119,14 @@ export default function HotspotLoginPage() {
     };
     add('username', login.username);
     add('password', login.password);
-    if (dst) add('dst', dst);
+    if (safeLoginTarget(dst)) add('dst', safeLoginTarget(dst));
     document.body.appendChild(form);
     form.submit();
   }, [loginUrl, dst]);
 
   // Auto-connect on page load: if this device already has a PAID purchase whose
-  // HTTP login never happened (e.g. the payment finished while the phone was
-  // locked or the page was closed), complete it hands-free with the minted
-  // voucher code. The API only returns the code while the session is unlogged,
-  // so a signed-in customer never sees it again on later loads.
+  // router login never happened (e.g. the payment finished while the phone was
+  // locked or the page was closed), complete it hands-free via /connect.
   const triedAutoConnect = useRef(false);
   useEffect(() => {
     if (!mac || payWait || connectWait || triedAutoConnect.current) return;
@@ -187,6 +188,7 @@ export default function HotspotLoginPage() {
         if (stopped) return;
         if (res.ok && d?.connected) {
           // Online: straight to the premium status page.
+          savePortalToken(mac, d.portal_token);
           setConnectWait(null);
           setPayWait(null);
           goToStatus();
@@ -259,13 +261,18 @@ export default function HotspotLoginPage() {
       setError('This page must be opened from the Wi-Fi captive portal (no device MAC detected). Please reconnect to the hotspot and try again.');
       return;
     }
+    const payer = payerPhone.replace(/[\s-]/g, '');
+    if (payer && !/^01[3-9]\d{8}$/.test(payer)) {
+      setError('Enter a valid Bangladeshi mobile number for the bKash payer (01XXXXXXXXX), or leave it blank.');
+      return;
+    }
     setBuying(p.id);
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/purchase`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         cache: 'no-store',
-        body: JSON.stringify({ mac, package_id: p.id, login_url: loginUrl || undefined, dst: dst || undefined }),
+        body: JSON.stringify({ mac, package_id: p.id, login_url: loginUrl || undefined, dst: dst || undefined, payer_phone: payer || undefined }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d?.message || `Could not start the purchase (${res.status})`);
@@ -306,17 +313,19 @@ export default function HotspotLoginPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.message || `Sign-in failed (${res.status})`);
+      savePortalToken(mac, data?.portal_token);
       if (data?.connected) {
         // Server-side /ip/hotspot/active/login succeeded — go to the premium status page.
         goToStatus();
+      } else if (data?.needs_wifi) {
+        // Off the Wi-Fi (e.g. mobile data): never submit router credentials.
+        setDone('Signed in. Reconnect to the Wi-Fi to finish connecting.');
       } else if (data?.login?.username && data?.login?.password) {
         // Fallback: the server could not log the device in directly, so submit the
         // MikroTik HTTP login form. Only works on the plain-HTTP captive portal
         // (the public HTTPS portal's CSP blocks cross-origin form POSTs).
         setDone('Signed in — connecting you to the internet…');
         completeRouterLogin(data.login);
-      } else if (data?.needs_wifi) {
-        setDone('Signed in. Reconnect to the Wi-Fi if you are not online yet.');
       } else {
         setDone('Signed in. You may now close this page.');
       }
@@ -364,6 +373,14 @@ export default function HotspotLoginPage() {
 
           {mode === 'buy' ? (
             <div className="space-y-3">
+              {!payWait && (
+                <div>
+                  <label htmlFor="buyer-phone" className="text-xs font-semibold text-muted-foreground">bKash payer number (optional)</label>
+                  <input id="buyer-phone" className="form-control mt-1" placeholder="01XXXXXXXXX" inputMode="tel" autoComplete="tel"
+                    value={payerPhone} onChange={(e) => setPayerPhone(e.target.value)} />
+                  <div className="text-[11px] text-muted-foreground mt-1">Add the number you pay from to help us verify your payment faster.</div>
+                </div>
+              )}
               {payWait ? (
                 <div className="space-y-3 py-2 text-center">
                   <Loader2 className="w-8 h-8 mx-auto animate-spin text-primary" />
@@ -413,20 +430,20 @@ export default function HotspotLoginPage() {
             <form onSubmit={submit} className="space-y-3">
               {mode === 'voucher' ? (
                 <div>
-                  <label className="text-xs font-semibold text-muted-foreground">Voucher code</label>
-                  <input className="form-control mt-1" placeholder="Enter your voucher code" value={code}
+                  <label htmlFor="voucher-code" className="text-xs font-semibold text-muted-foreground">Voucher code</label>
+                  <input id="voucher-code" className="form-control mt-1" placeholder="Enter your voucher code" value={code}
                     onChange={(e) => setCode(e.target.value)} autoComplete="off" autoCapitalize="characters" required />
                 </div>
               ) : (
                 <>
                   <div>
-                    <label className="text-xs font-semibold text-muted-foreground">Mobile number</label>
-                    <input className="form-control mt-1" placeholder="01XXXXXXXXX" inputMode="tel" value={phone}
+                    <label htmlFor="portal-phone" className="text-xs font-semibold text-muted-foreground">Mobile number</label>
+                    <input id="portal-phone" className="form-control mt-1" placeholder="01XXXXXXXXX" inputMode="tel" value={phone}
                       onChange={(e) => setPhone(e.target.value)} autoComplete="tel" required />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-muted-foreground">PIN</label>
-                    <input className="form-control mt-1" placeholder="Your PIN" type="password" inputMode="numeric" value={pin}
+                    <label htmlFor="portal-pin" className="text-xs font-semibold text-muted-foreground">PIN</label>
+                    <input id="portal-pin" className="form-control mt-1" placeholder="Your PIN" type="password" inputMode="numeric" value={pin}
                       onChange={(e) => setPin(e.target.value)} autoComplete="current-password" required />
                   </div>
                 </>

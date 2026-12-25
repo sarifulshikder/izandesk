@@ -1,58 +1,106 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { formatMoney, fromLocalDateTimeInput, toLocalDateTimeInput, useCurrencySymbol, useDebouncedValue } from '@/lib/hotspot';
 import { Database, RefreshCw, CloudDownload, Search, Pencil } from 'lucide-react';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Legacy phpNuxBill subscriptions — the ISP's existing Wi-Fi customers with
- * their expiry dates, synced from the legacy panel. "Sync from legacy" re-runs
- * the read-only scrape; rows flagged "on router" already exist as hotspot users.
+ * their expiry dates, synced from the legacy panel. "Sync from legacy" starts
+ * the read-only scrape in the background; this page polls its progress.
  */
 export default function HotspotSubscriptions() {
   const { token, user } = useAuth();
   const [rows, setRows] = useState<any[]>([]);
   const [stat, setStat] = useState<any>(null);
   const [q, setQ] = useState('');
+  const dq = useDebouncedValue(q, 300);
   const [expiry, setExpiry] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
   const [editing, setEditing] = useState<any | null>(null);
-  const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
+  const [saving, setSaving] = useState(false);
+  const canManage = ['SUPER_ADMIN', 'NOC_ENGINEER'].includes(String(user?.role));
+  const currency = useCurrencySymbol();
 
   const load = useCallback(async () => {
     if (!token) return;
-    setErr(null);
+    setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (q) params.set('q', q);
+      if (dq) params.set('q', dq);
       if (expiry) params.set('expiry', expiry);
       const r = await apiFetch<any>(`/api/hotspot/subscriptions?${params.toString()}`, {}, token);
       setRows(r.data || []); setStat(r.stat || null);
-    } catch (e: any) { setErr(e.message); }
-  }, [token, q, expiry]);
+    } catch (e: any) { setErr(e?.message || 'Could not load subscriptions'); }
+    finally { setLoading(false); }
+  }, [token, dq, expiry]);
   useEffect(() => { void load(); }, [load]);
 
   const sync = async () => {
-    if (!token || syncing) return;
-    setSyncing(true); setErr(null); setMsg(null);
+    if (!token || syncingRef.current) return;
+    syncingRef.current = true; setSyncing(true); setErr(null); setMsg(null);
     try {
-      const r = await apiFetch<any>('/api/hotspot/subscriptions/sync', { method: 'POST', body: JSON.stringify({}) }, token);
-      if (r.ok) setMsg(`Synced from legacy panel: ${r.hotspot_customers} hotspot customers (${r.imported} new, ${r.updated} updated), ${r.future_expiry} still valid. Took ${Math.round((r.duration_ms || 0) / 1000)}s.`);
-      else setMsg(`Sync failed: ${r.message || 'unknown error'}`);
+      const start = await apiFetch<any>('/api/hotspot/subscriptions/sync', { method: 'POST', body: JSON.stringify({}) }, token);
+      setMsg(start.running === false
+        ? (start.last_result?.ok ? 'Last sync finished.' : 'Last sync failed.')
+        : (start.started ? 'Legacy sync started — fetching customers from the legacy panel…' : 'A legacy sync is already running — waiting for it to finish…'));
+      if (start.running !== false) {
+        let finished = false;
+        for (let i = 0; i < 450; i++) {
+          await sleep(2000);
+          const st = await apiFetch<any>('/api/hotspot/subscriptions/sync/status', {}, token);
+          if (st.running) {
+            const progress = st.total ? ` (${st.processed}/${st.total})` : st.processed ? ` (${st.processed})` : '';
+            setMsg(`Syncing from legacy panel… ${String(st.phase || '').replace(/-/g, ' ')}${progress}`);
+            continue;
+          }
+          const r = st.last_result || {};
+          if (r.ok) {
+            const parts = [
+              `${r.hotspot_customers ?? 0} hotspot customers`,
+              `${r.imported ?? 0} new`,
+              `${r.updated ?? 0} updated`,
+              `${r.future_expiry ?? 0} still valid`,
+              `took ${Math.round(Number(r.duration_ms || 0) / 1000)}s`,
+            ];
+            setMsg(`Synced from legacy panel: ${parts.join(', ')}.`);
+          } else {
+            setErr(`Sync failed: ${r.message || 'unknown error'}`);
+            setMsg(null);
+          }
+          finished = true;
+          break;
+        }
+        if (!finished) setErr('Sync is still running in the background. Refresh this page later to see the result.');
+      }
       await load();
-    } catch (e: any) { setErr(e.message); } finally { setSyncing(false); }
+    } catch (e: any) { setErr(e?.message || 'Could not start legacy sync'); }
+    finally { syncingRef.current = false; setSyncing(false); }
   };
 
+  const openEdit = (r: any) => setEditing({ ...r, _expiresLocal: toLocalDateTimeInput(r.expires_at) });
   const save = async () => {
-    if (!editing) return;
-    setErr(null);
+    if (!editing || saving) return;
+    setErr(null); setMsg(null);
+    const expiresIso = editing._expiresLocal ? fromLocalDateTimeInput(editing._expiresLocal) : null;
+    if (editing._expiresLocal && !expiresIso) { setErr('Expiry must be a valid date/time.'); return; }
+    setSaving(true);
     try {
-      await apiFetch(`/api/hotspot/subscriptions/${editing.id}`, { method: 'PUT', body: JSON.stringify({ expires_at: editing.expires_at, full_name: editing.full_name, plan_name: editing.plan_name, account_status: editing.account_status, notes: editing.notes }) }, token);
+      await apiFetch(`/api/hotspot/subscriptions/${editing.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ expires_at: expiresIso, full_name: editing.full_name || null, plan_name: editing.plan_name || null, account_status: editing.account_status || null, notes: editing.notes || null }),
+      }, token);
       setMsg('Subscription updated'); setEditing(null); await load();
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setErr(e?.message || 'Could not update subscription'); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -64,28 +112,29 @@ export default function HotspotSubscriptions() {
           <p className="page-subtitle">Expiry dates of existing Wi-Fi customers imported from the legacy phpNuxBill panel. IzanDesk re-syncs automatically every 6 hours.</p>
         </div>
         <div className="page-actions">
-          {canManage && <button onClick={sync} disabled={syncing} className="btn btn-primary">{syncing ? <><RefreshCw className="w-4 h-4 animate-spin" /> Syncing…</> : <><CloudDownload className="w-4 h-4" /> Sync from legacy</>}</button>}
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4" /> Refresh</button>
+          {canManage && <button type="button" onClick={() => void sync()} disabled={syncing} className="btn btn-primary">{syncing ? <><RefreshCw className="w-4 h-4 animate-spin" /> Syncing…</> : <><CloudDownload className="w-4 h-4" /> Sync from legacy</>}</button>}
+          <button type="button" onClick={() => void load()} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
         </div>
       </div>
 
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
+      {!canManage && <div className="text-xs text-muted-foreground">Legacy sync and subscription edits require a Super Admin or Network Engineer account.</div>}
 
-      <div className="stat-grid-7">
-        <div className="dash-stat compact dash-stat-primary"><span className="dash-stat-body"><span className="dash-stat-label">Total imported</span><span className="dash-stat-value">{stat?.total ?? '—'}</span></span></div>
-        <div className="dash-stat compact dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Still valid</span><span className="dash-stat-value">{stat?.active ?? '—'}</span></span></div>
-        <div className="dash-stat compact dash-stat-danger"><span className="dash-stat-body"><span className="dash-stat-label">Expired</span><span className="dash-stat-value">{stat?.expired ?? '—'}</span></span></div>
-        <div className="dash-stat compact dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Last sync</span><span className="dash-stat-value text-sm">{stat?.last_sync ? new Date(stat.last_sync).toLocaleString() : 'never'}</span></span></div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="dash-stat compact dash-stat-primary"><span className="dash-stat-body"><span className="dash-stat-label">Total imported</span><span className="dash-stat-value">{loading && !stat ? '…' : stat?.total ?? '—'}</span></span></div>
+        <div className="dash-stat compact dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Still valid</span><span className="dash-stat-value">{loading && !stat ? '…' : stat?.active ?? '—'}</span></span></div>
+        <div className="dash-stat compact dash-stat-danger"><span className="dash-stat-body"><span className="dash-stat-label">Expired</span><span className="dash-stat-value">{loading && !stat ? '…' : stat?.expired ?? '—'}</span></span></div>
+        <div className="dash-stat compact dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Last sync</span><span className="dash-stat-value text-sm">{loading && !stat ? '…' : stat?.last_sync ? new Date(stat.last_sync).toLocaleString() : 'never'}</span></span></div>
       </div>
 
       <div className="card p-4">
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" />
-            <input className="form-control pl-9 w-64" placeholder="Search username / name…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" aria-hidden="true" />
+            <input className="form-control pl-9 w-64" placeholder="Search username / name…" aria-label="Search subscriptions" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <select className="form-select w-44" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+          <select className="form-select w-44" aria-label="Filter by expiry" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
             <option value="">All expiries</option>
             <option value="active">Still valid</option>
             <option value="expired">Expired</option>
@@ -97,10 +146,11 @@ export default function HotspotSubscriptions() {
               <tr>
                 <th className="text-left px-3 py-2.5">Username</th><th className="text-left px-3 py-2.5">Name</th><th className="text-left px-3 py-2.5">Plan</th>
                 <th className="text-right px-3 py-2.5">Price</th><th className="text-left px-3 py-2.5">Expires</th><th className="text-left px-3 py-2.5">Status</th>
-                <th className="text-left px-3 py-2.5">On router</th><th className="text-right px-3 py-2.5"></th>
+                <th className="text-left px-3 py-2.5">On router</th><th className="text-right px-3 py-2.5"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
+              {loading && !rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">Loading subscriptions…</td></tr>}
               {rows.map((r) => {
                 const expired = r.expires_at && new Date(r.expires_at).getTime() <= Date.now();
                 return (
@@ -108,15 +158,15 @@ export default function HotspotSubscriptions() {
                     <td className="px-3 py-2 font-mono font-semibold">{r.username}</td>
                     <td className="px-3 py-2">{r.full_name || '—'}</td>
                     <td className="px-3 py-2">{r.plan_name || '—'}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{r.price != null ? `৳${Number(r.price).toFixed(0)}` : '—'}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{r.price != null ? formatMoney(r.price, currency) : '—'}</td>
                     <td className={`px-3 py-2 ${expired ? 'text-red-500' : ''}`}>{r.expires_at ? new Date(r.expires_at).toLocaleDateString() : '—'}{r.expires_at ? <span className="text-muted-foreground"> {new Date(r.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}</td>
                     <td className="px-3 py-2"><span className={`badge ${r.account_status === 'Active' ? 'badge-success' : 'badge-secondary'}`}>{r.account_status || '?'}</span></td>
                     <td className="px-3 py-2">{r.on_router ? <span className="badge badge-info">yes</span> : <span className="text-muted-foreground">no</span>}</td>
-                    <td className="px-3 py-2 text-right">{canManage && <button onClick={() => setEditing({ ...r })} className="btn btn-outline btn-sm"><Pencil className="w-3.5 h-3.5" /></button>}</td>
+                    <td className="px-3 py-2 text-right">{canManage && <button type="button" onClick={() => openEdit(r)} className="btn btn-outline btn-sm" aria-label={`Edit ${r.username}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}</td>
                   </tr>
                 );
               })}
-              {!rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">No subscriptions imported yet — press “Sync from legacy”.</td></tr>}
+              {!loading && !rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">{dq || expiry ? 'No subscriptions match these filters.' : 'No subscriptions imported yet — press “Sync from legacy”.'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -126,13 +176,16 @@ export default function HotspotSubscriptions() {
         <div className="card p-4 space-y-3 border-primary/40">
           <h2 className="font-bold">Edit subscription — {editing.username}</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-sm">
-            <input className="form-control" placeholder="Full name" value={editing.full_name || ''} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} />
-            <input className="form-control" placeholder="Plan" value={editing.plan_name || ''} onChange={(e) => setEditing({ ...editing, plan_name: e.target.value })} />
-            <input className="form-control" type="datetime-local" value={editing.expires_at ? String(editing.expires_at).slice(0, 16) : ''} onChange={(e) => setEditing({ ...editing, expires_at: e.target.value ? new Date(e.target.value).toISOString() : null })} />
+            <input className="form-control" aria-label="Full name" placeholder="Full name" value={editing.full_name || ''} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} />
+            <input className="form-control" aria-label="Plan" placeholder="Plan" value={editing.plan_name || ''} onChange={(e) => setEditing({ ...editing, plan_name: e.target.value })} />
+            <label className="block">
+              <span className="text-[11px] text-muted-foreground">Expires at (Asia/Dhaka)</span>
+              <input className="form-control mt-0.5" aria-label="Expires at" type="datetime-local" value={editing._expiresLocal || ''} onChange={(e) => setEditing({ ...editing, _expiresLocal: e.target.value })} />
+            </label>
           </div>
           <div className="flex gap-2">
-            <button onClick={save} className="btn btn-primary btn-sm">Save</button>
-            <button onClick={() => setEditing(null)} className="btn btn-outline btn-sm">Cancel</button>
+            <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : 'Save'}</button>
+            <button type="button" onClick={() => setEditing(null)} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
           </div>
           <div className="text-xs text-muted-foreground">Manual edits are overwritten by the next legacy sync for fields the panel owns (name/plan/expiry). Use them for corrections between syncs.</div>
         </div>

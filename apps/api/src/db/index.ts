@@ -1615,6 +1615,7 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status);
     CREATE INDEX IF NOT EXISTS idx_vouchers_status ON hotspot_vouchers(status);
     CREATE INDEX IF NOT EXISTS idx_vouchers_code ON hotspot_vouchers(code);
+    CREATE INDEX IF NOT EXISTS idx_vouchers_batch_no ON hotspot_vouchers(batch_no);
     CREATE INDEX IF NOT EXISTS idx_field_activities_status ON field_activities(status);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
@@ -1784,6 +1785,8 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_hotspot_purchases_mac ON hotspot_purchases(mac_address);
     CREATE INDEX IF NOT EXISTS idx_hotspot_purchases_ref ON hotspot_purchases(payment_ref);
     CREATE INDEX IF NOT EXISTS idx_hotspot_purchases_status ON hotspot_purchases(status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_hotspot_purchases_ref_unique ON hotspot_purchases(payment_ref);
+    CREATE INDEX IF NOT EXISTS idx_hotspot_sessions_router ON hotspot_sessions(router_id);
 
     -- Legacy hotspot subscription import (phpNuxBill "IDC Network" panel): the
     -- expiry dates of the ISP's existing Wi-Fi customers, synced by izandesk so

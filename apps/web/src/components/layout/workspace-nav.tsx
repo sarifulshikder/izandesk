@@ -201,6 +201,7 @@ export function WorkspaceNav() {
   }, [moreOpen]);
 
   if (!workspace || user?.role === 'RESELLER') return null;
+  if (workspace.label === 'Hotspot' && !['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role || ''))) return null;
   const moreTabs = workspace.moreTabs?.filter((tab) => tab.href !== '/settings/update' || user?.role === 'SUPER_ADMIN');
   const activeMoreTab = moreTabs?.find((tab) => isTabActive(tab, pathname, new URLSearchParams(searchParams?.toString())));
 

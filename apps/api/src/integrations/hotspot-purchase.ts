@@ -28,6 +28,7 @@ import crypto = require('crypto');
 import { pool } from '../db';
 import { getKernel } from '../kernel/kernel-instance';
 import { resolveHotspotRouter, normalizeMac, provisionHotspotSession, recordHotspotSession, directLoginHotspotClient } from './hotspot-portal';
+import { syncVoucherToRadius } from './hotspot-radius';
 import { acquireMikrotikApi, releaseMikrotikApi } from './mikrotik-manager';
 import { rosPrint } from './mikrotik';
 import { addValidity } from './settings';
@@ -85,7 +86,7 @@ export async function listHotspotPackages() {
       WHERE is_active=true AND COALESCE(profile_name,'')=$1
       ORDER BY price ASC, name ASC`,
     [HOTSPOT_PACKAGE_PROFILE],
-  ).catch(() => ({ rows: [] as any[] }));
+  );
   return (r.rows || []).map((p: any) => ({
     id: p.id,
     name: p.name,
@@ -223,6 +224,25 @@ export async function runHotspotPassthroughRefresh(): Promise<void> {
   const extra = (r.rows || []).map((x: any) => String(x.checkout_url)).filter(Boolean);
   const res = await ensureHotspotWalledGarden(extra);
   if (!res.ok) logger.warn({ error: res.error }, '[HotspotPurchase] walled-garden refresh skipped');
+  // Expire stale PENDING checkouts (gateway sessions are short-lived) so the
+  // admin list and reconciliation don't accumulate dead rows forever.
+  await pool.query(
+    `UPDATE hotspot_purchases SET status='EXPIRED', updated_at=now()
+      WHERE status='PENDING' AND created_at < now() - interval '45 minutes'`,
+  ).catch(() => {});
+  await pool.query(
+    `UPDATE payments SET status='EXPIRED', updated_at=now()
+      WHERE status='PENDING' AND purpose='HOTSPOT_VOUCHER' AND created_at < now() - interval '45 minutes'`,
+  ).catch(() => {});
+}
+
+let lastWgEnsureAt = 0;
+/** Throttled self-heal for the frequent purchase-status poll. */
+function ensureWalledGardenSoon(hosts: string[] = []): void {
+  const now = Date.now();
+  if (now - lastWgEnsureAt < 60_000) return;
+  lastWgEnsureAt = now;
+  void ensureHotspotWalledGarden(hosts).catch(() => {});
 }
 
 /* ------------------------------------------------------------------ */
@@ -277,7 +297,7 @@ export function safeLoginTarget(value: any): string {
  */
 export async function startHotspotPurchase(input: {
   mac: string; package_id: string; requestOrigin?: string | null;
-  login_url?: string | null; dst?: string | null;
+  login_url?: string | null; dst?: string | null; payer_phone?: string | null;
 }): Promise<{
   ok: true; payment_ref: string; amount: number; currency: string; gateway: string; mode: string;
   simulated: boolean; checkout_url: string | null; walled_garden_warning?: string; passthrough_warning?: string;
@@ -369,6 +389,8 @@ export async function startHotspotPurchase(input: {
     throw httpError(503, message);
   };
 
+  const payerRaw = String(input.payer_phone || '').replace(/[\s-]/g, '');
+  const payerPhone = /^01[3-9]\d{8}$/.test(payerRaw) ? payerRaw : '01700000000';
   const kernel = getKernel();
   const pluginMeta = kernel?.listPlugins().find((p: any) => p.type === 'PAYMENT_GATEWAY' && (/bkash/i.test(String(p.id || '')) || /bkash/i.test(String(p.name || ''))));
   const plugin = pluginMeta ? kernel?.getPlugin(pluginMeta.id)?.instance : null;
@@ -378,12 +400,9 @@ export async function startHotspotPurchase(input: {
       checkout = await plugin.createCheckoutSession({
         amount, paymentRef: payment_ref, currency: 'BDT',
         // payerReference: bKash expects a MOBILE-NUMBER-shaped reference here.
-        // The device MAC is not usable for that, and the plugin's own fallback
-        // would be the (non-numeric) payment_ref — send a syntactically valid
-        // BD placeholder instead. The unique per-transaction reference is
-        // merchantInvoiceNumber (payment_ref), which bKash keys callbacks on.
-        // TODO: collect the customer's bKash number in the Buy UI and use it.
-        subscriber: { phone: '01700000000' },
+        // Prefer the customer's own bKash number when supplied; fall back to a
+        // syntactically valid placeholder (not used for reconciliation).
+        subscriber: { phone: payerPhone },
         returnUrl,
         mode, config: cfg?.config || {}, credentials: cfg?.credentials || {}, webhookSecret: cfg?.webhook_secret || null,
         metadata: { purpose: 'HOTSPOT_VOUCHER', package_id: pkg.id, package_name: pkg.name, mac },
@@ -424,16 +443,6 @@ export async function startHotspotPurchase(input: {
   };
 }
 
-type QueryRunner = { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> };
-async function nextVoucherCode(runner: QueryRunner = pool): Promise<string> {
-  for (let i = 0; i < 8; i++) {
-    const code = `HZ${crypto.randomBytes(5).toString('hex').toUpperCase()}`; // HZ = hotspot online purchase
-    const exists = await runner.query('SELECT 1 FROM hotspot_vouchers WHERE code=$1', [code]);
-    if (!exists.rows.length) return code;
-  }
-  throw httpError(500, 'Could not generate a unique voucher code');
-}
-
 /**
  * Complete a verified HOTSPOT_VOUCHER payment: mint the voucher, mark the
  * payment COMPLETED, provision the MAC-bound router user + session.
@@ -462,27 +471,39 @@ export async function completeHotspotPurchase(pr: any, exec: any, payerNumber?: 
     if (String(purchase.status).toUpperCase() === 'PAID') {
       await client.query('COMMIT');
       const v = purchase.voucher_id ? (await pool.query('SELECT code FROM hotspot_vouchers WHERE id=$1', [purchase.voucher_id])).rows[0] : null;
-      return { voucher_code: v?.code, provisioned: true };
+      const sess = purchase.voucher_id
+        ? (await pool.query("SELECT 1 FROM hotspot_sessions WHERE voucher_id=$1 AND status IN ('ACTIVE','ASSIGNED') LIMIT 1", [purchase.voucher_id]).catch(() => ({ rows: [] as any[] }))).rows[0]
+        : null;
+      return { voucher_code: v?.code, provisioned: !!sess, already_completed: true } as any;
     }
-    mac = normalizeMac(String(pr.gateway_response?.mac || purchase.mac_address || ''));
+    mac = normalizeMac(String(purchase.mac_address || ''));
     if (!mac) { await client.query('ROLLBACK'); return { error: 'Purchase has no client MAC' }; }
     const pkg = purchase.package_id ? (await client.query('SELECT * FROM bandwidth_packages WHERE id=$1', [purchase.package_id])).rows[0] : null;
     profile = String(pkg?.profile_name || HOTSPOT_PACKAGE_PROFILE).trim() || HOTSPOT_PACKAGE_PROFILE;
     planName = pkg?.name || null;
 
-    code = await nextVoucherCode(client);
     const hours = validityToHours(pkg);
     const expires = pkg
       ? addValidity(new Date(), Math.max(1, Math.floor(Number(pkg.validity_value) || 1)), String(pkg.validity_unit || 'DAYS'))
       : new Date(Date.now() + (hours || 24) * 3600_000);
     expiresIso = expires.toISOString();
-    const voucher = (await client.query(
-      `INSERT INTO hotspot_vouchers(batch_no, code, plan_name, package_name, price, duration_hours, status, activated_at, expires_at, mac_address, notes)
-       VALUES('HOTSPOT-ONLINE',$1,$2,$3,$4,$5,'ACTIVE',now(),$6,$7,$8) RETURNING id`,
-      [code, planName, profile, Number(purchase.amount || pr.amount || 0), hours, expiresIso, mac,
-       `bKash purchase ${pr.payment_ref}${trxId ? ` (trx ${trxId})` : ''}`],
-    )).rows[0];
-    voucherId = voucher.id;
+    // Mint the voucher inside the locked transaction. ON CONFLICT + retry
+    // replaces the old check-then-insert, which could collide on a concurrent
+    // purchase and abort the whole transaction.
+    let voucherId: string | null = null;
+    code = '';
+    for (let attempt = 0; attempt < 8 && !voucherId; attempt++) {
+      code = `HZ${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+      const ins = await client.query(
+        `INSERT INTO hotspot_vouchers(batch_no, code, plan_name, package_name, price, duration_hours, status, activated_at, expires_at, mac_address, notes)
+         VALUES('HOTSPOT-ONLINE',$1,$2,$3,$4,$5,'ACTIVE',now(),$6,$7,$8)
+         ON CONFLICT (code) DO NOTHING RETURNING id`,
+        [code, planName, profile, Number(purchase.amount || pr.amount || 0), hours, expiresIso, mac,
+         `bKash purchase ${pr.payment_ref}${trxId ? ` (trx ${trxId})` : ''}`],
+      );
+      if (ins.rows[0]) voucherId = ins.rows[0].id;
+    }
+    if (!voucherId) throw new Error('Could not generate a unique voucher code');
 
     // Provisioning is recorded AFTER commit below; here we only flip the money +
     // purchase state so the voucher exists exactly once.
@@ -511,14 +532,14 @@ export async function completeHotspotPurchase(pr: any, exec: any, payerNumber?: 
   let provisioned = false;
   try {
     const router = await resolveHotspotRouter();
-    const prov = await provisionHotspotSession({ router, mac, profile, label: `Voucher ${code}`, expiresAt: expiresIso });
+    const prov = await provisionHotspotSession({ router, mac, profile, label: 'Voucher pass', expiresAt: expiresIso });
     if (prov.ok) {
       provisioned = true;
       // ASSIGNED: voucher minted + router user created, but the login has not
       // happened yet. /connect (or a portal page load) flips it to ACTIVE.
       await recordHotspotSession({
         auth_type: 'VOUCHER', voucher_id: voucherId, router_id: router?.id || null,
-        router_username: prov.router_username, mac, label: `Voucher ${code}`,
+        router_username: prov.router_username, mac, label: 'Voucher pass',
         profile: prov.profile, plan_name: planName, expires_at: expiresIso,
         status: 'ASSIGNED',
       });
@@ -533,6 +554,9 @@ export async function completeHotspotPurchase(pr: any, exec: any, payerNumber?: 
   await pool.query(
     `UPDATE payments SET gateway_response=COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE payment_ref=$1`,
     [pr.payment_ref, JSON.stringify({ provisioned })]).catch(() => {});
+  // Keep FreeRADIUS in step with the newly issued ACTIVE voucher.
+  const vRow = (await pool.query('SELECT * FROM hotspot_vouchers WHERE id=$1', [voucherId]).catch(() => ({ rows: [] as any[] }))).rows[0];
+  if (vRow) void syncVoucherToRadius(vRow, true).catch(() => {});
 
   logger.info({ payment_ref: pr.payment_ref, code, mac, provisioned }, '[HotspotPurchase] purchase completed');
   return { voucher_code: code, provisioned };
@@ -570,7 +594,7 @@ export async function getLatestHotspotPurchase(macRaw: string) {
   // "payment received, press connect" flow that dead-ends in a 401.
   const vStatus = String(row.voucher_status || '').toUpperCase();
   const notExpired = !row.voucher_expires_at || new Date(row.voucher_expires_at).getTime() > Date.now();
-  const voucherUsable = !!row.voucher_id && (vStatus === 'ACTIVE' || vStatus === 'AVAILABLE' || vStatus === 'SOLD') && notExpired;
+  const voucherUsable = !!row.voucher_id && (vStatus === 'ACTIVE' || vStatus === 'SOLD') && notExpired;
   const offerLogin = paid && !loginDone && voucherUsable;
   if (offerLogin) {
     // Self-heal the walled garden while a completed purchase still awaits login.
@@ -616,7 +640,7 @@ export async function getHotspotPurchaseStatus(macRaw: string, ref: string) {
   // Self-heal: while a purchase is still pending, keep the walled garden fresh
   // (cheap + idempotent; covers a router reboot between purchase and payment).
   if (String(row.status).toUpperCase() === 'PENDING') {
-    void ensureHotspotWalledGarden(checkoutHostOf(row.checkout_url) ? [checkoutHostOf(row.checkout_url)!] : []).catch(() => {});
+    ensureWalledGardenSoon(checkoutHostOf(row.checkout_url) ? [checkoutHostOf(row.checkout_url)!] : []);
   }
   const status = String(row.status || '').toUpperCase();
   return {
@@ -673,6 +697,9 @@ export async function connectHotspotPurchase(macRaw: string, paymentRefRaw: stri
   if (!row.voucher_id) return { ok: false, code: 'no_voucher', message: 'No voucher was issued for this purchase — contact support' };
   const vStatus = String(row.voucher_status || '').toUpperCase();
   if (vStatus === 'CANCELLED') return { ok: false, code: 'cancelled', message: 'This voucher has been cancelled' };
+  if (vStatus === 'EXPIRED' || vStatus === 'USED' || (vStatus !== 'ACTIVE' && vStatus !== 'SOLD')) {
+    return { ok: false, code: 'expired', message: 'This voucher is no longer valid — contact support' };
+  }
   if (row.voucher_expires_at && new Date(row.voucher_expires_at).getTime() <= Date.now()) {
     return { ok: false, code: 'expired', message: 'This voucher has expired — contact support' };
   }
@@ -684,7 +711,7 @@ export async function connectHotspotPurchase(macRaw: string, paymentRefRaw: stri
 
   // Re-provision: rotates the password we need for active/login and self-heals a
   // router user that went missing (reboot / manual removal).
-  const prov = await provisionHotspotSession({ router, mac, profile, label: `Voucher ${row.voucher_code || paymentRef}`, expiresAt });
+  const prov = await provisionHotspotSession({ router, mac, profile, label: 'Voucher pass', expiresAt });
   if (!prov.ok) return { ok: false, code: 'provision_failed', message: prov.error || 'Could not provision the router user' };
 
   const direct = await directLoginHotspotClient({
@@ -695,7 +722,7 @@ export async function connectHotspotPurchase(macRaw: string, paymentRefRaw: stri
   const sessionId = await recordHotspotSession({
     auth_type: 'VOUCHER', voucher_id: row.voucher_id, router_id: router.id || null,
     router_username: prov.router_username, mac, ip: direct.ip || null,
-    label: `Voucher ${row.voucher_code || paymentRef}`, profile: prov.profile,
+    label: 'Voucher pass', profile: prov.profile,
     plan_name: row.package_name || row.voucher_package || null, expires_at: expiresAt,
     status: direct.connected ? 'ACTIVE' : 'ASSIGNED',
   });

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
+import { safeLoginTarget, loadPortalToken, clearPortalToken } from '@/lib/hotspot';
 import { Wifi, Loader2, CheckCircle2, AlertCircle, CreditCard, LogOut, ArrowRight, Clock3, ArrowDownToLine, ArrowUpFromLine, CalendarClock, ShieldCheck, PhoneCall } from 'lucide-react';
 
 /**
@@ -20,6 +21,7 @@ import { Wifi, Loader2, CheckCircle2, AlertCircle, CreditCard, LogOut, ArrowRigh
 type SessionData = {
   authenticated: boolean;
   session?: any;
+  plan_name?: string | null;
   live?: {
     uptime?: string;
     session_time_left?: string;
@@ -27,7 +29,6 @@ type SessionData = {
     bytes_down?: number;
     login_by?: string;
   } | null;
-  user_label?: string | null;
 };
 
 function humanBytes(n: number): string {
@@ -79,8 +80,8 @@ export default function HotspotStatusPage() {
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/session?mac=${encodeURIComponent(m)}`, { cache: 'no-store' });
       const d = await res.json().catch(() => ({}));
-      if (res.ok) setData(d);
-      else setError(d?.message || 'Could not load your session.')
+      if (res.ok) { setData(d); setError(null); }
+      else setError(d?.message || 'Could not load your session.');
     } catch {
       setError('Network hiccup — retrying automatically.')
     } finally {
@@ -93,12 +94,11 @@ export default function HotspotStatusPage() {
     const m = String(q.get('mac') || '').trim();
     const rawDst = String(q.get('dst') || '').trim();
     setMac(m);
-    // Only allow http(s) continuations (the value originates from RouterOS
-    // link-orig-esc, but never render a javascript:/data: URL as a link).
-    try {
-      const u = new URL(decodeURIComponent(rawDst));
-      if (/^https?:$/.test(u.protocol)) setDst(u.toString());
-    } catch { /* no destination */ }
+    // The query string is attacker-controlled: allow only the same safe
+    // private/izan.zone http(s) targets the API accepts.
+    let decodedDst = rawDst;
+    try { decodedDst = decodeURIComponent(rawDst); } catch { /* keep raw */ }
+    setDst(safeLoginTarget(decodedDst));
     fetch(`${getApiBaseUrl()}/api/hotspot/portal/brand`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d?.brand) setBrand(d.brand); })
@@ -118,16 +118,32 @@ export default function HotspotStatusPage() {
   const logout = async () => {
     if (!mac || logoutBusy) return;
     setLogoutBusy(true);
+    setError(null);
     try {
-      await fetch(`${getApiBaseUrl()}/api/hotspot/portal/logout`, {
+      const token = loadPortalToken(mac);
+      const res = await fetch(`${getApiBaseUrl()}/api/hotspot/portal/logout`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { 'x-portal-token': token } : {}) },
         cache: 'no-store',
-        body: JSON.stringify({ mac }),
-      }).catch(() => {});
-    } finally {
-      window.location.href = `/hotspot-login?mac=${encodeURIComponent(mac)}`;
+        body: JSON.stringify({ mac, token: token || undefined }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        // If the token is missing we can still redirect back to sign-in; clear a stale token.
+        clearPortalToken(mac);
+        if (res.status !== 403 || token) {
+          setError(d?.message || 'Could not log this device out. Please try again.');
+          setLogoutBusy(false);
+          return;
+        }
+      }
+      clearPortalToken(mac);
+    } catch {
+      setError('Network error — could not log out. Please try again.');
+      setLogoutBusy(false);
+      return;
     }
+    window.location.href = `/hotspot-login?mac=${encodeURIComponent(mac)}`;
   };
 
   const brandName = brand?.company_name || 'IzanDesk';
@@ -136,6 +152,7 @@ export default function HotspotStatusPage() {
   const s = data?.session;
   const live = data?.live || null;
   const authed = !!data?.authenticated;
+  const planLabel = s?.plan_name || data?.plan_name || 'Wi-Fi pass';
   const down = live?.bytes_down ?? Number(s?.bytes_out || 0);
   const up = live?.bytes_up ?? Number(s?.bytes_in || 0);
   const remain = remainingLabel(s?.expires_at, nowMs);
@@ -173,7 +190,7 @@ export default function HotspotStatusPage() {
                 </span>
                 You&rsquo;re online
               </h1>
-              <p className="text-sm text-white/85 mt-1">{s?.plan_name || data?.user_label || 'hs888 pass'} · enjoy the internet</p>
+              <p className="text-sm text-white/85 mt-1">{planLabel} · enjoy the internet</p>
             </>
           ) : (
             <h1 className="text-xl font-bold text-white mt-1">Session status</h1>

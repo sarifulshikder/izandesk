@@ -6,7 +6,7 @@ import { pool } from '../db';
 import {
   PortalAuthResult, normalizeMac, validateVoucherForLogin, validateMobilePinForLogin,
   resolveHotspotRouter, provisionHotspotSession, disconnectHotspotMac, removeHotspotUser,
-  recordHotspotSession, directLoginHotspotClient,
+  recordHotspotSession, directLoginHotspotClient, hotspotMacForIp, issuePortalToken, verifyPortalToken,
 } from '../integrations/hotspot-portal';
 import { acquireMikrotikApi, releaseMikrotikApi } from '../integrations/mikrotik-manager';
 import { rosPrint } from '../integrations/mikrotik';
@@ -32,6 +32,24 @@ const loginLimiter = createRateLimiter('hotspot-portal-login', 12, 60_000);
 const readLimiter = createRateLimiter('hotspot-portal-read', 90, 60_000);
 const purchaseLimiter = createRateLimiter('hotspot-portal-purchase', 8, 60_000);
 const connectLimiter = createRateLimiter('hotspot-portal-connect', 40, 60_000);
+const phoneLimiter = createRateLimiter('hotspot-portal-phone', 10, 600_000);
+
+const MAC_RE = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
+
+/**
+ * Resolve the effective MAC for a public portal request. When the caller is
+ * attached to the hotspot, `/ip/hotspot/host` maps the request IP to the real
+ * device MAC, so a crafted `?mac=` value can never bind someone else's session
+ * or voucher. Falls back to the supplied MAC for off-network (public origin /
+ * mobile data) requests where no host match exists.
+ */
+async function bindCallerMac(req: any, claimedRaw: string, knownRouter?: any): Promise<{ mac: string; router: any | null; verified: boolean; bound: string | null }> {
+  const claimed = normalizeMac(String(claimedRaw || ''));
+  const rt = knownRouter !== undefined ? knownRouter : await resolveHotspotRouter().catch(() => null);
+  if (!rt) return { mac: claimed, router: null, verified: false, bound: null };
+  const bound = await hotspotMacForIp(rt, callerIp(req));
+  return { mac: bound || claimed, router: rt, verified: !!bound && bound === claimed, bound };
+}
 
 function reqHost(req: any): string {
   return String(req?.headers?.['x-forwarded-host'] || req?.get?.('host') || '').split(',')[0].trim();
@@ -62,9 +80,11 @@ router.post('/login', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, loginLimiter))) return;
   res.setHeader('Cache-Control', 'no-store');
   const b = req.body || {};
-  const mac = normalizeMac(String(b.mac || ''));
   const ip = callerIp(req);
-  if (!mac || mac === 'unknown') return res.status(400).json({ message: 'Client MAC address is required' });
+  const rt = await resolveHotspotRouter();
+  const bind = await bindCallerMac(req, String(b.mac || ''), rt);
+  const mac = bind.mac;
+  if (!mac || !MAC_RE.test(mac)) return res.status(400).json({ message: 'A valid client MAC address is required' });
 
   let auth: PortalAuthResult;
   const mode = String(b.mode || '').toLowerCase();
@@ -72,11 +92,18 @@ router.post('/login', asyncHandler(async (req, res) => {
   if (mode === 'voucher' || (!mode && code)) {
     auth = await validateVoucherForLogin(code);
   } else {
+    const phoneKey = String(b.phone || '').replace(/[\s-]/g, '');
+    if (phoneKey) {
+      const pl = await phoneLimiter.checkDistributed(phoneKey, 10);
+      if (!pl.allowed) {
+        res.setHeader('Retry-After', String(pl.retryAfterSec));
+        return res.status(429).json({ message: `Too many PIN attempts for this number. Try again in ${pl.retryAfterSec}s.` });
+      }
+    }
     auth = await validateMobilePinForLogin(String(b.phone || ''), String(b.pin ?? b.password ?? ''), { mac, ip });
   }
   if (!auth.ok) return res.status(401).json({ message: auth.error, code: auth.code });
 
-  const rt = await resolveHotspotRouter();
   const prov = await provisionHotspotSession({ router: rt, mac, profile: auth.profile, label: auth.label, expiresAt: auth.expires_at });
   if (!prov.ok) return res.status(502).json({ message: prov.error });
 
@@ -100,22 +127,26 @@ router.post('/login', asyncHandler(async (req, res) => {
   if (auth.auth_type === 'VOUCHER') {
     await pool.query('UPDATE hotspot_vouchers SET mac_address=$2 WHERE id=$1', [auth.voucher_id, mac]).catch(() => {});
   }
+  const portal_token = issuePortalToken(mac);
 
   if (direct.connected) {
     return res.json({
-      ok: true, connected: true, session_id: sessionId, auth_type: auth.auth_type,
+      ok: true, connected: true, session_id: sessionId, portal_token, auth_type: auth.auth_type,
       plan_name: auth.plan_name, profile: prov.profile, expires_at: auth.expires_at, ip: direct.ip || null,
     });
   }
-  // Direct login could not complete (device not on the Wi-Fi yet, or the router
-  // refused). Hand back the ephemeral, MAC-bound credentials so the page can fall
-  // back to the MikroTik HTTP login form; the captive page only uses this on the
-  // plain-HTTP portal where a form POST is allowed.
+  // Direct login could not complete. If the device is not on the Wi-Fi yet we
+  // do NOT hand out router credentials (a form POST cannot reach the router
+  // from mobile data anyway). Only a real router rejection returns the
+  // ephemeral, MAC-bound credentials for the validated captive-portal form.
   res.json({
-    ok: true, connected: false, needs_wifi: !!direct.needs_wifi, session_id: sessionId, auth_type: auth.auth_type,
+    ok: true, connected: false, needs_wifi: !!direct.needs_wifi, session_id: sessionId, portal_token,
+    auth_type: auth.auth_type,
     plan_name: auth.plan_name, profile: prov.profile, expires_at: auth.expires_at,
     message: direct.error || undefined,
-    login: { username: prov.router_username, password: prov.password, mac, profile: prov.profile },
+    login: (!direct.needs_wifi)
+      ? { username: prov.router_username, password: prov.password, mac, profile: prov.profile }
+      : undefined,
   });
 }));
 
@@ -148,41 +179,59 @@ router.get('/session', asyncHandler(async (req, res) => {
         if (row) {
           ok = true;
           // RouterOS: bytes-in = received FROM client (upload), bytes-out = sent TO client (download).
+          const bytesUp = Number(row['bytes-in'] || 0);
+          const bytesDown = Number(row['bytes-out'] || 0);
           live = {
             uptime: String(row.uptime || ''),
             idle_time: String(row['idle-time'] || ''),
             session_time_left: String(row['session-time-left'] || ''),
-            bytes_up: Number(row['bytes-in'] || 0),
-            bytes_down: Number(row['bytes-out'] || 0),
+            bytes_up: bytesUp,
+            bytes_down: bytesDown,
             address: String(row.address || ''),
             login_by: String(row['login-by'] || ''),
           };
+          await pool.query(
+            "UPDATE hotspot_sessions SET bytes_in=GREATEST(bytes_in,$2), bytes_out=GREATEST(bytes_out,$3), updated_at=now() WHERE id=$1",
+            [s.id, bytesUp, bytesDown],
+          ).catch(() => {});
         }
       } finally { await releaseMikrotikApi(rt, api, ok, 'API'); }
     }
   } catch { /* live enrichment is best-effort */ }
 
-  const { router_username, ...session } = s as any;
+  const { router_username, label, ...session } = s as any;
+  // Never return the session label publicly (legacy rows may contain a voucher
+  // code or a customer phone/name). Only plan/expiry/usage are public here.
   res.json({
     ok: true, authenticated: true, ip, session,
-    user_label: s.label || null,
+    plan_name: s.plan_name || null,
     live,
   });
 }));
 
-/** Log the caller's own session out (disconnect + remove the router user). */
+/** Log the caller's own session out (disconnect + remove the router user).
+ *  Requires either the portal token issued at login or a verified hotspot host
+ *  match for the caller IP so a known MAC alone cannot disconnect a device. */
 router.post('/logout', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, loginLimiter))) return;
-  const mac = normalizeMac(String((req.body || {}).mac || ''));
-  if (!mac) return res.status(400).json({ message: 'mac is required' });
+  const b = req.body || {};
+  const mac = normalizeMac(String(b.mac || ''));
+  if (!mac || !MAC_RE.test(mac)) return res.status(400).json({ message: 'A valid mac is required' });
   const rt = await resolveHotspotRouter();
+  const ip = callerIp(req);
+  const bound = rt ? await hotspotMacForIp(rt, ip) : null;
+  if (bound && bound !== mac) return res.status(403).json({ message: 'MAC does not match this device' });
+  const token = String(b.token || req.headers['x-portal-token'] || '');
+  const tokenOk = !!token && verifyPortalToken(mac, token);
+  if (!tokenOk && bound !== mac) return res.status(403).json({ message: 'A valid portal session token is required' });
+
   const s = (await pool.query(
-    `SELECT id, router_username FROM hotspot_sessions WHERE status='ACTIVE' AND mac_address=$1 ORDER BY started_at DESC LIMIT 1`, [mac])).rows[0];
+    `SELECT id, router_username FROM hotspot_sessions WHERE status IN ('ACTIVE','ASSIGNED') AND mac_address=$1 ORDER BY started_at DESC LIMIT 1`, [mac])).rows[0];
   if (rt) {
     await disconnectHotspotMac(rt, mac).catch(() => {});
     if (s?.router_username) await removeHotspotUser(rt, s.router_username).catch(() => {});
   }
-  if (s) await pool.query("UPDATE hotspot_sessions SET status='DISCONNECTED', updated_at=now() WHERE id=$1", [s.id]);
+  await pool.query("UPDATE hotspot_sessions SET status='DISCONNECTED', updated_at=now() WHERE mac_address=$1 AND status IN ('ACTIVE','ASSIGNED')", [mac]).catch(() => {});
   res.json({ ok: true });
 }));
 
@@ -207,12 +256,14 @@ router.post('/purchase', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const b = req.body || {};
   try {
+    const bind = await bindCallerMac(req, String(b.mac || ''));
     const out = await startHotspotPurchase({
-      mac: String(b.mac || ''),
+      mac: bind.mac,
       package_id: String(b.package_id || ''),
       requestOrigin: reqHost(req),
       login_url: b.login_url ? String(b.login_url) : null,
       dst: b.dst ? String(b.dst) : null,
+      payer_phone: b.payer_phone ? String(b.payer_phone) : null,
     });
     res.json(out);
   } catch (e: any) {
@@ -231,7 +282,8 @@ router.post('/purchase', asyncHandler(async (req, res) => {
 router.get('/purchase-latest', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, readLimiter))) return;
   res.setHeader('Cache-Control', 'no-store');
-  const out = await getLatestHotspotPurchase(String(req.query.mac || ''));
+  const bind = await bindCallerMac(req, String(req.query.mac || ''));
+  const out = await getLatestHotspotPurchase(bind.mac);
   if (!out) return res.json({ ok: true, purchase: null });
   res.json({ ok: true, purchase: out });
 }));
@@ -263,17 +315,18 @@ router.post('/connect', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, connectLimiter))) return;
   res.setHeader('Cache-Control', 'no-store');
   const b = req.body || {};
-  const mac = normalizeMac(String(b.mac || ''));
   const paymentRef = String(b.payment_ref || b.paymentRef || b.purchase || '').trim();
-  if (!mac || mac === 'unknown') return res.status(400).json({ ok: false, message: 'Client MAC address is required' });
   if (!paymentRef) return res.status(400).json({ ok: false, message: 'payment_ref is required' });
   try {
+    const bind = await bindCallerMac(req, String(b.mac || ''));
+    const mac = bind.mac;
+    if (!mac || !MAC_RE.test(mac)) return res.status(400).json({ ok: false, message: 'A valid client MAC address is required' });
     const out = await connectHotspotPurchase(mac, paymentRef);
     if (!out.ok) {
-      const status = out.code === 'not_paid' ? 409 : out.code === 'expired' ? 410 : 502;
+      const status = out.code === 'not_paid' ? 409 : out.code === 'expired' ? 410 : out.code === 'not_found' ? 404 : 502;
       return res.status(status).json(out);
     }
-    res.json(out);
+    res.json({ ...out, portal_token: issuePortalToken(mac) });
   } catch (e: any) {
     res.status(502).json({ ok: false, message: e?.message || 'Could not complete the purchase' });
   }
@@ -287,14 +340,18 @@ router.post('/connect', asyncHandler(async (req, res) => {
  * escape hatch in portal-payments.
  */
 router.post('/test-complete', asyncHandler(async (req, res) => {
-  if (process.env.NODE_ENV === 'production') return res.status(403).json({ message: 'Disabled in production' });
+  // Fail closed unless an operator explicitly opted in for a non-production
+  // sandbox deployment, and the payment row itself is a SANDBOX payment.
+  const enabled = process.env.NODE_ENV !== 'production' && /^(1|true|yes)$/i.test(String(process.env.HOTSPOT_TEST_COMPLETE || ''));
+  if (!enabled) return res.status(403).json({ message: 'Disabled' });
   if (!(await throttle(req, res, loginLimiter))) return;
   const ref = String((req.body || {}).payment_ref || '').trim();
   if (!ref) return res.status(400).json({ message: 'payment_ref is required' });
   const prR = await pool.query(`SELECT * FROM payments WHERE payment_ref=$1 AND purpose='HOTSPOT_VOUCHER'`, [ref]);
   const pr = prR.rows[0];
   if (!pr) return res.status(404).json({ message: 'Pending hotspot payment not found' });
-  const mode = String(pr.gateway_response?.mode || 'SANDBOX').toUpperCase();
+  if (String(pr.status || '').toUpperCase() === 'COMPLETED') return res.status(409).json({ message: 'Payment already completed' });
+  const mode = String(pr.gateway_response?.mode || '').toUpperCase();
   if (mode !== 'SANDBOX') return res.status(403).json({ message: 'Test completion is only allowed for SANDBOX payments' });
   const done = await completeHotspotPurchase(pr, { transactionStatus: 'COMPLETED', trxID: `SANDBOX-E2E-${Date.now()}` }, '01700000000');
   res.json(done);
