@@ -156,6 +156,7 @@ export async function buildCaptiveView(sub: any) {
     suspension_reason: sub.suspension_reason,
     walled_garden: sub.walled_garden,
     provisioning_mode: sub.provisioning_mode,
+    connection_type: sub.connection_type || null,
     ...state,
   };
   return {

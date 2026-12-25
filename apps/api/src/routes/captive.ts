@@ -64,7 +64,7 @@ router.get('/gateways', asyncHandler(async (req, res) => {
 /** Active packages a captive visitor can buy (public, no account required). */
 router.get('/packages', asyncHandler(async (req, res) => {
   if (!(await throttle(req, res, sessionLimiter))) return;
-  res.json({ ok: true, data: await listPackages() });
+  res.json({ ok: true, data: await listPackages(), hotspot_profile: String(process.env.HOTSPOT_PACKAGE_PROFILE || 'hs888') });
 }));
 
 /** Auto-identify the subscriber from the caller IP (router NAT keeps the
@@ -105,7 +105,7 @@ router.get('/me', asyncHandler(async (req, res) => {
   const p = h?.startsWith('Bearer ') ? verifyCaptiveToken(h.slice(7)) : null;
   if (!p) return res.status(401).json({ message: 'Missing or expired captive session' });
   const { pool } = await import('../db');
-  const sub = (await pool.query('SELECT id, client_code, full_name, username, phone, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, due_date, grace_until, status, suspension_stage, suspension_reason, walled_garden, address, provisioning_mode, reseller_id FROM subscribers WHERE id=$1', [p.sub])).rows[0];
+  const sub = (await pool.query('SELECT id, client_code, full_name, username, phone, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, due_date, grace_until, status, suspension_stage, suspension_reason, walled_garden, address, provisioning_mode, reseller_id, connection_type FROM subscribers WHERE id=$1', [p.sub])).rows[0];
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
   const view = await buildCaptiveView(sub);
   res.json({ ok: true, ...view, brand: await getPublicBrand({ host: reqHost(req), resellerId: sub.reseller_id }), gateways: await getGateways() });

@@ -53,6 +53,7 @@ export default function ExpiredNoticePage() {
   const [brand, setBrand] = useState<any>(null);
   const [gateways, setGateways] = useState<any[]>([]);
   const [packages, setPackages] = useState<any[]>([]);
+  const [hotspotProfile, setHotspotProfile] = useState('hs888');
   const [selectedPackageId, setSelectedPackageId] = useState('');
   const [view, setView] = useState<any>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -69,7 +70,11 @@ export default function ExpiredNoticePage() {
   const [polling, setPolling] = useState(false);
 
   const loadPackages = useCallback(async () => {
-    try { const r = await cfetch<any>('/api/captive/packages'); setPackages(r.data || []); } catch { /* keep empty state */ }
+    try {
+      const r = await cfetch<any>('/api/captive/packages');
+      setPackages(r.data || []);
+      if (r.hotspot_profile) setHotspotProfile(String(r.hotspot_profile));
+    } catch { /* keep empty state */ }
   }, []);
 
   const loadSession = useCallback(async () => {
@@ -177,7 +182,7 @@ export default function ExpiredNoticePage() {
 
   const buyPackage = async (gateway: string) => {
     if (!token) { setErr(t('portal.captive.signInTitle')); return; }
-    const pkg = packages.find(p => p.id === selectedPackageId);
+    const pkg = visiblePackages.find(p => p.id === selectedPackageId) || packages.find(p => p.id === selectedPackageId);
     if (!pkg) { setErr(t('portal.captive.choosePackage')); return; }
     if (!(Number(pkg.price) > 0)) { setErr(t('portal.plans.noGateway')); return; }
     setBusy(true); setErr(null); setMsg(null); setPaymentStatus(null); setCheckoutRef(null); setCheckoutUrl(null);
@@ -250,6 +255,21 @@ export default function ExpiredNoticePage() {
   const isPppoe = String(sub?.connection_type || view?.subscriber?.connection_type || '').toUpperCase() === 'PPPOE';
   const headline = expired ? t('portal.captive.titleExpired') : t('portal.captive.titleWalledGarden');
   const statusTone = expired ? 'text-red-600 bg-red-50 border-red-200 dark:bg-red-950/30 dark:border-red-900/40 dark:text-red-300' : 'text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-950/30 dark:border-amber-900/40 dark:text-amber-300';
+  const visiblePackages = packages.filter((p: any) => {
+    const pProfile = String(p.profile_name || '').toLowerCase();
+    const hs = String(hotspotProfile || 'hs888').toLowerCase();
+    const isHotspotPkg = !!pProfile && (pProfile === hs || pProfile === 'hs888' || pProfile.startsWith('hs'));
+    if (isPppoe) return !isHotspotPkg;
+    const isHotspotUser = String(sub?.connection_type || view?.subscriber?.connection_type || '').toUpperCase() === 'HOTSPOT';
+    if (isHotspotUser) return isHotspotPkg;
+    return true;
+  });
+
+  useEffect(() => {
+    if (!selectedPackageId) return;
+    const ok = visiblePackages.some((p: any) => p.id === selectedPackageId);
+    if (!ok) setSelectedPackageId('');
+  }, [selectedPackageId, visiblePackages]);
 
   return (
     <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-100 via-background to-background dark:from-slate-950 dark:via-background text-foreground p-4 sm:p-6">
@@ -424,9 +444,9 @@ export default function ExpiredNoticePage() {
                 <p className="text-[12px] text-muted-foreground mt-1">Choose a package and pay to reactivate your service.</p>
               </div>
 
-              {packages.length ? (
+              {visiblePackages.length ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {packages.map((p: any) => {
+                  {visiblePackages.map((p: any) => {
                     const selected = selectedPackageId === p.id;
                     return (
                       <button
@@ -451,7 +471,7 @@ export default function ExpiredNoticePage() {
                 <p className="text-[12px] text-muted-foreground">{t('portal.captive.noPackages')}</p>
               )}
 
-              {packages.length > 0 && gateways.length > 0 && (
+              {visiblePackages.length > 0 && gateways.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-1">
                   {gateways.slice(0, 5).map((g: any) => (
                     <button

@@ -111,9 +111,9 @@ export async function listEnabledGateways() {
 /** Customer-facing plans. Validity fields are included so the self-care and
  *  captive pages can show what a purchase actually buys before checkout. */
 export async function listActivePackages() {
-  const r = await pool.query(`SELECT id, name, download_mbps, upload_mbps, price, description, is_active, data_cap_gb, fup_speed_mbps, validity_value, validity_unit
+  const r = await pool.query(`SELECT id, name, profile_name, download_mbps, upload_mbps, price, description, is_active, data_cap_gb, fup_speed_mbps, validity_value, validity_unit
     FROM bandwidth_packages WHERE is_active=true ORDER BY download_mbps ASC NULLS LAST, price ASC, name ASC`).catch(() => ({ rows: [] as any[] }));
-  return r.rows || [];
+  return (r.rows || []).map((row: any) => ({ ...row, profile_name: row.profile_name || null }));
 }
 
 export type PortalState = 'ACTIVE' | 'WARNING' | 'GRACE' | 'EXPIRED' | 'SUSPENDED' | 'PENDING';
