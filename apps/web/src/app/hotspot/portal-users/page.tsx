@@ -5,7 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { fromLocalDateTimeInput, toLocalDateTimeInput, useDebouncedValue } from '@/lib/hotspot';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Smartphone, RefreshCw, Plus, Trash2, Pencil, KeyRound, Search, X } from 'lucide-react';
+import { Smartphone, RefreshCw, Plus, Trash2, Pencil, KeyRound, Search, X, RotateCw } from 'lucide-react';
 
 /** Hotspot portal registry: staff-issued mobile number + static PIN accounts
  *  that sign in on the Wi-Fi captive portal. PINs are bcrypt-hashed, never shown. */
@@ -25,6 +25,8 @@ export default function HotspotPortalUsers() {
   const [profiles, setProfiles] = useState<any[]>([]);
   const [packages, setPackages] = useState<any[]>([]);
   const [form, setForm] = useState<any | null>(null); // null = closed, {id?} = new/edit
+  const [renewing, setRenewing] = useState<any | null>(null);
+  const [renewBusy, setRenewBusy] = useState(false);
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
   const canEdit = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role));
 
@@ -54,11 +56,12 @@ export default function HotspotPortalUsers() {
     }).catch(() => {});
   }, [token]);
 
-  const addPackageValidity = (pkg: any) => {
-    const now = new Date();
+  const addPackageValidity = (pkg: any, from?: Date) => {
+    const baseNow = new Date();
+    const cur = from && from.getTime() > baseNow.getTime() ? from : baseNow;
     const v = Math.max(1, Number(pkg?.validity_value || 1));
     const unit = String(pkg?.validity_unit || 'DAYS').toUpperCase();
-    const dt = new Date(now);
+    const dt = new Date(cur);
     if (unit === 'HOURS') dt.setHours(dt.getHours() + v);
     else if (unit === 'MONTHS') dt.setMonth(dt.getMonth() + v);
     else dt.setDate(dt.getDate() + v); // DAYS / default
@@ -105,6 +108,46 @@ export default function HotspotPortalUsers() {
       setMsg('Portal user deleted'); setRemoving(null); await load();
     } catch (e: any) { setErr(e?.message || 'Could not delete portal user'); }
     finally { setRemoveBusy(false); }
+  };
+
+  const openRenew = (u: any) => {
+    const current = u.valid_until ? new Date(u.valid_until) : null;
+    const base = current && !Number.isNaN(current.getTime()) && current.getTime() > Date.now() ? current : new Date();
+    const match = packages.find((p:any) => String(p.profile_name || p.name || '') === String(u.profile || '') || String(p.name || '') === String(u.plan_name || ''));
+    const pkg = match || null;
+    setRenewing({
+      user: u,
+      package_id: pkg?.id || '',
+      profile: String(pkg?.profile_name || pkg?.name || u.profile || packProfile),
+      plan_name: String(pkg?.name || u.plan_name || ''),
+      _validLocal: pkg ? addPackageValidity(pkg, base) : (u.valid_until ? toLocalDateTimeInput(u.valid_until) : ''),
+    });
+  };
+
+  const saveRenew = async () => {
+    if (!token || !renewing || renewBusy) return;
+    const u = renewing.user;
+    const validUntil = renewing._validLocal ? fromLocalDateTimeInput(renewing._validLocal) : null;
+    if (!validUntil) { setErr('Select a package or set a valid-until date/time.'); return; }
+    setRenewBusy(true); setErr(null); setMsg(null);
+    try {
+      await apiFetch(`/api/hotspot/users/${u.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          phone: u.phone,
+          name: u.name || null,
+          profile: String(renewing.profile || u.profile || packProfile),
+          plan_name: renewing.plan_name || u.plan_name || null,
+          status: 'ACTIVE',
+          valid_until: validUntil,
+          notes: u.notes || null,
+        }),
+      }, token);
+      setMsg(`Renewed ${u.phone} until ${new Date(validUntil).toLocaleString()}`);
+      setRenewing(null);
+      await load();
+    } catch (e: any) { setErr(e?.message || 'Could not renew portal user'); }
+    finally { setRenewBusy(false); }
   };
 
   return (
@@ -158,6 +201,7 @@ export default function HotspotPortalUsers() {
                   <td className="px-3 py-2 text-muted-foreground">{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'never'}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{u.active_sessions || 0}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
+                    {canEdit && <button type="button" onClick={() => openRenew(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Renew portal user ${u.phone}`} title="Renew"><RotateCw className="w-3.5 h-3.5" /></button>}
                     {canEdit && <button type="button" onClick={() => openEdit(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Edit portal user ${u.phone}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}
                     {canManage && <button type="button" onClick={() => setRemoving(u)} className="btn btn-outline btn-sm text-red-500" aria-label={`Delete portal user ${u.phone}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>}
                   </td>
@@ -246,6 +290,51 @@ export default function HotspotPortalUsers() {
                 <button type="button" onClick={() => setForm(null)} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
                 <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : (form.id ? 'Save changes' : 'Create user')}</button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renewing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!renewBusy) setRenewing(null); }} />
+          <div role="dialog" aria-modal="true" aria-label="Renew portal user" className="relative w-full max-w-lg card p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold flex items-center gap-2"><RotateCw className="w-4 h-4 text-primary" /> Renew {renewing.user?.phone}</h2>
+                <p className="text-xs text-muted-foreground mt-1">Pick a package to extend validity. If current validity is still active, renewal extends from it.</p>
+              </div>
+              <button type="button" onClick={() => { if (!renewBusy) setRenewing(null); }} className="btn btn-outline btn-sm" aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 text-sm">
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Package</span>
+                <select className="form-control" value={renewing.package_id || ''} onChange={(e) => {
+                  const id = e.target.value;
+                  const pkg = packages.find((x:any)=>String(x.id)===String(id));
+                  if (!pkg) { setRenewing({ ...renewing, package_id: '' }); return; }
+                  const current = renewing.user?.valid_until ? new Date(renewing.user.valid_until) : null;
+                  const base = current && !Number.isNaN(current.getTime()) && current.getTime() > Date.now() ? current : new Date();
+                  setRenewing({
+                    ...renewing,
+                    package_id: id,
+                    profile: String(pkg.profile_name || pkg.name || renewing.profile),
+                    plan_name: String(pkg.name || renewing.plan_name || ''),
+                    _validLocal: addPackageValidity(pkg, base),
+                  });
+                }}>
+                  <option value="">Select package…</option>
+                  {packages.map((p:any) => <option key={p.id} value={p.id}>{p.name} ({p.validity_value} {String(p.validity_unit||'').toLowerCase()})</option>)}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">New valid until</span>
+                <input className="form-control" type="datetime-local" value={renewing._validLocal || ''} onChange={(e) => setRenewing({ ...renewing, _validLocal: e.target.value })} />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRenewing(null)} disabled={renewBusy} className="btn btn-outline btn-sm">Cancel</button>
+              <button type="button" onClick={() => void saveRenew()} disabled={renewBusy} className="btn btn-primary btn-sm">{renewBusy ? 'Renewing…' : 'Renew user'}</button>
             </div>
           </div>
         </div>
