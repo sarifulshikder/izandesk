@@ -585,11 +585,15 @@ This account was found automatically on a router (it is not billed yet). Confirm
       {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {notice && <div className="alert alert-success flex items-center justify-between gap-2">{notice}<button onClick={()=>setNotice(null)} className="p-1 rounded hover:bg-success/10"><X className="w-3.5 h-3.5"/></button></div>}
 
-      <div className="stat-grid-5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
         <button onClick={()=>{ setStatus(''); setDueOnly(false); setValidityExpired(false); setExpiringDays(null); setExpiringTomorrow(false); setNeedsConfirmation(false); }} className={`dash-stat dash-stat-primary compact ${status === '' && !dueOnly && !validityExpired && !expiringDays && !expiringTomorrow && !needsConfirmation ? '!border-primary/50' : ''}`}>
           <span className="dash-stat-icon"><Users /></span>
           <span className="dash-stat-body"><span className="dash-stat-label">Total Clients</span><span className="dash-stat-value">{total}</span><span className="dash-stat-hint">all records</span></span>
         </button>
+        <div className="dash-stat dash-stat-teal compact">
+          <span className="dash-stat-icon"><Activity /></span>
+          <span className="dash-stat-body"><span className="dash-stat-label">Online Now</span><span className="dash-stat-value">{onlineIds.size}</span><span className="dash-stat-hint">connected in MikroTik</span></span>
+        </div>
         <button onClick={()=>{ setStatus('ACTIVE'); setValidityExpired(false); }} className={`dash-stat dash-stat-success compact ${status === 'ACTIVE' && !validityExpired ? '!border-primary/50' : ''}`}>
           <span className="dash-stat-icon"><UserCheck /></span>
           <span className="dash-stat-body"><span className="dash-stat-label">Active</span><span className="dash-stat-value">{counts.active}</span><span className="dash-stat-hint">in current view</span></span>
