@@ -17,16 +17,32 @@ export const APP_TIMEZONE = process.env.NEXT_PUBLIC_APP_TIMEZONE || 'Asia/Dhaka'
 
 type DateLocale = (locales?: string | string[], options?: Intl.DateTimeFormatOptions) => string;
 
-function withTimezone<F extends DateLocale>(original: F): F {
+function withTimezone<F extends DateLocale>(original: F, kind: 'date' | 'datetime' | 'time'): F {
   return function patched(this: Date, locales?: string | string[], options?: Intl.DateTimeFormatOptions) {
-    return original.call(this, locales, { timeZone: APP_TIMEZONE, ...(options || {}) });
+    const opts = { timeZone: APP_TIMEZONE, ...(options || {}) } as Intl.DateTimeFormatOptions;
+    // Default display format: dd-mm-yyyy (and 24h time where applicable).
+    if (kind === 'date' && !options) {
+      const parts = new Intl.DateTimeFormat('en-GB', { ...opts, day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(this);
+      const g = (t: string) => parts.find((p) => p.type === t)?.value || '';
+      return `${g('day')}-${g('month')}-${g('year')}`;
+    }
+    if ((kind === 'datetime' || kind === 'time') && !options) {
+      const fmt: Intl.DateTimeFormatOptions = kind === 'datetime'
+        ? { ...opts, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
+        : { ...opts, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false };
+      const parts = new Intl.DateTimeFormat('en-GB', fmt).formatToParts(this);
+      const g = (t: string) => parts.find((p) => p.type === t)?.value || '';
+      if (kind === 'time') return `${g('hour')}:${g('minute')}:${g('second')}`;
+      return `${g('day')}-${g('month')}-${g('year')}, ${g('hour')}:${g('minute')}:${g('second')}`;
+    }
+    return original.call(this, locales ?? 'en-GB', opts);
   } as F;
 }
 
 if (typeof Date !== 'undefined' && !(Date.prototype as any).__izanTimezonePatched) {
-  Date.prototype.toLocaleDateString = withTimezone(Date.prototype.toLocaleDateString);
-  Date.prototype.toLocaleString = withTimezone(Date.prototype.toLocaleString);
-  Date.prototype.toLocaleTimeString = withTimezone(Date.prototype.toLocaleTimeString);
+  Date.prototype.toLocaleDateString = withTimezone(Date.prototype.toLocaleDateString, 'date');
+  Date.prototype.toLocaleString = withTimezone(Date.prototype.toLocaleString, 'datetime');
+  Date.prototype.toLocaleTimeString = withTimezone(Date.prototype.toLocaleTimeString, 'time');
   Object.defineProperty(Date.prototype, '__izanTimezonePatched', { value: true, enumerable: false });
 }
 
