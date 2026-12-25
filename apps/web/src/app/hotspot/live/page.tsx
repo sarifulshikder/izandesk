@@ -77,7 +77,7 @@ export default function HotspotLive() {
     const needle = q.trim().toLowerCase();
     const rows = sessions.filter((s) => {
       if (!needle) return true;
-      return [s.user, s.mac, s.ip, s.profile, s.comment, s.login_by, s.hostname]
+      return [s.user, s.display_user, s.portal_name, s.phone, s.mac, s.ip, s.profile, s.comment, s.login_by, s.hostname, s.plan_name]
         .some((v) => String(v || '').toLowerCase().includes(needle));
     });
     const mul = sort.dir === 'asc' ? 1 : -1;
@@ -85,6 +85,7 @@ export default function HotspotLive() {
       const va = a[sort.key];
       const vb = b[sort.key];
       if (sort.key === 'bytes_in' || sort.key === 'bytes_out') return (Number(va || 0) - Number(vb || 0)) * mul;
+      if (sort.key === 'user') return String(a.display_user || a.portal_name || a.phone || a.user || '').localeCompare(String(b.display_user || b.portal_name || b.phone || b.user || ''), undefined, { numeric: true, sensitivity: 'base' }) * mul;
       return String(va || '').localeCompare(String(vb || ''), undefined, { numeric: true, sensitivity: 'base' }) * mul;
     });
   }, [sessions, q, sort]);
@@ -156,7 +157,11 @@ export default function HotspotLive() {
               {loading && !live && <tr><td colSpan={10} className="px-3 py-10 text-center text-muted-foreground">Loading live sessions…</td></tr>}
               {filtered.map((s: any) => (
                 <tr key={s.id} className="border-b border-border/50">
-                  <td className="px-3 py-2 font-mono font-semibold">{s.user || '(anonymous)'}</td>
+                  <td className="px-3 py-2">
+                    <div className="font-semibold">{s.portal_name || s.phone || s.user || '(anonymous)'}</div>
+                    {(s.portal_name || s.phone) && s.user ? <div className="text-[10px] font-mono text-muted-foreground">{s.user}</div> : null}
+                    {s.plan_name ? <div className="text-[10px] text-muted-foreground">{s.plan_name}</div> : null}
+                  </td>
                   <td className="px-3 py-2 font-mono text-muted-foreground">{s.mac}</td>
                   <td className="px-3 py-2 font-mono">{s.ip}</td>
                   <td className="px-3 py-2"><span className="badge badge-info">{s.login_by || '—'}</span></td>

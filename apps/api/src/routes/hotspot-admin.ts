@@ -208,7 +208,7 @@ router.get('/live', asyncHandler(async (req, res) => {
     ok = true;
     const userByMac = new Map(users.filter((u: any) => u['mac-address']).map((u: any) => [String(u['mac-address']).toUpperCase(), u]));
     const hostByMac = new Map(hosts.filter((h: any) => h['mac-address']).map((h: any) => [String(h['mac-address']).toUpperCase(), h]));
-    const sessions = active.filter((a: any) => a['user'] || a['mac-address']).map((a: any) => {
+    const rawSessions = active.filter((a: any) => a['user'] || a['mac-address']).map((a: any) => {
       const mac = String(a['mac-address'] || '').toUpperCase();
       const u = userByMac.get(mac);
       const h = hostByMac.get(mac);
@@ -219,6 +219,59 @@ router.get('/live', asyncHandler(async (req, res) => {
         session_time_left: a['session-time-left'] || a['remaining-time'] || '',
         profile: u?.profile || '', comment: u?.comment || '',
         host_ip: h?.address || '', hostname: h?.['hostname'] || '',
+      };
+    });
+
+    // Enrich with IzanDesk portal/session identity (phone/name) when available.
+    const macs = rawSessions.map((s: any) => s.mac).filter(Boolean);
+    const usernames = rawSessions.map((s: any) => s.user).filter(Boolean);
+    let identityByMac = new Map<string, any>();
+    let identityByUser = new Map<string, any>();
+    if (macs.length || usernames.length) {
+      const rows = (await pool.query(
+        `SELECT DISTINCT ON (key)
+            key, phone, portal_name, plan_name, router_username, mac_address
+         FROM (
+           SELECT lower(s.mac_address) AS key, s.phone, pu.name AS portal_name, pu.plan_name, s.router_username, s.mac_address, s.updated_at
+           FROM hotspot_sessions s
+           LEFT JOIN hotspot_portal_users pu ON pu.id = s.portal_user_id
+           WHERE s.status IN ('ACTIVE','ASSIGNED')
+             AND (lower(s.mac_address) = ANY($1::text[]) OR lower(COALESCE(s.router_username,'')) = ANY($2::text[]))
+           UNION ALL
+           SELECT lower(COALESCE(s.router_username,'')) AS key, s.phone, pu.name AS portal_name, pu.plan_name, s.router_username, s.mac_address, s.updated_at
+           FROM hotspot_sessions s
+           LEFT JOIN hotspot_portal_users pu ON pu.id = s.portal_user_id
+           WHERE s.status IN ('ACTIVE','ASSIGNED')
+             AND COALESCE(s.router_username,'') <> ''
+             AND (lower(s.mac_address) = ANY($1::text[]) OR lower(COALESCE(s.router_username,'')) = ANY($2::text[]))
+         ) t
+         WHERE key <> ''
+         ORDER BY key, updated_at DESC`,
+        [macs.map((m) => m.toLowerCase()), usernames.map((u) => String(u).toLowerCase())]
+      ).catch(() => ({ rows: [] as any[] }))).rows as any[];
+      for (const r0 of rows) {
+        const key = String(r0.key || '').toLowerCase();
+        const val = {
+          phone: r0.phone || '',
+          portal_name: r0.portal_name || '',
+          plan_name: r0.plan_name || '',
+        };
+        if (key) {
+          if (key.includes(':')) identityByMac.set(key.toUpperCase(), val);
+          identityByUser.set(key, val);
+        }
+      }
+    }
+
+    const sessions = rawSessions.map((s: any) => {
+      const ident = identityByMac.get(String(s.mac || '').toUpperCase()) || identityByUser.get(String(s.user || '').toLowerCase()) || null;
+      const displayName = ident?.portal_name || ident?.phone || s.user || '';
+      return {
+        ...s,
+        portal_name: ident?.portal_name || '',
+        phone: ident?.phone || '',
+        plan_name: ident?.plan_name || '',
+        display_user: displayName,
       };
     });
     const unauthHosts = hosts.filter((h: any) => String(h.authorized) !== 'true').length;
