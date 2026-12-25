@@ -261,6 +261,40 @@ router.get('/live', asyncHandler(async (req, res) => {
           identityByUser.set(key, val);
         }
       }
+
+      // Fallback for sessions missing DB row: match by portal user's last MAC.
+      const missingMacs = macs.filter((m) => !identityByMac.has(String(m).toUpperCase()));
+      if (missingMacs.length) {
+        const puRows = (await pool.query(
+          `SELECT DISTINCT ON (lower(last_mac)) lower(last_mac) AS key, phone, name AS portal_name, plan_name
+           FROM hotspot_portal_users
+           WHERE lower(last_mac) = ANY($1::text[])
+           ORDER BY lower(last_mac), updated_at DESC`,
+          [missingMacs.map((m) => String(m).toLowerCase())]
+        ).catch(() => ({ rows: [] as any[] }))).rows as any[];
+        for (const r0 of puRows) {
+          const key = String(r0.key || '').toUpperCase();
+          if (key && !identityByMac.has(key)) {
+            identityByMac.set(key, { phone: r0.phone || '', portal_name: r0.portal_name || '', plan_name: r0.plan_name || '' });
+          }
+        }
+      }
+
+      // Fallback: router username is the portal phone number.
+      const missingUsers = usernames.filter((u) => !identityByUser.has(String(u).toLowerCase()));
+      if (missingUsers.length) {
+        const puRows = (await pool.query(
+          `SELECT lower(phone) AS key, phone, name AS portal_name, plan_name
+           FROM hotspot_portal_users WHERE lower(phone) = ANY($1::text[])`,
+          [missingUsers.map((u) => String(u).toLowerCase())]
+        ).catch(() => ({ rows: [] as any[] }))).rows as any[];
+        for (const r0 of puRows) {
+          const key = String(r0.key || '').toLowerCase();
+          if (key && !identityByUser.has(key)) {
+            identityByUser.set(key, { phone: r0.phone || '', portal_name: r0.portal_name || '', plan_name: r0.plan_name || '' });
+          }
+        }
+      }
     }
 
     const sessions = rawSessions.map((s: any) => {
