@@ -292,15 +292,11 @@ export default function HotspotUsers() {
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">Server</span>
-                {servers.length > 0 ? (
-                  <select className="form-control" value={editing.server || 'all'} onChange={(e) => setEditing({ ...editing, server: e.target.value })}>
-                    <option value="all">all</option>
-                    {servers.map((sv: any) => <option key={sv.name || sv['.id'] || String(sv)} value={sv.name || ''}>{sv.name}{sv.interface ? ` (${sv.interface})` : ''}</option>)}
-                    {editing.server && editing.server !== 'all' && !servers.some((sv:any)=>sv.name===editing.server) && <option value={editing.server}>{editing.server} (current)</option>}
-                  </select>
-                ) : (
-                  <input className="form-control" placeholder="all (default)" value={editing.server || ''} onChange={(e) => setEditing({ ...editing, server: e.target.value })} />
-                )}
+                <select className="form-control" value={editing.server || 'all'} onChange={(e) => setEditing({ ...editing, server: e.target.value })}>
+                  <option value="all">all (default)</option>
+                  {servers.map((sv: any) => <option key={sv.name || sv['.id'] || String(sv)} value={sv.name || ''}>{sv.name}{sv.interface ? ` (${sv.interface})` : ''}</option>)}
+                  {editing.server && editing.server !== 'all' && !servers.some((sv:any)=>sv.name===editing.server) && <option value={editing.server}>{editing.server} (current)</option>}
+                </select>
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">MAC address (bind device)</span>
