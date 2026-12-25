@@ -24,6 +24,8 @@ export default function HotspotUsers() {
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [packageProfile, setPackageProfile] = useState('hs888');
+  const [profiles, setProfiles] = useState<any[]>([]);
+  const [servers, setServers] = useState<any[]>([]);
   const [createdPassword, setCreatedPassword] = useState<{ name: string; password: string } | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; message: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -48,6 +50,14 @@ export default function HotspotUsers() {
     finally { setLoading(false); }
   }, [token, dq]);
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!token) return;
+    apiFetch<any>('/api/hotspot/servers', {}, token).then((r) => {
+      setProfiles(Array.isArray(r?.profiles) ? r.profiles : []);
+      setServers(Array.isArray(r?.data) ? r.data : []);
+    }).catch(() => {});
+  }, [token]);
 
   const act = async (key: string, fn: () => Promise<any>, okMsg: string): Promise<boolean> => {
     setErr(null); setMsg(null); setBusy(key);
@@ -270,11 +280,27 @@ export default function HotspotUsers() {
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">Profile *</span>
-                <input className="form-control" placeholder={`e.g. ${packageProfile}`} value={editing.profile || ''} onChange={(e) => setEditing({ ...editing, profile: e.target.value })} />
+                {profiles.length > 0 ? (
+                  <select className="form-control" value={editing.profile || ''} onChange={(e) => setEditing({ ...editing, profile: e.target.value })}>
+                    <option value="">Select profile…</option>
+                    {profiles.map((p: any) => <option key={p.name} value={p.name}>{p.name}{p.rate_limit ? ` (${p.rate_limit})` : ''}</option>)}
+                    {editing.profile && !profiles.some((p:any)=>p.name===editing.profile) && <option value={editing.profile}>{editing.profile} (current)</option>}
+                  </select>
+                ) : (
+                  <input className="form-control" placeholder={`e.g. ${packageProfile}`} value={editing.profile || ''} onChange={(e) => setEditing({ ...editing, profile: e.target.value })} />
+                )}
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">Server</span>
-                <input className="form-control" placeholder="all (default)" value={editing.server || ''} onChange={(e) => setEditing({ ...editing, server: e.target.value })} />
+                {servers.length > 0 ? (
+                  <select className="form-control" value={editing.server || 'all'} onChange={(e) => setEditing({ ...editing, server: e.target.value })}>
+                    <option value="all">all</option>
+                    {servers.map((sv: any) => <option key={sv.name || sv['.id'] || String(sv)} value={sv.name || ''}>{sv.name}{sv.interface ? ` (${sv.interface})` : ''}</option>)}
+                    {editing.server && editing.server !== 'all' && !servers.some((sv:any)=>sv.name===editing.server) && <option value={editing.server}>{editing.server} (current)</option>}
+                  </select>
+                ) : (
+                  <input className="form-control" placeholder="all (default)" value={editing.server || ''} onChange={(e) => setEditing({ ...editing, server: e.target.value })} />
+                )}
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">MAC address (bind device)</span>
