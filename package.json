@@ -5,6 +5,8 @@
   "description": "IzanDesk ERP — Next-Generation ISP Billing & Network Management",
   "scripts": {
     "dev": "pnpm --filter web dev",
+    "dev:api": "bash scripts/dev-api.sh",
+    "dev:local": "bash scripts/dev-local.sh",
     "dev:all": "pnpm --parallel dev",
     "build": "pnpm --filter @izandesk/shared-types build && pnpm --filter api build && pnpm --filter web build",
     "lint": "pnpm --recursive lint",

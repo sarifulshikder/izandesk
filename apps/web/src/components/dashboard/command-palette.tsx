@@ -47,6 +47,7 @@ const adminResults: SearchResult[] = [
   { id: 'nav-ai', category: 'Navigation', title: 'AI Copilot', subtitle: 'Bilingual, role-scoped assistant for live ISP data', href: '/ai-assistant', badge: 'AI' },
   { id: 'nav-ai-settings', category: 'Navigation', title: 'AI Copilot Settings', subtitle: 'Engine, NVIDIA NIM / Gemini / OpenAI keys and limits', href: '/ai-settings' },
   { id: 'nav-settings', category: 'Navigation', title: 'Settings & Security', subtitle: 'System, appearance and RBAC settings', href: '/settings' },
+  { id: 'nav-system-update', category: 'Navigation', title: 'System Update', subtitle: 'Appliance self-update status and app bundle upgrades', href: '/settings/update' },
   { id: 'act-ticket', category: 'Action', title: 'New Ticket', subtitle: 'Open a new support ticket', href: '/tickets?new=1', badge: 'Create' },
   { id: 'act-router', category: 'Action', title: 'Add Router', subtitle: 'Register a MikroTik / NAS router', href: '/routers?new=1', badge: 'Create' },
   { id: 'act-olt', category: 'Action', title: 'Add OLT', subtitle: 'Register a fiber cabinet (OLT)', href: '/olts?new=1', badge: 'Create' },
@@ -80,7 +81,9 @@ export function CommandPalette() {
   const router = useRouter();
   const { user, isCommandPaletteOpen, setCommandPaletteOpen } = useAuth();
   const t = useT();
-  const results = user?.role === 'RESELLER' ? resellerResults : adminResults;
+  const results = user?.role === 'RESELLER'
+    ? resellerResults
+    : adminResults.filter((item) => item.id !== 'nav-system-update' || user?.role === 'SUPER_ADMIN');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string>('All');
   const [activeIndex, setActiveIndex] = useState(0);

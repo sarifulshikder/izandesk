@@ -152,6 +152,7 @@ const WORKSPACES: Workspace[] = [
       { label: 'Plugin Manager', href: '/plugins', exact: true },
     ],
     moreTabs: [
+      { label: 'System Update', href: '/settings/update', exact: true },
       { label: 'Data Migration', href: '/migration', exact: true },
       { label: 'SMS Gateways', href: '/plugins?category=SMS_GATEWAY', exact: true },
       { label: 'bKash', href: '/plugins/payment-gateways/bkash' },
@@ -200,7 +201,8 @@ export function WorkspaceNav() {
   }, [moreOpen]);
 
   if (!workspace || user?.role === 'RESELLER') return null;
-  const activeMoreTab = workspace.moreTabs?.find((tab) => isTabActive(tab, pathname, new URLSearchParams(searchParams?.toString())));
+  const moreTabs = workspace.moreTabs?.filter((tab) => tab.href !== '/settings/update' || user?.role === 'SUPER_ADMIN');
+  const activeMoreTab = moreTabs?.find((tab) => isTabActive(tab, pathname, new URLSearchParams(searchParams?.toString())));
 
   return (
     <nav className="page-tabbar workspace-tabbar" aria-label={t(workspace.label)}>
@@ -219,7 +221,7 @@ export function WorkspaceNav() {
         );
       })}
       </div>
-      {workspace.moreTabs?.length ? (
+      {moreTabs?.length ? (
         <div className="relative shrink-0" ref={moreMenuRef}>
           <button
             type="button"
@@ -233,7 +235,7 @@ export function WorkspaceNav() {
           </button>
           {moreOpen && (
             <div className="dropdown-menu right-0 w-64 max-h-[70vh] overflow-y-auto" role="menu">
-              {workspace.moreTabs.map((tab) => {
+              {moreTabs?.map((tab) => {
                 const active = isTabActive(tab, pathname, new URLSearchParams(searchParams?.toString()));
                 return (
                   <Link

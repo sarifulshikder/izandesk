@@ -13,6 +13,7 @@ import {
   LifeBuoy, MessageSquare, Puzzle, Smartphone, ShoppingCart, Settings, Server,
   X, ChevronDown, ChevronRight, BellRing, Building2, AlertCircle, Ban, Sparkles,
   ClipboardCheck, Globe2, Percent, Database, PanelLeftClose, PanelLeftOpen, Ticket,
+  RefreshCw,
 } from 'lucide-react';
 
 interface NavGroup {
@@ -39,6 +40,8 @@ function isItemActive(pathname: string, searchParams: URLSearchParams | null, hr
   }
   // Reseller "My Portal" is only active when no portal tab is selected.
   if (href === '/resellers') return pathname === '/resellers' && !searchParams?.get('tab');
+  // System Update is a dedicated page under /settings; don't double-highlight Settings.
+  if (href === '/settings' && pathname.startsWith('/settings/')) return false;
   if (['/resellers', '/olts', '/routers'].includes(href) && pathname !== href) return false;
   return pathname === href || (href !== '/' && pathname.startsWith(href + '/'));
 }
@@ -362,6 +365,9 @@ export function Sidebar() {
       icon: Settings,
       items: [
         { name: 'System Health & Backup', href: '/system/health', icon: Server },
+        ...(user?.role === 'SUPER_ADMIN'
+          ? [{ name: 'System Update', href: '/settings/update', icon: RefreshCw }]
+          : []),
         { name: 'Settings & Security', href: '/settings', icon: Settings },
         { name: 'Data Migration', href: '/migration', icon: Database },
         { name: 'Plugin Manager', href: '/plugins', icon: Puzzle },

@@ -235,6 +235,7 @@ const DICTIONARY: Record<string, Entry> = {
   'Wallet & Recharge': { en: 'Wallet & Recharge', bn: 'ওয়ালেট ও রিচার্জ' },
   'Omnichannel SMS': { en: 'Omnichannel SMS', bn: 'ওমনিচ্যানেল SMS' },
   'System Health & Backup': { en: 'System Health & Backup', bn: 'সিস্টেম হেলথ ও ব্যাকআপ' },
+  'System Update': { en: 'System Update', bn: 'সিস্টেম আপডেট' },
   'Payment Gateways': { en: 'Payment Gateways', bn: 'পেমেন্ট গেটওয়ে' },
   'SMS Gateways': { en: 'SMS Gateways', bn: 'SMS গেটওয়ে' },
 
