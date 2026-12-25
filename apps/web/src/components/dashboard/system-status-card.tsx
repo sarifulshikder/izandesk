@@ -47,7 +47,7 @@ export function SystemStatusCard({ health, apiHealth, diag }: { health: any; api
           <span className="icon-tile shrink-0"><Server /></span>
           <div className="min-w-0">
             <div className="card-title">{t('System Status')}</div>
-            <div className="card-subtitle">{t('Platform health · 10s refresh')}</div>
+            <div className="card-subtitle">{t('Platform health · 60s refresh')}</div>
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">

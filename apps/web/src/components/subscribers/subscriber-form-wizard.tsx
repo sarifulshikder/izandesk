@@ -292,7 +292,7 @@ export function SubscriberFormWizard({
       } catch { /* storage full / disabled */ }
     }, 700);
     return () => clearTimeout(timer);
-  }, [form, draftKey, results, bulkNames]);
+  }, [form, draftKey, results, bulkNames, isDirty]);
 
   useEffect(() => { if (lockedResellerId) setForm((f: any) => ({ ...f, reseller_id: lockedResellerId })); }, [lockedResellerId]);
   useEffect(() => {

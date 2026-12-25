@@ -16,7 +16,7 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
         </p>
         <div className="flex items-center justify-center gap-2">
           <button onClick={() => reset()} className="btn btn-primary">Try again</button>
-          <Link href="/dashboard" className="btn btn-outline">Go to dashboard</Link>
+          <Link href="/" className="btn btn-outline">Go to dashboard</Link>
         </div>
       </div>
     </main>

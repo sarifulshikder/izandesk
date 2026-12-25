@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db';
-import { asyncHandler } from './helpers';
+import { asyncHandler, ValidationError } from './helpers';
 import crypto = require('crypto');
 import { auditLog, reqActor } from '../integrations/audit';
 import { resellerScope } from './subscriber-scope';
@@ -62,7 +62,16 @@ router.get('/vouchers', asyncHandler(async (req,res)=>{
 }));
 
 router.post('/vouchers/generate', asyncHandler(async (req,res)=>{
-  if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR'])) return; const b=req.body||{}; const count=Math.min(1000, Math.max(1, Number(b.count||1)));
+  if(!guard(req,res,['SUPER_ADMIN','BILLING_OPERATOR'])) return; const b=req.body||{};
+  const count = b.count == null ? 1 : Number(b.count);
+  if (!Number.isInteger(count) || count < 1 || count > 1000) throw new ValidationError('count must be an integer between 1 and 1000');
+  const price = b.price == null ? 0 : Number(b.price);
+  if (!Number.isFinite(price) || price < 0) throw new ValidationError('price must be a non-negative number');
+  const durationHours = b.duration_hours == null ? null : Number(b.duration_hours);
+  if (durationHours !== null && (!Number.isInteger(durationHours) || durationHours <= 0 || durationHours > 8760)) throw new ValidationError('duration_hours must be an integer between 1 and 8760');
+  const dataLimitMb = b.data_limit_mb == null ? null : Number(b.data_limit_mb);
+  if (dataLimitMb !== null && (!Number.isInteger(dataLimitMb) || dataLimitMb < 0 || dataLimitMb > 1_000_000_000)) throw new ValidationError('data_limit_mb must be a non-negative integer');
+  if (b.prefix != null && String(b.prefix).trim().length > 32) throw new ValidationError('prefix must be 32 characters or fewer');
   const batch = b.batch_no || `BATCH-${Date.now()}`; const rows:any[]=[];
   for(let i=0;i<count;i++){
     const code = b.prefix ? `${b.prefix}${makeCode()}` : makeCode();
@@ -73,7 +82,7 @@ router.post('/vouchers/generate', asyncHandler(async (req,res)=>{
       // an empty value used to derive the profile from plan_name (e.g.
       // "1 Day") and hard-fail provisioning with "input does not match any
       // value of profile".
-      [batch, code, b.plan_name||null, String(b.package_name||'').trim() || HOTSPOT_PACKAGE_PROFILE, Number(b.price||0), b.duration_hours?Number(b.duration_hours):null, b.data_limit_mb?Number(b.data_limit_mb):null, b.reseller_id||null, b.notes||null]);
+      [batch, code, b.plan_name||null, String(b.package_name||'').trim() || HOTSPOT_PACKAGE_PROFILE, price, durationHours, dataLimitMb, b.reseller_id||null, b.notes||null]);
     rows.push(r.rows[0]);
   }
   await auditLog({ ...reqActor(req), action:'HOTSPOT_VOUCHERS_GENERATE', entity_type:'hotspot_batch', entity_id:batch, details:{count,batch} });
@@ -116,7 +125,8 @@ router.post('/vouchers/:id/activate', asyncHandler(async (req,res)=>{
     if (!claimResellerId) return res.status(403).json({message:'No reseller account is linked to this login'});
     if (!voucherOwnedBy(v0, claimResellerId)) return res.status(403).json({message:'Voucher belongs to another reseller'});
   }
-  const hours = Number(b.duration_hours || v0.duration_hours || 24);
+  const hours = Number(b.duration_hours ?? v0.duration_hours ?? 24);
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 8760) throw new ValidationError('duration_hours must be greater than 0 and at most 8760');
   const r=await pool.query(`UPDATE hotspot_vouchers SET status='ACTIVE', activated_at=now(), expires_at=now() + ($2 || ' hours')::interval, subscriber_id=COALESCE($3,subscriber_id), mac_address=COALESCE($4,mac_address), reseller_id=COALESCE($5,reseller_id) WHERE id=$1 RETURNING *`,
     [req.params.id, String(hours), b.subscriber_id||null, b.mac_address||null, claimResellerId]);
   const sync = await syncVoucherToRadius(r.rows[0], true);

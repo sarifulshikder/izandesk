@@ -304,7 +304,7 @@ export default function CustomerPortalPage() {
     void focusPoll();
     const iv = setInterval(() => { if (!document.hidden) void focusPoll(); }, 1000);
     return () => clearInterval(iv);
-  }, [focusOpen, focusPaused, focusPoll]);
+  }, [focusOpen, focusPaused, focusPoll, token]);
 
   useEffect(() => {
     if (!focusOpen) return;

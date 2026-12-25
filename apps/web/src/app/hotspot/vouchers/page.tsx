@@ -5,6 +5,12 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Ticket, Plus } from 'lucide-react';
 
+function VoucherStat({ label, value, tone = 'primary' }: { label: string; value: React.ReactNode; tone?: string }) {
+  return (
+    <div className={`dash-stat compact dash-stat-${tone}`}><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span></span></div>
+  );
+}
+
 /** Prepaid Wi-Fi vouchers: generate batches, sell, activate, expire, reconcile. */
 export default function HotspotVouchers() {
   const { token, user } = useAuth();
@@ -45,10 +51,6 @@ export default function HotspotVouchers() {
   const activate = async (id: string) => { if (!token) return; try { const r = await apiFetch<any>(`/api/hotspot/vouchers/${id}/activate`, { method: 'POST', body: JSON.stringify({}) }, token); setMsg(r.sync?.note || 'Voucher activated'); await load(); } catch (e: any) { setErr(e.message); } };
   const expire = async (id: string) => { if (!token) return; try { await apiFetch(`/api/hotspot/vouchers/${id}/expire`, { method: 'POST' }, token); await load(); } catch (e: any) { setErr(e.message); } };
 
-  const K = ({ label, value, tone = 'primary' }: any) => (
-    <div className={`dash-stat compact dash-stat-${tone}`}><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span></span></div>
-  );
-
   return (
     <div className="space-y-5">
       <div className="page-header items-start">
@@ -63,13 +65,13 @@ export default function HotspotVouchers() {
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="stat-grid-7">
-        <K label="Total" value={summary?.total || 0} tone="primary" />
-        <K label="Available" value={summary?.available || 0} tone="success" />
-        <K label="Sold" value={summary?.sold || 0} tone="warning" />
-        <K label="Active" value={summary?.active || 0} tone="info" />
-        <K label="Used" value={summary?.used || 0} tone="teal" />
-        <K label="Expired" value={summary?.expired || 0} tone="danger" />
-        <K label="Revenue" value={money(summary?.revenue || 0)} tone="purple" />
+        <VoucherStat label="Total" value={summary?.total || 0} tone="primary" />
+        <VoucherStat label="Available" value={summary?.available || 0} tone="success" />
+        <VoucherStat label="Sold" value={summary?.sold || 0} tone="warning" />
+        <VoucherStat label="Active" value={summary?.active || 0} tone="info" />
+        <VoucherStat label="Used" value={summary?.used || 0} tone="teal" />
+        <VoucherStat label="Expired" value={summary?.expired || 0} tone="danger" />
+        <VoucherStat label="Revenue" value={money(summary?.revenue || 0)} tone="purple" />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">

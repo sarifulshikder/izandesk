@@ -53,7 +53,7 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
         }
       } else { setDetail(null); setWallet(null); setSubs([]); setStatement([]); setTransfers([]); }
     } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
-  }, [token, selectedId]);
+  }, [token, selectedId, mode]);
 
   useEffect(()=>{ load(); }, [load]);
 

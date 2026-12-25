@@ -564,21 +564,26 @@ router.post('/upstream/bills/:id/payments', asyncHandler(async (req, res) => {
   if (!guardWrite(req, res)) return;
   const amount = Number(req.body?.amount || 0);
   if (!(amount > 0)) return res.status(400).json({ message: 'amount must be > 0' });
+  const reference=String(req.body?.reference||req.body?.idempotency_key||'').trim();
+  if(!reference) return res.status(400).json({message:'reference (or idempotency_key) is required for upstream bill payments'});
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
     const bill = (await db.query('SELECT * FROM upstream_bills WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
     if (!bill) { await db.query('ROLLBACK'); return res.status(404).json({ message: 'Upstream bill not found' }); }
+    const duplicate=(await db.query('SELECT * FROM upstream_payments WHERE bill_id=$1 AND reference=$2 ORDER BY created_at DESC LIMIT 1',[bill.id,reference])).rows[0];
+    if(duplicate){ await db.query('ROLLBACK'); return res.json({ok:true,duplicate:true,payment:duplicate,bill}); }
     const due = Math.max(0, Number(bill.due_amount || 0));
     if (!(due > 0)) { await db.query('ROLLBACK'); return res.status(400).json({ message: 'Bill has no outstanding amount' }); }
-    const applied = Math.min(amount, due);
+    const applied = round2(amount);
+    if (applied > due) { await db.query('ROLLBACK'); return res.status(400).json({ message: `Payment amount ${applied} exceeds bill due ${due}` }); }
     const paid = round2(Number(bill.paid_amount || 0) + applied);
     const newDue = round2(due - applied);
     const upd = await db.query(`UPDATE upstream_bills SET paid_amount=$2, due_amount=$3, status=$4, updated_at=now() WHERE id=$1 RETURNING *`, [bill.id, paid, newDue, newDue <= 0 ? 'PAID' : 'PARTIAL']);
     const pay = await db.query(
       `INSERT INTO upstream_payments(provider_id, bill_id, amount, method, reference, paid_at, notes, created_by)
        VALUES($1,$2,$3,$4,$5,COALESCE($6::timestamptz,now()),$7,$8) RETURNING *`,
-      [bill.provider_id, bill.id, applied, String(req.body?.method || 'BANK').toUpperCase(), req.body?.reference || null,
+      [bill.provider_id, bill.id, applied, String(req.body?.method || 'BANK').toUpperCase(), reference,
         req.body?.paid_at || null, req.body?.notes || null, (req as any).user?.email || 'system'],
     );
     await db.query(

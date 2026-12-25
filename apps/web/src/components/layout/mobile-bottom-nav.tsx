@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { useT } from '@/lib/use-translation';
 import {
   LayoutDashboard,
   Users,
@@ -11,7 +12,6 @@ import {
   Network,
   LifeBuoy,
   AlertCircle,
-  Ban,
 } from 'lucide-react';
 
 type NavItem = { name: string; href: string; icon: any; tab?: string };
@@ -20,6 +20,7 @@ export function MobileBottomNav() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, isMobileMenuOpen } = useAuth();
+  const t = useT();
   const isReseller = user?.role === 'RESELLER';
   const activeTab = searchParams?.get('tab') || 'dashboard';
 
@@ -28,12 +29,11 @@ export function MobileBottomNav() {
     { name: 'Clients', href: '/subscribers', icon: Users },
     { name: 'Billing', href: '/billing', icon: CreditCard },
     { name: 'Network', href: '/routers', icon: Network },
-    { name: 'Tickets', href: '/tickets', icon: LifeBuoy },
+    { name: 'Support', href: '/tickets', icon: LifeBuoy },
   ];
   const resellerNavs: NavItem[] = [
     { name: 'Portal', href: '/resellers', tab: 'dashboard', icon: LayoutDashboard },
     { name: 'Complaints', href: '/resellers?tab=complaints', tab: 'complaints', icon: AlertCircle },
-    { name: 'Parental', href: '/resellers?tab=parental', tab: 'parental', icon: Ban },
     { name: 'Wallet', href: '/resellers/wallet', icon: CreditCard },
     { name: 'Renew', href: '/resellers/renew', icon: Users },
     { name: 'Tickets', href: '/tickets', icon: LifeBuoy },
@@ -66,7 +66,7 @@ export function MobileBottomNav() {
               className={`mobile-nav-item ${active ? 'active' : ''} ${compact ? 'px-1.5' : 'px-3'}`}
             >
               <Icon className={`${compact ? 'w-[18px] h-[18px]' : 'w-5 h-5'} shrink-0`} />
-              <span className="tracking-tight leading-none whitespace-nowrap">{item.name}</span>
+              <span className="tracking-tight leading-none whitespace-nowrap">{t(item.name)}</span>
             </Link>
           );
         })}

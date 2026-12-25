@@ -18,6 +18,8 @@ import {
 interface NavGroup {
   label: string;
   items: any[];
+  href: string;
+  icon: any;
 }
 
 function isItemActive(pathname: string, searchParams: URLSearchParams | null, href?: string) {
@@ -51,10 +53,7 @@ export function Sidebar() {
   const [resellers, setResellers] = useState<any[]>([]);
   const [olts, setOlts] = useState<any[]>([]);
   const [routers, setRouters] = useState<any[]>([]);
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    'Reseller Portal': true, 'Partner Finance': true, 'Partner Operations': true, Dashboard: true, Clients: true, Billing: true, Resellers: false, Network: true, 'OLT & Tools': true,
-    Support: false, 'AI Copilot': true, 'Finance & Ops': false, Plugins: false, System: false,
-  });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Dashboard: true });
   const [openSub, setOpenSub] = useState<Record<string, boolean>>({
     'Payment Gateways': true, 'All Resellers': true, 'FTTH & OLTs': true, 'Network & Routers': true,
   });
@@ -100,32 +99,76 @@ export function Sidebar() {
   useEffect(() => { if (!isReseller) { loadResellers(); loadOlts(); loadRouters(); } }, [loadResellers, loadOlts, loadRouters, pathname, isReseller]);
 
   useEffect(() => {
-    const open = (g: string) => setOpenGroups(s => ({ ...s, [g]: true }));
-    if (pathname === '/') open('Dashboard');
-    if (pathname.startsWith('/subscribers') || pathname.startsWith('/kyc-review') || pathname.startsWith('/leads') || pathname.startsWith('/installation-orders')) open('Clients');
-    if (pathname.startsWith('/billing') || pathname.startsWith('/payments') || pathname.startsWith('/collections') || pathname.startsWith('/bw')) open('Billing');
-    if (pathname.startsWith('/resellers')) {
-      if (isReseller) { open('Reseller Portal'); open('Partner Finance'); open('Partner Operations'); open('Support'); }
-      else { open('Resellers'); setOpenSub(s => ({ ...s, 'All Resellers': true })); }
-    }
-    if (pathname.startsWith('/routers') || pathname.startsWith('/bandwidth') || pathname.startsWith('/radius') || pathname.startsWith('/wireguard') || pathname.startsWith('/acs')) { open('Network'); setOpenSub(s => ({ ...s, 'Network & Routers': true })); }
-    if (pathname.startsWith('/olts')) { open('OLT & Tools'); setOpenSub(s => ({ ...s, 'FTTH & OLTs': true })); }
-    if (pathname.startsWith('/tickets') || pathname.startsWith('/messaging') || pathname.startsWith('/portal')) open('Support');
-    if (pathname.startsWith('/finance') || pathname.startsWith('/hr') || pathname.startsWith('/procurement') || pathname.startsWith('/reports') || pathname.startsWith('/audit')) open('Finance & Ops');
-    if (pathname.startsWith('/hotspot')) open('Hotspot');
-    if (pathname.startsWith('/plugins')) { open('Plugins'); setOpenSub(s => ({ ...s, 'Payment Gateways': true })); }
-    if (pathname.startsWith('/settings') || pathname.startsWith('/system')) open('System');
-  }, [pathname, isReseller]);
+    const resellerTab = searchParams?.get('tab') || '';
+    let activeGroup = 'Dashboard';
+
+    if (isReseller) {
+      if (pathname.startsWith('/tickets')) activeGroup = 'Support & AI';
+      else if (pathname.startsWith('/ai-')) activeGroup = 'AI Copilot';
+      else if (pathname.startsWith('/resellers/wallet') || ['balance', 'sharing', 'billing', 'invoice-payments', 'online-payments'].includes(resellerTab)) activeGroup = 'Partner Finance';
+      else if (pathname.startsWith('/resellers/renew') || ['branches', 'radius-log', 'login-log', 'complaints', 'parental'].includes(resellerTab)) activeGroup = 'Partner Operations';
+      else activeGroup = 'Reseller Portal';
+    } else if (
+      pathname.startsWith('/subscribers') || pathname.startsWith('/clients') ||
+      pathname.startsWith('/kyc-review') || pathname.startsWith('/leads') ||
+      pathname.startsWith('/installation-orders')
+    ) activeGroup = 'Clients';
+    else if (
+      pathname.startsWith('/billing') || pathname.startsWith('/payments') ||
+      pathname.startsWith('/collections') || pathname.startsWith('/due-report')
+    ) activeGroup = 'Billing';
+    else if (pathname.startsWith('/resellers')) activeGroup = 'Resellers';
+    else if (
+      pathname.startsWith('/routers') || pathname.startsWith('/olts') ||
+      pathname.startsWith('/bandwidth') || pathname.startsWith('/radius') ||
+      pathname.startsWith('/wireguard') || pathname.startsWith('/acs') ||
+      pathname.startsWith('/ipam') || pathname.startsWith('/walled-garden') ||
+      pathname.startsWith('/bw')
+    ) activeGroup = 'Network';
+    else if (pathname.startsWith('/hotspot')) activeGroup = 'Hotspot';
+    else if (
+      pathname.startsWith('/tickets') || pathname.startsWith('/messaging') ||
+      pathname.startsWith('/portal') || pathname.startsWith('/ai-')
+    ) activeGroup = 'Support & AI';
+    else if (
+      pathname.startsWith('/finance') || pathname.startsWith('/hr') ||
+      pathname.startsWith('/procurement') || pathname.startsWith('/reports') ||
+      pathname.startsWith('/audit') || pathname.startsWith('/gis') ||
+      pathname.startsWith('/inventory') || pathname.startsWith('/accounts') ||
+      pathname.startsWith('/client-locations')
+    ) activeGroup = 'Finance & Ops';
+    else if (
+      pathname.startsWith('/plugins') || pathname.startsWith('/settings') ||
+      pathname.startsWith('/system') || pathname.startsWith('/migration')
+    ) activeGroup = 'Administration';
+
+    setOpenGroups((current) => {
+      const next = Object.fromEntries(Object.keys(current).map((label) => [label, false]));
+      next[activeGroup] = true;
+      return next;
+    });
+
+    if (pathname.startsWith('/resellers') && !isReseller) setOpenSub((current) => ({ ...current, 'All Resellers': true }));
+    if (pathname.startsWith('/routers')) setOpenSub((current) => ({ ...current, 'Network & Routers': true }));
+    if (pathname.startsWith('/olts')) setOpenSub((current) => ({ ...current, 'FTTH & OLTs': true }));
+    if (pathname.startsWith('/plugins')) setOpenSub((current) => ({ ...current, 'Payment Gateways': true }));
+  }, [pathname, searchParams, isReseller]);
 
   if (!user || !activeRole) return null;
 
-  const toggleGroup = (label: string) => setOpenGroups(s => ({ ...s, [label]: !s[label] }));
+  const toggleGroup = (label: string) => setOpenGroups((current) => {
+    const next = Object.fromEntries(Object.keys(current).map((key) => [key, false]));
+    next[label] = !current[label];
+    return next;
+  });
   const toggleSub = (label: string) => setOpenSub(s => ({ ...s, [label]: !s[label] }));
 
   // Resellers only see their own portal, wallet/renew actions and their tickets.
   const resellerGroups: NavGroup[] = [
     {
       label: 'Reseller Portal',
+      href: '/resellers',
+      icon: LayoutDashboard,
       items: [
         { name: 'My Portal', href: '/resellers', icon: LayoutDashboard },
         { name: 'Users', href: '/resellers?tab=users', icon: Users },
@@ -137,6 +180,8 @@ export function Sidebar() {
     },
     {
       label: 'Partner Finance',
+      href: '/resellers?tab=balance',
+      icon: Wallet,
       items: [
         { name: 'Balance Report', href: '/resellers?tab=balance', icon: Wallet },
         { name: 'Sharing Report', href: '/resellers?tab=sharing', icon: Landmark },
@@ -148,6 +193,8 @@ export function Sidebar() {
     },
     {
       label: 'Partner Operations',
+      href: '/resellers/renew',
+      icon: Activity,
       items: [
         { name: 'Renew Subscriber', href: '/resellers/renew', icon: CreditCard },
         { name: 'Branches', href: '/resellers?tab=branches', icon: Building2 },
@@ -158,13 +205,17 @@ export function Sidebar() {
       ],
     },
     {
-      label: 'Support',
+      label: 'Support & AI',
+      href: '/tickets',
+      icon: LifeBuoy,
       items: [
         { name: 'My Tickets', href: '/tickets', icon: LifeBuoy },
       ],
     },
     {
       label: 'AI Copilot',
+      href: '/ai-assistant',
+      icon: Sparkles,
       items: [
         { name: 'AI Copilot', href: '/ai-assistant', icon: Sparkles, badge: 'AI' },
       ],
@@ -174,14 +225,16 @@ export function Sidebar() {
   const sidebarGroups: NavGroup[] = [
     {
       label: 'Dashboard',
+      href: '/',
+      icon: LayoutDashboard,
       items: [
         { name: 'Overview', href: '/', icon: LayoutDashboard },
-        { name: 'Fiber GIS Map', href: '/gis', icon: MapPin, badge: 'GIS' },
-        { name: 'Inventory & Serials', href: '/inventory', icon: Boxes },
       ],
     },
     {
       label: 'Clients',
+      href: '/subscribers',
+      icon: Users,
       items: [
         { name: 'All Subscribers', href: '/subscribers', icon: Users, badge: 'All' },
         { name: 'KYC Review Queue', href: '/kyc-review', icon: ClipboardCheck, badge: 'KYC' },
@@ -193,10 +246,13 @@ export function Sidebar() {
         { name: 'Expired Validity', href: '/subscribers?validity_expired=1', icon: Clock3 },
         { name: 'Suspended', href: '/subscribers?status=SUSPENDED', icon: UserX },
         { name: 'Pending / Inactive', href: '/subscribers?status=PENDING', icon: UserMinus },
+        { name: 'Clients', href: '/clients', icon: UsersRound },
       ],
     },
     {
       label: 'Billing',
+      href: '/billing',
+      icon: CreditCard,
       items: [
         { name: 'Billing & Invoices', href: '/billing', icon: CreditCard },
         { name: 'All Bills', href: '/billing/all', icon: Receipt },
@@ -209,11 +265,12 @@ export function Sidebar() {
         { name: 'Auto Suspend', href: '/billing/auto-suspend', icon: UserX },
         { name: 'MFS Reconciliation', href: '/billing/mfs', icon: Smartphone, badge: 'MFS' },
         { name: 'Tax & VAT Profiles', href: '/billing/tax-profiles', icon: Percent },
-        { name: 'BW & Upstream', href: '/bw', icon: Globe2, badge: 'BW' },
       ],
     },
     {
       label: 'Resellers',
+      href: '/resellers',
+      icon: Briefcase,
       items: [
         {
           name: 'All Resellers', icon: Briefcase,
@@ -229,12 +286,23 @@ export function Sidebar() {
     },
     {
       label: 'Network',
+      href: '/routers',
+      icon: Network,
       items: [
         { name: 'Bandwidth & QoS', href: '/bandwidth', icon: Radio },
+        { name: 'BW & Upstream', href: '/bw', icon: Globe2, badge: 'BW' },
         { name: 'IP Address Management', href: '/ipam', icon: Globe2, badge: 'IPAM' },
         { name: 'RADIUS & AAA', href: '/radius', icon: ShieldCheck },
         { name: 'WireGuard Overlay', href: '/wireguard', icon: Shield, badge: 'WG' },
         { name: 'ACS / TR-069', href: '/acs', icon: Wifi, badge: 'CWMP' },
+        {
+          name: 'FTTH & OLTs', icon: Package,
+          children: [
+            { name: 'Overview', href: '/olts' },
+            ...olts.map((o: any) => ({ name: o.name || o.host || 'OLT', href: `/olts/${o.id}` })),
+          ],
+        },
+        { name: 'Walled Garden', href: '/walled-garden', icon: Shield },
         {
           name: 'Network & Routers', icon: Network,
           children: [
@@ -246,6 +314,8 @@ export function Sidebar() {
     },
     {
       label: 'Hotspot',
+      href: '/hotspot',
+      icon: Radio,
       items: [
         { name: 'Overview', href: '/hotspot', icon: LayoutDashboard },
         { name: 'Live Sessions', href: '/hotspot/live', icon: Activity },
@@ -260,46 +330,40 @@ export function Sidebar() {
       ],
     },
     {
-      label: 'OLT & Tools',
-      items: [
-        {
-          name: 'FTTH & OLTs', icon: Package,
-          children: [
-            { name: 'Overview', href: '/olts' },
-            ...olts.map((o: any) => ({ name: o.name || o.host || 'OLT', href: `/olts/${o.id}` })),
-          ],
-        },
-        { name: 'Walled Garden', href: '/walled-garden', icon: Shield },
-      ],
-    },
-    {
       label: 'Support',
+      href: '/tickets',
+      icon: LifeBuoy,
       items: [
         { name: 'CRM & Tickets', href: '/tickets', icon: LifeBuoy },
         { name: 'Omnichannel SMS', href: '/messaging', icon: MessageSquare },
         { name: 'Customer Portal', href: '/portal', icon: Users, badge: 'PWA' },
-      ],
-    },
-    {
-      label: 'AI Copilot',
-      items: [
         { name: 'AI Copilot', href: '/ai-assistant', icon: Sparkles, badge: 'AI' },
         { name: 'AI Copilot Settings', href: '/ai-settings', icon: Settings },
       ],
     },
     {
       label: 'Finance & Ops',
+      href: '/finance',
+      icon: Landmark,
       items: [
         { name: 'Finance & Accounts', href: '/finance', icon: Landmark },
         { name: 'Reports & Analytics', href: '/reports', icon: BarChart3 },
         { name: 'HR & Payroll', href: '/hr', icon: UsersRound },
         { name: 'Procurement & Assets', href: '/procurement', icon: ShoppingCart },
         { name: 'Audit & Field Ops', href: '/audit', icon: ScrollText },
+        { name: 'Fiber GIS Map', href: '/gis', icon: MapPin, badge: 'GIS' },
+        { name: 'Inventory & Serials', href: '/inventory', icon: Boxes },
+        { name: 'Accounts', href: '/accounts', icon: Wallet },
       ],
     },
     {
-      label: 'Plugins',
+      label: 'Administration',
+      href: '/system/health',
+      icon: Settings,
       items: [
+        { name: 'System Health & Backup', href: '/system/health', icon: Server },
+        { name: 'Settings & Security', href: '/settings', icon: Settings },
+        { name: 'Data Migration', href: '/migration', icon: Database },
         { name: 'Plugin Manager', href: '/plugins', icon: Puzzle },
         {
           name: 'Payment Gateways', icon: Wallet,
@@ -312,14 +376,6 @@ export function Sidebar() {
           ],
         },
         { name: 'SMS Gateways', href: '/plugins?category=SMS_GATEWAY', icon: Smartphone },
-      ],
-    },
-    {
-      label: 'System',
-      items: [
-        { name: 'System Health & Backup', href: '/system/health', icon: Server },
-        { name: 'Data Migration', href: '/migration', icon: Database },
-        { name: 'Settings & Security', href: '/settings', icon: Settings },
       ],
     },
   ];
@@ -350,76 +406,88 @@ export function Sidebar() {
         </div>
 
         <div className="sidebar-scroll">
-          {groups.map((group) => (
-            <div key={group.label} className="sidebar-section">
-              {!collapsed && (
-                <button onClick={() => toggleGroup(group.label)} className="sidebar-section-title">
-                  <span>{t(group.label)}</span>
-                  {openGroups[group.label] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                </button>
-              )}
-              {(collapsed || openGroups[group.label]) && (
-                <div>
-                  {group.items.map((item: any) => {
-                    if (item.children?.length) {
-                      const subActive = item.children.some((c: any) => isItemActive(pathname, searchParams, c.href));
-                      if (collapsed) {
-                        const first = item.children[0];
-                        return (
-                          <Link
-                            key={item.name}
-                            href={first.href!}
-                            onClick={() => setMobileMenuOpen(false)}
-                            className={`sidebar-link ${subActive ? 'active' : ''}`}
-                            title={t(item.name)}
-                            aria-label={t(item.name)}
-                          >
-                            <span>{item.icon && <item.icon className="w-4 h-4" />}</span>
-                          </Link>
-                        );
-                      }
-                      const isOpen = !!openSub[item.name];
-                      return (
-                        <div key={item.name}>
-                          <button onClick={() => toggleSub(item.name)} className={`sidebar-link ${subActive && !isOpen ? 'active' : ''}`}>
-                            <span>{item.icon && <item.icon className="w-4 h-4" />}{t(item.name)}</span>
-                            {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                          </button>
-                          {isOpen && (
-                            <div className="border-l border-border ml-4">
-                              {item.children.map((c: any) => {
-                                const active = isItemActive(pathname, searchParams, c.href);
-                                return (
-                                  <Link key={`${item.name}-${c.href}-${c.name}`} href={c.href} onClick={() => setMobileMenuOpen(false)} className={`sidebar-sublink ${active ? 'active' : ''}`}>
-                                    <span className="truncate">{t(c.name)}</span>
-                                  </Link>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    }
-                    const active = isItemActive(pathname, searchParams, item.href);
-                    const Icon = item.icon;
-                    return (
-                      <Link
-                        key={item.name}
-                        href={item.href!}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className={`sidebar-link ${active ? 'active' : ''}`}
-                        title={collapsed ? t(item.name) : undefined}
-                        aria-label={collapsed ? t(item.name) : undefined}
-                      >
-                        <span>{Icon && <Icon className="w-4 h-4" />}<span className="truncate sidebar-label">{t(item.name)}</span></span>
-                        {item.badge && <span className="sidebar-badge">{item.badge}</span>}
-                      </Link>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ))}
+          {groups.map((group) => {
+            const GroupIcon = group.icon;
+            const groupActive = group.items.some((item: any) => item.children?.length
+              ? item.children.some((child: any) => isItemActive(pathname, searchParams, child.href))
+              : isItemActive(pathname, searchParams, item.href));
+            return (
+              <div key={group.label} className="sidebar-section">
+                {collapsed ? (
+                  <Link
+                    href={group.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`sidebar-link ${groupActive ? 'active' : ''}`}
+                    title={t(group.label)}
+                    aria-label={t(group.label)}
+                  >
+                    <span><GroupIcon className="w-4 h-4" /></span>
+                  </Link>
+                ) : !isReseller ? (
+                  <Link
+                    href={group.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`sidebar-section-title ${groupActive ? 'active' : ''}`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <GroupIcon className="w-3.5 h-3.5" />
+                      {t(group.label)}
+                    </span>
+                  </Link>
+                ) : (
+                  <>
+                    <button onClick={() => toggleGroup(group.label)} className="sidebar-section-title">
+                      <span>{t(group.label)}</span>
+                      {openGroups[group.label] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                    </button>
+                    {openGroups[group.label] && (
+                      <div>
+                        {group.items.map((item: any) => {
+                          if (item.children?.length) {
+                            const subActive = item.children.some((c: any) => isItemActive(pathname, searchParams, c.href));
+                            const isOpen = !!openSub[item.name];
+                            return (
+                              <div key={item.name}>
+                                <button onClick={() => toggleSub(item.name)} className={`sidebar-link ${subActive && !isOpen ? 'active' : ''}`}>
+                                  <span>{item.icon && <item.icon className="w-4 h-4" />}{t(item.name)}</span>
+                                  {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                                </button>
+                                {isOpen && (
+                                  <div className="border-l border-border ml-4">
+                                    {item.children.map((c: any) => {
+                                      const active = isItemActive(pathname, searchParams, c.href);
+                                      return (
+                                        <Link key={`${item.name}-${c.href}-${c.name}`} href={c.href} onClick={() => setMobileMenuOpen(false)} className={`sidebar-sublink ${active ? 'active' : ''}`}>
+                                          <span className="truncate">{t(c.name)}</span>
+                                        </Link>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }
+                          const active = isItemActive(pathname, searchParams, item.href);
+                          const Icon = item.icon;
+                          return (
+                            <Link
+                              key={item.name}
+                              href={item.href!}
+                              onClick={() => setMobileMenuOpen(false)}
+                              className={`sidebar-link ${active ? 'active' : ''}`}
+                            >
+                              <span>{Icon && <Icon className="w-4 h-4" />}<span className="truncate sidebar-label">{t(item.name)}</span></span>
+                              {item.badge && <span className="sidebar-badge">{item.badge}</span>}
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <div className="sidebar-footer">

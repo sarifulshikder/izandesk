@@ -7,6 +7,7 @@ import { useT } from '@/lib/use-translation';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { MobileBottomNav } from '@/components/layout/mobile-bottom-nav';
+import { WorkspaceNav } from '@/components/layout/workspace-nav';
 import { CommandPalette } from '@/components/dashboard/command-palette';
 import AiChatBubble from '@/components/ai/chat-bubble';
 
@@ -43,7 +44,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="page-wrapper">
           <Header />
           <main id="main-content" tabIndex={-1} className="page-body pb-24 lg:pb-10">
-            <div className="container-xl space-y-5">{children}</div>
+            <div className="container-xl space-y-5">
+              <WorkspaceNav />
+              {children}
+            </div>
           </main>
         </div>
       </div>

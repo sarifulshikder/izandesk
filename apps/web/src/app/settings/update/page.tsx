@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 
 export default function SystemUpdatePage() {
@@ -14,19 +14,19 @@ export default function SystemUpdatePage() {
 
   useEffect(() => { setToken(localStorage.getItem('token') || ''); }, []);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!token) return;
     setLoading(true); setErr(null);
     try {
       const s = await apiFetch<any>('/api/system/update', {}, token);
       setStatus(s);
-      if (!url.trim() && s?.bundle_url_default) setUrl(String(s.bundle_url_default));
+      if (s?.bundle_url_default) setUrl(current => current.trim() ? current : String(s.bundle_url_default));
     }
     catch (e: any) { setErr(e?.message || 'Failed to load update status'); }
     finally { setLoading(false); }
-  };
+  }, [token]);
 
-  useEffect(() => { if (token) void load(); }, [token]);
+  useEffect(() => { if (token) void load(); }, [load, token]);
 
   const apply = async () => {
     if (!token || !url.trim()) { setErr('Bundle URL is required'); return; }

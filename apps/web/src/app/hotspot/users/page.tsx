@@ -108,7 +108,7 @@ export default function HotspotUsers() {
             <tbody>
               {rows.map((u) => (
                 <tr key={u.name} className={`border-b border-border/50 ${u.disabled ? 'opacity-60' : ''}`}>
-                  <td className="px-2 py-2"><input type="checkbox" checked={selected.has(u.name)} onChange={(e) => { const s = new Set(selected); e.target.checked ? s.add(u.name) : s.delete(u.name); setSelected(s); }} /></td>
+                  <td className="px-2 py-2"><input type="checkbox" checked={selected.has(u.name)} onChange={(e) => { const s = new Set(selected); if (e.target.checked) s.add(u.name); else s.delete(u.name); setSelected(s); }} /></td>
                   <td className="px-3 py-2 font-mono font-semibold">{u.name}</td>
                   <td className="px-3 py-2">{u.legacy_name || <span className="text-muted-foreground">—</span>}</td>
                   <td className="px-3 py-2">{u.profile}</td>

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { freshRadiusSessionSql, radiusSessionSeenAtSql } from '../integrations/usage';
-import { asyncHandler, sanitizeRouter, sanitizeRouters, networkGuard, hasNetworkWrite } from './helpers';
+import { asyncHandler, sanitizeRouter, sanitizeRouters, networkGuard, hasNetworkWrite, ValidationError } from './helpers';
 import { mikrotikTest, mikrotikTelemetry, mikrotikActiveSessions, mikrotikSyncPackage, mikrotikListPppSecrets, mikrotikListPppProfiles, mikrotikListHotspotUsers, mikrotikListHotspotProfiles, mikrotikSyncPppSecret, mikrotikProvisionWalledGardenRedirect, mikrotikProfileSpeeds, mikrotikSetPppSecretDisabled } from '../integrations/mikrotik';
 import { invalidateMikrotikApi } from '../integrations/mikrotik-manager';
 import { mikrotikErrorMessage } from '../integrations/mikrotik-errors';
@@ -142,6 +142,19 @@ router.post('/routers', asyncHandler(async (req, res) => {
   if (!b.name || !b.host) return res.status(400).json({ message: 'name and host are required' });
   if (!['API','REST','RADIUS'].includes(mode)) return res.status(400).json({ message: 'integration_mode must be API, REST, or RADIUS' });
   if (mode === 'RADIUS' && !b.radius_secret) return res.status(400).json({ message: 'radius_secret is required for RADIUS routers' });
+  const portFields: Array<[string, any, number]> = [
+    ['api_port', b.api_port, 8728],
+    ['rest_port', b.rest_port, mode === 'REST' ? 443 : 0],
+    ['coa_port', b.coa_port, 3799],
+    ['snmp_port', b.snmp_port, 161],
+  ];
+  const ports: Record<string, number> = {};
+  for (const [name, value, fallback] of portFields) {
+    if (value == null && fallback === 0) continue;
+    const port = Number(value ?? fallback);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ValidationError(`${name} must be an integer between 1 and 65535`);
+    ports[name] = port;
+  }
   const encPass = encryptSecretValue(b.password);
   const encRadius = mode === 'RADIUS' ? encryptSecretValue(b.radius_secret) : null;
   const encSnmpCommunity = encryptSecretValue(String(b.snmp_community || 'public'));
@@ -151,8 +164,8 @@ router.post('/routers', asyncHandler(async (req, res) => {
     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'UNKNOWN',$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
     [
       b.name,b.host,
-      mode === 'REST' ? (b.api_port ?? null) : (b.api_port ?? 8728),
-      b.rest_port ?? (mode === 'REST' ? 443 : null),
+      mode === 'REST' ? (b.api_port != null ? ports.api_port : null) : (ports.api_port ?? 8728),
+      b.rest_port != null ? ports.rest_port : (mode === 'REST' ? 443 : null),
       b.username || (mode === 'RADIUS' ? '' : 'admin'),
       encPass,
       b.router_type || 'MIKROTIK',
@@ -164,9 +177,9 @@ router.post('/routers', asyncHandler(async (req, res) => {
       b.is_enabled !== false,
       mode,
       encRadius,
-      Number(b.coa_port || 3799),
+      ports.coa_port,
       b.nas_identifier || null,
-      !!b.snmp_enabled, encSnmpCommunity, snmpPort,
+      !!b.snmp_enabled, encSnmpCommunity, ports.snmp_port,
     ]);
   try { await syncNasForRouter(r.rows[0]); } catch {}
   // Auto-provision captive portal rules for API/REST routers
@@ -185,6 +198,16 @@ router.put('/routers/:id', asyncHandler(async (req, res) => {
   const mode = String(b.integration_mode ?? c.integration_mode ?? 'API').toUpperCase();
   if (!['API','REST','RADIUS'].includes(mode)) return res.status(400).json({ message: 'integration_mode must be API, REST, or RADIUS' });
   if (mode === 'RADIUS' && !(b.radius_secret || c.radius_secret)) return res.status(400).json({ message: 'radius_secret is required for RADIUS routers' });
+  for (const [name, value] of [
+    ['api_port', b.api_port ?? c.api_port],
+    ['rest_port', b.rest_port ?? c.rest_port],
+    ['coa_port', b.coa_port ?? c.coa_port ?? 3799],
+    ['snmp_port', b.snmp_port ?? c.snmp_port ?? 161],
+  ] as Array<[string, any]>) {
+    if (value == null) continue;
+    const port = Number(value);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ValidationError(`${name} must be an integer between 1 and 65535`);
+  }
   const encPass = b.password ? (encryptSecretValue(b.password) || '') : '';
   const encRadius = b.radius_secret ? (encryptSecretValue(b.radius_secret) || '') : '';
   const r = await pool.query(`UPDATE network_routers SET
@@ -198,7 +221,10 @@ router.put('/routers/:id', asyncHandler(async (req, res) => {
       snmp_port=$20,updated_at=now()
     WHERE id=$21 RETURNING *`,
     [
-      b.name??c.name,b.host??c.host,b.api_port??c.api_port,b.rest_port??c.rest_port,b.username??c.username,encPass,
+      b.name??c.name,b.host??c.host,
+      b.api_port != null ? Number(b.api_port) : c.api_port,
+      b.rest_port != null ? Number(b.rest_port) : c.rest_port,
+      b.username??c.username,encPass,
       b.router_type??c.router_type,b.ros_version??c.ros_version,b.use_ssl??c.use_ssl,
       b.tls_verify!==undefined?!!b.tls_verify:!!c.tls_verify,
       b.tls_ca_cert!==undefined?(b.tls_ca_cert?String(b.tls_ca_cert).trim():''):null,

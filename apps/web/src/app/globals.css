@@ -775,6 +775,7 @@ html.dark[data-palette="sand"] {
     transition: color .14s, background-color .14s;
   }
   .sidebar-section-title:hover { color: var(--rail-hover-text); background: var(--rail-hover); }
+  .sidebar-section-title.active { color: var(--rail-active-text); background: var(--rail-active); text-decoration: none; }
   .sidebar-link {
     position: relative;
     display: flex;
@@ -1333,6 +1334,17 @@ html.dark[data-palette="sand"] {
     .page-tabbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     .page-tabbar::-webkit-scrollbar { display: none; }
   }
+  .workspace-tabbar { flex-wrap: nowrap; overflow: visible; gap: .25rem; }
+  .workspace-tabs-scroll {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: .28rem;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .workspace-tabs-scroll::-webkit-scrollbar { display: none; }
   .page-tab {
     display: inline-flex;
     align-items: center;

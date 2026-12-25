@@ -18,7 +18,7 @@ import { SupportPipelineCard } from '@/components/dashboard/support-pipeline-car
 import { ErrorState } from '@/components/ui/state-panels';
 import {
   UserPlus, Activity, CreditCard, AlertTriangle, BellRing, Radio,
-  Network as NetworkIcon, ArrowUpRight, Receipt, HardDrive,
+  Network as NetworkIcon, ArrowUpRight, Receipt, HardDrive, RefreshCw,
 } from 'lucide-react';
 
 function money(v: any) {
@@ -30,13 +30,20 @@ export default function DashboardPage() {
   const tr = useT();
   const [d, setD] = useState<any>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const hasDataRef = useRef(false);
+  const loadingRef = useRef(false);
   const canBilling = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(activeRole || user?.role));
   const canDiagnostics = canBilling;
   const canNetwork = canBilling;
 
   const load = useCallback(async () => {
-    if (!token) return;
+    if (!token || loadingRef.current) return;
+    loadingRef.current = true;
+    setIsRefreshing(true);
+    setRefreshError(null);
     try {
       const [sum, sessions, billing, billingTrend, areaHealth, zoneHealth, renewals, collections, routers, olts, onus, health, apiHealth, diag, general, kpis] = await Promise.all([
         apiFetch<any>('/api/subscribers/summary', {}, token).catch(() => null),
@@ -78,13 +85,23 @@ export default function DashboardPage() {
         timezone: general?.data?.timezone || 'Asia/Dhaka',
       });
       hasDataRef.current = true;
+      setLastUpdatedAt(new Date());
       setLoadError(null);
-    } catch (e: any) {
-      if (!hasDataRef.current) setLoadError(e?.message || 'Failed to load dashboard data.');
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : 'Failed to load dashboard data.';
+      if (!hasDataRef.current) setLoadError(message);
+      else setRefreshError(message);
+    } finally {
+      loadingRef.current = false;
+      setIsRefreshing(false);
     }
   }, [token, canBilling, canDiagnostics, canNetwork]);
 
-  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load]);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
 
   const alerts = useMemo(() => {
     if (!d) return [];
@@ -116,14 +133,16 @@ export default function DashboardPage() {
   const pct = bill > 0 ? Math.min(100, Math.round((collected / bill) * 100)) : (collected > 0 ? 100 : 0);
   const routers = d?.routers || [];
   const olts = d?.olts || [];
-  const routersOnline = routers.filter((r: any) => String(r.status).toUpperCase() === 'ONLINE').length;
-  const oltsOnline = olts.filter((o: any) => String(o.status).toUpperCase() === 'ONLINE').length;
-  const onuCriticalCount = (d?.onus || []).filter((u: any) => String(u.optical_status).toUpperCase() === 'CRITICAL' || String(u.status).toUpperCase() === 'LOS').length;
   const firstName = String(user.name || '').split(' ')[0] || 'there';
   const hour = new Date().getHours();
   const greeting = hour < 12 ? tr('Good morning') : hour < 18 ? tr('Good afternoon') : tr('Good evening');
   const dateLabel = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const onlinePct = Number(sum.total || 0) > 0 ? Math.round((Number(s.online || 0) / Number(sum.total || 0)) * 100) : 0;
+  const apiStatus = d?.apiHealth?.ok;
+  const apiStatusLabel = apiStatus === true
+    ? tr('System operational')
+    : apiStatus === false
+      ? tr('Service degraded')
+      : tr('System status unavailable');
   const billingTrend = Array.isArray(d?.billingTrend) ? d.billingTrend : [];
   const trendMax = Math.max(1, ...billingTrend.map((t: any) => Math.max(Number(t.generated || 0), Number(t.collected || 0))));
 
@@ -135,7 +154,6 @@ export default function DashboardPage() {
           <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
             <div className="min-w-0">
               <span className="hero-eyebrow">
-                <span className="status-dot online" />
                 {dateLabel}
                 <span className="text-[var(--hero-faint)]">/</span>
                 <span className="text-[var(--hero-muted)]">{d?.company || 'IzanDesk'}</span>
@@ -149,7 +167,30 @@ export default function DashboardPage() {
                 <Link href="/olts" className="quick-action-tile"><span className="quick-action-icon"><Radio className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('OLT / ONU')}</span><span className="quick-action-desc">{tr('Fiber network health')}</span></span></Link>
               </div>
             </div>
-
+            <aside className="flex shrink-0 flex-col gap-2 xl:items-end">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="hero-eyebrow !py-1" role="status">
+                  <span className={`status-dot ${apiStatus === true ? 'online' : apiStatus === false ? 'danger' : 'warning'}`} />
+                  {apiStatusLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void load()}
+                  disabled={isRefreshing}
+                  aria-busy={isRefreshing}
+                  className="btn btn-outline btn-sm"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  {isRefreshing ? tr('Refreshing…') : tr('Refresh')}
+                </button>
+              </div>
+              <p className="text-[10px] text-[var(--hero-subtle)]" aria-live="polite">
+                {lastUpdatedAt
+                  ? `${tr('Last synced')} ${lastUpdatedAt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
+                  : tr('Waiting for first sync')}
+                {' · '}{tr('Auto-refresh every minute')}
+              </p>
+            </aside>
             </div>
         </div>
       </section>
@@ -167,6 +208,12 @@ export default function DashboardPage() {
             <div className="skeleton h-64 xl:col-span-2" />
             <div className="skeleton h-64" />
           </div>
+        </div>
+      )}
+
+      {d && refreshError && (
+        <div className="alert alert-warning" role="status">
+          {tr('Could not refresh dashboard. Showing the last successful snapshot.')} {refreshError}
         </div>
       )}
 

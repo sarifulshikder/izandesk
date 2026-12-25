@@ -238,8 +238,10 @@ export default function BwPage() {
     const bill = bills.find(b => b.id === billId);
     const amount = Number(upPayForm.amount || bill?.due_amount || 0);
     if (!(amount > 0)) throw new Error('Enter a payment amount');
+    const reference = upPayForm.reference.trim();
+    if (!reference) throw new Error('Enter the payment reference (bank/trx/cheque no.) — required so a retried submission cannot double-post');
     await apiFetch<any>(`/api/bw/upstream/bills/${billId}/payments`, { method: 'POST', body: JSON.stringify({
-      amount, method: upPayForm.method, reference: upPayForm.reference || undefined,
+      amount, method: upPayForm.method, reference,
     }) }, token);
     setUpPayForm({ billId: '', amount: '', method: 'BANK', reference: '' });
     await load();
@@ -552,7 +554,8 @@ export default function BwPage() {
                     <td>
                       {canWrite && Number(b.due_amount || 0) > 0 && (
                         <div className="flex items-center gap-1">
-                          <input type="number" className="form-control !h-8 !w-[100px]" placeholder={String(b.due_amount)} value={upPayForm.billId === b.id ? upPayForm.amount : ''} onChange={e => setUpPayForm({ billId: b.id, amount: e.target.value, method: upPayForm.method, reference: upPayForm.reference })} />
+                          <input type="number" className="form-control !h-8 !w-[100px]" placeholder={String(b.due_amount)} value={upPayForm.billId === b.id ? upPayForm.amount : ''} onChange={e => setUpPayForm({ billId: b.id, amount: e.target.value, method: upPayForm.method, reference: upPayForm.billId === b.id ? upPayForm.reference : '' })} />
+                          <input className="form-control !h-8 !w-[150px]" placeholder="Reference *" value={upPayForm.billId === b.id ? upPayForm.reference : ''} onChange={e => setUpPayForm({ billId: b.id, amount: upPayForm.billId === b.id ? upPayForm.amount : '', method: upPayForm.method, reference: e.target.value })} />
                           <button onClick={() => payBill(b.id)} disabled={busy === 'bill-pay-' + b.id} className="btn btn-outline btn-sm">{busy === 'bill-pay-' + b.id ? '…' : 'Pay'}</button>
                         </div>
                       )}

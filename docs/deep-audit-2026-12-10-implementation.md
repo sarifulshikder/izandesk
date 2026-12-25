@@ -546,3 +546,31 @@ Dec-11 production backup restored into scratch (60 subscribers, 64
 invoices); Mongo dump→scratch restore→re-dump counts match (7 collections,
 81 docs). All scratch databases and test backup files removed afterwards.
 All 20 API suites + integration money-path pass.
+
+## Follow-up audit (24 Dec 2026)
+
+- Added strict bounds/type validation for hotspot voucher generation and
+  activation, router ports, procurement quantities/costs/assets, and upstream
+  bill payments. Upstream payments now require a reference and replay the
+  same bill/reference idempotently; the BW UI exposes the required reference.
+- Purchase creation is transactional. Purchase receipt now locks the order
+  and commits stock rows, status, and the finance expense together; cancelled
+  orders cannot be received and partial side effects are rolled back.
+- Asset depreciation runs are serialized and keyed by accounting month so a
+  retry cannot depreciate or expense assets twice for the same period.
+- Fixed the hotspot voucher statistics component being recreated on render,
+  and removed repeated update-status fetches while editing the update URL.
+  Corrected effect dependencies on portal polling, reseller mode changes, and
+  subscriber draft autosave.
+- Added API regression coverage for malformed amounts/counts/ports, upstream
+  overpayment/idempotency requirements, receipt rollback, and duplicate
+  depreciation.
+
+Verification: full workspace production build passes; API regression suites
+pass, including the new audit regressions; web lint has 0 errors (21 warnings
+remain, primarily unused symbols and image/navigation recommendations).
+
+Still partial/deferred as recorded in the earlier audit: vendor OLT command
+flows remain unverified against production hardware; live external payment
+providers require merchant credentials/contracts; and native iOS/Android
+clients are separate projects not present in this repository.
