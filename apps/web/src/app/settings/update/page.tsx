@@ -2,17 +2,16 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 
 export default function SystemUpdatePage() {
-  const [token, setToken] = useState('');
+  const { token } = useAuth();
   const [status, setStatus] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [url, setUrl] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => { setToken(localStorage.getItem('token') || ''); }, []);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -26,7 +25,7 @@ export default function SystemUpdatePage() {
     finally { setLoading(false); }
   }, [token]);
 
-  useEffect(() => { if (token) void load(); }, [load, token]);
+  useEffect(() => { void load(); }, [load]);
 
   const apply = async () => {
     if (!token || !url.trim()) { setErr('Bundle URL is required'); return; }
