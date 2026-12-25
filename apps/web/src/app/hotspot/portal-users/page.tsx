@@ -79,6 +79,7 @@ export default function HotspotPortalUsers() {
     if (pin && (pin.length < 6 || pin.length > 32)) { setErr('PIN must be 6-32 characters.'); return; }
     const profile = String(form.profile || packProfile).trim();
     if (!/^[A-Za-z0-9_.-]{1,64}$/.test(profile)) { setErr('Profile must be 1-64 characters (letters, numbers, _ . -).'); return; }
+    if (!form.id && !form.package_id && packages.length > 0) { setErr('Please select a package.'); return; }
     const validUntil = form._validLocal ? fromLocalDateTimeInput(form._validLocal) : null;
     if (form._validLocal && !validUntil) { setErr('Valid until is not a valid date/time.'); return; }
     setSaving(true);
@@ -194,7 +195,7 @@ export default function HotspotPortalUsers() {
                 <input className="form-control" type="password" autoComplete="new-password" placeholder={form.id ? 'New PIN (optional)' : '6-32 characters'} value={form.pin || ''} onChange={(e) => setForm({ ...form, pin: e.target.value })} />
               </label>
               <label className="space-y-1">
-                <span className="text-xs text-muted-foreground">Package (auto-fills validity)</span>
+                <span className="text-xs text-muted-foreground">Package *</span>
                 <select className="form-control" value={form.package_id || ''} onChange={(e) => {
                   const id = e.target.value;
                   const pkg = packages.find((x:any)=>String(x.id)===String(id));
@@ -207,21 +208,15 @@ export default function HotspotPortalUsers() {
                     _validLocal: addPackageValidity(pkg),
                   });
                 }}>
-                  <option value="">Select package (optional)…</option>
+                  <option value="">Select package…</option>
                   {packages.map((p:any) => <option key={p.id} value={p.id}>{p.name} ({p.validity_value} {String(p.validity_unit||'').toLowerCase()})</option>)}
+                  {form.package_id && !packages.some((p:any)=>String(p.id)===String(form.package_id)) && <option value={form.package_id}>Current package</option>}
                 </select>
+                <span className="text-[11px] text-muted-foreground">Auto-sets router profile, plan, and expiry from package validity.</span>
               </label>
               <label className="space-y-1">
-                <span className="text-xs text-muted-foreground">Router profile / package *</span>
-                {profiles.length > 0 ? (
-                  <select className="form-control" value={form.profile || packProfile} onChange={(e) => setForm({ ...form, profile: e.target.value })}>
-                    <option value="">Select profile…</option>
-                    {profiles.map((p: any) => <option key={p.name} value={p.name}>{p.name}{p.rate_limit ? ` (${p.rate_limit})` : ''}</option>)}
-                    {form.profile && !profiles.some((p:any)=>p.name===form.profile) && <option value={form.profile}>{form.profile} (current)</option>}
-                  </select>
-                ) : (
-                  <input className="form-control" placeholder={`e.g. ${packProfile}`} value={form.profile || ''} onChange={(e) => setForm({ ...form, profile: e.target.value })} />
-                )}
+                <span className="text-xs text-muted-foreground">Router profile (auto)</span>
+                <input className="form-control" value={form.profile || packProfile} readOnly disabled />
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">Plan name</span>
