@@ -5,7 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { formatMoney, useCurrencySymbol } from '@/lib/hotspot';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { RefreshCw, Ticket, Plus } from 'lucide-react';
+import { RefreshCw, Ticket, Plus, X } from 'lucide-react';
 
 function VoucherStat({ label, value, tone = 'primary' }: { label: string; value: React.ReactNode; tone?: string }) {
   return (
@@ -32,6 +32,7 @@ export default function HotspotVouchers() {
   const canActivate = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'RESELLER'].includes(role);
   const canExpire = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(role);
   const currency = useCurrencySymbol();
+  const [showGen, setShowGen] = useState(false);
   const [gen, setGen] = useState<any>({ count: 10, plan_name: '1 Day', price: 30, duration_hours: 24, data_limit_mb: '', prefix: 'HS-' });
 
   const load = useCallback(async () => {
@@ -62,6 +63,7 @@ export default function HotspotVouchers() {
     try {
       const r = await apiFetch<any>('/api/hotspot/vouchers/generate', { method: 'POST', body: JSON.stringify({ ...gen, count, price, duration_hours: gen.duration_hours ? Number(gen.duration_hours) : null, data_limit_mb: gen.data_limit_mb ? Number(gen.data_limit_mb) : null }) }, token);
       setMsg(`Generated ${r.count} vouchers (batch ${r.batch_no})`);
+      setShowGen(false);
       await load();
     } catch (e: any) { setErr(e?.message || 'Could not generate vouchers'); }
     finally { setGenBusy(false); }
@@ -105,6 +107,7 @@ export default function HotspotVouchers() {
           <p className="page-subtitle">Prepaid Wi-Fi vouchers: create batches, sell them, and track which are used or expired.</p>
         </div>
         <div className="page-actions">
+          {canGenerate && <button type="button" onClick={() => setShowGen(true)} className="btn btn-primary"><Plus className="w-4 h-4" /> Generate vouchers</button>}
           <button type="button" onClick={() => void load()} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
         </div>
       </div>
@@ -121,62 +124,106 @@ export default function HotspotVouchers() {
         <VoucherStat label="Revenue" value={loading && !summary ? '…' : money(summary?.revenue || 0)} tone="purple" />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2 space-y-5">
-          <div className="card p-4">
-            <h2 className="font-bold mb-3 flex items-center gap-2"><Ticket className="w-4 h-4 text-primary" /> Vouchers</h2>
-            <div className="table-wrap overflow-auto max-h-[460px]">
-              <table className="table table-hover text-[11px]">
-                <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="px-3 py-2.5">Code</th><th className="px-3 py-2.5">Plan</th><th className="px-3 py-2.5">Price</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Batch</th><th className="px-3 py-2.5">Actions</th></tr></thead>
-                <tbody>
-                  {loading && !vouchers.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">Loading vouchers…</td></tr>}
-                  {vouchers.map((v) => (
-                    <tr key={v.id} className="border-b border-border/50">
-                      <td className="px-3 py-2.5 font-mono font-semibold">{v.code}</td>
-                      <td className="px-3 py-2.5">{v.plan_name || '-'}<div className="text-muted-foreground">{v.duration_hours ? `${v.duration_hours}h` : ''}{v.data_limit_mb ? ` • ${v.data_limit_mb}MB` : ''}</div></td>
-                      <td className="px-3 py-2.5 tabular-nums">{money(v.price)}</td>
-                      <td className="px-3 py-2.5"><span className={`badge ${v.status === 'AVAILABLE' ? 'badge-success' : v.status === 'SOLD' ? 'badge-warning' : v.status === 'ACTIVE' ? 'badge-info' : 'badge-secondary'}`}>{v.status}</span></td>
-                      <td className="px-3 py-2.5 text-muted-foreground">{v.batch_no || '-'}</td>
-                      <td className="px-3 py-2.5 space-x-1">
-                        {canSell && v.status === 'AVAILABLE' && <button type="button" disabled={busyId === v.id} onClick={() => sell(v)} className="btn btn-outline btn-sm">Sell</button>}
-                        {canActivate && ['AVAILABLE', 'SOLD'].includes(v.status) && <button type="button" disabled={busyId === v.id} onClick={() => activate(v)} className="btn btn-primary btn-sm">{busyId === v.id ? 'Working…' : 'Activate'}</button>}
-                        {canExpire && v.status === 'ACTIVE' && <button type="button" disabled={busyId === v.id} onClick={() => expire(v)} className="btn btn-outline btn-sm">Expire</button>}
-                      </td>
-                    </tr>
-                  ))}
-                  {!loading && !vouchers.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">No vouchers yet.</td></tr>}
-                </tbody>
-              </table>
-            </div>
+      <div className="space-y-5">
+        <div className="card p-4">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h2 className="font-bold flex items-center gap-2"><Ticket className="w-4 h-4 text-primary" /> Vouchers</h2>
+            {canGenerate && <button type="button" onClick={() => setShowGen(true)} className="btn btn-primary btn-sm"><Plus className="w-4 h-4" /> Generate</button>}
           </div>
-          <div className="card p-4">
-            <h2 className="font-bold mb-2">Reconciliation</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="dash-stat compact dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Sold value (vouchers)</span><span className="dash-stat-value text-sm tabular-nums">{money(recon?.summary?.sold_value || 0)}</span></span></div>
-              <div className="dash-stat compact dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Voucher income (finance)</span><span className="dash-stat-value text-sm tabular-nums">{money(recon?.finance_voucher_income || 0)}</span></span></div>
-              <div className="dash-stat compact dash-stat-purple"><span className="dash-stat-body"><span className="dash-stat-label">Batches</span><span className="dash-stat-value">{(recon?.batches || []).length}</span></span></div>
-            </div>
+          <div className="table-wrap overflow-auto max-h-[460px]">
+            <table className="table table-hover text-[11px]">
+              <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="px-3 py-2.5">Code</th><th className="px-3 py-2.5">Plan</th><th className="px-3 py-2.5">Price</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Batch</th><th className="px-3 py-2.5">Actions</th></tr></thead>
+              <tbody>
+                {loading && !vouchers.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">Loading vouchers…</td></tr>}
+                {vouchers.map((v) => (
+                  <tr key={v.id} className="border-b border-border/50">
+                    <td className="px-3 py-2.5 font-mono font-semibold">{v.code}</td>
+                    <td className="px-3 py-2.5">{v.plan_name || '-'}<div className="text-muted-foreground">{v.duration_hours ? `${v.duration_hours}h` : ''}{v.data_limit_mb ? ` • ${v.data_limit_mb}MB` : ''}</div></td>
+                    <td className="px-3 py-2.5 tabular-nums">{money(v.price)}</td>
+                    <td className="px-3 py-2.5"><span className={`badge ${v.status === 'AVAILABLE' ? 'badge-success' : v.status === 'SOLD' ? 'badge-warning' : v.status === 'ACTIVE' ? 'badge-info' : 'badge-secondary'}`}>{v.status}</span></td>
+                    <td className="px-3 py-2.5 text-muted-foreground">{v.batch_no || '-'}</td>
+                    <td className="px-3 py-2.5 space-x-1">
+                      {canSell && v.status === 'AVAILABLE' && <button type="button" disabled={busyId === v.id} onClick={() => sell(v)} className="btn btn-outline btn-sm">Sell</button>}
+                      {canActivate && ['AVAILABLE', 'SOLD'].includes(v.status) && <button type="button" disabled={busyId === v.id} onClick={() => activate(v)} className="btn btn-primary btn-sm">{busyId === v.id ? 'Working…' : 'Activate'}</button>}
+                      {canExpire && v.status === 'ACTIVE' && <button type="button" disabled={busyId === v.id} onClick={() => expire(v)} className="btn btn-outline btn-sm">Expire</button>}
+                    </td>
+                  </tr>
+                ))}
+                {!loading && !vouchers.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">No vouchers yet.</td></tr>}
+              </tbody>
+            </table>
           </div>
         </div>
-        <div className="card p-4 space-y-3">
-          <h2 className="font-bold flex items-center gap-2"><Plus className="w-4 h-4 text-primary" /> Generate Vouchers</h2>
-          {!canGenerate && <div className="text-xs text-muted-foreground">Generating vouchers requires a Super Admin or Billing Operator account.</div>}
-          <div className="space-y-2 text-sm">
-            <div className="grid grid-cols-2 gap-2">
-              <input type="number" aria-label="Voucher count" placeholder="Count" className="form-control" value={gen.count} onChange={(e) => setGen({ ...gen, count: e.target.value })} />
-              <input aria-label="Voucher code prefix" placeholder="Prefix" className="form-control" value={gen.prefix} onChange={(e) => setGen({ ...gen, prefix: e.target.value })} />
-            </div>
-            <input aria-label="Plan name" placeholder="Plan name" className="form-control w-full" value={gen.plan_name} onChange={(e) => setGen({ ...gen, plan_name: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2">
-              <input type="number" aria-label="Price" min="0" placeholder={`Price (${currency})`} className="form-control" value={gen.price} onChange={(e) => setGen({ ...gen, price: e.target.value })} />
-              <input type="number" aria-label="Duration in hours" min="1" placeholder="Duration (hours)" className="form-control" value={gen.duration_hours} onChange={(e) => setGen({ ...gen, duration_hours: e.target.value })} />
-            </div>
-            <input type="number" aria-label="Data limit in MB" min="0" placeholder="Data limit MB (optional)" className="form-control w-full" value={gen.data_limit_mb} onChange={(e) => setGen({ ...gen, data_limit_mb: e.target.value })} />
+        <div className="card p-4">
+          <h2 className="font-bold mb-2">Reconciliation</h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="dash-stat compact dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Sold value (vouchers)</span><span className="dash-stat-value text-sm tabular-nums">{money(recon?.summary?.sold_value || 0)}</span></span></div>
+            <div className="dash-stat compact dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Voucher income (finance)</span><span className="dash-stat-value text-sm tabular-nums">{money(recon?.finance_voucher_income || 0)}</span></span></div>
+            <div className="dash-stat compact dash-stat-purple"><span className="dash-stat-body"><span className="dash-stat-label">Batches</span><span className="dash-stat-value">{(recon?.batches || []).length}</span></span></div>
           </div>
-          <button type="button" onClick={generate} disabled={genBusy || !canGenerate} className="btn btn-primary w-full">{genBusy ? 'Generating…' : 'Generate Batch'}</button>
-          <div className="text-xs text-muted-foreground">Selling records income in finance; activation sets expiry and syncs RADIUS. Vouchers are redeemed on the Wi-Fi sign-in page (<span className="font-mono">/hotspot-login</span>), which provisions access on the router automatically.</div>
         </div>
       </div>
+
+      {showGen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!genBusy) setShowGen(false); }} />
+          <div role="dialog" aria-modal="true" aria-label="Generate vouchers" className="relative w-full max-w-xl card p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold flex items-center gap-2"><Ticket className="w-4 h-4 text-primary" /> Generate vouchers</h2>
+                <p className="text-xs text-muted-foreground mt-1">Create a batch of prepaid Wi-Fi voucher codes.</p>
+              </div>
+              <button type="button" onClick={() => { if (!genBusy) setShowGen(false); }} className="btn btn-outline btn-sm" aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+
+            {!canGenerate && <div className="text-xs text-muted-foreground">Generating vouchers requires a Super Admin or Billing Operator account.</div>}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+              <label className="space-y-1 md:col-span-2">
+                <span className="text-xs text-muted-foreground">How many vouchers? *</span>
+                <div className="flex flex-wrap gap-2 mb-2">
+                  {[1,2,3,4,5,10,20,50].map((n) => (
+                    <button key={n} type="button" onClick={() => setGen({ ...gen, count: n })} className={`btn btn-sm ${Number(gen.count) === n ? 'btn-primary' : 'btn-outline'}`}>{n}</button>
+                  ))}
+                </div>
+                <input type="number" min="1" max="1000" className="form-control" placeholder="Custom quantity (e.g. 1, 2, 3…)" value={gen.count} onChange={(e) => setGen({ ...gen, count: e.target.value })} />
+                <span className="text-[11px] text-muted-foreground">Enter any quantity from 1 to 1000.</span>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Plan name</span>
+                <input className="form-control" placeholder="e.g. 1 Day / 5 Hour" value={gen.plan_name} onChange={(e) => setGen({ ...gen, plan_name: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Code prefix</span>
+                <input className="form-control" placeholder="e.g. HS-" value={gen.prefix} onChange={(e) => setGen({ ...gen, prefix: e.target.value })} />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Price ({currency})</span>
+                <input type="number" min="0" className="form-control" placeholder="0" value={gen.price} onChange={(e) => setGen({ ...gen, price: e.target.value })} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Validity duration (hours)</span>
+                <input type="number" min="1" className="form-control" placeholder="e.g. 24" value={gen.duration_hours} onChange={(e) => setGen({ ...gen, duration_hours: e.target.value })} />
+                <span className="text-[11px] text-muted-foreground">How long the voucher works after activation.</span>
+              </label>
+
+              <label className="space-y-1 md:col-span-2">
+                <span className="text-xs text-muted-foreground">Data limit (MB, optional)</span>
+                <input type="number" min="0" className="form-control" placeholder="Leave empty for unlimited" value={gen.data_limit_mb} onChange={(e) => setGen({ ...gen, data_limit_mb: e.target.value })} />
+              </label>
+            </div>
+
+            <div className="text-xs text-muted-foreground">Selling records income in finance. Activation sets expiry and syncs RADIUS. Customers redeem codes on <span className="font-mono">/hotspot-login</span>.</div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setShowGen(false)} disabled={genBusy} className="btn btn-outline btn-sm">Cancel</button>
+              <button type="button" onClick={generate} disabled={genBusy || !canGenerate} className="btn btn-primary btn-sm">{genBusy ? 'Generating…' : `Generate ${Number(gen.count) > 0 ? Number(gen.count) : ''} voucher${Number(gen.count) === 1 ? '' : 's'}`}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={!!confirm}
