@@ -39,6 +39,8 @@ export default function Subscriber360Page() {
   const [rechargeBusy, setRechargeBusy] = useState(false);
   const [rechargeMsg, setRechargeMsg] = useState<string | null>(null);
   const [rechargeMethod, setRechargeMethod] = useState('CASH');
+  const [graceDays, setGraceDays] = useState('2');
+  const [graceBusy, setGraceBusy] = useState(false);
   const canRechargeAdmin = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role || ''));
 
   const load = useCallback(async () => {
@@ -70,6 +72,19 @@ export default function Subscriber360Page() {
       await load();
     } catch (e: any) { setErr(e.message || 'Recharge failed'); }
     finally { setRechargeBusy(false); }
+  };
+
+  const grantGrace = async () => {
+    if (!token || !id) return;
+    const days = Number(graceDays);
+    if (!Number.isFinite(days) || days < 1 || days > 90) { setErr('Grace days must be between 1 and 90.'); return; }
+    setGraceBusy(true); setRechargeMsg(null); setErr(null);
+    try {
+      const r = await apiFetch<any>(`/api/billing/subscribers/${id}/grant-grace`, { method: 'POST', body: JSON.stringify({ days }) }, token);
+      setRechargeMsg(`Grace granted for ${r.days} day(s). Grace until ${r.grace_until}. Subscriber stays in restricted/walled-garden access until then.`);
+      await load();
+    } catch (e: any) { setErr(e.message || 'Failed to grant grace'); }
+    finally { setGraceBusy(false); }
   };
 
   if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading subscriber 360° view...</div>;
@@ -125,6 +140,16 @@ export default function Subscriber360Page() {
               <div className="text-xs text-muted-foreground">Reseller subscribers activate from <b>wallet balance</b> in the reseller portal (Pay from wallet).</div>
             )}
           </div>
+          {canRechargeAdmin && (
+            <div className="mt-3 pt-3 border-t flex flex-wrap items-end gap-2">
+              <div>
+                <div className="text-xs text-muted-foreground mb-1">Promise grace (days)</div>
+                <input className="form-control w-28" type="number" min={1} max={90} value={graceDays} onChange={e=>setGraceDays(e.target.value)} />
+              </div>
+              <button onClick={grantGrace} disabled={graceBusy} className="btn btn-outline">{graceBusy ? 'Saving…' : 'Grant grace'}</button>
+              <div className="text-xs text-muted-foreground">Gives temporary walled-garden/captive-portal access until the grace date. If unpaid after grace, auto-expiry applies. If paid within grace, renewal keeps the original validity period.</div>
+            </div>
+          )}
         </div>
       )}
       {rechargeMsg && <div className="alert alert-success text-xs">{rechargeMsg}</div>}

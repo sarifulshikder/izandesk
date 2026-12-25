@@ -776,6 +776,38 @@ export async function creditResellerWalletFromGatewayPayment(opts: { paymentRef:
   } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
 }
 
+export async function grantGracePeriod(subscriberId: string, days: number, reason = 'Manual grace period') {
+  const n = Math.floor(Number(days));
+  if (!Number.isFinite(n) || n < 1 || n > 90) throw new Error('days must be between 1 and 90');
+  const sub = (await pool.query('SELECT id, status, expiry_date FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  if (!sub) throw new Error('Subscriber not found');
+  if (['TERMINATED', 'LEFT'].includes(String(sub.status).toUpperCase())) throw new Error('Cannot grant grace to a terminated subscriber');
+  const today = await getBusinessToday();
+  const graceUntil = calendarYmd(addCalendarDays(today, n));
+  const policy = await getDefaultPolicy();
+  const walled = !!policy.enable_walled_garden;
+  const stage = walled ? SUSPENSION_STAGES.WALLED_GARDEN : SUSPENSION_STAGES.GRACE;
+  const provisioning = { status: 'EXPIRED', stage, walled_garden: walled, reason: `${reason} until ${graceUntil}`, sendCoa: true, coaAction: (walled ? 'COA' : 'DISCONNECT') as 'COA' | 'DISCONNECT' };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage=$2, walled_garden=$3, grace_until=$4::date, suspension_reason=$5, suspension_source='MANUAL', updated_at=now() WHERE id=$1`,
+      [subscriberId, stage, walled, graceUntil, `${reason} (${n} day(s), until ${graceUntil})`]);
+    await enqueueEnforcement(subscriberId, provisioning, client);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  const applied = await applyProvisioningState(subscriberId, provisioning).catch((e: any) => ({ ok: false, error: e?.message || String(e) }));
+  await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'GRANTED','${stage}',$2,$3::jsonb,'admin')`,
+    [subscriberId, `${reason} until ${graceUntil}`, JSON.stringify({ days: n, grace_until: graceUntil, walled_garden: walled })]).catch(() => {});
+  const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  return { ok: true, days: n, grace_until: graceUntil, stage, walled_garden: walled, applied, subscriber: fresh };
+}
+
 export async function reactivateSubscriber(subscriberId: string, reason = 'Payment confirmed', opts: { force?: boolean; allowCreatedExpired?: boolean } = {}) {
   const start = Date.now();
   const current = (await pool.query('SELECT status, suspension_source, suspension_reason FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
@@ -1199,7 +1231,12 @@ export async function computeNewExpiry(sub: any, pkg: any, extendDaysIn?: number
   const cur = parseCalendarDate(sub?.expiry_date);
   // Extend from the later of today and the current expiry, using pure
   // calendar-date arithmetic so DST/host-timezone never shifts the day.
-  const base = cur && calendarYmd(cur) > calendarYmd(today) ? cur : today;
+  // Exception: if the subscriber was within a granted grace window (manual or
+  // policy grace), renew from the original expiry so the promised grace days
+  // are not lost from the paid validity period.
+  const graceUntil = parseCalendarDate(sub?.grace_until);
+  const withinGrace = !!(cur && graceUntil && calendarYmd(today) <= calendarYmd(graceUntil) && calendarYmd(today) > calendarYmd(cur));
+  const base = (cur && calendarYmd(cur) > calendarYmd(today)) ? cur : (withinGrace ? cur : today);
   const extendDays = Math.floor(Number(extendDaysIn || 0));
   let exp: Date;
   let extendLabel: string;

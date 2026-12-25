@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent, runDuePolicySweepLocked, runFupSweepLocked } from '../integrations/billing';
+import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, grantGracePeriod, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent, runDuePolicySweepLocked, runFupSweepLocked } from '../integrations/billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { mikrotikProvisionWalledGardenRedirect } from '../integrations/mikrotik';
 import crypto = require('crypto');
@@ -571,6 +571,16 @@ router.post('/subscribers/:id/reactivate', asyncHandler(async (req, res) => {
     return res.status(400).json({ message: 'Created-expired subscriber must be recharged: use POST /api/subscribers/:id/renew (recorded payment >= package price)' });
   }
   const result = await reactivateSubscriber(req.params.id, req.body?.reason || 'Manual reactivation', { force: true });
+  res.json(result);
+}));
+
+router.post('/subscribers/:id/grant-grace', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const days = Number((req.body || {}).days);
+  if (!Number.isFinite(days)) return res.status(400).json({ message: 'days is required (1-90)' });
+  const result = await grantGracePeriod(req.params.id, days, String((req.body || {}).reason || 'Manual promise grace').slice(0, 200));
+  await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_GRACE_GRANTED', entity_type: 'subscriber', entity_id: req.params.id, details: { days: result.days, grace_until: result.grace_until } }).catch(() => {});
   res.json(result);
 }));
 
