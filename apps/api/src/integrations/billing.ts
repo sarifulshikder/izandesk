@@ -486,7 +486,8 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
   if (desired.sendCoa !== false && cur.username && nas && nas.radius_secret && nas.host) {
     try {
       const suspendedHard = (desired.status === 'SUSPENDED' || desired.stage === SUSPENSION_STAGES.ISOLATED || desired.stage === SUSPENSION_STAGES.SUSPENDED) && !walled;
-      let action: 'DISCONNECT'|'COA' = desired.coaAction || (suspendedHard ? 'DISCONNECT' : 'COA');
+      const reactivating = String(desired.status || '').toUpperCase() === 'ACTIVE' && !walled;
+      let action: 'DISCONNECT'|'COA' = desired.coaAction || (suspendedHard || reactivating ? 'DISCONNECT' : 'COA');
       const attrs: AnyObj = {};
       if (walled) {
         attrs['Mikrotik-Address-List'] = captiveList || 'izn-walled-garden';

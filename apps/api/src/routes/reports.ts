@@ -153,6 +153,28 @@ router.get('/inventory-assets', asyncHandler(async (req,res)=>{
   res.json({ok:true,data:{ inventory:inv.rows, assets:assets.rows }});
 }));
 
+// Expired PPPoE subscribers that still have an ONLINE session (drift/audit).
+router.get('/expired-online-pppoe', asyncHandler(async (req,res)=>{
+  if(!guard(req,res)) return;
+  const r = await pool.query(`
+    SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.expiry_date, s.router_id, s.provisioning_mode,
+           s.suspension_stage, nr.name as router_name,
+           ss.status as session_status, ss.ip_address as session_ip, ss.mac_address as session_mac, ss.uptime_sec, ss.updated_at as session_updated_at
+    FROM subscribers s
+    LEFT JOIN network_routers nr ON nr.id=s.router_id
+    LEFT JOIN LATERAL (
+      SELECT status, ip_address, mac_address, uptime_sec, updated_at
+      FROM subscriber_sessions x WHERE x.subscriber_id=s.id ORDER BY x.updated_at DESC LIMIT 1
+    ) ss ON true
+    WHERE s.deleted_at IS NULL
+      AND UPPER(COALESCE(s.connection_type,''))='PPPOE'
+      AND s.status='EXPIRED'
+      AND UPPER(COALESCE(ss.status,''))='ONLINE'
+    ORDER BY ss.updated_at DESC NULLS LAST, s.full_name ASC
+  `);
+  res.json({ok:true,data:r.rows,count:r.rows.length});
+}));
+
 // Schedules (list/create) - execution hook; integrate with cron/worker for delivery
 router.get('/schedules', asyncHandler(async (req,res)=>{
   if(!guard(req,res)) return;
