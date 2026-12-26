@@ -146,33 +146,60 @@ export default function DashboardPage() {
   const billingTrend = Array.isArray(d?.billingTrend) ? d.billingTrend : [];
   const trendMax = Math.max(1, ...billingTrend.map((t: any) => Math.max(Number(t.generated || 0), Number(t.collected || 0))));
 
+  const attentionCount = alerts.length;
+  const dueAmount = Number(sum.current_due_total || sum.total_due || b.totalDueOutstanding || 0);
+  const heroLoaded = !!d;
+
   return (
-    <div className="space-y-4">
-      {/* ── Compact command header ─────────────────────────────────────── */}
-      <section className="command-hero">
-        <div className="px-5 py-5 sm:px-6 sm:py-5">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-            <div className="min-w-0">
-              <span className="hero-eyebrow">
-                {dateLabel}
-                <span className="text-[var(--hero-faint)]">/</span>
-                <span className="text-[var(--hero-muted)]">{d?.company || 'IzanDesk'}</span>
-              </span>
-              <h1 className="hero-title !text-[1.7rem] sm:!text-[2rem] !mb-1">{greeting}, <em>{firstName}</em>.</h1>
-              <p className="hero-copy !max-w-none">{tr('One place for subscribers, revenue, network, and system health.')}</p>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-5 max-w-3xl">
-                <Link href="/subscribers?new=1" className="quick-action-tile"><span className="quick-action-icon"><UserPlus className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Add Client')}</span><span className="quick-action-desc">{tr('Onboard a new subscriber')}</span></span></Link>
-                <Link href="/subscribers/live" className="quick-action-tile"><span className="quick-action-icon"><Activity className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Live Sessions')}</span><span className="quick-action-desc">{tr('Who is online now')}</span></span></Link>
-                <Link href="/billing" className="quick-action-tile"><span className="quick-action-icon"><CreditCard className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Billing')}</span><span className="quick-action-desc">{tr('Invoices and collections')}</span></span></Link>
-                <Link href="/olts" className="quick-action-tile"><span className="quick-action-icon"><Radio className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('OLT / ONU')}</span><span className="quick-action-desc">{tr('Fiber network health')}</span></span></Link>
-              </div>
-            </div>
-            <aside className="flex shrink-0 flex-col gap-2 xl:items-end">
-              <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-5">
+      {/* ── Command center header ─────────────────────────────────────── */}
+      <section className="command-hero overflow-hidden">
+        <div className="px-5 py-5 sm:px-6 sm:py-6">
+          <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 mb-3">
+                <span className="hero-eyebrow">
+                  {dateLabel}
+                  <span className="text-[var(--hero-faint)]">/</span>
+                  <span className="text-[var(--hero-muted)]">{d?.company || 'IzanDesk'}</span>
+                </span>
                 <span className="hero-eyebrow !py-1" role="status">
                   <span className={`status-dot ${apiStatus === true ? 'online' : apiStatus === false ? 'danger' : 'warning'}`} />
                   {apiStatusLabel}
                 </span>
+              </div>
+
+              <h1 className="hero-title !text-[1.8rem] sm:!text-[2.2rem] !mb-1">{greeting}, <em>{firstName}</em>.</h1>
+              <p className="hero-copy !max-w-2xl">
+                {tr('Your ISP command center — monitor subscribers, revenue, network health, and today’s actions from one place.')}
+              </p>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5 max-w-4xl">
+                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Online now')}</div>
+                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? Number(s.online || 0).toLocaleString() : '—'}</div>
+                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{tr('active sessions')}</div>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Collected this month')}</div>
+                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? money(collected) : '—'}</div>
+                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{heroLoaded ? `${pct}% ${tr('of billed')}` : tr('Loading…')}</div>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Outstanding')}</div>
+                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? money(dueAmount) : '—'}</div>
+                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{heroLoaded ? `${Number(sum.overdue || 0)} ${tr('subscribers with due')}` : tr('Loading…')}</div>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Needs attention')}</div>
+                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? attentionCount : '—'}</div>
+                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{heroLoaded ? tr('alerts to review') : tr('Loading…')}</div>
+                </div>
+              </div>
+            </div>
+
+            <aside className="flex shrink-0 flex-col gap-3 xl:items-end xl:min-w-[260px]">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void load()}
@@ -190,8 +217,15 @@ export default function DashboardPage() {
                   : tr('Waiting for first sync')}
                 {' · '}{tr('Auto-refresh every minute')}
               </p>
+
+              <div className="grid grid-cols-2 gap-2 w-full mt-1">
+                <Link href="/subscribers?new=1" className="quick-action-tile"><span className="quick-action-icon"><UserPlus className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Add Client')}</span><span className="quick-action-desc">{tr('New subscriber')}</span></span></Link>
+                <Link href="/subscribers/live" className="quick-action-tile"><span className="quick-action-icon"><Activity className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Live Sessions')}</span><span className="quick-action-desc">{tr('Who is online')}</span></span></Link>
+                <Link href="/billing" className="quick-action-tile"><span className="quick-action-icon"><CreditCard className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('Billing')}</span><span className="quick-action-desc">{tr('Collect & invoice')}</span></span></Link>
+                <Link href="/olts" className="quick-action-tile"><span className="quick-action-icon"><Radio className="w-4 h-4" /></span><span><span className="quick-action-label">{tr('OLT / ONU')}</span><span className="quick-action-desc">{tr('Fiber health')}</span></span></Link>
+              </div>
             </aside>
-            </div>
+          </div>
         </div>
       </section>
 
@@ -217,17 +251,18 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {d && attentionCount > 0 && <div className="section-label">{tr('Needs attention now')}</div>}
       {d && <AttentionBar alerts={alerts} />}
 
       {/* ── KPI board ─────────────────────────────────────────────────── */}
       {d && (<>
-        <div className="section-label">{tr('Key metrics')}</div>
+        <div className="section-label">{tr('Network & subscriber overview')}</div>
         <MetricsGrid summary={sum} billing={b} sessions={s} routers={routers} olts={olts} onus={d.onus} />
       </>)}
 
       {/* ── Commercial & support pulse ────────────────────────────────── */}
       {d && canBilling && (<>
-        <div className="section-label">{tr('Revenue and support')}</div>
+        <div className="section-label">{tr('Revenue & support pulse')}</div>
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <CommercialPulseCard kpis={d.kpis} />
           <SupportPipelineCard kpis={d.kpis} />
@@ -330,7 +365,7 @@ export default function DashboardPage() {
       </>)}
 
       {/* ── Actionable workload ────────────────────────────────────────── */}
-      {d && <div className="section-label">{tr('Subscriber workload')}</div>}
+      {d && <div className="section-label">{tr('Action queues')}</div>}
       {d && (
         <div className={`grid grid-cols-1 ${canBilling ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4`}>
           <AreaHealthCard areas={d.areaHealth || []} total={d.areaTotal} />
