@@ -700,14 +700,13 @@ This account was found automatically on a router (it is not billed yet). Confirm
         </select>
         <select value={type} onChange={e=>setType(e.target.value)} className="form-select">
           <option value="">All Types</option>
-          {['HOME','CORPORATE','HOTSPOT'].map(s=><option key={s} value={s}>{s}</option>)}
+          {['HOME','CORPORATE'].map(s=><option key={s} value={s}>{s}</option>)}
         </select>
         <select value={connectionType} onChange={e=>setConnectionType(e.target.value)} className="form-select">
-          <option value="NOT_HOTSPOT">PPPoE / Non-Hotspot</option>
+          <option value="NOT_HOTSPOT">All Connections</option>
           <option value="PPPOE">PPPoE</option>
-          <option value="HOTSPOT">Hotspot</option>
-          <option value="STATIC">Static</option>
-          <option value="">All Connections</option>
+          <option value="STATIC_IP">Static IP</option>
+          <option value="DHCP">DHCP</option>
         </select>
       </div>
 
@@ -1230,7 +1229,6 @@ This account was found automatically on a router (it is not billed yet). Confirm
                     <label className="block"><div className="text-xs font-semibold text-muted-foreground mb-1">User Type</div>
                       <select className="form-control w-full" value={mtImportType} onChange={e=>{ setMtImportType(e.target.value as any); resetMtImport(); }}>
                         <option value="ppp-secrets">PPPoE Users (PPP Secrets)</option>
-                        <option value="hotspot-users">Hotspot Users</option>
                       </select>
                     </label>
                     <div className="flex items-end gap-2">

@@ -996,7 +996,7 @@ export function SubscriberFormWizard({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <Input label="Full Name" required name="full_name" value={form.full_name} error={fieldErrors.full_name} onChange={v => setField('full_name', v)} autoComplete="name" />
-                  <Select label="Subscriber Type" value={form.subscriber_type} onChange={v => setField('subscriber_type', v)} options={['HOME', 'CORPORATE', 'HOTSPOT']} />
+                  <Select label="Subscriber Type" value={form.subscriber_type} onChange={v => setField('subscriber_type', v)} options={['HOME', 'CORPORATE']} />
                   {initial?.id ? (
                     <Select label="Status" value={form.status} disabled={false} error={fieldErrors.status} onChange={v => setField('status', v)} options={['PENDING', 'ACTIVE', 'SUSPENDED', 'EXPIRED', 'TERMINATED']} />
                   ) : (
@@ -1100,7 +1100,7 @@ export function SubscriberFormWizard({
                   />
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <Select label="Connection type" value={form.connection_type} onChange={v => setForm((f: any) => ({ ...f, connection_type: v }))} options={['PPPOE', 'STATIC_IP', 'DHCP', 'HOTSPOT']} />
+                  <Select label="Connection type" value={form.connection_type} onChange={v => setForm((f: any) => ({ ...f, connection_type: v }))} options={['PPPOE', 'STATIC_IP', 'DHCP']} />
                   <Input label="IP Address" name="ip_address" value={form.ip_address || ''} error={fieldErrors.ip_address} onChange={v => setField('ip_address', v)} />
                   <Input label="MAC Address" name="mac_address" value={form.mac_address || ''} error={fieldErrors.mac_address} onChange={v => setField('mac_address', v)} />
                 </div>
