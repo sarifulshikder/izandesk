@@ -169,7 +169,7 @@ export default function BillingPage() {
   }, [payments, paymentsTodayOnly]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Revenue operations · Billing core</span>
@@ -211,7 +211,7 @@ export default function BillingPage() {
           {[0,1,2,3,4,5].map((i) => <div key={i} className="skeleton h-24" />)}
         </div>
       ) : (
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
         {[
           { label: 'This Month Billed', value: money(metrics?.monthlyBillGenerated), hint: 'net amount invoiced', icon: FileText, tone: 'primary', href: '/billing/invoices' },
           { label: 'Today Collections', value: money(metrics?.todayCollections), hint: 'payments posted today', icon: CreditCard, tone: 'success', href: '/collections' },
@@ -228,7 +228,7 @@ export default function BillingPage() {
       </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         <div id="billing-invoices" className="card xl:col-span-2 overflow-hidden scroll-mt-24">
           <div className="card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div className="card-title flex items-center gap-2"><FileText className="w-4 h-4 text-primary"/>Invoices (batch & prorated)</div>
@@ -245,17 +245,17 @@ export default function BillingPage() {
               ))}
             </div>
           </div>
-          <div className="table-wrap overflow-auto max-h-[420px]">
-            <table className="table table-hover w-full text-sm min-w-[720px]">
-              <thead className="sticky top-0 z-10"><tr><th className="text-left px-3 py-2.5">Invoice</th><th className="text-left px-3 py-2.5">Subscriber</th><th className="text-left px-3 py-2.5">Period</th><th className="text-left px-3 py-2.5">Amounts</th><th className="text-left px-3 py-2.5">Status</th></tr></thead>
+          <div className="table-wrap overflow-auto max-h-[360px]">
+            <table className="table table-hover w-full text-[12px] min-w-[680px]">
+              <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-2">Invoice</th><th className="text-left px-2 py-2">Subscriber</th><th className="text-left px-2 py-2">Period</th><th className="text-left px-2 py-2">Amounts</th><th className="text-left px-2 py-2">Status</th></tr></thead>
               <tbody>
                 {filteredInvoices.map((inv:any) => (
                   <tr key={inv.id} className={`border-t border-border/70 cursor-pointer hover:bg-muted/30 transition-colors ${payForm.invoice_id===inv.id?'bg-primary/5':''}`} onClick={()=>setPayForm(f=>({...f, invoice_id: inv.id, amount: String(inv.due_amount || inv.total_amount || '')}))}>
-                    <td className="px-3 py-2.5"><div className="font-semibold font-mono text-[11px] whitespace-nowrap">{inv.invoice_number}</div><div className="text-[10px] text-muted-foreground">{inv.bill_month || '-'} {inv.prorated ? <span className="text-teal font-medium">• prorated</span> : null}</div></td>
-                    <td className="px-3 py-2.5"><div className="font-medium text-[12px] truncate max-w-[150px]">{inv.subscriber_name || '-'}</div><div className="text-[10px] text-muted-foreground font-mono truncate max-w-[150px]">{inv.client_code || ''} {inv.username ? `• ${inv.username}`:''}</div></td>
-                    <td className="px-3 py-2.5 text-[11px] whitespace-nowrap"><div>{fmtDate(inv.period_start)} → {fmtDate(inv.period_end)}</div><div className="text-[10px] text-muted-foreground">Due {fmtDate(inv.due_date)}</div></td>
-                    <td className="px-3 py-2.5 text-[11px] tabular-nums whitespace-nowrap"><div>Total <span className="font-semibold">{money(inv.total_amount||inv.amount)}</span></div><div className="text-[10px] text-muted-foreground">Paid <span className="text-success">{money(inv.paid_amount)}</span> · Due <span className={Number(inv.due_amount||0)>0?'text-warning font-semibold':''}>{money(inv.due_amount)}</span></div></td>
-                    <td className="px-3 py-2.5 text-[11px]">
+                    <td className="px-2 py-1.5"><div className="font-semibold font-mono text-[11px] whitespace-nowrap">{inv.invoice_number}</div><div className="text-[10px] text-muted-foreground">{inv.bill_month || '-'} {inv.prorated ? <span className="text-teal font-medium">• prorated</span> : null}</div></td>
+                    <td className="px-2 py-1.5"><div className="font-medium text-[12px] truncate max-w-[150px]">{inv.subscriber_name || '-'}</div><div className="text-[10px] text-muted-foreground font-mono truncate max-w-[150px]">{inv.client_code || ''} {inv.username ? `• ${inv.username}`:''}</div></td>
+                    <td className="px-2 py-1.5 text-[11px] whitespace-nowrap"><div>{fmtDate(inv.period_start)} → {fmtDate(inv.period_end)}</div><div className="text-[10px] text-muted-foreground">Due {fmtDate(inv.due_date)}</div></td>
+                    <td className="px-2 py-1.5 text-[11px] tabular-nums whitespace-nowrap"><div>Total <span className="font-semibold">{money(inv.total_amount||inv.amount)}</span></div><div className="text-[10px] text-muted-foreground">Paid <span className="text-success">{money(inv.paid_amount)}</span> · Due <span className={Number(inv.due_amount||0)>0?'text-warning font-semibold':''}>{money(inv.due_amount)}</span></div></td>
+                    <td className="px-2 py-1.5 text-[11px]">
                       <div className="flex flex-col items-start gap-1">
                         <span className={`badge ${inv.status==='PAID'?'badge-success':inv.status==='OVERDUE'?'badge-danger':inv.status==='PARTIAL'?'badge-warning':inv.status==='PENDING'?'badge-primary':'badge-secondary'}`}>{inv.status}</span>
                         {Number(inv.due_amount || 0) > 0 && String(inv.status).toUpperCase() !== 'PAID' && (
@@ -268,14 +268,14 @@ export default function BillingPage() {
                     </td>
                   </tr>
                 ))}
-                {!filteredInvoices.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">{invoices.length ? 'No invoices match the selected filter.' : 'No invoices yet. Run "Generate Batch Invoices" (supports prorated mid-month for new subscribers).'}</td></tr>}
+                {!filteredInvoices.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">{invoices.length ? 'No invoices match the selected filter.' : 'No invoices yet. Run "Generate Batch Invoices" (supports prorated mid-month for new subscribers).'}</td></tr>}
               </tbody>
             </table>
           </div>
         </div>
 
-        <div className="space-y-5">
-          <div className="card p-4">
+        <div className="space-y-3">
+          <div className="card p-3">
             <h2 className="card-title mb-3 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Sandbox Payment & Instant Reactivation</h2>
             <div className="space-y-3 text-sm">
               <label className="form-label"><div className="text-xs text-muted-foreground mb-1">Invoice</div>
@@ -297,7 +297,7 @@ export default function BillingPage() {
             </div>
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="card-title mb-3 flex items-center gap-2"><ShieldAlert className="w-4 h-4 text-primary"/>Payment Gateways & Plugins</h2>
             <div className="space-y-2 text-xs">
               {gateways.map((g:any)=> (
@@ -309,26 +309,26 @@ export default function BillingPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <div id="billing-due" className="card overflow-hidden scroll-mt-24">
           <div className="card-header font-semibold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning"/>Due / Suspension Control (warning → grace → isolation/walled garden)</div>
           <div className="table-wrap overflow-auto max-h-[360px]">
-            <table className="table table-hover w-full text-xs">
-              <thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-4 py-2">Subscriber</th><th className="text-left px-4 py-2">Due/Stage</th><th className="text-left px-4 py-2">Status</th><th className="text-right px-4 py-2">Actions</th></tr></thead>
+            <table className="table table-hover w-full text-[11px]">
+              <thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Subscriber</th><th className="text-left px-3 py-2">Due/Stage</th><th className="text-left px-3 py-2">Status</th><th className="text-right px-3 py-2">Actions</th></tr></thead>
               <tbody>
                 {overdueCandidates.map((s:any)=> (
                   <tr key={s.id} className="border-t border-border/70">
-                    <td className="px-4 py-2"><div className="font-semibold">{s.full_name}</div><div className="text-muted-foreground font-mono">{s.client_code || s.username}</div></td>
-                    <td className="px-4 py-2"><div>{money(s.current_due || 0)}</div><div className="text-muted-foreground">{s.suspension_stage || 'NONE'} {s.walled_garden ? '• walled garden':''} {s.grace_until ? `• grace ${String(s.grace_until).slice(0,10)}`:''}</div></td>
-                    <td className="px-4 py-2"><span className="badge badge-secondary">{s.status}</span></td>
-                    <td className="px-4 py-2 text-right space-x-1">
+                    <td className="px-3 py-1.5"><div className="font-medium">{s.full_name}</div><div className="text-muted-foreground font-mono text-[10px]">{s.client_code || s.username}</div></td>
+                    <td className="px-3 py-1.5"><div className="tabular-nums">{money(s.current_due || 0)}</div><div className="text-muted-foreground">{s.suspension_stage || 'NONE'} {s.walled_garden ? '• walled garden':''} {s.grace_until ? `• grace ${String(s.grace_until).slice(0,10)}`:''}</div></td>
+                    <td className="px-3 py-1.5"><span className="badge badge-secondary">{s.status}</span></td>
+                    <td className="px-3 py-1.5 text-right space-x-1 whitespace-nowrap">
                       <button onClick={()=>suspendSubscriber(s.id)} disabled={!!working} className="btn btn-danger btn-sm"><Ban className="w-3 h-3"/>Suspend</button>
                       <button onClick={()=>expireSubscriber(s.id)} disabled={!!working} className="btn btn-warning btn-sm" title="Mark expired — removes PPP secret/active session from the router"><CalendarX className="w-3 h-3"/>Expire</button>
                       <button onClick={()=>reactivateSubscriber(s.id)} disabled={!!working} className="btn btn-success btn-sm"><RotateCcw className="w-3 h-3"/>Reactivate</button>
                     </td>
                   </tr>
                 ))}
-                {!overdueCandidates.length && <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">No due/suspended subscribers. Use "Run Due Policy" to evaluate warnings, grace, isolation and walled-garden states.</td></tr>}
+                {!overdueCandidates.length && <tr><td colSpan={4} className="px-3 py-4 text-center text-muted-foreground">No due/suspended subscribers. Use "Run Due Policy" to evaluate warnings, grace, isolation and walled-garden states.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -339,20 +339,20 @@ export default function BillingPage() {
             <div className="card-title flex items-center gap-2"><Wallet className="w-4 h-4 text-primary"/>Recent Payments & Suspension Logs</div>
             <button onClick={() => setPaymentsTodayOnly(v => !v)} className={`filter-chip ${paymentsTodayOnly ? 'active' : ''}`}>{paymentsTodayOnly ? "Showing: Today" : "Filter: Today"}</button>
           </div>
-          <div className="grid grid-rows-2 h-[360px]">
+          <div className="grid grid-rows-2 h-[320px]">
             <div className="table-wrap overflow-auto border-b border-border/70">
-              <table className="table table-hover w-full text-xs"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-4 py-2">Time</th><th className="text-left px-4 py-2">Ref/Invoice</th><th className="text-left px-4 py-2">Gateway</th><th className="text-left px-4 py-2">Amount</th><th className="text-left px-4 py-2">Status</th></tr></thead>
+              <table className="table table-hover w-full text-[11px]"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Ref/Invoice</th><th className="text-left px-3 py-2">Gateway</th><th className="text-left px-3 py-2">Amount</th><th className="text-left px-3 py-2">Status</th></tr></thead>
                 <tbody>
-                  {filteredPayments.slice(0,30).map((p:any)=>(<tr key={p.id} className="border-t border-border/70"><td className="px-4 py-2 text-muted-foreground">{p.created_at?new Date(p.created_at).toLocaleString():'-'}</td><td className="px-4 py-2"><div className="font-medium">{p.payment_ref}</div><div className="text-muted-foreground">{p.invoice_number || ''} {p.full_name?`• ${p.full_name}`:''}</div></td><td className="px-4 py-2 uppercase">{p.gateway}</td><td className="px-4 py-2">{money(p.amount, p.currency==='USD'?'$':'৳')}</td><td className="px-4 py-2"><span className={p.status==='COMPLETED'?'text-success':p.status==='FAILED'?'text-danger':'text-warning'}>{p.status}</span></td></tr>))}
-                  {!filteredPayments.length && <tr><td colSpan={5} className="px-4 py-4 text-center text-muted-foreground">{payments.length ? 'No payments match the current filter.' : 'No payments yet.'}</td></tr>}
+                  {filteredPayments.slice(0,30).map((p:any)=>(<tr key={p.id} className="border-t border-border/70"><td className="px-3 py-1.5 text-muted-foreground">{p.created_at?new Date(p.created_at).toLocaleString():'-'}</td><td className="px-3 py-1.5"><div className="font-medium">{p.payment_ref}</div><div className="text-muted-foreground">{p.invoice_number || ''} {p.full_name?`• ${p.full_name}`:''}</div></td><td className="px-3 py-1.5 uppercase">{p.gateway}</td><td className="px-3 py-1.5">{money(p.amount, p.currency==='USD'?'$':'৳')}</td><td className="px-3 py-1.5"><span className={p.status==='COMPLETED'?'text-success':p.status==='FAILED'?'text-danger':'text-warning'}>{p.status}</span></td></tr>))}
+                  {!filteredPayments.length && <tr><td colSpan={5} className="px-3 py-3 text-center text-muted-foreground">{payments.length ? 'No payments match the current filter.' : 'No payments yet.'}</td></tr>}
                 </tbody>
               </table>
             </div>
             <div className="table-wrap overflow-auto">
-              <table className="table table-hover w-full text-xs"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-4 py-2">Time</th><th className="text-left px-4 py-2">Subscriber</th><th className="text-left px-4 py-2">Action/Stage</th><th className="text-left px-4 py-2">Reason</th></tr></thead>
+              <table className="table table-hover w-full text-[11px]"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Subscriber</th><th className="text-left px-3 py-2">Action/Stage</th><th className="text-left px-3 py-2">Reason</th></tr></thead>
                 <tbody>
-                  {logs.slice(0,30).map((l:any)=>(<tr key={l.id} className="border-t border-border/70"><td className="px-4 py-2 text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td className="px-4 py-2"><div className="font-medium">{l.full_name || l.username || l.subscriber_id || '-'}</div><div className="text-muted-foreground">{l.client_code || ''}</div></td><td className="px-4 py-2">{l.action} {l.stage?`• ${l.stage}`:''}</td><td className="px-4 py-2 text-muted-foreground">{l.reason || ''}</td></tr>))}
-                  {!logs.length && <tr><td colSpan={4} className="px-4 py-4 text-center text-muted-foreground">No suspension/reactivation logs yet.</td></tr>}
+                  {logs.slice(0,30).map((l:any)=>(<tr key={l.id} className="border-t border-border/70"><td className="px-3 py-1.5 text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td className="px-3 py-1.5"><div className="font-medium">{l.full_name || l.username || l.subscriber_id || '-'}</div><div className="text-muted-foreground">{l.client_code || ''}</div></td><td className="px-3 py-1.5">{l.action} {l.stage?`• ${l.stage}`:''}</td><td className="px-3 py-1.5 text-muted-foreground">{l.reason || ''}</td></tr>))}
+                  {!logs.length && <tr><td colSpan={4} className="px-3 py-3 text-center text-muted-foreground">No suspension/reactivation logs yet.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -360,15 +360,15 @@ export default function BillingPage() {
         </div>
       </div>
 
-      <div className="card p-4 text-sm text-muted-foreground">
-        <div className="card-title mb-1">Phase 4 capabilities covered</div>
-        <ul className="list-disc pl-5 space-y-1">
+      <details className="card p-3 text-xs text-muted-foreground">
+        <summary className="cursor-pointer font-medium text-foreground/80">Billing capabilities (Phase 4)</summary>
+        <ul className="list-disc pl-5 space-y-1 mt-2">
           <li>Automated batch monthly invoicing with mid-month proration and invoice records/items.</li>
-          <li>Multi-stage due policy: pre-expiry warning, grace countdown, auto-suspension/router isolation and optional walled-garden flag/profile handling.</li>
-          <li>Hot-reloadable payment gateway plugins: bKash (tokenized checkout + personal MFS SMS listener hook), Nagad merchant PGW, Rocket, Stripe (Elements/cards/Apple Pay), PayPal Smart Buttons.</li>
-          <li>Sandbox checkout + payment confirmation/webhook flow records payments, updates dues, and triggers instant auto-reactivation (PPP/RADIUS sync + CoA/PoD where configured, target &lt;2s).</li>
+          <li>Multi-stage due policy: pre-expiry warning, grace countdown, auto-suspension/router isolation and optional walled-garden.</li>
+          <li>Payment gateway plugins: bKash, Nagad, Rocket, Stripe, PayPal (hot-reloadable).</li>
+          <li>Sandbox checkout/confirmation flow records payments and triggers instant auto-reactivation (target &lt;2s).</li>
         </ul>
-      </div>
+      </details>
     </div>
   );
 }
