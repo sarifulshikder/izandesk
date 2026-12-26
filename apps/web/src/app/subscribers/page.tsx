@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { todayYmd } from '@/lib/timezone';
+import { todayYmd, displayDate } from '@/lib/timezone';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
 import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-panels';
@@ -427,7 +427,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
           note: renewForm.note || undefined,
         }),
       }, token);
-      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${r.old_expiry_date || '-'} → ${r.expiry_date} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.`);
+      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${displayDate(r.old_expiry_date)} → ${displayDate(r.expiry_date)} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.`);
       setRenewTarget(null);
       await load();
       if (detail?.id === renewTarget.id) await openDetail(detail.id);
@@ -1305,7 +1305,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
                 <Info label="Package" value={renewTarget.package_name || '-'} />
                 <Info label="Plan Price" value={renewTarget.monthly_bill != null ? `৳${Number(renewTarget.monthly_bill).toLocaleString()}` : '-'} />
                 <Info label="Current Due" value={<span className={Number(renewTarget.current_due||0)>0?'text-warning font-semibold':''}>৳{Number(renewTarget.current_due||0).toLocaleString()}</span>} />
-                <Info label="Current Expiry" value={String(renewTarget.expiry_date||'-').slice(0,10)} />
+                <Info label="Current Expiry" value={displayDate(renewTarget.expiry_date)} />
                 <Info label="Status" value={renewTarget.status} />
                 <Info label="Validity" value={(() => { const p = renewDetail?.package_info; const u = String(p?.validity_unit||'CALENDAR_MONTH').toUpperCase(); const v = Math.max(1, Number(p?.validity_value||1)); return u==='DAYS' ? `${v} day(s)` : u==='MONTHS' ? `${v} month(s)` : '1 calendar month'; })()} />
                 <Info label="New Expiry" value={<span className="text-success font-semibold flex items-center gap-1"><CalendarPlus className="w-3.5 h-3.5"/>{renewPreview?.newExpiry} <span className="text-muted-foreground font-normal">({renewPreview?.label})</span></span>} />

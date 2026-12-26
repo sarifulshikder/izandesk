@@ -52,3 +52,23 @@ export function todayYmd(date = new Date()): string {
     timeZone: APP_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(date);
 }
+
+/** Display a date/datetime as dd-mm-yyyy (or dd-mm-yyyy, HH:MM:SS). */
+export function displayDate(value: any, withTime = false): string {
+  if (value === null || value === undefined || value === '') return '-';
+  const s = String(value).trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    const date = `${m[3]}-${m[2]}-${m[1]}`;
+    if (!withTime) return date;
+    if (m[4] != null && m[5] != null) return `${date}, ${m[4]}:${m[5]}:${m[6] || '00'}`;
+    return date;
+  }
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return withTime ? d.toLocaleString() : d.toLocaleDateString();
+}
+
+export function displayDateTime(value: any): string {
+  return displayDate(value, true);
+}

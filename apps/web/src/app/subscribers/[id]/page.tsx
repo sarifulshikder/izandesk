@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { displayDate, displayDateTime } from '@/lib/timezone';
 import { ArrowLeft, RefreshCw, User, Activity, Package, MessageSquare, History, Wifi, ShieldCheck, CreditCard } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 
@@ -15,7 +16,7 @@ function badge(status: string) {
   if (['PENDING','DUE','PARTIAL'].includes(s)) return 'badge-warning';
   return 'badge-secondary';
 }
-function fmtDate(d: any) { return d ? new Date(d).toLocaleString() : '-'; }
+function fmtDate(d: any) { return displayDateTime(d); }
 function money(v: any) { return `৳${Number(v || 0).toLocaleString()}`; }
 function KV({ k, v }: { k: string; v: React.ReactNode }) {
   return <div className="flex justify-between gap-3 py-1.5 border-b border-border/50 last:border-0 text-sm"><span className="text-muted-foreground">{k}</span><span className="font-medium text-right break-all">{v ?? '-'}</span></div>;
@@ -101,7 +102,7 @@ export default function Subscriber360Page() {
     setRechargeBusy(true); setRechargeMsg(null); setErr(null);
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/renew`, { method: 'POST', body: JSON.stringify({ method: rechargeMethod }) }, token);
-      setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${r.expiry_date || '-'}. Payment recorded.`);
+      setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Payment recorded.`);
       await load();
     } catch (e: any) { setErr(e.message || 'Recharge failed'); }
     finally { setRechargeBusy(false); }
@@ -126,7 +127,7 @@ export default function Subscriber360Page() {
     setExpiryBusy(true); setRechargeMsg(null); setErr(null);
     try {
       const r = await apiFetch<any>(`/api/billing/subscribers/${id}/set-expiry`, { method: 'POST', body: JSON.stringify({ expiry_at: expiryEdit }) }, token);
-      setRechargeMsg(`Validity updated. Expiry: ${String(r.expiry_at || r.expiry_date || '').replace('T', ' ').slice(0, 19)} (${r.is_future ? 'ACTIVE' : 'EXPIRED'}).`);
+      setRechargeMsg(`Validity updated. Expiry: ${displayDateTime(r.expiry_at || r.expiry_date)} (${r.is_future ? 'ACTIVE' : 'EXPIRED'}).`);
       await load();
     } catch (e: any) { setErr(e.message || 'Failed to update expiry'); }
     finally { setExpiryBusy(false); }
@@ -166,7 +167,7 @@ export default function Subscriber360Page() {
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-body"><span className="dash-stat-label">Monthly Bill</span><span className="dash-stat-value text-base">{money(d.monthly_bill)}</span></span></div>
         <div className={`dash-stat ${Number(d.current_due||0)>0?'dash-stat-warning':'dash-stat-success'}`}><span className="dash-stat-body"><span className="dash-stat-label">Current Due</span><span className="dash-stat-value text-base">{money(d.current_due)}</span></span></div>
         <div className="dash-stat dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Package</span><span className="dash-stat-value text-base">{d.package_name || '-'}</span><span className="dash-stat-hint">{d.bandwidth_mbps ? `${d.bandwidth_mbps} Mbps` : ''}</span></span></div>
-        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-body"><span className="dash-stat-label">Expiry</span><span className="dash-stat-value text-base">{d.expiry_date ? String(d.expiry_date).slice(0,10) : '-'}</span></span></div>
+        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-body"><span className="dash-stat-label">Expiry</span><span className="dash-stat-value text-base">{displayDate(d.expiry_date)}</span></span></div>
       </div>
 
       {String(d.status).toUpperCase() === 'EXPIRED' && (
