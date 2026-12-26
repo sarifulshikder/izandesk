@@ -96,7 +96,7 @@ export default function HotspotLive() {
   );
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot · Live</span>
@@ -137,8 +137,8 @@ export default function HotspotLive() {
             {q ? `${filtered.length} of ${sessions.length} sessions` : `${sessions.length} session(s)`}
           </span>
         </div>
-        <div className="table-wrap overflow-auto max-h-[600px]">
-          <table className="table table-hover text-[11px]">
+        <div className="table-wrap overflow-auto max-h-[520px]">
+          <table className="table table-hover text-[10px]">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 {sortHead('user', 'User')}
@@ -157,20 +157,20 @@ export default function HotspotLive() {
               {loading && !live && <tr><td colSpan={10} className="px-3 py-10 text-center text-muted-foreground">Loading live sessions…</td></tr>}
               {filtered.map((s: any) => (
                 <tr key={s.id} className="border-b border-border/50">
-                  <td className="px-3 py-2">
+                  <td className="px-2.5 py-1.5">
                     <div className="font-semibold">{s.portal_name || s.phone || s.user || '(anonymous)'}</div>
                     {(s.portal_name || s.phone) && s.user ? <div className="text-[10px] font-mono text-muted-foreground">{s.user}</div> : null}
                     {s.plan_name ? <div className="text-[10px] text-muted-foreground">{s.plan_name}</div> : null}
                   </td>
-                  <td className="px-3 py-2 font-mono text-muted-foreground">{s.mac}</td>
-                  <td className="px-3 py-2 font-mono">{s.ip}</td>
-                  <td className="px-3 py-2"><span className="badge badge-info">{s.login_by || '—'}</span></td>
-                  <td className="px-3 py-2 tabular-nums">{s.uptime || '—'}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{bytes(s.bytes_in)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{bytes(s.bytes_out)}</td>
-                  <td className="px-3 py-2">{s.profile || '-'}</td>
-                  <td className="px-3 py-2 text-muted-foreground max-w-[220px] truncate" title={s.comment}>{s.comment || '-'}</td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-2.5 py-1.5 font-mono text-muted-foreground">{s.mac}</td>
+                  <td className="px-2.5 py-1.5 font-mono">{s.ip}</td>
+                  <td className="px-2.5 py-1.5"><span className="badge badge-info">{s.login_by || '—'}</span></td>
+                  <td className="px-2.5 py-1.5 tabular-nums">{s.uptime || '—'}</td>
+                  <td className="px-2.5 py-1.5 text-right tabular-nums">{bytes(s.bytes_in)}</td>
+                  <td className="px-2.5 py-1.5 text-right tabular-nums">{bytes(s.bytes_out)}</td>
+                  <td className="px-2.5 py-1.5">{s.profile || '-'}</td>
+                  <td className="px-2.5 py-1.5 text-muted-foreground max-w-[220px] truncate" title={s.comment}>{s.comment || '-'}</td>
+                  <td className="px-2.5 py-1.5 text-right">
                     {canDisconnect && (
                       <button type="button" onClick={() => setConfirm({ mac: s.mac, user: s.user || s.mac })} disabled={busyMac === s.mac} className="btn btn-outline btn-sm" aria-label={`Disconnect ${s.user || s.mac}`} title="Disconnect">
                         <Unplug className="w-3.5 h-3.5" />

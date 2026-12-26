@@ -62,7 +62,7 @@ export default function HotspotPurchases() {
   const pageRows = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot · Online sales</span>
@@ -102,7 +102,7 @@ export default function HotspotPurchases() {
           <span className="ml-auto text-xs text-muted-foreground">{rows.length} row(s)</span>
         </div>
         <div className="table-wrap overflow-auto max-h-[620px]">
-          <table className="table table-hover text-[11px]">
+          <table className="table table-hover text-[10px]">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 <th className="text-left px-2 py-1.5">When</th><th className="text-left px-2 py-1.5">MAC</th><th className="text-left px-2 py-1.5">Package</th>
@@ -114,14 +114,14 @@ export default function HotspotPurchases() {
               {loading && !rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">Loading purchases…</td></tr>}
               {pageRows.map((r) => (
                 <tr key={r.id} className="border-b border-border/50">
-                  <td className="px-3 py-2 text-muted-foreground whitespace-nowrap">{new Date(r.created_at).toLocaleString()}</td>
-                  <td className="px-3 py-2 font-mono">{r.mac_address}</td>
-                  <td className="px-3 py-2">{r.package_name || '—'}</td>
-                  <td className="px-3 py-2 text-right tabular-nums font-semibold">{money(r.amount)}</td>
-                  <td className="px-3 py-2"><span className={`badge ${badge(String(r.status || ''))}`}>{r.status}</span></td>
-                  <td className="px-3 py-2 font-mono">{r.voucher_code || '—'}{r.voucher_expires_at ? <div className="text-muted-foreground">exp {new Date(r.voucher_expires_at).toLocaleDateString()}</div> : null}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{r.trx_id || '—'}{r.payer_number ? <div>{r.payer_number}</div> : null}</td>
-                  <td className="px-3 py-2 text-right"><button type="button" onClick={() => void showDetail(r.id)} disabled={detailLoading === r.id} className="btn btn-outline btn-sm" aria-label={`Details for purchase ${r.payment_ref}`}>{detailLoading === r.id ? 'Loading…' : 'Details'}</button></td>
+                  <td className="px-2.5 py-1.5 text-muted-foreground whitespace-nowrap">{new Date(r.created_at).toLocaleString()}</td>
+                  <td className="px-2.5 py-1.5 font-mono">{r.mac_address}</td>
+                  <td className="px-2.5 py-1.5">{r.package_name || '—'}</td>
+                  <td className="px-2.5 py-1.5 text-right tabular-nums font-semibold">{money(r.amount)}</td>
+                  <td className="px-2.5 py-1.5"><span className={`badge ${badge(String(r.status || ''))}`}>{r.status}</span></td>
+                  <td className="px-2.5 py-1.5 font-mono">{r.voucher_code || '—'}{r.voucher_expires_at ? <div className="text-muted-foreground">exp {new Date(r.voucher_expires_at).toLocaleDateString()}</div> : null}</td>
+                  <td className="px-2.5 py-1.5 text-muted-foreground">{r.trx_id || '—'}{r.payer_number ? <div>{r.payer_number}</div> : null}</td>
+                  <td className="px-2.5 py-1.5 text-right"><button type="button" onClick={() => void showDetail(r.id)} disabled={detailLoading === r.id} className="btn btn-outline btn-sm" aria-label={`Details for purchase ${r.payment_ref}`}>{detailLoading === r.id ? 'Loading…' : 'Details'}</button></td>
                 </tr>
               ))}
               {!loading && !rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">{dq || status ? 'No purchases match these filters.' : 'No purchases yet.'}</td></tr>}

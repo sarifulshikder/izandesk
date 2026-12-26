@@ -99,7 +99,7 @@ export default function HotspotVouchers() {
   });
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot · Prepaid vouchers</span>
@@ -131,7 +131,7 @@ export default function HotspotVouchers() {
             {canGenerate && <button type="button" onClick={() => setShowGen(true)} className="btn btn-primary btn-sm"><Plus className="w-4 h-4" /> Generate</button>}
           </div>
           <div className="table-wrap overflow-auto max-h-[460px]">
-            <table className="table table-hover text-[11px]">
+            <table className="table table-hover text-[10px]">
               <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="px-2 py-1.5">Code</th><th className="px-2 py-1.5">Plan</th><th className="px-2 py-1.5">Price</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Batch</th><th className="px-2 py-1.5">Actions</th></tr></thead>
               <tbody>
                 {loading && !vouchers.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">Loading vouchers…</td></tr>}
@@ -187,7 +187,7 @@ export default function HotspotVouchers() {
                   ))}
                 </div>
                 <input type="number" min="1" max="1000" className="form-control" placeholder="Custom quantity (e.g. 1, 2, 3…)" value={gen.count} onChange={(e) => setGen({ ...gen, count: e.target.value })} />
-                <span className="text-[11px] text-muted-foreground">Enter any quantity from 1 to 1000.</span>
+                <span className="text-[10px] text-muted-foreground">Enter any quantity from 1 to 1000.</span>
               </label>
 
               <label className="space-y-1">
@@ -206,7 +206,7 @@ export default function HotspotVouchers() {
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">Validity duration (hours)</span>
                 <input type="number" min="1" className="form-control" placeholder="e.g. 24" value={gen.duration_hours} onChange={(e) => setGen({ ...gen, duration_hours: e.target.value })} />
-                <span className="text-[11px] text-muted-foreground">How long the voucher works after activation.</span>
+                <span className="text-[10px] text-muted-foreground">How long the voucher works after activation.</span>
               </label>
 
               <label className="space-y-1 md:col-span-2">
