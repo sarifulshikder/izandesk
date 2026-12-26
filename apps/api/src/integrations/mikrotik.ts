@@ -1031,16 +1031,38 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
       }
       results.steps.dropOther = { ok: true, note: 'other forwarding dropped for walled-garden list (DNS/portal rules should be ordered above)' };
     } catch (e:any) { results.steps.dropOther = { ok:false, error:e.message }; }
-    // ordering: accept rules (dns + portal-fw) must sit above drop-other
+    // 4b) dns redirect to router (forces captive/walled DNS through router resolver)
+    try {
+      for (const proto of ['udp', 'tcp']) {
+        const c = `${commentTag}:dns-redirect-${proto}`;
+        const ex: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(c)}`) as any;
+        if (!Array.isArray(ex) || !ex.length) {
+          await restSend(o, 'PUT', '/ip/firewall/nat', { chain: 'dstnat', protocol: proto, 'src-address-list': list, 'dst-port': '53', action: 'redirect', 'to-ports': '53', comment: c } as any);
+        }
+      }
+      results.steps.dnsRedirect = { ok: true };
+    } catch (e:any) { results.steps.dnsRedirect = { ok:false, error:e.message }; }
+    // 4c) fast TCP reject before drop (better UX than timeout for blocked HTTPS/TCP)
+    try {
+      const ex: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':reject-tcp-fast')}`) as any;
+      if (!Array.isArray(ex) || !ex.length) {
+        await restSend(o, 'PUT', '/ip/firewall/filter', { chain: 'forward', protocol: 'tcp', 'src-address-list': list, action: 'reject', 'reject-with': 'tcp-reset', comment: commentTag + ':reject-tcp-fast' } as any);
+      }
+      results.steps.rejectTcpFast = { ok: true };
+    } catch (e:any) { results.steps.rejectTcpFast = { ok:false, error:e.message }; }
+    // ordering: accept rules (dns + portal-fw) must sit above drop-other; reject-tcp-fast must sit before drop-other
     try {
       const fw: any[] = await restFetch(o, `/ip/firewall/filter`) as any;
       const list3 = (fw||[]).filter((x:any)=>String(x.comment||'').startsWith(commentTag + ':'));
-      const dropId = String((list3.find((x:any)=>String(x.comment)===commentTag+':drop-other')||{})['.id']||'');
+      const drop = list3.find((x:any)=>String(x.comment)===commentTag+':drop-other');
+      const dropId = String(drop?.['.id']||'');
       if (dropId) {
         const pfw = list3.find((x:any)=>String(x.comment)===commentTag+':portal-fw');
         const dnsR = list3.find((x:any)=>String(x.comment)===commentTag+':dns');
-        if (pfw?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': pfw['.id'], destination: dropId });
-        if (dnsR?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': dnsR['.id'], destination: pfw?.['.id']||dropId });
+        const rej = list3.find((x:any)=>String(x.comment)===commentTag+':reject-tcp-fast');
+        if (rej?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': rej['.id'], destination: dropId });
+        if (pfw?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': pfw['.id'], destination: rej?.['.id']||dropId });
+        if (dnsR?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': dnsR['.id'], destination: pfw?.['.id']||rej?.['.id']||dropId });
       }
       results.steps.ordering = { ok: true };
     } catch (e:any) { results.steps.ordering = { ok:false, error:e.message }; }
@@ -1084,15 +1106,37 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
         if (!ex) await api.write('/ip/firewall/filter/add', [`=chain=forward`,`=src-address-list=${list}`,`=action=drop`,`=comment=${commentTag}:drop-other`]);
         results.steps.dropOther = { ok:true };
       } catch(e:any){ results.steps.dropOther={ok:false,error:e.message}; }
-      // ordering: accept rules (dns + portal-fw) must sit above drop-other
+      // dns redirect to router (forces captive/walled DNS through router resolver)
+      try {
+        const nat = await safe('/ip/firewall/nat/print') as any[];
+        for (const proto of ['udp', 'tcp']) {
+          const c = `${commentTag}:dns-redirect-${proto}`;
+          const ex = (nat||[]).find((x:any)=>String(x.comment)===c);
+          if (!ex) await api.write('/ip/firewall/nat/add', [`=chain=dstnat`,`=protocol=${proto}`,`=src-address-list=${list}`,`=dst-port=53`,`=action=redirect`,`=to-ports=53`,`=comment=${c}`]);
+        }
+        results.steps.dnsRedirect = { ok:true };
+      } catch(e:any){ results.steps.dnsRedirect={ok:false,error:e.message}; }
+      // fast TCP reject before drop (better UX than timeout for blocked HTTPS/TCP)
       try {
         const fw = await safe('/ip/firewall/filter/print') as any[];
-        const dropId = String(((fw||[]).find((x:any)=>String(x.comment)===commentTag+':drop-other')||{})['.id']||'');
+        const ex = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':reject-tcp-fast');
+        if (!ex) {
+          await api.write('/ip/firewall/filter/add', [`=chain=forward`,`=protocol=tcp`,`=src-address-list=${list}`,`=action=reject`,`=reject-with=tcp-reset`,`=comment=${commentTag}:reject-tcp-fast`]);
+        }
+        results.steps.rejectTcpFast = { ok:true };
+      } catch(e:any){ results.steps.rejectTcpFast={ok:false,error:e.message}; }
+      // ordering: accept rules (dns + portal-fw) must sit above drop-other; reject-tcp-fast must sit before drop-other
+      try {
+        const fw = await safe('/ip/firewall/filter/print') as any[];
+        const drop = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':drop-other');
+        const dropId = String(drop?.['.id']||'');
         if (dropId) {
           const pfw = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':portal-fw');
           const dnsR = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':dns');
-          if (pfw?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${pfw['.id']}`, `=destination=${dropId}`]);
-          if (dnsR?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${dnsR['.id']}`, `=destination=${pfw?.['.id']||dropId}`]);
+          const rej = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':reject-tcp-fast');
+          if (rej?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${rej['.id']}`, `=destination=${dropId}`]);
+          if (pfw?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${pfw['.id']}`, `=destination=${rej?.['.id']||dropId}`]);
+          if (dnsR?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${dnsR['.id']}`, `=destination=${pfw?.['.id']||rej?.['.id']||dropId}`]);
         }
         results.steps.ordering = { ok:true };
       } catch(e:any){ results.steps.ordering={ok:false,error:e.message}; }
