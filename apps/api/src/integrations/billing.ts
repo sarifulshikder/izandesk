@@ -2132,6 +2132,44 @@ export async function processEnforcementOutbox() {
   }
 }
 
+/** Detect EXPIRED PPPoE users who are ONLINE but NOT restricted to walled-garden (real leak). */
+export async function runExpiredOnlineLeakAudit() {
+  return withSchedulerLock('expired-online-leak-audit', 10 * 60 * 1000, async () => {
+    const rows = (await pool.query(`
+      SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.router_id, s.walled_garden, s.suspension_stage,
+             ss.ip_address AS session_ip, ss.updated_at AS session_updated_at, nr.name AS router_name
+      FROM subscribers s
+      LEFT JOIN LATERAL (
+        SELECT status, ip_address, updated_at FROM subscriber_sessions x WHERE x.subscriber_id=s.id ORDER BY x.updated_at DESC LIMIT 1
+      ) ss ON true
+      LEFT JOIN network_routers nr ON nr.id=s.router_id
+      WHERE s.deleted_at IS NULL
+        AND UPPER(COALESCE(s.connection_type,''))='PPPOE'
+        AND s.status='EXPIRED'
+        AND UPPER(COALESCE(ss.status,''))='ONLINE'
+        AND COALESCE(s.walled_garden,false)=false
+        AND COALESCE(s.suspension_stage,'') <> 'WALLED_GARDEN'
+    `)).rows;
+    let notified = 0;
+    for (const r of rows) {
+      const key = `expired-online-leak:${r.id}:${r.session_ip || ''}`;
+      const exists = await pool.query(`SELECT id FROM system_notifications WHERE dedupe_key=$1 AND created_at > now() - interval '6 hours' LIMIT 1`, [key]).catch(() => ({ rows: [] as any[] }));
+      if (exists.rows[0]) continue;
+      await pool.query(`INSERT INTO system_notifications(type, severity, title, message, entity_type, entity_id, dedupe_key, payload)
+        VALUES('EXPIRED_PPP_ONLINE_UNRESTRICTED','warning',$1,$2,'subscriber',$3,$4,$5::jsonb)`,
+        [
+          `Expired PPPoE online (unrestricted): ${r.full_name || r.username || r.client_code}`,
+          `${r.full_name || r.username} (${r.client_code || r.id}) is EXPIRED but still ONLINE at ${r.session_ip || 'unknown IP'} on ${r.router_name || 'router'}. Expected walled-garden restriction was not detected.`,
+          r.id,
+          key,
+          JSON.stringify({ subscriber_id: r.id, username: r.username, session_ip: r.session_ip, router_id: r.router_id, router_name: r.router_name, status: r.status, suspension_stage: r.suspension_stage }),
+        ]).catch(() => {});
+      notified++;
+    }
+    return { ok: true, leaks: rows.length, notified };
+  });
+}
+
 /** Reseller auto-renew sweep: for resellers with auto_renew_enabled, renew
  *  subscribers whose validity expires within the configured window, paid
  *  from the reseller wallet at the wholesale (price-book or margin) rate.
@@ -2262,10 +2300,17 @@ export function startBillingScheduler() {
     } catch (e:any) { console.error('[ResellerAutoRenew] worker failed', e.message); }
   };
 
+  const runLeakAudit = async () => {
+    try {
+      await withSchedulerRun('expired-online-leak-audit', async () => await runExpiredOnlineLeakAudit());
+    } catch (e:any) { console.error('[LeakAudit] worker failed', e.message); }
+  };
+
   registerQueueHandler('billing', 'due-policy-sweep', run);
   registerQueueHandler('billing', 'enforcement-outbox', runOutbox);
   registerQueueHandler('billing', 'fup-enforcement-sweep', runFup);
   registerQueueHandler('billing', 'reseller-auto-renew-sweep', runAutoRenew);
+  registerQueueHandler('billing', 'expired-online-leak-audit', runLeakAudit);
   registerQueueHandler('billing', 'reactivate-subscriber', async (job) => {
     const subId = String(job.data?.subscriberId || '');
     if (subId) return await reactivateSubscriber(subId, job.data?.reason || 'queued reactivation');
@@ -2288,6 +2333,7 @@ export function startBillingScheduler() {
     void scheduleRecurringJob('billing', 'sched:due-policy-sweep', 'due-policy-sweep', 60 * 1000);
     void scheduleRecurringJob('billing', 'sched:fup-sweep', 'fup-enforcement-sweep', 30 * 60 * 1000);
     void scheduleRecurringJob('billing', 'sched:reseller-auto-renew', 'reseller-auto-renew-sweep', 60 * 60 * 1000);
+    void scheduleRecurringJob('billing', 'sched:expired-online-leak-audit', 'expired-online-leak-audit', 10 * 60 * 1000);
     void scheduleRecurringJob('messaging', 'sched:messaging-sweep', 'messaging-sweep', 10 * 60 * 1000);
     return;
   }
@@ -2302,6 +2348,8 @@ export function startBillingScheduler() {
   setInterval(runFup, 30 * 60 * 1000); // FUP enforcement sweep
   setTimeout(runAutoRenew, 90000);
   setInterval(runAutoRenew, 60 * 60 * 1000); // reseller auto-renewals hourly
+  setTimeout(runLeakAudit, 120000);
+  setInterval(runLeakAudit, 10 * 60 * 1000); // detect expired PPPoE users online without restriction
 }
 
 /** Normalize a phone number to its last 10 digits for payer matching. */

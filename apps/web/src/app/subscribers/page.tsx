@@ -797,6 +797,9 @@ This account was found automatically on a router (it is not billed yet). Confirm
                       <span className={`badge ${statusBadge(r.status)}`}>{r.status}</span>
                       {onlineIds.has(String(r.id)) ? <span className="badge badge-success" title="Connected in MikroTik (/ppp/active)">Online</span> : <span className="badge badge-secondary" title="Not connected in MikroTik">Offline</span>}
                       {(r.walled_garden || String(r.suspension_stage || '').toUpperCase() === 'WALLED_GARDEN') && <span className="badge badge-warning" title="Restricted: portal-only; pay online to restore">Walled</span>}
+                      {r.drift_state === 'EXPIRED_ONLINE_UNRESTRICTED' && <span className="badge badge-danger" title="Expired but online without walled-garden restriction (real leak)">Leak</span>}
+                      {r.drift_state === 'EXPIRED_ONLINE_WALLED' && <span className="badge badge-warning" title="Expired and online, but restricted to walled garden (expected)">Expired+Walled</span>}
+                      {r.drift_state === 'ACTIVE_ONLINE_WALLED' && <span className="badge badge-warning" title="Active but still in walled garden/profile drift">Active+Walled</span>}
                       {r.fup_exceeded && <span className="badge badge-warning">FUP Throttled</span>}
                       {r.auto_discovered && <span className="badge badge-warning" title="Found automatically on a router — confirm before normal billing applies">Auto-found</span>}
                     </div></td>

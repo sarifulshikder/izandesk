@@ -1236,6 +1236,13 @@ router.post('/captive/provision-router', asyncHandler(async (req, res) => {
 }));
 
 
+router.get('/provision-logs', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '20'), 10) || 20));
+  const r = await pool.query(`SELECT l.*, s.full_name, s.client_code FROM billing_suspension_logs l LEFT JOIN subscribers s ON s.id=l.subscriber_id ORDER BY l.created_at DESC LIMIT $1`, [limit]);
+  res.json({ ok: true, data: r.rows });
+}));
+
 router.post('/walled-garden/provision-all', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   const routers = (await pool.query("SELECT * FROM network_routers WHERE integration_mode IN ('API','REST') AND is_enabled=true ORDER BY name ASC")).rows;

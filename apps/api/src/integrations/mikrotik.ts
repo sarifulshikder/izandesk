@@ -1404,6 +1404,53 @@ export async function mikrotikDisconnectPppUser(r: RouterRow, username: string) 
 
 /** Read the effective PPP profile/secret rate-limit for one subscriber.
  *  RouterOS stores it as rx/tx (upload/download) in Mbps. */
+export async function mikrotikPppUserState(r: RouterRow, username: string): Promise<any> {
+  const mode = String(r?.integration_mode || 'API').toUpperCase();
+  const out: any = { ok: true, mode, username, secret: null, active: null, profile: null, queue: null, address_lists: [] };
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const [secrets, active, queues, lists] = await Promise.all([
+      restFetch(o, '/ppp/secret').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/secret'); throw e; }),
+      restFetch(o, '/ppp/active').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/active'); throw e; }),
+      restFetch(o, '/queue/simple').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/queue/simple'); throw e; }).catch(() => []),
+      restFetch(o, '/ip/firewall/address-list').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ip/firewall/address-list'); throw e; }).catch(() => []),
+    ]);
+    out.secret = (Array.isArray(secrets) ? secrets : []).find((x: any) => String(x.name) === username) || null;
+    out.active = (Array.isArray(active) ? active : []).find((x: any) => String(x.name) === username) || null;
+    out.queue = (Array.isArray(queues) ? queues : []).find((x: any) => String(x.name || '').includes(`<pppoe-${username}>`) || String(x.name || '') === `<pppoe-${username}>`) || null;
+    const ip = String(out.active?.address || '');
+    out.address_lists = (Array.isArray(lists) ? lists : []).filter((x: any) => ip && String(x.address || '') === ip).map((x: any) => ({ list: x.list, address: x.address, comment: x.comment, dynamic: x.dynamic, disabled: x.disabled }));
+    const profName = String(out.secret?.profile || out.active?.profile || '');
+    if (profName) {
+      const profiles: any = await restFetch(o, '/ppp/profile').catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, '/ppp/profile'); throw e; }).catch(() => []);
+      out.profile = (Array.isArray(profiles) ? profiles : []).find((x: any) => String(x.name) === profName) || null;
+    }
+    return out;
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let ok = true;
+  try {
+    const [secrets, active, queues, lists] = await Promise.all([
+      rosPrint(api, '/ppp/secret/print'),
+      rosPrint(api, '/ppp/active/print'),
+      rosPrint(api, '/queue/simple/print').catch(() => []),
+      rosPrint(api, '/ip/firewall/address-list/print').catch(() => []),
+    ]);
+    out.secret = (Array.isArray(secrets) ? secrets : []).find((x: any) => String(x.name) === username) || null;
+    out.active = (Array.isArray(active) ? active : []).find((x: any) => String(x.name) === username) || null;
+    out.queue = (Array.isArray(queues) ? queues : []).find((x: any) => String(x.name || '').includes(`<pppoe-${username}>`)) || null;
+    const ip = String(out.active?.address || '');
+    out.address_lists = (Array.isArray(lists) ? lists : []).filter((x: any) => ip && String(x.address || '') === ip).map((x: any) => ({ list: x.list, address: x.address, comment: x.comment, dynamic: x.dynamic, disabled: x.disabled }));
+    const profName = String(out.secret?.profile || '');
+    if (profName) {
+      const profiles = await rosPrint(api, '/ppp/profile/print').catch(() => []);
+      out.profile = (Array.isArray(profiles) ? profiles : []).find((x: any) => String(x.name) === profName) || null;
+    }
+  } catch (e: any) { ok = false; out.ok = false; out.error = String(e?.message || e); }
+  finally { await releaseMikrotikApi(r, api, ok, 'API'); }
+  return out;
+}
+
 export async function mikrotikPppPlan(r: RouterRow, username: string): Promise<{ down: number | null; up: number | null }> {
   const mode = String(r?.integration_mode || 'API').toUpperCase();
   let secret: any = null;

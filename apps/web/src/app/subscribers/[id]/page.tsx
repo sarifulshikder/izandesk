@@ -36,6 +36,9 @@ export default function Subscriber360Page() {
   const [ledger, setLedger] = useState<any>(null);
   const [onuRows, setOnuRows] = useState<any[]>([]);
   const [diag, setDiag] = useState<any>(null);
+  const [routerState, setRouterState] = useState<any>(null);
+  const [routerStateBusy, setRouterStateBusy] = useState(false);
+  const [fixBusy, setFixBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   // recharge & activate (created-EXPIRED / expired)
@@ -96,6 +99,37 @@ export default function Subscriber360Page() {
     finally { setLoading(false); }
   }, [token, id]);
   useEffect(() => { void load(); }, [load]);
+
+  const loadRouterState = async () => {
+    if (!token || !id) return;
+    setRouterStateBusy(true);
+    try {
+      const r = await apiFetch<any>(`/api/subscribers/${id}/router-state`, {}, token);
+      setRouterState(r);
+    } catch (e: any) {
+      setRouterState({ ok: false, error: e?.message || String(e) });
+    } finally {
+      setRouterStateBusy(false);
+    }
+  };
+
+  const fixDrift = async () => {
+    if (!token || !id) return;
+    if (!confirm('Re-apply provisioning for this subscriber based on current IzanDesk state?')) return;
+    setFixBusy(true); setRechargeMsg(null); setErr(null);
+    try {
+      const r = await apiFetch<any>(`/api/subscribers/${id}/fix-drift`, { method: 'POST', body: JSON.stringify({}) }, token);
+      const prov = r?.result?.results || {};
+      const bits = [prov.router?.ok ? 'router synced' : '', prov.router_disconnect?.ok ? 'session disconnected' : '', prov.radius_sync?.ok ? 'radius synced' : '', prov.coa?.ok ? 'CoA sent' : ''].filter(Boolean).join(', ');
+      setRechargeMsg(`Drift fix applied.${bits ? ` ${bits}.` : ''}`);
+      await load();
+      await loadRouterState();
+    } catch (e: any) {
+      setErr(e?.message || 'Failed to fix drift');
+    } finally {
+      setFixBusy(false);
+    }
+  };
 
   const recharge = async () => {
     if (!token || !id) return;
@@ -252,6 +286,54 @@ export default function Subscriber360Page() {
           <KV k="Profile status" v={kyc?.overall_status || kyc?.status || '-'} />
           <KV k="Service type" v={kyc?.service_type || '-'} /><KV k="Identity type" v={kyc?.identity_type || '-'} />
           <KV k="Documents" v={String((kyc?.documents||[]).length)} />
+        </div>
+      </div>
+
+      <div className="card p-3">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <h2 className="font-semibold text-sm flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Router Truth (PPPoE)</h2>
+          <div className="flex items-center gap-2">
+            <button onClick={loadRouterState} disabled={routerStateBusy} className="btn btn-outline btn-sm">{routerStateBusy ? 'Checking...' : 'Check router'}</button>
+            {canRechargeAdmin && <button onClick={fixDrift} disabled={fixBusy} className="btn btn-outline btn-sm">{fixBusy ? 'Fixing...' : 'Fix drift'}</button>}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="rounded-lg border border-border bg-muted/10 p-3 space-y-1.5">
+            <div className="font-semibold text-foreground">Expected (IzanDesk)</div>
+            <KV k="Status" v={<span className={`badge ${badge(d.status)}`}>{d.status || '-'}</span>} />
+            <KV k="Suspension stage" v={d.suspension_stage || 'NONE'} />
+            <KV k="Walled garden" v={d.walled_garden ? 'Yes' : 'No'} />
+            <KV k="Provisioning" v={d.provisioning_mode || '-'} />
+            <KV k="Router" v={d.router_name || d.router_id || '-'} />
+            <KV k="Username" v={<span className="font-mono">{d.username || '-'}</span>} />
+          </div>
+          <div className="rounded-lg border border-border bg-muted/10 p-3 space-y-1.5">
+            <div className="font-semibold text-foreground">Live (MikroTik)</div>
+            {!routerState && <div className="text-muted-foreground">Click “Check router” to compare live MikroTik state.</div>}
+            {routerState && !routerState.ok && <div className="text-danger">{String(routerState.error || routerState.message || 'Could not read router state')}</div>}
+            {routerState?.ok && (() => {
+              const st = routerState.state || {};
+              const secret = st.secret || {};
+              const active = st.active || {};
+              const profile = st.profile || {};
+              const lists = Array.isArray(st.address_lists) ? st.address_lists : [];
+              const queue = st.queue || null;
+              const expectedWalled = !!d.walled_garden || String(d.suspension_stage||'').toUpperCase()==='WALLED_GARDEN' || String(d.status||'').toUpperCase()==='EXPIRED';
+              const actualProfile = String(secret.profile || active.profile || '-');
+              const actualLists = lists.map((x:any)=>x.list).filter(Boolean).join(', ') || '-';
+              const drift = (expectedWalled && actualProfile !== 'izn-walled-garden') || (!expectedWalled && String(d.status||'').toUpperCase()==='ACTIVE' && actualProfile === 'izn-walled-garden');
+              return <>
+                <KV k="Secret profile" v={<span className={drift ? 'text-danger font-semibold' : ''}>{actualProfile}</span>} />
+                <KV k="Secret disabled" v={String(secret.disabled ?? '-')} />
+                <KV k="Active session" v={active?.name ? <span className="text-success font-medium">ONLINE ({active.address || '-'})</span> : <span className="text-muted-foreground">Offline</span>} />
+                <KV k="Active uptime" v={active?.uptime || '-'} />
+                <KV k="Address lists" v={<span className="font-mono">{actualLists}</span>} />
+                <KV k="Queue" v={queue?.['max-limit'] || queue?.max_limit || (queue?.name ? 'present' : '-')} />
+                <KV k="Profile rate" v={profile?.['rate-limit'] || profile?.rate_limit || '-'} />
+                <KV k="Drift" v={drift ? <span className="badge badge-danger">Mismatch</span> : <span className="badge badge-success">Looks aligned</span>} />
+              </>;
+            })()}
+          </div>
         </div>
       </div>
 

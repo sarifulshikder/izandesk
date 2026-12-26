@@ -25,6 +25,8 @@ export default function RoutersPage() {
   // MikroTik import
   const [importRouter, setImportRouter] = useState<any>(null);
   const [importType, setImportType] = useState<string>('ppp-secrets');
+  const [provLogs, setProvLogs] = useState<any[]>([]);
+  const [provLogsBusy, setProvLogsBusy] = useState(false);
   const [importItems, setImportItems] = useState<any[]>([]);
   const [importSelected, setImportSelected] = useState<Record<string, boolean>>({});
   const [importLoading, setImportLoading] = useState(false);
@@ -108,7 +110,18 @@ export default function RoutersPage() {
     try {
       const r = await apiFetch<any>('/api/billing/walled-garden/provision-all', { method: 'POST', body: JSON.stringify({}) }, token);
       alert(`Provisioned ${r.count || 0} router(s).`);
+      void loadProvLogs();
     } catch (e:any) { setError(e.message || 'Failed to provision routers'); }
+  };
+
+  const loadProvLogs = async () => {
+    if (!token) return;
+    setProvLogsBusy(true);
+    try {
+      const r = await apiFetch<any>('/api/billing/provision-logs?limit=12', {}, token);
+      setProvLogs(Array.isArray(r?.data) ? r.data : []);
+    } catch { /* ignore */ }
+    finally { setProvLogsBusy(false); }
   };
 
   const openImport = (rtr: any) => {
@@ -191,8 +204,25 @@ export default function RoutersPage() {
       <div className="card p-3">
         <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
           <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>All routers <span className="text-xs font-normal text-muted-foreground">({routers.length})</span></h2>
-          <button onClick={provisionAllWalledGarden} className="btn btn-outline btn-sm"><ShieldCheck className="w-3.5 h-3.5"/>Provision Walled/Expired (All)</button>
+          <div className="flex items-center gap-2">
+            <button onClick={loadProvLogs} className="btn btn-outline btn-sm">{provLogsBusy ? 'Loading...' : 'Provision Logs'}</button>
+            <button onClick={provisionAllWalledGarden} className="btn btn-outline btn-sm"><ShieldCheck className="w-3.5 h-3.5"/>Provision Walled/Expired (All)</button>
+          </div>
         </div>
+        {provLogs.length > 0 && (
+          <div className="mb-3 rounded-lg border border-border bg-muted/10 p-2">
+            <div className="text-xs font-semibold mb-1">Recent provisioning/enforcement logs</div>
+            <div className="space-y-1 max-h-40 overflow-auto">
+              {provLogs.map((l:any) => (
+                <div key={l.id} className="text-[10px] text-muted-foreground flex gap-2">
+                  <span className="whitespace-nowrap">{new Date(l.created_at).toLocaleString()}</span>
+                  <span className="font-medium text-foreground">{l.action}</span>
+                  <span className="truncate">{l.reason || ''}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="space-y-3 max-h-[760px] overflow-auto">
           {routers.map(r => {
             const m = String(r.integration_mode||'API').toUpperCase();

@@ -15,7 +15,7 @@ import crypto = require('crypto');
 import { parseWorkbookRows } from '../integrations/excel';
 import PDFDocument = require('pdfkit');
 import { hashPassword, verifyPassword, generateNtPasswordHash, isHashed, sanitizePassword } from '../utils/password';
-import { mikrotikPing, mikrotikPppPlan, mikrotikRemovePppSecret } from '../integrations/mikrotik';
+import { mikrotikPing, mikrotikPppPlan, mikrotikPppUserState, mikrotikRemovePppSecret } from '../integrations/mikrotik';
 import { ensureSubscriberStaticIp } from './ipam';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
@@ -433,14 +433,26 @@ const FROM_SQL = `
   LEFT JOIN distribution_boxes d ON d.id=s.distribution_box_id
   LEFT JOIN network_routers nr ON nr.id=s.router_id
   LEFT JOIN resellers rs ON rs.id=s.reseller_id
-  LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id`;
+  LEFT JOIN subscriber_billing_settings sbs ON sbs.subscriber_id=s.id
+  LEFT JOIN LATERAL (
+    SELECT status AS live_status, ip_address AS live_ip, updated_at AS live_seen_at
+    FROM subscriber_sessions ss WHERE ss.subscriber_id=s.id ORDER BY ss.updated_at DESC LIMIT 1
+  ) slive ON true`;
 
 const LIST_SELECT = `
   SELECT s.*, a.name as area_name, z.name as zone_name, d.name as distribution_box_name, d.code as distribution_box_code,
          nr.name as router_name, nr.integration_mode as router_integration_mode,
          rs.name as reseller_name, rs.code as reseller_code,
          COALESCE(sbs.billing_mode,'POSTPAID') as billing_mode, sbs.permanent_discount, sbs.invoice_due_day,
-         sbs.grace_days as billing_grace_days, sbs.tax_profile_id, sbs.auto_renew
+         sbs.grace_days as billing_grace_days, sbs.tax_profile_id, sbs.auto_renew,
+         slive.live_status, slive.live_ip, slive.live_seen_at,
+         CASE
+           WHEN UPPER(COALESCE(s.connection_type,''))='PPPOE' AND s.status='EXPIRED' AND UPPER(COALESCE(slive.live_status,''))='ONLINE'
+             THEN CASE WHEN COALESCE(s.walled_garden,false)=true OR s.suspension_stage IN ('WALLED_GARDEN','ISOLATED') THEN 'EXPIRED_ONLINE_WALLED' ELSE 'EXPIRED_ONLINE_UNRESTRICTED' END
+           WHEN UPPER(COALESCE(s.connection_type,''))='PPPOE' AND s.status='ACTIVE' AND UPPER(COALESCE(slive.live_status,''))='ONLINE' AND COALESCE(s.walled_garden,false)=true
+             THEN 'ACTIVE_ONLINE_WALLED'
+           ELSE NULL
+         END AS drift_state
   ${FROM_SQL}`;
 
 function buildFilters(req: any, bizToday: string) {
@@ -2327,6 +2339,37 @@ router.get('/:id/diagnostics', asyncHandler(async (req, res) => {
     evidence: buildEvidenceText(sub, session, effectivePlan, quality, probes, routerCtx),
     fetched_at: new Date().toISOString(),
   });
+}));
+
+/** Live MikroTik PPP truth for operator debugging (secret/profile/active/queue/address-lists). */
+router.get('/:id/router-state', asyncHandler(async (req, res) => {
+  if (!(await assertSubscriberOwnership(req, res, String(req.params.id)))) return;
+  const id = String(req.params.id);
+  const sub = (await pool.query('SELECT id, username, router_id, status, suspension_stage, walled_garden, provisioning_mode, connection_type FROM subscribers WHERE id=$1', [id])).rows[0];
+  if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
+  const router = sub.router_id ? (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0] : null;
+  if (!router) return res.status(422).json({ ok: false, message: 'No router assigned to this subscriber' });
+  if (!sub.username) return res.status(422).json({ ok: false, message: 'Subscriber has no PPP username' });
+  const state = await mikrotikPppUserState(router, String(sub.username));
+  res.json({ ok: true, subscriber: { id: sub.id, username: sub.username, status: sub.status, suspension_stage: sub.suspension_stage, walled_garden: sub.walled_garden, provisioning_mode: sub.provisioning_mode }, router: { id: router.id, name: router.name, host: router.host }, state, fetched_at: new Date().toISOString() });
+}));
+
+/** Re-apply provisioning for the subscriber's current state (drift fix). */
+router.post('/:id/fix-drift', asyncHandler(async (req, res) => {
+  if (!(await assertSubscriberOwnership(req, res, String(req.params.id)))) return;
+  const role = String((req as any).user?.role || '');
+  if (!['SUPER_ADMIN','BILLING_OPERATOR'].includes(role)) return res.status(403).json({ message: 'Forbidden' });
+  const id = String(req.params.id);
+  const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [id])).rows[0];
+  if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
+  const status = String(sub.status || '').toUpperCase();
+  const walled = !!sub.walled_garden || ['WALLED_GARDEN'].includes(String(sub.suspension_stage || '').toUpperCase()) || status === 'EXPIRED';
+  const desired: any = walled
+    ? { status: status === 'ACTIVE' ? 'ACTIVE' : 'EXPIRED', stage: status === 'ACTIVE' ? 'WALLED_GARDEN' : (sub.suspension_stage || 'WALLED_GARDEN'), walled_garden: true, captive: 'expired', reason: 'Manual drift fix: reapply restricted state', sendCoa: true, coaAction: 'COA' }
+    : { status: status || 'ACTIVE', stage: sub.suspension_stage || 'NONE', walled_garden: false, reason: 'Manual drift fix: reapply current state', sendCoa: true, coaAction: status === 'ACTIVE' ? 'DISCONNECT' : 'COA' };
+  const result = await applyProvisioningState(id, desired);
+  await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_FIX_DRIFT', entity_type: 'subscriber', entity_id: id, details: { status, desired, ok: (result as any)?.ok } });
+  res.json({ ok: true, desired, result });
 }));
 
 /** On-demand latency/jitter/loss from the NAS to the subscriber and upstreams. */
