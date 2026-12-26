@@ -75,7 +75,7 @@ export default function SystemUpdatePage() {
       <div className="card p-4 space-y-3">
         <div className="font-medium">Apply update bundle</div>
         <p className="text-sm text-muted-foreground">Paste a prebuilt app bundle <code className="px-1 py-0.5 rounded bg-muted text-foreground">.tar.gz</code> URL (contains the IzanDesk app tree). The bundle is extracted over <code className="px-1 py-0.5 rounded bg-muted text-foreground">/app</code> (node_modules preserved), then <code className="px-1 py-0.5 rounded bg-muted text-foreground">api/web/caddy</code> restart.</p>
-        <input className="input w-full" placeholder="https://.../izandesk-app-bundle.tar.gz" value={url} onChange={e => setUrl(e.target.value)} />
+        <input className="form-control w-full" placeholder="https://.../izandesk-app-bundle.tar.gz" value={url} onChange={e => setUrl(e.target.value)} />
         <button className="btn btn-primary" onClick={apply} disabled={applying || !url.trim()}>{applying ? 'Applying...' : 'Apply Update'}</button>
       </div>
     </div>
