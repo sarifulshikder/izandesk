@@ -1236,6 +1236,21 @@ router.post('/captive/provision-router', asyncHandler(async (req, res) => {
 }));
 
 
+router.post('/walled-garden/provision-all', asyncHandler(async (req, res) => {
+  if (!requireBillingRole(req, res)) return;
+  const routers = (await pool.query("SELECT * FROM network_routers WHERE integration_mode IN ('API','REST') AND is_enabled=true ORDER BY name ASC")).rows;
+  const out: any[] = [];
+  for (const router of routers) {
+    const base = String((req.body || {}).portal_base_url || process.env.CAPTIVE_PORTAL_BASE_URL || process.env.WALLED_GARDEN_PORTAL_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const expired = await mikrotikProvisionWalledGardenRedirect(router, { addressList: 'izn-expired', portalUrl: `${base}/expired`, tag: 'IzanDesk-Expired' }).catch((e: any) => ({ ok: false, error: e.message }));
+    const walled = await mikrotikProvisionWalledGardenRedirect(router, { addressList: 'izn-walled-garden', portalUrl: `${base}/walled-garden`, tag: 'IzanDesk-WalledGarden' }).catch((e: any) => ({ ok: false, error: e.message }));
+    out.push({ router_id: router.id, name: router.name, host: router.host, expired, walled });
+  }
+  await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES(NULL,'WALLED_GARDEN_PROVISION_ALL',NULL,$1,$2::jsonb,$3)`,
+    ['Provisioned walled-garden+expired redirect rules on all API/REST routers', JSON.stringify({ count: out.length, results: out }), (req as any).user?.email || 'user']).catch(() => {});
+  res.json({ ok: true, count: out.length, results: out });
+}));
+
 router.get('/invoices/:id/html', asyncHandler(async (req, res) => {
   if (!verifyInvoiceToken(req.params.id, String(req.query.token || ''))) return res.status(401).send('Invalid or expired invoice link');
   const inv = await getInvoiceWithItems(req.params.id);

@@ -102,6 +102,15 @@ export default function RoutersPage() {
     } catch(e:any){ setError(e.message || 'Failed to provision walled-garden rules'); }
   };
 
+  const provisionAllWalledGarden = async () => {
+    if (!token) return;
+    if (!confirm('Provision walled-garden + expired redirect rules on all enabled API/REST routers?')) return;
+    try {
+      const r = await apiFetch<any>('/api/billing/walled-garden/provision-all', { method: 'POST', body: JSON.stringify({}) }, token);
+      alert(`Provisioned ${r.count || 0} router(s).`);
+    } catch (e:any) { setError(e.message || 'Failed to provision routers'); }
+  };
+
   const openImport = (rtr: any) => {
     setImportRouter(rtr);
     setImportType('ppp-secrets');
@@ -180,7 +189,10 @@ export default function RoutersPage() {
       </div>
 
       <div className="card p-3">
-        <h2 className="font-bold mb-3 flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>All routers <span className="text-xs font-normal text-muted-foreground">({routers.length})</span></h2>
+        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+          <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>All routers <span className="text-xs font-normal text-muted-foreground">({routers.length})</span></h2>
+          <button onClick={provisionAllWalledGarden} className="btn btn-outline btn-sm"><ShieldCheck className="w-3.5 h-3.5"/>Provision Walled/Expired (All)</button>
+        </div>
         <div className="space-y-3 max-h-[760px] overflow-auto">
           {routers.map(r => {
             const m = String(r.integration_mode||'API').toUpperCase();

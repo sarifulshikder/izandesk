@@ -427,7 +427,9 @@ This account was found automatically on a router (it is not billed yet). Confirm
           note: renewForm.note || undefined,
         }),
       }, token);
-      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${displayDate(r.old_expiry_date)} → ${displayDate(r.expiry_date)} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.`);
+      const prov = r.reactivation?.results || r.results || null;
+      const provBits = prov ? [prov.router_disconnect?.ok ? 'session disconnected' : (prov.router_disconnect ? 'session disconnect failed' : ''), prov.router?.ok ? 'router synced' : '', prov.radius_sync?.ok ? 'radius synced' : '', prov.coa?.ok ? 'CoA sent' : ''].filter(Boolean).join(', ') : '';
+      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${displayDate(r.old_expiry_date)} → ${displayDate(r.expiry_date)} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.${provBits ? ` Provisioning: ${provBits}.` : ''}`);
       setRenewTarget(null);
       await load();
       if (detail?.id === renewTarget.id) await openDetail(detail.id);
@@ -668,6 +670,9 @@ This account was found automatically on a router (it is not billed yet). Confirm
             <Clock3 className="w-3 h-3" /> Expiring in {expiringDays} days <X className="w-3 h-3" />
           </button>
         )}
+        <button onClick={async()=>{ try{ const r=await apiFetch<any>('/api/reports/expired-online-pppoe',{},token!); const rows=r.data||[]; alert(rows.length? ('Expired PPPoE currently online:\n\n'+rows.map((x:any)=>`${x.full_name} (${x.username}) - ${x.suspension_stage||'EXPIRED'} @ ${x.session_ip||'-'} ${x.router_name||''}`).join('\n')) : 'No expired PPPoE users currently online.'); }catch(e:any){ setError(String((e as any)?.message||e));} }} className="filter-chip inline-flex items-center gap-1" title="Audit: expired PPPoE users currently online">
+          <Clock3 className="w-3 h-3" /> Expired Online
+        </button>
         {selectedIds.length > 0 && (
           <>
             <span className="toolbar-divider" />
