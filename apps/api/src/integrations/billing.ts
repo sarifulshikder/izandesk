@@ -458,6 +458,12 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
             (results.captive_cleared as any[]).push({ list: l, by_comment: rc });
           }
         }
+        // For ROUTER-mode PPPoE, secret/profile changes do not update an
+        // already-active session's rate-limit/queue. Disconnect so reconnect
+        // applies the restored (or restricted/walled) profile immediately.
+        if (effective.username && (desired.sendCoa !== false)) {
+          results.router_disconnect = await mikrotikDisconnectPppUser(router, String(effective.username)).catch((e: any) => ({ ok: false, error: e.message }));
+        }
       }
     } catch (e:any) { results.router = { ok:false, error: e.message }; }
   }
