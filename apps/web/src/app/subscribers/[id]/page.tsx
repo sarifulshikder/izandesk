@@ -33,6 +33,8 @@ export default function Subscriber360Page() {
   const [kyc, setKyc] = useState<any>(null);
   const [telemetryHist, setTelemetryHist] = useState<any[]>([]);
   const [ledger, setLedger] = useState<any>(null);
+  const [onuRows, setOnuRows] = useState<any[]>([]);
+  const [diag, setDiag] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   // recharge & activate (created-EXPIRED / expired)
@@ -49,7 +51,7 @@ export default function Subscriber360Page() {
     if (!token || !id) return;
     setLoading(true); setErr(null);
     try {
-      const [sub, fl, hist, eq, cm, kp, th] = await Promise.all([
+      const [sub, fl, hist, eq, cm, kp, th, dg] = await Promise.all([
         apiFetch<any>(`/api/subscribers/${id}`, {}, token),
         apiFetch<any>(`/api/billing/fup/logs?subscriber_id=${id}`, {}, token).catch(()=>({data:[]})),
         apiFetch<any>(`/api/subscribers/${id}/history`, {}, token).catch(()=>({data:{status_changes:[]}})),
@@ -57,8 +59,10 @@ export default function Subscriber360Page() {
         apiFetch<any>(`/api/subscriber-communications/subscriber/${id}?limit=50`, {}, token).catch(()=>({data:[]})),
         apiFetch<any>(`/api/kyc/profiles/${id}`, {}, token).catch(()=>({data:null})),
         apiFetch<any>(`/api/subscribers/${id}/telemetry-history?hours=24`, {}, token).catch(()=>({data:[]})),
+        apiFetch<any>(`/api/subscribers/${id}/diagnostics?fresh=1`, {}, token).catch(()=>null),
       ]);
-      setD(sub); setFupLogs(fl?.data||[]); setHistory(hist?.data?.status_changes||[]); setEquipment(eq?.data||[]); setComms(cm?.data||[]); setKyc(kp?.data||null); setTelemetryHist(th?.data||[]);
+      const eqRows = eq?.data||[];
+      setD(sub); setFupLogs(fl?.data||[]); setHistory(hist?.data?.status_changes||[]); setEquipment(eqRows); setComms(cm?.data||[]); setKyc(kp?.data||null); setTelemetryHist(th?.data||[]); setDiag(dg);
       const ea = sub?.expiry_at ? new Date(sub.expiry_at) : null;
       if (ea && !Number.isNaN(ea.getTime())) {
         const pad=(n:number)=>String(n).padStart(2,'0');
@@ -68,6 +72,21 @@ export default function Subscriber360Page() {
         setExpiryEdit((prev)=>prev || `${String(sub.expiry_date).slice(0,10)}T23:59`);
       }
       try { const lg = await apiFetch<any>(`/api/subscribers/${id}/ledger`, {}, token); setLedger(lg?.data || null); } catch { setLedger(null); }
+      // Best-effort ONU enrichment: match by linked onu_id, then MAC/serial.
+      try {
+        const onuList = await apiFetch<any>('/api/olt/onus', {}, token).catch(()=>({data:[]}));
+        const all = Array.isArray(onuList?.data) ? onuList.data : [];
+        const wantedIds = new Set(eqRows.map((e:any)=>String(e.onu_id||'')).filter(Boolean));
+        const wantedMacs = new Set(eqRows.map((e:any)=>String(e.mac_address||'').toLowerCase()).filter(Boolean));
+        const wantedSerials = new Set(eqRows.map((e:any)=>String(e.serial_number||'').toLowerCase()).filter(Boolean));
+        const matched = all.filter((o:any) => wantedIds.has(String(o.id||'')) || (o.mac_address && wantedMacs.has(String(o.mac_address).toLowerCase())) || (o.serial_number && wantedSerials.has(String(o.serial_number).toLowerCase())));
+        // fallback: match by subscriber username/name in ONU name field
+        const uname = String(sub?.username || '').toLowerCase();
+        const byName = uname ? all.filter((o:any) => String(o.name||'').toLowerCase() === uname || String(o.name||'').toLowerCase().includes(String(sub?.full_name||'').toLowerCase())) : [];
+        const uniq = new Map<string, any>();
+        for (const o of [...matched, ...byName]) uniq.set(String(o.id), o);
+        setOnuRows([...uniq.values()]);
+      } catch { setOnuRows([]); }
     } catch (e: any) { setErr(e.message || 'Failed to load subscriber'); }
     finally { setLoading(false); }
   }, [token, id]);
@@ -113,8 +132,14 @@ export default function Subscriber360Page() {
   if (err) return <div className="p-6"><div className="alert alert-danger mb-3">{err}</div><Link href="/subscribers" className="btn btn-outline"><ArrowLeft className="w-4 h-4"/>Back</Link></div>;
   if (!d) return <div className="p-6">Subscriber not found.</div>;
 
+  const liveSession = diag?.session || null;
+  const liveIp = d.ip_address || liveSession?.ip_address || liveSession?.address || diag?.ip_address || '-';
+  const liveMac = d.mac_address || liveSession?.mac_address || liveSession?.caller_id || diag?.mac_address || '-';
+  const hasTraffic = telemetryHist.some((p:any) => Number(p.rx_bps||0) > 0 || Number(p.tx_bps||0) > 0 || Number(p.rx_bytes||0) > 0 || Number(p.tx_bytes||0) > 0);
+  const onuDisplay = onuRows.length > 0 ? onuRows : [];
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div>
           <Link href="/subscribers" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3"/>Back to subscribers</Link>
@@ -191,55 +216,91 @@ export default function Subscriber360Page() {
       )}
       {rechargeMsg && <div className="alert alert-success text-xs">{rechargeMsg}</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><User className="w-4 h-4 text-primary"/>Profile</h2>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><User className="w-4 h-4 text-primary"/>Profile</h2>
           <KV k="Username" v={<span className="font-mono text-xs">{d.username || '-'}</span>} />
           <KV k="Phone" v={d.phone || '-'} /><KV k="Email" v={d.email || '-'} />
           <KV k="Address" v={d.address || '-'} /><KV k="Area/District" v={[d.area_name, d.thana||d.upazila, d.district].filter(Boolean).join(', ') || '-'} />
           <KV k="NID" v={d.nid_number || '-'} /><KV k="Created" v={fmtDate(d.created_at)} />
         </div>
-        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><Wifi className="w-4 h-4 text-primary"/>Connection</h2>
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Wifi className="w-4 h-4 text-primary"/>Connection</h2>
           <KV k="Type" v={d.connection_type || '-'} /><KV k="Provisioning" v={d.provisioning_mode || 'RADIUS'} />
-          <KV k="IP" v={<span className="font-mono text-xs">{d.ip_address || '-'}</span>} /><KV k="MAC" v={<span className="font-mono text-xs">{d.mac_address || '-'}</span>} />
-          <KV k="Router" v={d.router_name || d.router_id || '-'} /><KV k="Distribution Box" v={d.distribution_box_name || d.distribution_box_code || '-'} />
+          <KV k="IP" v={<span className="font-mono text-xs">{liveIp}</span>} /><KV k="MAC" v={<span className="font-mono text-xs">{liveMac}</span>} />
+          <KV k="Router" v={d.router_name || d.router_id || '-'} /><KV k="Interface / Port" v={d.interface_port || liveSession?.interface || '-'} />
+          <KV k="Distribution Box" v={d.distribution_box_name || d.distribution_box_code || '-'} />
           <KV k="Coordinates" v={d.latitude && d.longitude ? `${d.latitude}, ${d.longitude}` : '-'} />
+          <KV k="Uptime" v={liveSession?.uptime_sec ? `${Math.floor(Number(liveSession.uptime_sec)/3600)}h ${Math.floor((Number(liveSession.uptime_sec)%3600)/60)}m` : '-'} />
         </div>
-        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Billing Settings</h2>
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Billing Settings</h2>
           <KV k="Mode" v={d.billing_settings?.billing_mode || d.billing_mode || 'POSTPAID'} />
           <KV k="Permanent discount" v={Number(d.billing_settings?.permanent_discount || 0) ? money(d.billing_settings.permanent_discount) : '-'} />
-          <KV k="Invoice due day" v={d.billing_settings?.invoice_due_day || 'Default (due in 7 days)'} />
+          <KV k="Invoice due day" v={d.billing_settings?.invoice_due_day || 'Default (7 days)'} />
           <KV k="Grace override" v={d.billing_settings?.grace_days ?? 'Policy default'} />
-          <KV k="Tax profile" v={d.billing_settings?.tax_profile_name ? `${d.billing_settings.tax_profile_name} (${d.billing_settings.tax_profile_rate}%)` : 'Per-subscriber tax %'} />
+          <KV k="Tax profile" v={d.billing_settings?.tax_profile_name ? `${d.billing_settings.tax_profile_name} (${d.billing_settings.tax_profile_rate}%)` : '-'} />
+          <KV k="Per-subscriber tax" v={d.tax_percent != null ? `${Number(d.tax_percent)}%` : '-'} />
           <KV k="Auto renew" v={d.billing_settings?.auto_renew ? 'Yes' : 'No'} />
         </div>
-        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><Package className="w-4 h-4 text-primary"/>Equipment ({equipment.length})</h2>
-          <div className="space-y-2 max-h-[260px] overflow-auto">{equipment.map((e:any)=><div key={e.id} className="p-2 rounded-lg border border-border bg-muted/20 text-xs"><div className="font-medium">{e.equipment_type || 'Equipment'} {e.serial_number ? `• ${e.serial_number}` : ''}</div><div className="text-muted-foreground">{e.mac_address || ''} {e.status ? `• ${e.status}` : ''}</div></div>)}{!equipment.length && <div className="text-xs text-muted-foreground">No equipment.</div>}</div>
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Package className="w-4 h-4 text-primary"/>Equipment ({equipment.length})</h2>
+          <div className="space-y-1.5 max-h-[220px] overflow-auto">{equipment.map((e:any)=><div key={e.id} className="p-2 rounded-md border border-border bg-muted/20 text-[11px] leading-5"><div className="font-medium">{e.equipment_type || 'Equipment'} {e.serial_number ? `• ${e.serial_number}` : ''}</div><div className="text-muted-foreground">{e.mac_address || '-'} {e.status ? `• ${e.status}` : ''}{e.onu_id ? ` • ONU linked` : ''}</div></div>)}{!equipment.length && <div className="text-xs text-muted-foreground">No equipment.</div>}</div>
         </div>
-        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>KYC</h2>
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>KYC</h2>
           <KV k="Profile status" v={kyc?.overall_status || kyc?.status || '-'} />
           <KV k="Service type" v={kyc?.service_type || '-'} /><KV k="Identity type" v={kyc?.identity_type || '-'} />
-          <div className="text-xs text-muted-foreground mt-2">Documents: {(kyc?.documents||[]).length}</div>
+          <KV k="Documents" v={String((kyc?.documents||[]).length)} />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><MessageSquare className="w-4 h-4 text-primary"/>Communications ({comms.length})</h2>
-          <div className="space-y-2 max-h-[260px] overflow-auto">{comms.map((c:any,i:number)=><div key={c.id||i} className="p-2 rounded-lg border border-border bg-muted/20 text-xs"><div className="flex justify-between gap-2"><span className="font-medium">{c.channel_type || c.type || 'MSG'}</span><span className="text-muted-foreground">{fmtDate(c.created_at)}</span></div><div className="text-muted-foreground truncate">{c.body || c.subject || c.message || '-'}</div></div>)}{!comms.length && <div className="text-xs text-muted-foreground">No communications.</div>}</div>
+      <div className="card p-3">
+        <h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Activity className="w-4 h-4 text-primary"/>ONU / OLT Details {onuDisplay.length ? <span className="text-muted-foreground font-normal">({onuDisplay.length})</span> : null}</h2>
+        {onuDisplay.length ? (
+          <div className="space-y-2">
+            {onuDisplay.map((o:any) => (
+              <div key={o.id} className="rounded-lg border border-border bg-muted/10 p-3">
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <span className="font-semibold text-sm">{o.name || o.serial_number || o.id}</span>
+                  <span className={`badge ${badge(o.status)}`}>{o.status || 'UNKNOWN'}</span>
+                  {o.olt_name && <span className="text-xs text-muted-foreground">OLT: {o.olt_name}</span>}
+                </div>
+                <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-x-4 gap-y-1 text-xs">
+                  <div><span className="text-muted-foreground">PON / ONU ID</span><div className="font-medium font-mono">{o.pon_port || '-'} / {o.onu_id || '-'}</div></div>
+                  <div><span className="text-muted-foreground">Serial / MAC</span><div className="font-medium font-mono break-all">{o.serial_number || '-'}{o.mac_address ? ` / ${o.mac_address}` : ''}</div></div>
+                  <div><span className="text-muted-foreground">RX / TX Power</span><div className="font-medium">{o.rx_power_dbm ?? '-'} / {o.tx_power_dbm ?? '-'} dBm</div></div>
+                  <div><span className="text-muted-foreground">Distance</span><div className="font-medium">{o.distance_m != null ? `${(Number(o.distance_m)/1000).toFixed(3)} km (${o.distance_m} m)` : '-'}</div></div>
+                  <div><span className="text-muted-foreground">Temp / Bias</span><div className="font-medium">{o.temperature_c ?? '-'} °C / {o.tx_bias_ma ?? '-'} mA</div></div>
+                  <div><span className="text-muted-foreground">Voltage</span><div className="font-medium">{o.voltage_v ?? '-'} V</div></div>
+                  <div><span className="text-muted-foreground">Vendor / Model</span><div className="font-medium">{[o.vendor, o.model].filter(Boolean).join(' / ') || '-'}</div></div>
+                  <div><span className="text-muted-foreground">Firmware / HW</span><div className="font-medium">{[o.firmware_version, o.hardware_version].filter(Boolean).join(' / ') || '-'}</div></div>
+                  <div><span className="text-muted-foreground">Last Seen</span><div className="font-medium">{fmtDate(o.last_seen_at)}</div></div>
+                  <div><span className="text-muted-foreground">Authorized</span><div className="font-medium">{fmtDate(o.authorized_at)}</div></div>
+                  <div className="md:col-span-2"><span className="text-muted-foreground">Last Down Cause</span><div className="font-medium break-words">{o.last_down_cause || o.offline_reason || '-'}</div></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs text-muted-foreground">No linked OLT/ONU record found for this subscriber.</div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><MessageSquare className="w-4 h-4 text-primary"/>Communications ({comms.length})</h2>
+          <div className="space-y-1.5 max-h-[220px] overflow-auto">{comms.map((c:any,i:number)=><div key={c.id||i} className="p-2 rounded-md border border-border bg-muted/20 text-[11px]"><div className="flex justify-between gap-2"><span className="font-medium">{c.channel_type || c.type || 'MSG'}</span><span className="text-muted-foreground">{fmtDate(c.created_at)}</span></div><div className="text-muted-foreground truncate">{c.body || c.subject || c.message || '-'}</div></div>)}{!comms.length && <div className="text-xs text-muted-foreground">No communications.</div>}</div>
         </div>
-        <div className="card p-4"><h2 className="font-bold mb-2 flex items-center gap-2"><History className="w-4 h-4 text-primary"/>History ({history.length})</h2>
-          <div className="space-y-2 max-h-[260px] overflow-auto">{history.map((h:any,i:number)=><div key={h.id||i} className="p-2 rounded-lg border border-border bg-muted/20 text-xs"><div className="flex justify-between gap-2"><span className="font-medium">{h.action || h.status || 'Event'}</span><span className="text-muted-foreground">{fmtDate(h.created_at)}</span></div><div className="text-muted-foreground truncate">{typeof h.details === 'string' ? h.details : JSON.stringify(h.details || h.note || '')}</div></div>)}{!history.length && <div className="text-xs text-muted-foreground">No history.</div>}</div>
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><History className="w-4 h-4 text-primary"/>History ({history.length})</h2>
+          <div className="space-y-1.5 max-h-[220px] overflow-auto">{history.map((h:any,i:number)=><div key={h.id||i} className="p-2 rounded-md border border-border bg-muted/20 text-[11px]"><div className="flex justify-between gap-2"><span className="font-medium">{h.action || h.status || 'Event'}</span><span className="text-muted-foreground">{fmtDate(h.created_at)}</span></div><div className="text-muted-foreground truncate">{typeof h.details === 'string' ? h.details : JSON.stringify(h.details || h.note || '')}</div></div>)}{!history.length && <div className="text-xs text-muted-foreground">No history.</div>}</div>
         </div>
       </div>
 
       <TelemetryChart
         title="Bandwidth History (Last 24h)"
-        subtitle="Collected from active MikroTik / RADIUS sessions"
+        subtitle={hasTraffic ? "Collected from active MikroTik / RADIUS sessions" : (telemetryHist.length ? "Samples exist but traffic counters were zero in this window." : "No bandwidth samples found for the last 24 hours.")}
         labels={telemetryHist.map((p: any) => new Date(p.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}
         series={[
           { label: 'Download', color: 'var(--glass-teal)', values: telemetryHist.map((p: any) => +(Number(p.rx_bps || 0) / 1e6).toFixed(2)) },
           { label: 'Upload', color: 'var(--glass-blue)', values: telemetryHist.map((p: any) => +(Number(p.tx_bps || 0) / 1e6).toFixed(2)) },
         ]}
         unit=" Mbps"
+        emptyText="No bandwidth samples found for the last 24 hours."
       />
 
       {d.deleted_at && <div className="alert alert-danger text-xs">This subscriber is in Trash{ d.deleted_by ? ` (by ${d.deleted_by})` : '' }. Restore it from the subscribers list to use it again.</div>}
