@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Clock3, LifeBuoy, ShieldAlert, UsersRound } from 'lucide-react';
+import { ArrowUpRight, LifeBuoy, ShieldAlert } from 'lucide-react';
 import { useT } from '@/lib/use-translation';
 
 function statusLabel(t: (k: string) => string, s: any) {
@@ -13,8 +13,8 @@ function statusLabel(t: (k: string) => string, s: any) {
 
 /**
  * Support & pipeline: the operational load that is not visible on the network
- * cards. SLA breaches and open ticket volume are the two NOC metrics that
- * actually drive staffing, and open leads show the sales funnel feeding adds.
+ * cards. SLA breaches and open ticket volume drive staffing, while open leads
+ * show the sales funnel feeding adds. Right half of the business-pulse card.
  */
 export function SupportPipelineCard({ kpis }: { kpis: any }) {
   const t = useT();
@@ -22,60 +22,68 @@ export function SupportPipelineCard({ kpis }: { kpis: any }) {
   const l = kpis?.leads || {};
   const mttr = Number(s.mttr_hours || 0);
   const breached = Number(s.sla_breached || 0);
+  const leadRows = Array.isArray(l.by_status) ? l.by_status : [];
 
   return (
-    <div className="card h-full">
-      <div className="card-header">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="icon-tile shrink-0"><LifeBuoy /></span>
-          <div className="min-w-0">
-            <div className="card-title">{t('Support & Pipeline')}</div>
-            <div className="card-subtitle">{t('Tickets, SLA & sales leads')}</div>
-          </div>
+    <section className="pulse-half" aria-label={t('Support & Pipeline')}>
+      <div className="pulse-head">
+        <span className="icon-tile pulse-icon pulse-icon--service"><LifeBuoy aria-hidden="true" /></span>
+        <div className="pulse-head-copy">
+          <h3 className="pulse-title">{t('Support & Pipeline')}</h3>
+          <p className="pulse-sub">{t('Tickets, SLA & sales leads')}</p>
         </div>
-        <Link href="/tickets" className="topbar-icon-btn !w-8 !h-8" title={t('CRM & Tickets')}><ArrowUpRight className="w-3.5 h-3.5" /></Link>
+        <Link href="/tickets" className="ledger-open" title={t('CRM & Tickets')} aria-label={t('CRM & Tickets')}>
+          <ArrowUpRight aria-hidden="true" />
+        </Link>
       </div>
-      <div className="card-body py-4 space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-          <div className="rounded-lg border border-border/60 px-2 py-2">
-            <div className="text-sm font-bold tabular-nums">{Number(s.open || 0)}</div>
-            <div className="text-[9px] text-muted-foreground">{t('Open tickets')}</div>
-          </div>
-          <div className="rounded-lg border border-border/60 px-2 py-2">
-            <div className="text-sm font-bold tabular-nums text-info">{Number(s.in_progress || 0)}</div>
-            <div className="text-[9px] text-muted-foreground">{t('In progress')}</div>
-          </div>
-          <div className={`rounded-lg border px-2 py-2 ${breached > 0 ? 'border-danger/40 bg-danger/5' : 'border-border/60'}`}>
-            <div className={`text-sm font-bold tabular-nums inline-flex items-center gap-1 ${breached > 0 ? 'text-danger' : ''}`}><ShieldAlert className="w-3 h-3" />{breached}</div>
-            <div className="text-[9px] text-muted-foreground">{t('SLA breached')}</div>
-          </div>
-          <div className="rounded-lg border border-border/60 px-2 py-2">
-            <div className="text-sm font-bold tabular-nums inline-flex items-center gap-1"><Clock3 className="w-3 h-3" />{mttr > 0 ? `${mttr}h` : '—'}</div>
-            <div className="text-[9px] text-muted-foreground">{t('MTTR · 30d')}</div>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2 text-[10.5px] text-muted-foreground">
-          <ShieldAlert className="w-3 h-3" />
-          {t('{n} resolved tickets', { n: Number(s.resolved || 0) })}
-          <span className="text-border">·</span>
-          {breached > 0 ? <span className="text-danger font-semibold">{t('SLA breaches need attention')}</span> : <span className="text-success">{t('No SLA breaches')}</span>}
+      <div className="pulse-stats">
+        <div className="pulse-stat">
+          <span className="pulse-stat-label">{t('Open tickets')}</span>
+          <span className="pulse-stat-value">{Number(s.open || 0)}</span>
+          <span className="pulse-stat-hint">{t('{n} new', { n: Number(s.new_open || 0) })}</span>
         </div>
-
-        <div className="pt-3 border-t border-border/70">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] text-muted-foreground">{t('Leads by status')}</span>
-            <span className="badge badge-secondary inline-flex items-center gap-1"><UsersRound className="w-2.5 h-2.5" />{t('{n} open', { n: Number(l.open || 0) })}</span>
-          </div>
-          {(l.by_status || []).length ? (
-            <div className="flex flex-wrap gap-1.5">
-              {(l.by_status || []).slice(0, 8).map((row: any) => (
-                <span key={row.status} className="badge badge-outline capitalize">{statusLabel(t, row.status)}: <b className="ml-1 tabular-nums">{row.count}</b></span>
-              ))}
-            </div>
-          ) : <div className="text-[10px] text-muted-foreground">{t('No leads yet.')}</div>}
+        <div className="pulse-stat">
+          <span className="pulse-stat-label">{t('In progress')}</span>
+          <span className="pulse-stat-value tone-info">{Number(s.in_progress || 0)}</span>
+          <span className="pulse-stat-hint">{t('Being handled')}</span>
+        </div>
+        <div className="pulse-stat">
+          <span className="pulse-stat-label">{t('SLA breached')}</span>
+          <span className={`pulse-stat-value ${breached > 0 ? 'tone-bad' : 'tone-good'}`}>{breached}</span>
+          <span className="pulse-stat-hint">{breached > 0 ? t('Needs review') : t('On target')}</span>
+        </div>
+        <div className="pulse-stat">
+          <span className="pulse-stat-label">{t('MTTR · 30d')}</span>
+          <span className="pulse-stat-value">{mttr > 0 ? `${mttr}h` : '—'}</span>
+          <span className="pulse-stat-hint">{t('Avg close time')}</span>
         </div>
       </div>
-    </div>
+
+      <div className="service-note">
+        <ShieldAlert className={breached > 0 ? 'tone-bad' : 'tone-good'} aria-hidden="true" />
+        {breached > 0
+          ? <span className="tone-bad font-semibold">{t('SLA breaches need attention')}</span>
+          : <span className="tone-good font-semibold">{t('No SLA breaches')}</span>}
+        <span className="sep" aria-hidden="true">·</span>
+        <span>{t('{n} resolved tickets', { n: Number(s.resolved || 0) })}</span>
+      </div>
+
+      <div className="lead-wrap">
+        <span className="lead-title">{t('Leads by status')}</span>
+        {leadRows.length > 0 ? leadRows.slice(0, 8).map((row: any) => (
+          <span key={row.status} className="lead-chip">
+            <span className="capitalize">{statusLabel(t, row.status)}</span>
+            <b>{row.count}</b>
+          </span>
+        )) : (
+          <span className="lead-chip">{t('No leads yet.')}</span>
+        )}
+        <Link href="/leads" className="q-more ml-auto inline-flex items-center gap-1">
+          {t('{n} open', { n: Number(l.open || 0) })}
+          <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+        </Link>
+      </div>
+    </section>
   );
 }
