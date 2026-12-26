@@ -196,6 +196,20 @@ export function SubscriberFormWizard({
   const [draft, setDraft] = useState<any | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [currency, setCurrency] = useState('৳');
+  const dateToDisplay = (v: any) => {
+    const s = String(v || '').slice(0, 10);
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : (v ? String(v) : '');
+  };
+  const dateFromDisplay = (v: string) => {
+    const s = String(v || '').trim();
+    if (!s) return '';
+    const m = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+    return s;
+  };
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
 
   const requestClose = useCallback(() => {
@@ -1023,7 +1037,7 @@ export function SubscriberFormWizard({
                   </div>
                   <Input label="Email" name="email" type="email" value={form.email || ''} error={fieldErrors.email} onChange={v => setField('email', v)} autoComplete="email" />
                   <Input label="NID Number" name="nid_number" value={form.nid_number || ''} onChange={v => setField('nid_number', v)} />
-                  <Input label="Installation Date" name="installation_date" value={form.installation_date ? String(form.installation_date).slice(0, 10) : ''} onChange={v => setField('installation_date', v)} type="date" />
+                  <Input label="Installation Date" name="installation_date" value={dateToDisplay(form.installation_date)} onChange={v => setField('installation_date', dateFromDisplay(v))} placeholder="dd-mm-yyyy" />
                 </div>
               )}
 
@@ -1112,7 +1126,7 @@ export function SubscriberFormWizard({
                   <Select label="Billing mode" name="billing_mode" value={form.billing_mode || 'POSTPAID'} onChange={v => setField('billing_mode', v)}
                     options={[{ v: 'POSTPAID', l: 'Postpaid (monthly)' }, { v: 'PREPAID', l: 'Prepaid (renewal)' }, { v: 'FREE', l: 'Free' }]} />
                   <Select label="Billing cycle day" name="billing_cycle_day" value={String(form.billing_cycle_day || '1')} error={fieldErrors.billing_cycle_day} onChange={v => setField('billing_cycle_day', v)} options={Array.from({ length: 31 }, (_, i) => String(i + 1))} />
-                  <Input label="Expiry date (override)" name="expiry_date" value={form.expiry_date ? String(form.expiry_date).slice(0, 10) : ''} onChange={v => setField('expiry_date', v)} type="date" hint="Blank = package validity." />
+                  <Input label="Expiry date (override)" name="expiry_date" value={dateToDisplay(form.expiry_date)} onChange={v => setField('expiry_date', dateFromDisplay(v))} placeholder="dd-mm-yyyy" hint="Blank = package validity." />
                   <Input label="Grace days" name="grace_days" value={form.grace_days ?? ''} onChange={v => setField('grace_days', v)} hint="0-60 (optional)." />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
