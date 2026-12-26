@@ -72,19 +72,23 @@ export default function Subscriber360Page() {
         setExpiryEdit((prev)=>prev || `${String(sub.expiry_date).slice(0,10)}T23:59`);
       }
       try { const lg = await apiFetch<any>(`/api/subscribers/${id}/ledger`, {}, token); setLedger(lg?.data || null); } catch { setLedger(null); }
-      // Best-effort ONU enrichment: match by linked onu_id, then MAC/serial.
+      // Best-effort ONU enrichment: prefer explicit subscriber link, then equipment ONU ID/MAC/serial, then exact username.
       try {
         const onuList = await apiFetch<any>('/api/olt/onus', {}, token).catch(()=>({data:[]}));
         const all = Array.isArray(onuList?.data) ? onuList.data : [];
         const wantedIds = new Set(eqRows.map((e:any)=>String(e.onu_id||'')).filter(Boolean));
         const wantedMacs = new Set(eqRows.map((e:any)=>String(e.mac_address||'').toLowerCase()).filter(Boolean));
         const wantedSerials = new Set(eqRows.map((e:any)=>String(e.serial_number||'').toLowerCase()).filter(Boolean));
-        const matched = all.filter((o:any) => wantedIds.has(String(o.id||'')) || (o.mac_address && wantedMacs.has(String(o.mac_address).toLowerCase())) || (o.serial_number && wantedSerials.has(String(o.serial_number).toLowerCase())));
-        // fallback: match by subscriber username/name in ONU name field
         const uname = String(sub?.username || '').toLowerCase();
-        const byName = uname ? all.filter((o:any) => String(o.name||'').toLowerCase() === uname || String(o.name||'').toLowerCase().includes(String(sub?.full_name||'').toLowerCase())) : [];
+        const matched = all.filter((o:any) =>
+          String(o.subscriber_id || '') === String(id) ||
+          wantedIds.has(String(o.id||'')) ||
+          (o.mac_address && wantedMacs.has(String(o.mac_address).toLowerCase())) ||
+          (o.serial_number && wantedSerials.has(String(o.serial_number).toLowerCase())) ||
+          (uname && String(o.name||'').toLowerCase() === uname)
+        );
         const uniq = new Map<string, any>();
-        for (const o of [...matched, ...byName]) uniq.set(String(o.id), o);
+        for (const o of matched) uniq.set(String(o.id), o);
         setOnuRows([...uniq.values()]);
       } catch { setOnuRows([]); }
     } catch (e: any) { setErr(e.message || 'Failed to load subscriber'); }
