@@ -55,7 +55,7 @@ export default function SystemUpdatePage() {
         </div>
         {status ? (
           <div className="text-sm space-y-1">
-            <div><span className="text-muted-foreground">Status:</span> {status.update_state === 'latest' ? <span className="text-green-600 dark:text-green-400 font-medium">Latest version</span> : status.update_state === 'update_available' ? <span className="text-amber-600 dark:text-amber-400 font-medium">Update available</span> : <span className="text-muted-foreground">Version unknown</span>}</div>
+            <div><span className="text-muted-foreground">Status:</span> {status.update_state === 'latest' ? <span className="text-green-600 dark:text-green-400 font-medium">Latest version</span> : status.update_state === 'update_available' ? <span className="text-amber-600 dark:text-amber-400 font-medium">Update available (bundle ready)</span> : status.update_state === 'bundle_building' ? <span className="text-amber-600 dark:text-amber-400 font-medium">New commit pushed — bundle is building (~1-2 min)</span> : <span className="text-muted-foreground">Version unknown</span>}</div>
             <div><span className="text-muted-foreground">Version:</span> {status.version || '-'}</div>
             <div><span className="text-muted-foreground">Current commit:</span> <span className="font-mono text-xs break-all">{status.current_commit || '-'}</span></div>
             <div><span className="text-muted-foreground">Repo:</span> {status.repo}</div>
@@ -66,6 +66,17 @@ export default function SystemUpdatePage() {
                 <div className="font-mono text-xs break-all text-foreground/90">{status.latest.sha} — {status.latest.message} ({status.latest.date || ''})</div>
               ) : (
                 <div className="text-xs text-amber-600 dark:text-amber-400">{status.latest_error || 'Not available'}</div>
+              )}
+            </div>
+            <div className="pt-2">
+              <div className="text-muted-foreground">Latest built bundle:</div>
+              {status.bundle_release?.bundle_commit ? (
+                <div className="font-mono text-xs break-all text-foreground/90">
+                  {status.bundle_release.bundle_commit} {status.bundle_matches_latest ? <span className="text-green-600 dark:text-green-400">(matches latest commit)</span> : <span className="text-amber-600 dark:text-amber-400">(building / not ready yet)</span>}
+                  {status.bundle_release.published_at ? <span className="text-muted-foreground"> — {status.bundle_release.published_at}</span> : null}
+                </div>
+              ) : (
+                <div className="text-xs text-amber-600 dark:text-amber-400">{status.bundle_release_error || 'Not available'}</div>
               )}
             </div>
           </div>

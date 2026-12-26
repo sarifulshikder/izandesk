@@ -611,6 +611,24 @@ async function latestGithubCommit(ref = 'master') {
   return { sha: String(j.sha || ''), message: String(j.commit?.message || '').split('\n')[0], date: j.commit?.committer?.date || null, url: j.html_url || null };
 }
 
+async function latestBundleRelease() {
+  const url = `https://api.github.com/repos/${UPDATE_REPO}/releases/tags/app-latest`;
+  const r = await fetch(url, { headers: { 'accept': 'application/vnd.github+json', 'user-agent': 'izandesk-updater' } } as any);
+  if (!r.ok) throw new Error(`GitHub release API ${r.status}`);
+  const j: any = await r.json();
+  const body = String(j.body || '');
+  const m = body.match(/Built from master commit\s+([0-9a-f]{7,40})/i);
+  const sha = m?.[1] || null;
+  const asset = Array.isArray(j.assets) ? j.assets.find((a: any) => String(a?.name || '') === 'izandesk-app-bundle.tar.gz') : null;
+  return {
+    tag: String(j.tag_name || 'app-latest'),
+    published_at: j.published_at || null,
+    bundle_commit: sha,
+    bundle_url: asset?.browser_download_url || null,
+    asset_updated_at: asset?.updated_at || null,
+  };
+}
+
 router.get('/update', asyncHandler(async (req, res) => {
   if (!requireAdmin(req, res)) return;
   let pkg: any = {};
@@ -622,11 +640,17 @@ router.get('/update', asyncHandler(async (req, res) => {
   let latest: any = null;
   let latestError: string | null = null;
   try { latest = await latestGithubCommit(String(req.query.ref || 'master')); } catch (e: any) { latestError = String(e?.message || e); }
-  const bundleUrlDefault = process.env.UPDATE_BUNDLE_URL || `https://github.com/${UPDATE_REPO}/releases/download/app-latest/izandesk-app-bundle.tar.gz`;
+  let bundleRelease: any = null;
+  let bundleReleaseError: string | null = null;
+  try { bundleRelease = await latestBundleRelease(); } catch (e: any) { bundleReleaseError = String(e?.message || e); }
+  const bundleUrlDefault = process.env.UPDATE_BUNDLE_URL || bundleRelease?.bundle_url || `https://github.com/${UPDATE_REPO}/releases/download/app-latest/izandesk-app-bundle.tar.gz`;
   const latestSha = String(latest?.sha || '').trim();
   const current = String(currentCommit || '').trim();
+  const bundleSha = String(bundleRelease?.bundle_commit || '').trim();
+  const bundleMatchesLatest = !!(latestSha && bundleSha && (latestSha === bundleSha || latestSha.startsWith(bundleSha) || bundleSha.startsWith(latestSha)));
+  const bundleMatchesCurrent = !!(current && bundleSha && (current === bundleSha || current.startsWith(bundleSha) || bundleSha.startsWith(current)));
   const isLatest = !!(latestSha && current && (latestSha === current || latestSha.startsWith(current) || current.startsWith(latestSha)));
-  const updateState = !latestSha ? 'unknown' : (!current ? 'unknown' : (isLatest ? 'latest' : 'update_available'));
+  const updateState = !latestSha ? 'unknown' : (!current ? 'unknown' : (isLatest ? 'latest' : (bundleSha && !bundleMatchesLatest ? 'bundle_building' : 'update_available')));
   res.json({
     ok: true,
     can_self_update: canSelfUpdate(),
@@ -636,10 +660,14 @@ router.get('/update', asyncHandler(async (req, res) => {
     current_commit: currentCommit,
     latest,
     latest_error: latestError,
+    bundle_release: bundleRelease,
+    bundle_release_error: bundleReleaseError,
+    bundle_matches_latest: bundleMatchesLatest,
+    bundle_matches_current: bundleMatchesCurrent,
     is_latest: isLatest,
     update_state: updateState,
     bundle_url_default: bundleUrlDefault,
-    note: 'Applies a prebuilt app bundle tar.gz over /app (preserving node_modules) then restarts services. Image/base updates remain a manual tar import.',
+    note: 'Push to master auto-builds the update bundle (GitHub Actions, ~1-2 min). Then press Apply Update here. Image/base updates remain a manual tar import.',
   });
 }));
 
