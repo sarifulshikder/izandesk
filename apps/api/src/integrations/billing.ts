@@ -1618,7 +1618,7 @@ export async function getBillingMetrics(scope?: ClientScope) {
       COUNT(*) FILTER (WHERE status='ACTIVE')::int as active,
       COUNT(*) FILTER (WHERE status='SUSPENDED' OR suspension_stage IN ('ISOLATED','SUSPENDED'))::int as suspended,
       COUNT(*) FILTER (WHERE status='EXPIRED')::int as expired
-      FROM subscribers${scoped ? ` WHERE ${scoped}` : ''}`, params); })(),
+      FROM subscribers WHERE deleted_at IS NULL AND UPPER(COALESCE(connection_type,'')) <> 'HOTSPOT'${scoped ? ` AND ${scoped}` : ''}`, params); })(),
     (() => { const params: any[] = [new Date().toISOString(), tz]; const scoped = subscriberIdScopeOrFalse(scope, 'subscriber_id', params); return pool.query(`SELECT COALESCE(SUM(total_amount),0)::numeric(12,2) as monthly_generated, COALESCE(SUM(due_amount),0)::numeric(12,2) as total_due FROM invoices WHERE to_char(COALESCE(issue_date, ($1::timestamptz AT TIME ZONE $2)::date),'YYYY-MM') = to_char($1::timestamptz AT TIME ZONE $2,'YYYY-MM')${scoped ? ` AND ${scoped}` : ''}`, params); })(),
     (() => { const params: any[] = [today, tz]; const scoped = subscriberIdScopeOrFalse(scope, 'subscriber_id', params); return pool.query(`SELECT COALESCE(SUM(amount) FILTER (WHERE (COALESCE(verified_at, created_at) AT TIME ZONE $2)::date = $1::date),0)::numeric(12,2) as today, COALESCE(SUM(amount) FILTER (WHERE to_char(COALESCE(verified_at, created_at) AT TIME ZONE $2,'YYYY-MM') = to_char($1::timestamptz AT TIME ZONE $2,'YYYY-MM')),0)::numeric(12,2) as month FROM payments WHERE status='COMPLETED'${scoped ? ` AND ${scoped}` : ''}`, params); })(),
     (() => { const params: any[] = []; const scoped = subscriberIdScopeOrFalse(scope, 'subscriber_id', params); return pool.query(`SELECT COUNT(*) FILTER (WHERE status='OVERDUE')::int as overdue, COUNT(*) FILTER (WHERE status IN ('UNPAID','PARTIAL','OVERDUE'))::int as unpaid FROM invoices${scoped ? ` WHERE ${scoped}` : ''}`, params); })(),
@@ -1626,7 +1626,7 @@ export async function getBillingMetrics(scope?: ClientScope) {
       COUNT(*) FILTER (WHERE suspension_stage='WALLED_GARDEN' AND walled_garden=true)::int as walled_garden,
       COUNT(*) FILTER (WHERE suspension_stage='WALLED_GARDEN' AND walled_garden=true AND current_due > 0)::int as walled_due,
       COUNT(*) FILTER (WHERE suspension_stage='WALLED_GARDEN' AND walled_garden=true AND current_due <= 0)::int as walled_validity
-      FROM subscribers${scoped ? ` WHERE ${scoped}` : ''}`, params); })(),
+      FROM subscribers WHERE deleted_at IS NULL AND UPPER(COALESCE(connection_type,'')) <> 'HOTSPOT'${scoped ? ` AND ${scoped}` : ''}`, params); })(),
   ]);
   return {
     activeSubscribers: Number(counts.rows[0]?.active || 0),

@@ -529,7 +529,8 @@ router.get('/summary', asyncHandler(async (req, res) => {
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [];
   const scopeWhere = addScope('', scope, 'subscribers', params);
-  const where = scopeWhere ? `${scopeWhere} AND deleted_at IS NULL` : 'WHERE deleted_at IS NULL';
+  // Dashboard/subscriber summary is for ISP clients (PPPoE/static/etc), not hotspot users.
+  const where = (scopeWhere ? `${scopeWhere} AND` : 'WHERE') + ` deleted_at IS NULL AND UPPER(COALESCE(connection_type,'')) <> 'HOTSPOT'`;
   const whereAnd = `${where} AND`;
   const total = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${where}`, params)).rows[0].c;
   const byStatus = (await pool.query(`SELECT status, COUNT(*)::int AS c FROM subscribers ${where} GROUP BY status`, params)).rows;
@@ -537,6 +538,7 @@ router.get('/summary', asyncHandler(async (req, res) => {
   const expiringTomorrow = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} expiry_date = $${params.length + 1}::date + 1 AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
   const overdue = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} current_due > 0`, params)).rows[0].c;
   const expiredValidity = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} expiry_date < $${params.length + 1}::date AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
+  const monthlyBill = (await pool.query(`SELECT COALESCE(SUM(monthly_bill),0)::numeric(14,2) AS s FROM subscribers ${whereAnd} status='ACTIVE'`, params)).rows[0].s;
   const by_status: Record<string, number> = {};
   for (const r of byStatus) by_status[r.status] = Number(r.c);
   res.json({
@@ -553,6 +555,7 @@ router.get('/summary', asyncHandler(async (req, res) => {
       expiring_soon: Number(expiring),
       expiring_tomorrow: Number(expiringTomorrow),
       overdue: Number(overdue),
+      monthly_bill: Number(monthlyBill || 0),
     },
   });
 }));
@@ -564,7 +567,9 @@ router.get('/area-health', asyncHandler(async (req, res) => {
   if (scope.restricted && scope.empty) return res.json({ ok: true, data: [], total: 0 });
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [];
-  const where = addScope('', scope, 's', params);
+  const scoped = addScope('', scope, 's', params);
+  // Exclude soft-deleted and hotspot users to match subscriber list/dashboard semantics.
+  const where = (scoped ? `${scoped} AND` : 'WHERE') + ` s.deleted_at IS NULL AND UPPER(COALESCE(s.connection_type,'')) <> 'HOTSPOT'`;
   params.push(bizToday);
   const todayParam = `$${params.length}::date`;
   const rows = (await pool.query(`
@@ -603,6 +608,9 @@ router.get('/zone-health', asyncHandler(async (req, res) => {
   if (scoped) cond.push(scoped);
   const areaId = str(req.query.area_id);
   if (areaId) { params.push(areaId); cond.push('COALESCE(s.area_id, z.area_id)=$' + params.length); }
+  // Exclude soft-deleted and hotspot users to match subscriber list/dashboard semantics.
+  cond.push(`s.deleted_at IS NULL`);
+  cond.push(`UPPER(COALESCE(s.connection_type,'')) <> 'HOTSPOT'`);
   params.push(bizToday);
   const todayParam = '$' + params.length + '::date';
   const where = cond.length ? ('WHERE ' + cond.join(' AND ')) : '';
@@ -641,7 +649,8 @@ router.get('/renewals', asyncHandler(async (req, res) => {
   if (scope.restricted && scope.empty) return res.json({ ok: true, data: [], total: 0, days });
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [bizToday, days];
-  const where = [`s.expiry_date >= $1::date`, `s.status <> 'TERMINATED'`, `s.expiry_date <= $1::date + $2 * INTERVAL '1 day'`];
+  // Exclude soft-deleted and hotspot users to match subscriber list/dashboard semantics.
+  const where = [`s.deleted_at IS NULL`, `UPPER(COALESCE(s.connection_type,'')) <> 'HOTSPOT'`, `s.expiry_date >= $1::date`, `s.status <> 'TERMINATED'`, `s.expiry_date <= $1::date + $2 * INTERVAL '1 day'`];
   const scoped = scopeWhere(scope, 's', params);
   if (scoped) where.push(scoped);
   params.push(limit);

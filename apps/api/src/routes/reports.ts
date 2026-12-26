@@ -27,6 +27,8 @@ router.get('/overview', asyncHandler(async (req,res)=>{
 
 router.get('/dashboard-kpis', asyncHandler(async (req,res)=>{
   if(!guard(req,res)) return;
+  // Commercial KPIs are for ISP clients (PPPoE/static/etc), not hotspot users.
+  const clientWhere = `deleted_at IS NULL AND UPPER(COALESCE(connection_type,'')) <> 'HOTSPOT'`;
   const [subs, money, tickets, leads, mix] = await Promise.all([
     pool.query(`SELECT
         COUNT(*) FILTER (WHERE status='ACTIVE')::int AS active,
@@ -34,7 +36,7 @@ router.get('/dashboard-kpis', asyncHandler(async (req,res)=>{
         COALESCE(AVG(monthly_bill) FILTER (WHERE status='ACTIVE' AND monthly_bill > 0),0)::numeric(12,2) AS arpu,
         COUNT(*) FILTER (WHERE created_at >= now() - INTERVAL '30 days')::int AS new_30d,
         COUNT(*) FILTER (WHERE status='TERMINATED' AND updated_at >= now() - INTERVAL '30 days')::int AS churned_30d
-      FROM subscribers`),
+      FROM subscribers WHERE ${clientWhere}`),
     pool.query(`SELECT
         (SELECT COALESCE(SUM(total_amount),0) FROM invoices WHERE COALESCE(issue_date, created_at::date) >= date_trunc('month', CURRENT_DATE)::date)::numeric(14,2) AS billed_mtd,
         (SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='COMPLETED' AND COALESCE(verified_at, created_at) >= date_trunc('month', now()))::numeric(14,2) AS collected_mtd`),
