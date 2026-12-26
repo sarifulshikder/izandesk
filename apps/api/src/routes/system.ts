@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { createClient } from 'redis';
 import fs = require('fs');
 import path = require('path');
@@ -746,10 +746,20 @@ fi
 
     await auditLog({ ...reqActor(req), action: 'SYSTEM_SELF_UPDATE_APPLY', entity_type: 'system', details: { url: bundleUrl, ref: req.body?.ref || null } }).catch(() => {});
 
-    // restart services (async-ish; response may be cut)
+    // Restart web/caddy first and this API process last, from a detached helper
+    // with no stdio pipes. Restarting the API first tore down the parent process
+    // and could abort supervisorctl before it reached `web`, leaving the old
+    // Next.js server (and its cached prerendered index) running after an update.
     setTimeout(() => {
-      try { execFile('supervisorctl', ['restart', 'api', 'web', 'caddy'], { timeout: 30000 }, () => {}); } catch {}
-    }, 500);
+      try {
+        const helper = spawn(
+          '/bin/sh',
+          ['-c', 'sleep 1; supervisorctl restart web caddy api >/tmp/izandesk-self-update.log 2>&1'],
+          { detached: true, stdio: 'ignore' },
+        );
+        helper.unref();
+      } catch {}
+    }, 300);
 
     res.json({ ok: true, message: 'Update applied. Services are restarting.', app_root: APP_ROOT, url: bundleUrl });
   } finally {
