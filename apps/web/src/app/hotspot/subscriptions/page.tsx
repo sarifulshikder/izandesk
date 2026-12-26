@@ -107,9 +107,9 @@ export default function HotspotSubscriptions() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
-          <h1 className="page-title"><span className="page-title-icon"><Database /></span>Subscriptions (Legacy)</h1>
-          <p className="page-subtitle">Expiry dates of existing Wi-Fi customers imported from the legacy phpNuxBill panel. IzanDesk re-syncs automatically every 6 hours.</p>
+          <span className="page-eyebrow">Hotspot · Legacy source</span>
+          <h1 className="page-title"><span className="page-title-icon"><Database /></span>Legacy Subscriptions (phpNuxBill)</h1>
+          <p className="page-subtitle">Imported expiry records from the legacy phpNuxBill panel. Use for reference/migration; Router Users / Vouchers / Purchases are the active IzanDesk hotspot flows. Auto-sync runs every 6 hours.</p>
         </div>
         <div className="page-actions">
           {canManage && <button type="button" onClick={() => void sync()} disabled={syncing} className="btn btn-primary">{syncing ? <><RefreshCw className="w-4 h-4 animate-spin" /> Syncing…</> : <><CloudDownload className="w-4 h-4" /> Sync from legacy</>}</button>}
