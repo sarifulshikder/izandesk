@@ -133,6 +133,8 @@ export default function DashboardPage() {
   const pct = bill > 0 ? Math.min(100, Math.round((collected / bill) * 100)) : (collected > 0 ? 100 : 0);
   const routers = d?.routers || [];
   const olts = d?.olts || [];
+  const routersOnline = routers.filter((r: any) => String(r.status || '').toUpperCase() === 'ONLINE').length;
+  const oltsOnline = olts.filter((o: any) => String(o.status || '').toUpperCase() === 'ONLINE').length;
   const firstName = String(user.name || '').split(' ')[0] || 'there';
   const hour = new Date().getHours();
   const greeting = hour < 12 ? tr('Good morning') : hour < 18 ? tr('Good afternoon') : tr('Good evening');
@@ -147,7 +149,6 @@ export default function DashboardPage() {
   const trendMax = Math.max(1, ...billingTrend.map((t: any) => Math.max(Number(t.generated || 0), Number(t.collected || 0))));
 
   const attentionCount = alerts.length;
-  const dueAmount = Number(sum.current_due_total || sum.total_due || b.totalDueOutstanding || 0);
   const heroLoaded = !!d;
 
   return (
@@ -171,30 +172,22 @@ export default function DashboardPage() {
 
               <h1 className="hero-title !text-[1.8rem] sm:!text-[2.2rem] !mb-1">{greeting}, <em>{firstName}</em>.</h1>
               <p className="hero-copy !max-w-2xl">
-                {tr('Your ISP command center — monitor subscribers, revenue, network health, and today’s actions from one place.')}
+                {tr('Monitor subscribers, revenue, network health, and today’s actions from one place.')}
               </p>
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5 max-w-4xl">
-                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
-                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Online now')}</div>
-                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? Number(s.online || 0).toLocaleString() : '—'}</div>
-                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{tr('active sessions')}</div>
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
-                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Collected this month')}</div>
-                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? money(collected) : '—'}</div>
-                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{heroLoaded ? `${pct}% ${tr('of billed')}` : tr('Loading…')}</div>
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
-                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Outstanding')}</div>
-                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? money(dueAmount) : '—'}</div>
-                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{heroLoaded ? `${Number(sum.overdue || 0)} ${tr('subscribers with due')}` : tr('Loading…')}</div>
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm px-4 py-3">
-                  <div className="text-[11px] uppercase tracking-wide text-[var(--hero-subtle)]">{tr('Needs attention')}</div>
-                  <div className="mt-1 text-2xl font-bold text-[var(--hero-strong)]">{heroLoaded ? attentionCount : '—'}</div>
-                  <div className="text-[11px] text-[var(--hero-muted)] mt-1">{heroLoaded ? tr('alerts to review') : tr('Loading…')}</div>
-                </div>
+              <div className="flex flex-wrap gap-2 mt-5">
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] text-[var(--hero-muted)]">
+                  <span className="font-semibold text-[var(--hero-strong)]">{heroLoaded ? Number(s.online || 0).toLocaleString() : '—'}</span> {tr('online now')}
+                </span>
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] text-[var(--hero-muted)]">
+                  <span className="font-semibold text-[var(--hero-strong)]">{routersOnline}/{routers.length}</span> {tr('routers up')}
+                </span>
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] text-[var(--hero-muted)]">
+                  <span className="font-semibold text-[var(--hero-strong)]">{oltsOnline}/{olts.length}</span> {tr('OLTs up')}
+                </span>
+                <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] text-[var(--hero-muted)]">
+                  <span className="font-semibold text-[var(--hero-strong)]">{heroLoaded ? attentionCount : '—'}</span> {tr('alerts')}
+                </span>
               </div>
             </div>
 
