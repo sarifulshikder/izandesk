@@ -165,7 +165,7 @@ export default function HotspotPackages() {
             <button type="button" onClick={save} disabled={saving} className="btn btn-primary btn-sm">{saving ? 'Saving…' : 'Save'}</button>
             <button type="button" onClick={() => setForm(null)} disabled={saving} className="btn btn-outline btn-sm">Cancel</button>
           </div>
-          <div className="text-xs text-muted-foreground">Validity drives the voucher expiry after a successful purchase (HOURS/DAYS/MONTHS/CALENDAR_MONTH). Prices are charged in BDT via bKash.</div>
+          <div className="text-xs text-muted-foreground">Validity drives the voucher expiry after a successful purchase (HOURS/DAYS/MONTHS/CALENDAR_MONTH). Prices are charged via the active payment gateway (currency follows system settings).</div>
         </div>
       )}
 
