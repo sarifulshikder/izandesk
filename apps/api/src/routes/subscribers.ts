@@ -923,8 +923,9 @@ router.post('/', asyncHandler(async (req, res) => {
   if (scope.restricted && !createdExpired) throw new ValidationError('package_name is required for reseller-created subscribers');
   if (createdExpired) {
     p.status = 'EXPIRED';
-    // created-expired: not pre-granting package validity; activation re-computes expiry after payment.
-    p.expiry_date = await getBusinessDateYmd();
+    // created-expired: default to today (not pre-granting package validity);
+    // activation re-computes expiry after payment. But respect an explicit override.
+    if (!p.expiry_date) p.expiry_date = await getBusinessDateYmd();
   } else {
     // no-package creations keep legacy PENDING; callers cannot create an already-active subscriber.
     p.status = 'PENDING';
@@ -1478,8 +1479,19 @@ router.get('/:id/kyc/:docId/file', asyncHandler(async (req, res) => {
 /* Package Catalog for Subscriber Form                                 */
 /* ------------------------------------------------------------------ */
 
-router.get('/packages/catalog', asyncHandler(async (_req, res) => {
-  const pkgs = await pool.query(`SELECT id, name, profile_name, download_mbps, upload_mbps, burst_download_mbps, burst_upload_mbps, price, description, data_cap_gb, fup_speed_mbps, validity_value, validity_unit FROM bandwidth_packages WHERE is_active=true ORDER BY price ASC`);
+router.get('/packages/catalog', asyncHandler(async (req, res) => {
+  const conn = String(req.query.connection_type || '').trim().toUpperCase();
+  const hsProfile = (process.env.HOTSPOT_PACKAGE_PROFILE || 'hs888').trim() || 'hs888';
+  const params: any[] = [];
+  let where = 'WHERE is_active=true';
+  if (conn === 'HOTSPOT') {
+    params.push(hsProfile);
+    where += ` AND COALESCE(profile_name,'')=$${params.length}`;
+  } else if (conn) {
+    params.push(hsProfile);
+    where += ` AND COALESCE(profile_name,'')<>$${params.length}`;
+  }
+  const pkgs = await pool.query(`SELECT id, name, profile_name, download_mbps, upload_mbps, burst_download_mbps, burst_upload_mbps, price, description, data_cap_gb, fup_speed_mbps, validity_value, validity_unit FROM bandwidth_packages ${where} ORDER BY price ASC`, params);
   res.json({ ok: true, data: pkgs.rows });
 }));
 

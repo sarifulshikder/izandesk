@@ -448,10 +448,31 @@ export function SubscriberFormWizard({
     return () => clearTimeout(timer);
   }, [token, form.package_name, form.monthly_bill, form.installation_date, form.tax_percent]);
 
+  const isHotspotPackage = (p: any) => {
+    const profile = String(p?.profile_name || '').trim().toLowerCase();
+    const name = String(p?.name || '').trim().toLowerCase();
+    return profile === 'hs888' || profile.startsWith('hs') || name.startsWith('hotspot');
+  };
+  const visiblePackages = useMemo(() => {
+    const conn = String(form.connection_type || '').toUpperCase();
+    if (conn === 'HOTSPOT') return packages.filter(isHotspotPackage);
+    return packages.filter((p: any) => !isHotspotPackage(p));
+  }, [packages, form.connection_type]);
   const selectedPackage = useMemo(
-    () => packages.find((p: any) => p.id === form.package_id) || packages.find((p: any) => p.name === form.package_name) || null,
-    [packages, form.package_id, form.package_name],
+    () => visiblePackages.find((p: any) => p.id === form.package_id) || visiblePackages.find((p: any) => p.name === form.package_name) || packages.find((p: any) => p.id === form.package_id) || packages.find((p: any) => p.name === form.package_name) || null,
+    [visiblePackages, packages, form.package_id, form.package_name],
   );
+
+  useEffect(() => {
+    if (!form.package_id) return;
+    const p = packages.find((x: any) => x.id === form.package_id);
+    if (!p) return;
+    const conn = String(form.connection_type || '').toUpperCase();
+    const hotspot = isHotspotPackage(p);
+    if ((conn === 'HOTSPOT' && !hotspot) || (conn !== 'HOTSPOT' && hotspot)) {
+      setForm((f: any) => ({ ...f, package_id: '', package_name: '' }));
+    }
+  }, [form.connection_type, form.package_id, packages]);
   const filteredZones = useMemo(() => form.area_id ? zones.filter(z => z.area_id === form.area_id) : zones, [zones, form.area_id]);
   const filteredBoxes = useMemo(() => form.zone_id ? boxes.filter(b => b.zone_id === form.zone_id) : boxes, [boxes, form.zone_id]);
   const directRouters = useMemo(() => routers.filter((r: any) => ['API', 'REST'].includes(String(r.integration_mode || 'API').toUpperCase()) && r.is_enabled !== false), [routers]);
@@ -1102,13 +1123,13 @@ export function SubscriberFormWizard({
                   }} options={[
                     { v: '', l: lockedResellerId ? 'Select package (required)...' : 'Select package...' },
                     ...(form.package_name && !selectedPackage ? [{ v: '__legacy', l: `${form.package_name} (current / legacy)` }] : []),
-                    ...packages.map((p: any) => ({ v: p.id, l: `${p.name} (${p.download_mbps ?? '-'}↓/${p.upload_mbps ?? '-'}↑ Mbps • ${money(p.price, currency)})` })),
+                    ...visiblePackages.map((p: any) => ({ v: p.id, l: `${p.name} (${p.download_mbps ?? '-'}↓/${p.upload_mbps ?? '-'}↑ Mbps • ${money(p.price, currency)})` })),
                   ]} />
                   <ComboInput
                     label="Custom package name"
                     name="package_name_manual"
                     value={form.package_id ? '' : (form.package_name || '')}
-                    options={packages.map((p: any) => p.name)}
+                    options={visiblePackages.map((p: any) => p.name)}
                     onChange={v => setForm((f: any) => ({ ...f, package_id: '', package_name: v }))}
                     hint="Only if the package is missing above; existing legacy names are kept as-is."
                   />
