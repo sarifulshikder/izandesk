@@ -62,7 +62,7 @@ export default function HotspotPurchases() {
   const pageRows = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot</span>
@@ -85,7 +85,7 @@ export default function HotspotPurchases() {
         <div className="dash-stat compact dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Revenue today</span><span className="dash-stat-value text-sm">{loading && !stat ? '…' : money(stat?.revenue_today)}</span></span></div>
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" aria-hidden="true" />
@@ -105,9 +105,9 @@ export default function HotspotPurchases() {
           <table className="table table-hover text-[11px]">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
-                <th className="text-left px-3 py-2.5">When</th><th className="text-left px-3 py-2.5">MAC</th><th className="text-left px-3 py-2.5">Package</th>
-                <th className="text-right px-3 py-2.5">Amount</th><th className="text-left px-3 py-2.5">Status</th>
-                <th className="text-left px-3 py-2.5">Voucher</th><th className="text-left px-3 py-2.5">Trx / Payer</th><th className="text-right px-3 py-2.5"><span className="sr-only">Details</span></th>
+                <th className="text-left px-2 py-1.5">When</th><th className="text-left px-2 py-1.5">MAC</th><th className="text-left px-2 py-1.5">Package</th>
+                <th className="text-right px-2 py-1.5">Amount</th><th className="text-left px-2 py-1.5">Status</th>
+                <th className="text-left px-2 py-1.5">Voucher</th><th className="text-left px-2 py-1.5">Trx / Payer</th><th className="text-right px-2 py-1.5"><span className="sr-only">Details</span></th>
               </tr>
             </thead>
             <tbody>

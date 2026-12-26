@@ -64,7 +64,7 @@ export default function PluginsPage() {
   const paymentPlugins = pluginsByType['PAYMENT_GATEWAY'] || [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Platform · Extension registry</span>

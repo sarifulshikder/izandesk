@@ -74,7 +74,7 @@ export default function AiSettingsPage() {
 
   if (!isAdmin) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-3">
         <div className="page-header items-start">
           <div><span className="page-eyebrow">Intelligence · Copilot configuration</span><h1 className="page-title">AI Copilot Settings</h1><p className="page-subtitle">Engine, provider keys and rate limits.</p></div>
         </div>
@@ -85,7 +85,7 @@ export default function AiSettingsPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div className="flex items-center gap-3">
           <div className="page-title-icon"><Sparkles className="w-6 h-6" /></div>
@@ -109,7 +109,7 @@ export default function AiSettingsPage() {
 
       {!loading && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-          <div className="space-y-5">
+          <div className="space-y-3">
             {/* Engine */}
             <section className="card p-4 space-y-4">
               <div className="flex items-center gap-2 font-bold"><Gauge className="w-4 h-4 text-primary" /> Engine & behaviour</div>
@@ -181,7 +181,7 @@ export default function AiSettingsPage() {
             </section>
           </div>
 
-          <div className="space-y-5">
+          <div className="space-y-3">
             {/* Gemini */}
             <section className="card p-4 space-y-4">
               <div className="flex items-center gap-2 font-bold"><KeyRound className="w-4 h-4 text-primary" /> Google Gemini</div>

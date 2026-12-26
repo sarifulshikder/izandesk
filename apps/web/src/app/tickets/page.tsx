@@ -154,7 +154,7 @@ export default function TicketsPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Field operations · Service desk</span>
@@ -187,7 +187,7 @@ export default function TicketsPage() {
         <div className="xl:col-span-2 card overflow-hidden">
           <div className="table-wrap overflow-auto max-h-[620px]">
             <table className="table table-hover min-w-[720px]">
-              <thead className="sticky top-0 z-10"><tr><th className="text-left px-3 py-2.5">Ticket</th><th className="text-left px-3 py-2.5">Subscriber</th><th className="text-left px-3 py-2.5">SLA / Priority</th><th className="text-left px-3 py-2.5">Assigned</th><th className="text-left px-3 py-2.5">Status</th></tr></thead>
+              <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-1.5">Ticket</th><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">SLA / Priority</th><th className="text-left px-2 py-1.5">Assigned</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
               <tbody>
                 {tickets.map(t => (
                   <tr
@@ -199,11 +199,11 @@ export default function TicketsPage() {
                     role="button"
                     aria-label={`Open ticket ${t.ticket_no || ''}`}
                   >
-                    <td className="px-3 py-2.5"><div className="font-semibold font-mono text-[11px]">{t.ticket_no}</div><div className="text-[11px] text-muted-foreground truncate max-w-[230px]" title={t.subject}>{t.subject}</div><div className="text-[9.5px] text-muted-foreground">{t.category}</div></td>
-                    <td className="px-3 py-2.5 text-[11px]"><div className="truncate max-w-[130px]">{t.subscriber_name || '-'}</div><div className="text-muted-foreground font-mono text-[9.5px]">{t.client_code || ''}</div></td>
-                    <td className="px-3 py-2.5 text-[11px]"><div className="flex items-center gap-1.5"><span className={`badge ${priorityBadge(t.priority)}`}>{t.priority}</span>{t.sla_breached && <span className="badge badge-danger">BREACHED</span>}</div><div className={`text-[9.5px] mt-1 whitespace-nowrap ${t.sla_breached ? 'text-danger' : 'text-muted-foreground'}`}>Due {fmt(t.sla_due_at)}</div></td>
-                    <td className="px-3 py-2.5 text-[11px]"><div className="truncate max-w-[130px]">{t.assigned_technician_name || 'Unassigned'}</div><div className="text-muted-foreground text-[9.5px]">{t.dispatch_status || ''}</div></td>
-                    <td className="px-3 py-2.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
+                    <td className="px-2 py-1.5"><div className="font-semibold font-mono text-[11px]">{t.ticket_no}</div><div className="text-[11px] text-muted-foreground truncate max-w-[230px]" title={t.subject}>{t.subject}</div><div className="text-[9.5px] text-muted-foreground">{t.category}</div></td>
+                    <td className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.subscriber_name || '-'}</div><div className="text-muted-foreground font-mono text-[9.5px]">{t.client_code || ''}</div></td>
+                    <td className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-1.5"><span className={`badge ${priorityBadge(t.priority)}`}>{t.priority}</span>{t.sla_breached && <span className="badge badge-danger">BREACHED</span>}</div><div className={`text-[9.5px] mt-1 whitespace-nowrap ${t.sla_breached ? 'text-danger' : 'text-muted-foreground'}`}>Due {fmt(t.sla_due_at)}</div></td>
+                    <td className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.assigned_technician_name || 'Unassigned'}</div><div className="text-muted-foreground text-[9.5px]">{t.dispatch_status || ''}</div></td>
+                    <td className="px-2 py-1.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
                   </tr>
                 ))}
                 {loading ? (

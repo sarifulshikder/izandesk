@@ -72,7 +72,7 @@ export default function AuditPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div><span className="page-eyebrow">Governance · Audit &amp; field operations</span><h1 className="page-title"><span className="page-title-icon"><ShieldCheck /></span><ScrollText className="w-6 h-6 text-primary"/>Audit &amp; Field Ops</h1><p className="page-subtitle">Audit trail, compliance visibility, and field/agent activity workflows (Phase 7).</p></div>
         <div className="page-actions">
@@ -85,16 +85,16 @@ export default function AuditPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 space-y-5">
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="card-title mb-3 flex items-center gap-2"><MapPin className="w-4 h-4 text-primary"/>Field / Agent Activities</h2>
             <div className="table-wrap overflow-auto max-h-[360px]">
-              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Type</th><th className="px-3 py-2.5">Employee</th><th className="px-3 py-2.5">Subscriber</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Amount</th><th className="px-3 py-2.5">Action</th></tr></thead>
-                <tbody>{activities.map(a=>(<tr key={a.id} className="border-b border-border/50"><td className="px-3 py-2.5 text-[11px] font-medium">{a.activity_type}</td><td className="px-3 py-2.5 text-[11px]">{a.employee_name||'-'}</td><td className="px-3 py-2.5 text-[11px]">{a.subscriber_name||a.client_code||'-'}</td><td className="px-3 py-2.5 text-[11px]">{a.status}</td><td className="px-3 py-2.5 text-[11px] tabular-nums">{a.amount!=null?money(a.amount):'-'}</td><td className="px-3 py-2.5 text-[11px]">{canManage && a.status!=='DONE' && <button onClick={()=>markDone(a.id)} className="btn btn-primary btn-sm">Done</button>}</td></tr>))}{!activities.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No field activities.</td></tr>}</tbody>
+              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Employee</th><th className="px-2 py-1.5">Subscriber</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Action</th></tr></thead>
+                <tbody>{activities.map(a=>(<tr key={a.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-medium">{a.activity_type}</td><td className="px-2 py-1.5 text-[11px]">{a.employee_name||'-'}</td><td className="px-2 py-1.5 text-[11px]">{a.subscriber_name||a.client_code||'-'}</td><td className="px-2 py-1.5 text-[11px]">{a.status}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{a.amount!=null?money(a.amount):'-'}</td><td className="px-2 py-1.5 text-[11px]">{canManage && a.status!=='DONE' && <button onClick={()=>markDone(a.id)} className="btn btn-primary btn-sm">Done</button>}</td></tr>))}{!activities.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No field activities.</td></tr>}</tbody>
               </table>
             </div>
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <div className="mb-3 flex items-center justify-between gap-3 flex-wrap">
               <h2 className="font-bold">Audit Logs</h2>
               <div className="toolbar">
@@ -105,8 +105,8 @@ export default function AuditPage() {
               </div>
             </div>
             <div className="table-wrap overflow-auto max-h-[360px]">
-              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Time</th><th className="px-3 py-2.5">Actor</th><th className="px-3 py-2.5">Action</th><th className="px-3 py-2.5">Entity</th><th className="px-3 py-2.5">Details</th></tr></thead>
-                <tbody>{logs.map(l=>(<tr key={l.id} className="border-b border-border/50 align-top"><td className="px-3 py-2.5 text-[11px] whitespace-nowrap text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td className="px-3 py-2.5 text-[11px]">{l.actor_name||l.actor_id||'-'}<div className="text-muted-foreground">{l.actor_role||''}</div></td><td className="px-3 py-2.5 text-[11px] font-medium">{l.action}</td><td className="px-3 py-2.5 text-[11px]">{l.entity_type||'-'}<div className="text-muted-foreground font-mono">{l.entity_id||''}</div></td><td className="px-3 py-2.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={typeof l.details==='string'?l.details:JSON.stringify(l.details)}>{typeof l.details==='string'?l.details:JSON.stringify(l.details)}</td></tr>))}{!logs.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No audit logs yet. (Logs can be posted via /api/audit)</td></tr>}</tbody>
+              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Time</th><th className="px-2 py-1.5">Actor</th><th className="px-2 py-1.5">Action</th><th className="px-2 py-1.5">Entity</th><th className="px-2 py-1.5">Details</th></tr></thead>
+                <tbody>{logs.map(l=>(<tr key={l.id} className="border-b border-border/50 align-top"><td className="px-2 py-1.5 text-[11px] whitespace-nowrap text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td className="px-2 py-1.5 text-[11px]">{l.actor_name||l.actor_id||'-'}<div className="text-muted-foreground">{l.actor_role||''}</div></td><td className="px-2 py-1.5 text-[11px] font-medium">{l.action}</td><td className="px-2 py-1.5 text-[11px]">{l.entity_type||'-'}<div className="text-muted-foreground font-mono">{l.entity_id||''}</div></td><td className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={typeof l.details==='string'?l.details:JSON.stringify(l.details)}>{typeof l.details==='string'?l.details:JSON.stringify(l.details)}</td></tr>))}{!logs.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No audit logs yet. (Logs can be posted via /api/audit)</td></tr>}</tbody>
               </table>
             </div>
           </div>

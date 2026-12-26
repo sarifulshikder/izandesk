@@ -186,7 +186,7 @@ export default function SubscriberLivePage() {
   const isHashed = passwordValue.startsWith('$2') || passwordValue.length > 40;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div className="flex items-start gap-3">
           <Link href="/subscribers" className="btn btn-outline btn-icon mt-0.5" title="Back to subscribers"><ArrowLeft className="w-4 h-4"/></Link>

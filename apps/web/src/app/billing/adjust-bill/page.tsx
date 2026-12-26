@@ -115,7 +115,7 @@ export default function AdjustBillPage() {
           <div className="text-xs text-muted-foreground">This records a finance adjustment entry linked to the invoice reference for audit/accounting. Dedicated invoice line-item credit/debit-note recalculation UI may require additional backend workflow support.</div>
         </div>
 
-        <div className="card p-4">
+        <div className="card p-3">
           <h2 className="card-title mb-3">Unpaid / Due Invoices</h2>
           <div className="space-y-2 max-h-[520px] overflow-auto">
             {invoices.map(i => (

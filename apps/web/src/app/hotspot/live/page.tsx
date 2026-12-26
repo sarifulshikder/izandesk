@@ -96,7 +96,7 @@ export default function HotspotLive() {
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot</span>
@@ -124,7 +124,7 @@ export default function HotspotLive() {
         <div className="dash-stat compact dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Router</span><span className="dash-stat-value text-sm">{loading && !live ? '…' : live?.router?.name || '—'}</span></span></div>
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" aria-hidden="true" />
@@ -145,12 +145,12 @@ export default function HotspotLive() {
                 {sortHead('mac', 'MAC')}
                 {sortHead('ip', 'IP')}
                 {sortHead('login_by', 'Login by')}
-                <th className="text-left px-3 py-2.5">Uptime</th>
+                <th className="text-left px-2 py-1.5">Uptime</th>
                 {sortHead('bytes_in', '↓ In', 'right')}
                 {sortHead('bytes_out', '↑ Out', 'right')}
                 {sortHead('profile', 'Profile')}
                 {sortHead('comment', 'Comment')}
-                <th className="text-right px-3 py-2.5"><span className="sr-only">Actions</span></th>
+                <th className="text-right px-2 py-1.5"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -208,7 +208,7 @@ function SortHead({ k, label, align = 'left', sort, onSort }: {
   onSort: (k: SortKey) => void;
 }) {
   return (
-    <th className={`${align === 'right' ? 'text-right' : 'text-left'} px-3 py-2.5`} aria-sort={sort.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+    <th className={`${align === 'right' ? 'text-right' : 'text-left'} px-2 py-1.5`} aria-sort={sort.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
       <button type="button" className="inline-flex items-center gap-1 uppercase hover:text-foreground" onClick={() => onSort(k)}>
         {label}{sort.key === k ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
       </button>

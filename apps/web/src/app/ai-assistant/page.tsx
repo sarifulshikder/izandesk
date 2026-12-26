@@ -105,7 +105,7 @@ export default function AiAssistantPage() {
   const resize = (el: HTMLTextAreaElement) => { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 130)}px`; };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header">
         <div className="flex items-center gap-3">
           <div className="page-title-icon"><Sparkles className="w-6 h-6" /></div>
@@ -206,7 +206,7 @@ export default function AiAssistantPage() {
 
         {/* Side panel */}
         <div className="space-y-4 min-w-0">
-          <div className="card p-4">
+          <div className="card p-3">
             <div className="font-bold flex items-center gap-2"><Zap className="w-4 h-4 text-primary" /> Engine</div>
             <div className="mt-3 space-y-2 text-xs">
               <div className="flex justify-between gap-2"><span className="text-muted-foreground">Mode</span><span className="font-medium text-right">{status?.active_mode || '—'}</span></div>
@@ -244,7 +244,7 @@ export default function AiAssistantPage() {
             </div>
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <div className="font-bold flex items-center gap-2"><Globe2 className="w-4 h-4 text-primary" /> Your capabilities</div>
             <div className="flex flex-wrap gap-1.5 mt-3">
               {(status?.capabilities || []).map((c) => <span key={c} className="badge badge-outline">{c.replace(/_/g, ' ')}</span>)}

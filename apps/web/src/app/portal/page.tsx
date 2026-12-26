@@ -1208,7 +1208,7 @@ export default function CustomerPortalPage() {
                 </div>
 
                 <div className="space-y-4">
-                  <div className="card p-4">
+                  <div className="card p-3">
                     <h2 className="font-bold mb-3 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-info" />{t('portal.overview.usageChart')}</h2>
                     {usageUnavailable && <div className="alert alert-warning mb-3" role="status" data-testid="portal-overview-usage-unavailable">
                       <div>{t('portal.usage.unavailable')}</div>
@@ -1225,7 +1225,7 @@ export default function CustomerPortalPage() {
                     </div> : !usageUnavailable ? <div className="empty-state">{t('portal.overview.noUsage')}</div> : null}
                     <div className="text-xs text-muted-foreground mt-2" data-testid="portal-chart-total">{t('portal.overview.last7Days')} • {usageUnavailable ? '—' : fmtBytes(chartUsage.rx + chartUsage.tx)}</div>
                   </div>
-                  <div className="card p-4">
+                  <div className="card p-3">
                     <h2 className="font-bold mb-3 flex items-center gap-2"><Receipt className="w-4 h-4 text-info" />{t('portal.overview.recentInvoices')}</h2>
                     <div className="space-y-2">
                       {invoices.slice(0, 5).map(inv => (
@@ -1307,7 +1307,7 @@ export default function CustomerPortalPage() {
               </div>
             </div>}
 
-            {tab === 'payments' && <div className="card p-4">
+            {tab === 'payments' && <div className="card p-3">
               <h2 className="font-bold mb-3">{t('portal.payments.history')}</h2>
               <div className="space-y-2">{payments.map(p => {
                 const purposeKey = p.purpose ? `portal.payments.purpose.${String(p.purpose).toUpperCase()}` : '';
@@ -1341,7 +1341,7 @@ export default function CustomerPortalPage() {
                 <button type="button" onClick={() => void load(token)} className="btn btn-outline btn-sm mt-2">{t('portal.refresh')}</button>
               </div>}
               {usage?.error && <div className="alert alert-warning" role="status" data-testid="portal-usage-unavailable">{t('portal.usage.unavailable')}</div>}
-              {quota && !quotaUnavailable && <div className="card p-4">
+              {quota && !quotaUnavailable && <div className="card p-3">
                 <h2 className="font-bold mb-2">{t('portal.usage.fup')}</h2>
                 {quotaExempt ? <div className="text-sm" data-testid="portal-quota-exempt">{t('portal.usage.exempt')}</div> : <>
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm">
@@ -1353,7 +1353,7 @@ export default function CustomerPortalPage() {
                 </>}
               </div>}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="card p-4">
+                <div className="card p-3">
                   <h2 className="font-bold mb-3 flex items-center gap-2"><BarChart3 className="w-4 h-4 text-info" />{t('portal.usage.daily')}</h2>
                   <div className="space-y-2 max-h-[420px] overflow-auto">{usage?.error ? <div className="empty-state">{t('portal.usage.unavailable')}</div> : [...usageDaily].reverse().map((d: any, i: number) => {
                     const total = Number(d.rx_bytes || 0) + Number(d.tx_bytes || 0);
@@ -1364,7 +1364,7 @@ export default function CustomerPortalPage() {
                     </div>;
                   })}{!usage?.error && !usageDaily.length && <div className="empty-state">{t('portal.usage.noDaily')}</div>}</div>
                 </div>
-                <div className="card p-4">
+                <div className="card p-3">
                   <h2 className="font-bold mb-3">{t('portal.usage.sessions')}</h2>
                   <div className="space-y-2 max-h-[420px] overflow-auto">{usage?.error ? <div className="empty-state">{t('portal.usage.unavailable')}</div> : (usage?.sessions || []).slice(0, 20).map((s: any, i: number) => (
                     <div key={i} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 text-sm">
@@ -1389,7 +1389,7 @@ export default function CustomerPortalPage() {
                   <label className="block" htmlFor="portal-ticket-description"><div className="form-label">{t('portal.tickets.description')}</div><textarea id="portal-ticket-description" className="form-control" value={newTicket.description} onChange={e => setNewTicket({ ...newTicket, description: e.target.value })} /></label>
                   <button type="button" onClick={() => void createTicket()} disabled={busy || !newTicket.subject.trim()} className="btn btn-primary">{t('portal.tickets.submit')}</button>
                 </div>
-                <div className="card p-4">
+                <div className="card p-3">
                   <h2 className="font-bold mb-3">{t('portal.tickets.mine')}</h2>
                   <div className="space-y-2 max-h-[420px] overflow-auto">{tickets.map(ticket => (
                     <button key={ticket.id} type="button" onClick={() => void openTicket(ticket.id)} className={`w-full text-left p-3 rounded-xl border ${ticketDetail?.id === ticket.id ? 'border-primary bg-primary/5' : 'border-border/60 bg-muted/30 hover:bg-muted/50'}`}>
@@ -1399,7 +1399,7 @@ export default function CustomerPortalPage() {
                   ))}{!tickets.length && <div className="empty-state">{t('portal.tickets.none')}</div>}</div>
                 </div>
               </div>
-              <div className="card p-4">{!ticketDetail ? <div className="empty-panel">
+              <div className="card p-3">{!ticketDetail ? <div className="empty-panel">
                 <span className="empty-panel-icon"><LifeBuoy className="w-5 h-5" /></span>
                 <div><div className="text-sm font-semibold">{t('portal.tickets.select')}</div><p className="text-[11px] text-muted-foreground mt-1 max-w-[280px] leading-relaxed">{t('portal.tickets.selectBody')}</p></div>
               </div> : <div className="space-y-3">
@@ -1477,13 +1477,13 @@ export default function CustomerPortalPage() {
             </div>}
 
             {tab === 'notifications' && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="card p-4"><h2 className="font-bold mb-3 flex items-center gap-2"><Bell className="w-4 h-4 text-info" />{t('portal.notifications.announcements')}</h2><div className="space-y-2">{displayAnnouncements.map((a: any, i: number) => (
+              <div className="card p-3"><h2 className="font-bold mb-3 flex items-center gap-2"><Bell className="w-4 h-4 text-info" />{t('portal.notifications.announcements')}</h2><div className="space-y-2">{displayAnnouncements.map((a: any, i: number) => (
                 <div key={a.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60">
                   <div className="flex items-center justify-between gap-2"><div className="font-medium text-sm">{a.title}</div>{a.created_at && <span className="text-[11px] text-muted-foreground">{fmtDate(a.created_at, language)}</span>}</div>
                   <div className="text-sm mt-1 whitespace-pre-wrap">{a.body}</div>
                 </div>
               ))}{!displayAnnouncements.length && <div className="empty-state">{t('portal.notifications.none')}</div>}</div></div>
-              <div className="card p-4"><h2 className="font-bold mb-3">{t('portal.notifications.messages')}</h2><div className="space-y-2 max-h-[480px] overflow-auto">{((notifications.messages || []) as any[]).map((m: any, i: number) => (
+              <div className="card p-3"><h2 className="font-bold mb-3">{t('portal.notifications.messages')}</h2><div className="space-y-2 max-h-[480px] overflow-auto">{((notifications.messages || []) as any[]).map((m: any, i: number) => (
                 <div key={m.id || i} className="p-3 rounded-xl bg-muted/30 border border-border/60"><div className="flex items-center justify-between gap-2"><div className="text-xs text-muted-foreground">{String(m.channel_type || '').toUpperCase()} • {String(m.provider || '')}</div><div className="text-[10px] px-2 py-0.5 rounded-full border border-border/60">{enumLabel(m.status, t)}</div></div>{m.subject && <div className="font-medium text-sm mt-1">{m.subject}</div>}<div className="text-sm mt-1 whitespace-pre-wrap">{m.body}</div><div className="text-xs text-muted-foreground mt-1">{fmtDateTime(m.sent_at || m.created_at, language)}</div></div>
               ))}{!(notifications.messages || []).length && <div className="empty-state">{t('portal.notifications.noMessages')}</div>}</div></div>
             </div>}
@@ -1497,7 +1497,7 @@ export default function CustomerPortalPage() {
                 </div>
                 <div className="table-wrap overflow-auto max-h-[520px]">
                   <table className="table table-hover min-w-[640px]">
-                    <thead className="sticky top-0 z-10"><tr><th className="px-3 py-2.5 text-left">{t('portal.ledger.date')}</th><th className="px-3 py-2.5 text-left">{t('portal.ledger.description')}</th><th className="px-3 py-2.5 text-right">{t('portal.ledger.debit')}</th><th className="px-3 py-2.5 text-right">{t('portal.ledger.credit')}</th><th className="px-3 py-2.5 text-right">{t('portal.ledger.balance')}</th></tr></thead>
+                    <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-left">{t('portal.ledger.date')}</th><th className="px-2 py-1.5 text-left">{t('portal.ledger.description')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.debit')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.credit')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.balance')}</th></tr></thead>
                     <tbody>
                       {(ledgerData?.entries || []).map((e: any, i: number) => (
                         <tr key={i} className="border-b border-border/50 text-[12px]">
@@ -1552,7 +1552,7 @@ export default function CustomerPortalPage() {
               <button type="button" onClick={() => void runSpeedtest()} disabled={busy} className="btn btn-primary">{busy ? t('portal.speedtest.testing') : t('portal.speedtest.run')}</button>
               {speed && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[['download', `${speed.downMbps} ${t('portal.units.mbps')}`], ['upload', `${speed.upMbps} ${t('portal.units.mbps')}`], ['ping', `${speed.pingMs} ${t('portal.units.ms')}`]].map(([key, value]) => (
-                  <div key={key} className="card p-4"><div className="text-xs text-muted-foreground">{t(`portal.speedtest.${key}`)}</div><div className="text-xl font-black mt-1">{value}</div></div>
+                  <div key={key} className="card p-3"><div className="text-xs text-muted-foreground">{t(`portal.speedtest.${key}`)}</div><div className="text-xl font-black mt-1">{value}</div></div>
                 ))}
               </div>}
               {speed && <div className="text-xs text-muted-foreground">{t('portal.speedtest.measured', { at: speed.at })}</div>}

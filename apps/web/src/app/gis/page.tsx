@@ -362,7 +362,7 @@ export default function GisPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Geospatial operations · Fiber topology</span>
@@ -457,7 +457,7 @@ export default function GisPage() {
         </div>
 
         <div className="space-y-4">
-          <div className="card p-4">
+          <div className="card p-3">
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
               <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search boxes, subscribers, routes…" className="form-control w-full pl-9" />
@@ -475,7 +475,7 @@ export default function GisPage() {
             )}
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <button onClick={() => setLayers(l => ({ ...l, _open: l._open === false }))} className="w-full flex items-center justify-between font-bold text-sm mb-2">
               <span className="flex items-center gap-2"><Layers className="w-4 h-4 text-primary" />Map layers</span>
               <span className="text-xs text-muted-foreground">{layers._open === false ? 'Show' : 'Hide'}</span>
@@ -694,7 +694,7 @@ export default function GisPage() {
 
           {mode === 'none' && (
             <>
-              <div className="card p-4">
+              <div className="card p-3">
                 <h3 className="font-bold mb-2 flex items-center gap-2"><Box className="w-4 h-4 text-primary" />Distribution boxes <span className="text-xs font-normal text-muted-foreground">({boxesList.length})</span></h3>
                 <div className="max-h-48 overflow-auto space-y-1">
                   {boxesList.length === 0 && <div className="text-xs text-muted-foreground">None yet — use “Add Box”.</div>}
@@ -711,7 +711,7 @@ export default function GisPage() {
                   ))}
                 </div>
               </div>
-              <div className="card p-4">
+              <div className="card p-3">
                 <h3 className="font-bold mb-2 flex items-center gap-2"><Route className="w-4 h-4 text-teal" />Fiber routes <span className="text-xs font-normal text-muted-foreground">({routesList.length})</span></h3>
                 <div className="max-h-40 overflow-auto space-y-1">
                   {routesList.length === 0 && <div className="text-xs text-muted-foreground">None yet — use “Draw Route” or trace a subscriber.</div>}
@@ -762,7 +762,7 @@ function Chk({ label, checked, onChange, color }: { label: string; checked: bool
   return <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={!!checked} onChange={e => onChange(e.target.checked)} className="accent-primary" /><span className={`w-2.5 h-2.5 rounded ${color} inline-block`} />{label}</label>;
 }
 function Panel({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return <div className="card p-4"><div className="flex items-center justify-between mb-3"><h3 className="font-bold">{title}</h3><button onClick={onClose} className="p-1 rounded hover:bg-muted"><X className="w-4 h-4" /></button></div>{children}</div>;
+  return <div className="card p-3"><div className="flex items-center justify-between mb-3"><h3 className="font-bold">{title}</h3><button onClick={onClose} className="p-1 rounded hover:bg-muted"><X className="w-4 h-4" /></button></div>{children}</div>;
 }
 function Inp({ label, value, onChange, type = 'text' }: { label: string; value: any; onChange: (v: string) => void; type?: string }) {
   return <label className="block"><div className="text-xs font-semibold text-muted-foreground mb-1">{label}</div><input type={type} value={value} onChange={e => onChange(e.target.value)} className="form-control w-full" /></label>;

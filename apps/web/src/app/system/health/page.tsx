@@ -80,7 +80,7 @@ export default function SystemHealthPage() {
   const ok = (v:any) => v?.ok === true;
   const cfg = backups?.config;
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div><span className="page-eyebrow">Operations · Diagnostics</span><h1 className="page-title"><span className="page-title-icon"><HeartPulse /></span>System Health &amp; Diagnostics</h1><p className="page-subtitle">Runtime health checks, diagnostics, backups, and FUP enforcement audit.</p></div>
         <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button></div>
@@ -96,7 +96,7 @@ export default function SystemHealthPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card p-4"><h2 className="font-bold mb-3 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Diagnostics</h2>
+        <div className="card p-3"><h2 className="font-bold mb-3 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Diagnostics</h2>
           {!diag ? <div className="text-sm text-muted-foreground">Diagnostics require admin access.</div> : (
             <div className="space-y-3 text-sm">
               <div><b>Uptime:</b> {diag.uptime_sec}s • <b>Node:</b> {diag.env?.node} • <b>Platform:</b> {diag.env?.platform}</div>
@@ -105,7 +105,7 @@ export default function SystemHealthPage() {
             </div>
           )}
         </div>
-        <div className="card p-4"><div className="flex items-center justify-between mb-3"><h2 className="font-bold flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Backups</h2><button onClick={runBackup} disabled={busy} className="btn btn-primary">{busy?'Running...':'Run Backup Now'}</button></div>
+        <div className="card p-3"><div className="flex items-center justify-between mb-3"><h2 className="font-bold flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Backups</h2><button onClick={runBackup} disabled={busy} className="btn btn-primary">{busy?'Running...':'Run Backup Now'}</button></div>
           {!backups ? <div className="text-sm text-muted-foreground">Backup management requires admin access. Backups require <code>pg_dump</code> availability and writable storage.</div> : (
             <div className="space-y-3">
               <div className="alert alert-primary text-xs space-y-1">
@@ -120,7 +120,7 @@ export default function SystemHealthPage() {
         </div>
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="flex items-center justify-between mb-3 gap-3">
           <div><h2 className="font-bold flex items-center gap-2"><Gauge className="w-4 h-4 text-primary"/>FUP Enforcement &amp; Audit</h2><p className="text-xs text-muted-foreground mt-1">Monthly cap/FUP evaluation (RADIUS CoA/rate-limit and best-effort direct PPPoE profile throttling). Billing restrictions take precedence.</p></div>
           <button onClick={runFup} disabled={fupBusy} className="btn btn-primary"><Play className="w-4 h-4"/>{fupBusy?'Running...':'Run FUP Sweep'}</button>
@@ -146,7 +146,7 @@ export default function SystemHealthPage() {
         </div>
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="flex items-center justify-between mb-3"><h2 className="font-bold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>NOC Alerts / Notification Feed</h2><span className="text-xs text-muted-foreground">{alerts.filter((a:any)=>!a.acknowledged).length} unread</span></div>
         <div className="space-y-2 max-h-[320px] overflow-auto">
           {alerts.map((a:any) => (
@@ -165,7 +165,7 @@ export default function SystemHealthPage() {
         </div>
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="flex items-center justify-between mb-3"><h2 className="font-bold flex items-center gap-2"><Clock className="w-4 h-4 text-primary"/>Scheduler Status</h2><span className="text-xs text-muted-foreground">{(schedulers?.jobs||[]).length} jobs</span></div>
         <div className="overflow-auto">
           <table className="w-full text-xs"><thead><tr className="text-left text-muted-foreground border-b border-border"><th className="py-1.5 pr-2">Job</th><th className="py-1.5 pr-2">Last Status</th><th className="py-1.5 pr-2">Last Run</th><th className="py-1.5 pr-2">Duration</th><th className="py-1.5">24h Err</th></tr></thead>
@@ -178,7 +178,7 @@ export default function SystemHealthPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card p-4">
+        <div className="card p-3">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>BullMQ Job Queues</h2>
             <span className={`badge ${queues?.active ? 'badge-success' : 'badge-secondary'}`}>{queues?.active ? 'Active (Redis)' : 'Fallback / Lite'}</span>
@@ -206,7 +206,7 @@ export default function SystemHealthPage() {
           )}
         </div>
 
-        <div className="card p-4">
+        <div className="card p-3">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-bold flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Migrations</h2>
             <span className="text-xs text-muted-foreground">{migrations.filter((m) => m.applied).length}/{migrations.length} applied</span>
@@ -230,7 +230,7 @@ export default function SystemHealthPage() {
         </div>
       </div>
 
-      <div className="card p-4"><h2 className="font-bold mb-2">Raw Health Payload</h2><pre className="mono text-xs overflow-auto max-h-[280px] p-3 rounded-xl bg-muted/30 border border-border">{JSON.stringify(health, null, 2)}</pre></div>
+      <div className="card p-3"><h2 className="font-bold mb-2">Raw Health Payload</h2><pre className="mono text-xs overflow-auto max-h-[280px] p-3 rounded-xl bg-muted/30 border border-border">{JSON.stringify(health, null, 2)}</pre></div>
     </div>
   );
 }

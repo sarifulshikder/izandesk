@@ -68,7 +68,7 @@ export default function AddResellerPage() {
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="card overflow-hidden">
-        <div className="px-4 py-3 border-b border-border bg-card-cap/60 flex items-center gap-2">
+        <div className="px-3 py-2 border-b border-border bg-card-cap/60 flex items-center gap-2">
           <Building2 className="w-4 h-4 text-primary" />
           <h2 className="text-[13px] font-bold">Reseller Details</h2>
           <span className="badge badge-secondary ml-auto">New</span>

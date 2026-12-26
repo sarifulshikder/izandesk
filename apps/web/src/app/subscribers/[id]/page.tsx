@@ -310,7 +310,7 @@ export default function Subscriber360Page() {
       {d.deleted_at && <div className="alert alert-danger text-xs">This subscriber is in Trash{ d.deleted_by ? ` (by ${d.deleted_by})` : '' }. Restore it from the subscribers list to use it again.</div>}
       {String(d.status || '').toUpperCase() === 'LEFT' && <div className="alert alert-warning text-xs">This subscriber is marked LEFT (left the service) — excluded from invoicing and enforcement until undo-left.</div>}
 
-      <div className="card p-4">
+      <div className="card p-3">
         <h2 className="font-bold mb-2 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Ledger</h2>
         <div className="flex flex-wrap gap-2 text-[11px] mb-2">
           <span className={`badge ${Number(ledger?.balance || 0) > 0 ? 'badge-warning' : 'badge-success'}`}>Balance: ৳{Number(ledger?.balance || 0).toLocaleString()}</span>
@@ -336,7 +336,7 @@ export default function Subscriber360Page() {
         </div>
       </div>
 
-      {fupLogs.length > 0 && <div className="card p-4"><h2 className="font-bold mb-2">FUP Logs</h2><div className="space-y-2 max-h-[220px] overflow-auto">{fupLogs.map((f:any,i:number)=><div key={f.id||i} className="text-xs p-2 rounded border border-border bg-muted/20 flex justify-between gap-2"><span>{f.action || 'FUP'} {f.details?.reason ? `- ${f.details.reason}` : ''}</span><span className="text-muted-foreground">{fmtDate(f.created_at)}</span></div>)}</div></div>}
+      {fupLogs.length > 0 && <div className="card p-3"><h2 className="font-bold mb-2">FUP Logs</h2><div className="space-y-2 max-h-[220px] overflow-auto">{fupLogs.map((f:any,i:number)=><div key={f.id||i} className="text-xs p-2 rounded border border-border bg-muted/20 flex justify-between gap-2"><span>{f.action || 'FUP'} {f.details?.reason ? `- ${f.details.reason}` : ''}</span><span className="text-muted-foreground">{fmtDate(f.created_at)}</span></div>)}</div></div>}
     </div>
   );
 }

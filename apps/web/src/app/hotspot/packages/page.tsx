@@ -89,7 +89,7 @@ export default function HotspotPackages() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot</span>
@@ -107,15 +107,15 @@ export default function HotspotPackages() {
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {!canManage && <div className="text-xs text-muted-foreground">Package changes require a Super Admin or Network Engineer account.</div>}
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="table-wrap overflow-auto">
           <table className="table table-hover text-[11px]">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
-                <th className="text-left px-3 py-2.5">Name</th><th className="text-left px-3 py-2.5">Profile</th>
-                <th className="text-left px-3 py-2.5">Speed ↓/↑</th><th className="text-left px-3 py-2.5">Data cap</th>
-                <th className="text-right px-3 py-2.5">Price</th>
-                <th className="text-left px-3 py-2.5">Validity</th><th className="text-left px-3 py-2.5">Active</th><th className="text-left px-3 py-2.5">Description</th><th className="text-right px-3 py-2.5">Actions</th>
+                <th className="text-left px-2 py-1.5">Name</th><th className="text-left px-2 py-1.5">Profile</th>
+                <th className="text-left px-2 py-1.5">Speed ↓/↑</th><th className="text-left px-2 py-1.5">Data cap</th>
+                <th className="text-right px-2 py-1.5">Price</th>
+                <th className="text-left px-2 py-1.5">Validity</th><th className="text-left px-2 py-1.5">Active</th><th className="text-left px-2 py-1.5">Description</th><th className="text-right px-2 py-1.5">Actions</th>
               </tr>
             </thead>
             <tbody>

@@ -99,7 +99,7 @@ export default function HotspotVouchers() {
   });
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot</span>
@@ -124,25 +124,25 @@ export default function HotspotVouchers() {
         <VoucherStat label="Revenue" value={loading && !summary ? '…' : money(summary?.revenue || 0)} tone="purple" />
       </div>
 
-      <div className="space-y-5">
-        <div className="card p-4">
+      <div className="space-y-3">
+        <div className="card p-3">
           <div className="flex items-center justify-between gap-3 mb-3">
             <h2 className="font-bold flex items-center gap-2"><Ticket className="w-4 h-4 text-primary" /> Vouchers</h2>
             {canGenerate && <button type="button" onClick={() => setShowGen(true)} className="btn btn-primary btn-sm"><Plus className="w-4 h-4" /> Generate</button>}
           </div>
           <div className="table-wrap overflow-auto max-h-[460px]">
             <table className="table table-hover text-[11px]">
-              <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="px-3 py-2.5">Code</th><th className="px-3 py-2.5">Plan</th><th className="px-3 py-2.5">Price</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Batch</th><th className="px-3 py-2.5">Actions</th></tr></thead>
+              <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="px-2 py-1.5">Code</th><th className="px-2 py-1.5">Plan</th><th className="px-2 py-1.5">Price</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Batch</th><th className="px-2 py-1.5">Actions</th></tr></thead>
               <tbody>
                 {loading && !vouchers.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">Loading vouchers…</td></tr>}
                 {vouchers.map((v) => (
                   <tr key={v.id} className="border-b border-border/50">
-                    <td className="px-3 py-2.5 font-mono font-semibold">{v.code}</td>
-                    <td className="px-3 py-2.5">{v.plan_name || '-'}<div className="text-muted-foreground">{v.duration_hours ? `${v.duration_hours}h` : ''}{v.data_limit_mb ? ` • ${v.data_limit_mb}MB` : ''}</div></td>
-                    <td className="px-3 py-2.5 tabular-nums">{money(v.price)}</td>
-                    <td className="px-3 py-2.5"><span className={`badge ${v.status === 'AVAILABLE' ? 'badge-success' : v.status === 'SOLD' ? 'badge-warning' : v.status === 'ACTIVE' ? 'badge-info' : 'badge-secondary'}`}>{v.status}</span></td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{v.batch_no || '-'}</td>
-                    <td className="px-3 py-2.5 space-x-1">
+                    <td className="px-2 py-1.5 font-mono font-semibold">{v.code}</td>
+                    <td className="px-2 py-1.5">{v.plan_name || '-'}<div className="text-muted-foreground">{v.duration_hours ? `${v.duration_hours}h` : ''}{v.data_limit_mb ? ` • ${v.data_limit_mb}MB` : ''}</div></td>
+                    <td className="px-2 py-1.5 tabular-nums">{money(v.price)}</td>
+                    <td className="px-2 py-1.5"><span className={`badge ${v.status === 'AVAILABLE' ? 'badge-success' : v.status === 'SOLD' ? 'badge-warning' : v.status === 'ACTIVE' ? 'badge-info' : 'badge-secondary'}`}>{v.status}</span></td>
+                    <td className="px-2 py-1.5 text-muted-foreground">{v.batch_no || '-'}</td>
+                    <td className="px-2 py-1.5 space-x-1">
                       {canSell && v.status === 'AVAILABLE' && <button type="button" disabled={busyId === v.id} onClick={() => sell(v)} className="btn btn-outline btn-sm">Sell</button>}
                       {canActivate && ['AVAILABLE', 'SOLD'].includes(v.status) && <button type="button" disabled={busyId === v.id} onClick={() => activate(v)} className="btn btn-primary btn-sm">{busyId === v.id ? 'Working…' : 'Activate'}</button>}
                       {canExpire && v.status === 'ACTIVE' && <button type="button" disabled={busyId === v.id} onClick={() => expire(v)} className="btn btn-outline btn-sm">Expire</button>}
@@ -154,7 +154,7 @@ export default function HotspotVouchers() {
             </table>
           </div>
         </div>
-        <div className="card p-4">
+        <div className="card p-3">
           <h2 className="font-bold mb-2">Reconciliation</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="dash-stat compact dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Sold value (vouchers)</span><span className="dash-stat-value text-sm tabular-nums">{money(recon?.summary?.sold_value || 0)}</span></span></div>

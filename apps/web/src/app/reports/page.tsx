@@ -64,7 +64,7 @@ export default function ReportsPage() {
 
   const ov = overview || {};
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Business intelligence · Reporting</span>
@@ -92,9 +92,9 @@ export default function ReportsPage() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         <Panel title={`Profit & Loss (Net ${money(pnl?.net||0)})`}>
           <div className="grid grid-cols-3 gap-2.5 mb-3">
-            <div className="px-3 py-2.5 rounded-lg bg-success/10 border border-success/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-success">Income</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.income||0)}</div></div>
-            <div className="px-3 py-2.5 rounded-lg bg-danger/10 border border-danger/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-danger">Expense</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.expense||0)}</div></div>
-            <div className="px-3 py-2.5 rounded-lg bg-primary/10 border border-primary/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-primary">Net</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.net||0)}</div></div>
+            <div className="px-2 py-1.5 rounded-lg bg-success/10 border border-success/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-success">Income</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.income||0)}</div></div>
+            <div className="px-2 py-1.5 rounded-lg bg-danger/10 border border-danger/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-danger">Expense</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.expense||0)}</div></div>
+            <div className="px-2 py-1.5 rounded-lg bg-primary/10 border border-primary/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-primary">Net</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.net||0)}</div></div>
           </div>
           <Table cols={['Type','Method','Count','Total']} rows={(pnl?.breakdown||[]).map((r:any)=>[r.txn_type,r.method,r.count,money(r.total)])} empty="No finance data." />
         </Panel>
@@ -123,7 +123,7 @@ export default function ReportsPage() {
         </Panel>
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <h2 className="card-title mb-3">Report Schedules (delivery hook)</h2>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 table-wrap overflow-auto max-h-[260px]"><Table cols={['Name','Report','Format','Interval','Recipients','Enabled']} rows={schedules.map((s:any)=>[s.name,s.report_key,s.format,s.interval_minutes ? `${s.interval_minutes} min` : (s.schedule_cron || '-'), Array.isArray(s.recipients)?s.recipients.length:0, s.enabled?'Yes':'No'])} empty="No schedules configured." /></div>

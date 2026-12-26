@@ -81,7 +81,7 @@ export default function InventoryPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Asset management · Fulfilment</span>
@@ -205,11 +205,11 @@ function Actions({onEdit, onDelete}: any) { return <div className="flex justify-
 function CardTable({headers, rows, loading, empty}: any) {
   return (
     <div className="card overflow-hidden"><div className="overflow-auto"><table className="table table-hover text-sm">
-      <thead className="bg-muted/40 text-xs uppercase text-muted-foreground"><tr>{headers.map((h:string,i:number)=><th key={i} className={`px-4 py-3 ${i===headers.length-1?'text-right':'text-left'}`}>{h}</th>)}</tr></thead>
+      <thead className="bg-muted/40 text-xs uppercase text-muted-foreground"><tr>{headers.map((h:string,i:number)=><th key={i} className={`px-3 py-2 ${i===headers.length-1?'text-right':'text-left'}`}>{h}</th>)}</tr></thead>
       <tbody>
         {loading ? <tr><td colSpan={headers.length} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2,3].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> :
          rows.length===0 ? <tr><td colSpan={headers.length} className="px-4 py-8 text-center text-muted-foreground">{empty}</td></tr> :
-         rows.map((r:any,i:number)=><tr key={i} className="border-t border-border/70 hover:bg-muted/20">{r.map((c:any,j:number)=><td key={j} className={`px-4 py-3 ${j===r.length-1?'text-right':''}`}>{c}</td>)}</tr>)}
+         rows.map((r:any,i:number)=><tr key={i} className="border-t border-border/70 hover:bg-muted/20">{r.map((c:any,j:number)=><td key={j} className={`px-3 py-2 ${j===r.length-1?'text-right':''}`}>{c}</td>)}</tr>)}
       </tbody>
     </table></div></div>
   );

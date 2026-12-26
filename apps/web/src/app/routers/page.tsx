@@ -156,7 +156,7 @@ export default function RoutersPage() {
   }), [routers]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network operations · Access layer</span>
@@ -179,7 +179,7 @@ export default function RoutersPage() {
         <Stat label="Upload (all customers)" value={fmtBps(summary.aggTxBps||0)} icon={ArrowUp} accent="text-indigo" href="/bandwidth" />
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <h2 className="font-bold mb-3 flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>All routers <span className="text-xs font-normal text-muted-foreground">({routers.length})</span></h2>
         <div className="space-y-3 max-h-[760px] overflow-auto">
           {routers.map(r => {

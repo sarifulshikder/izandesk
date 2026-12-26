@@ -112,7 +112,7 @@ export default function MigrationPage() {
   const canRollback = ['COMMITTED', 'PARTIAL', 'ROLLBACK_PARTIAL'].includes(String(preview?.batch?.status || ''));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Data · Migration</span>

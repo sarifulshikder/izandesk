@@ -64,7 +64,7 @@ export default function HotspotPortal() {
   const syncBusy = syncing || !!tpl?.syncing;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot</span>

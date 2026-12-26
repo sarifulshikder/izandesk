@@ -187,7 +187,7 @@ export default function KycReviewPage() {
   const statusCounts = summary.by_status || {};
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Governance · BTRC / PDPA subscriber identity</span>
@@ -221,7 +221,7 @@ export default function KycReviewPage() {
         ))}
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="toolbar">
           <div className="filter-bar">
             <Filter className="w-4 h-4 text-muted-foreground"/>
@@ -248,27 +248,27 @@ export default function KycReviewPage() {
           <table className="table table-hover min-w-[960px]" data-testid="kyc-queue-table">
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-border">
-                <th className="px-3 py-2.5">Subscriber</th><th className="px-3 py-2.5">Document</th>
-                <th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Identity no.</th>
-                <th className="px-3 py-2.5">Expires</th><th className="px-3 py-2.5">Uploaded</th>
-                <th className="px-3 py-2.5">Reviewer</th><th className="px-3 py-2.5">Action</th>
+                <th className="px-2 py-1.5">Subscriber</th><th className="px-2 py-1.5">Document</th>
+                <th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Identity no.</th>
+                <th className="px-2 py-1.5">Expires</th><th className="px-2 py-1.5">Uploaded</th>
+                <th className="px-2 py-1.5">Reviewer</th><th className="px-2 py-1.5">Action</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((d) => (
                 <tr key={d.id} className={`border-b border-border/50 ${selected === d.id ? 'bg-muted/30' : ''}`}>
-                  <td className="px-3 py-2.5 text-[11px]">
+                  <td className="px-2 py-1.5 text-[11px]">
                     <div className="font-semibold">{d.subscriber_name || d.client_code || '—'}</div>
                     <div className="text-muted-foreground">{d.client_code || ''} · {String(d.service_type || '').replaceAll('_', ' ')}</div>
                     {d.rejection_reason && <div className="text-danger mt-0.5" title={d.rejection_reason}>Reason: {d.rejection_reason.slice(0, 60)}</div>}
                   </td>
-                  <td className="px-3 py-2.5 text-[11px]"><div className="font-medium">{d.doc_type}</div><div className="text-muted-foreground truncate max-w-[180px]" title={d.file_name}>{d.file_name}</div></td>
-                  <td className="px-3 py-2.5 text-[11px]"><span className={`badge ${STATUS_TONE[d.status] || 'badge-secondary'}`}>{String(d.status || '').replaceAll('_', ' ')}</span></td>
-                  <td className="px-3 py-2.5 text-[11px] mono">{d.document_number_masked || '—'}</td>
-                  <td className="px-3 py-2.5 text-[11px] tabular-nums">{dateLabel(d.expires_at)}</td>
-                  <td className="px-3 py-2.5 text-[11px] tabular-nums">{timeLabel(d.uploaded_at)}</td>
-                  <td className="px-3 py-2.5 text-[11px]">{d.reviewed_by_name || '—'}<div className="text-muted-foreground">{timeLabel(d.reviewed_at)}</div></td>
-                  <td className="px-3 py-2.5 text-[11px]"><button className="btn btn-outline btn-sm" onClick={() => void loadDetail(d.id)} data-testid={`kyc-review-${d.id}`}>Review</button></td>
+                  <td className="px-2 py-1.5 text-[11px]"><div className="font-medium">{d.doc_type}</div><div className="text-muted-foreground truncate max-w-[180px]" title={d.file_name}>{d.file_name}</div></td>
+                  <td className="px-2 py-1.5 text-[11px]"><span className={`badge ${STATUS_TONE[d.status] || 'badge-secondary'}`}>{String(d.status || '').replaceAll('_', ' ')}</span></td>
+                  <td className="px-2 py-1.5 text-[11px] mono">{d.document_number_masked || '—'}</td>
+                  <td className="px-2 py-1.5 text-[11px] tabular-nums">{dateLabel(d.expires_at)}</td>
+                  <td className="px-2 py-1.5 text-[11px] tabular-nums">{timeLabel(d.uploaded_at)}</td>
+                  <td className="px-2 py-1.5 text-[11px]">{d.reviewed_by_name || '—'}<div className="text-muted-foreground">{timeLabel(d.reviewed_at)}</div></td>
+                  <td className="px-2 py-1.5 text-[11px]"><button className="btn btn-outline btn-sm" onClick={() => void loadDetail(d.id)} data-testid={`kyc-review-${d.id}`}>Review</button></td>
                 </tr>
               ))}
               {!rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No KYC documents match these filters.</td></tr>}
@@ -279,7 +279,7 @@ export default function KycReviewPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 space-y-5">
-          <div className="card p-4" data-testid="kyc-review-detail">
+          <div className="card p-3" data-testid="kyc-review-detail">
             <h2 className="card-title mb-3 flex items-center gap-2"><BadgeCheck className="w-4 h-4 text-primary"/>Decision panel</h2>
             {!selected && <div className="empty-state">Choose a document from the queue to review its evidence and history.</div>}
             {selected && (
@@ -331,8 +331,8 @@ export default function KycReviewPage() {
           </div>
         </div>
 
-        <div className="space-y-5">
-          <div className="card p-4">
+        <div className="space-y-3">
+          <div className="card p-3">
             <h2 className="card-title mb-2 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Legal hold</h2>
             <p className="text-xs text-muted-foreground mb-3">Authority preservation requests block retention sweeps. SUPER_ADMIN only, capped at 180 days.</p>
             <div className="space-y-2">
@@ -348,7 +348,7 @@ export default function KycReviewPage() {
             {!holds.length && <div className="text-xs text-muted-foreground">No legal holds recorded.</div>}
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="card-title mb-2 flex items-center gap-2"><Landmark className="w-4 h-4 text-primary"/>BTRC submission evidence</h2>
             <p className="text-xs text-muted-foreground mb-3">Record what was filed in DIS/ISPMS. This does not generate a DIS payload.</p>
             <div className="space-y-2">

@@ -74,7 +74,7 @@ export default function HrPage() {
   const postRun = async (id:string) => { if(!token) return; try { await apiFetch(`/api/hr/payroll/runs/${id}/post`, { method:'POST' }, token); setMsg('Payroll posted (salary expense recorded)'); await viewRun(id); await load(); } catch(e:any){ setErr(e.message);} };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div><span className="page-eyebrow">People operations · HR &amp; payroll</span><h1 className="page-title"><span className="page-title-icon"><Users /></span><UsersRound className="w-6 h-6 text-primary"/>HR &amp; Payroll</h1><p className="page-subtitle">Employees, attendance, leave, commissions and payroll (Phase 7).</p></div>
         <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button></div>
@@ -120,29 +120,29 @@ export default function HrPage() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 space-y-5">
           <Panel title="Employees">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Code</th><th className="px-3 py-2.5">Name</th><th className="px-3 py-2.5">Designation</th><th className="px-3 py-2.5">Dept</th><th className="px-3 py-2.5">Salary</th><th className="px-3 py-2.5">Comm%</th><th className="px-3 py-2.5">Status</th></tr></thead>
-              <tbody>{employees.map(e=>(<tr key={e.id} className="border-b border-border/50"><td className="px-3 py-2.5 text-[11px] font-mono">{e.employee_code}</td><td className="px-3 py-2.5 text-[11px] font-medium">{e.full_name}<div className="text-muted-foreground">{e.phone||e.email||''}</div></td><td className="px-3 py-2.5 text-[11px]">{e.designation||'-'}</td><td className="px-3 py-2.5 text-[11px]">{e.department||'-'}</td><td className="px-3 py-2.5 text-[11px] tabular-nums">{money(e.base_salary)}</td><td className="px-3 py-2.5 text-[11px] tabular-nums">{Number(e.commission_percent||0)}%</td><td className="px-3 py-2.5 text-[11px]">{e.status}</td></tr>))}{!employees.length && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No employees.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Code</th><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Designation</th><th className="px-2 py-1.5">Dept</th><th className="px-2 py-1.5">Salary</th><th className="px-2 py-1.5">Comm%</th><th className="px-2 py-1.5">Status</th></tr></thead>
+              <tbody>{employees.map(e=>(<tr key={e.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-mono">{e.employee_code}</td><td className="px-2 py-1.5 text-[11px] font-medium">{e.full_name}<div className="text-muted-foreground">{e.phone||e.email||''}</div></td><td className="px-2 py-1.5 text-[11px]">{e.designation||'-'}</td><td className="px-2 py-1.5 text-[11px]">{e.department||'-'}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{money(e.base_salary)}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{Number(e.commission_percent||0)}%</td><td className="px-2 py-1.5 text-[11px]">{e.status}</td></tr>))}{!employees.length && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No employees.</td></tr>}</tbody>
             </table>
           </Panel>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <Panel title="Attendance (recent)">
-              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Date</th><th className="px-3 py-2.5">Employee</th><th className="px-3 py-2.5">Status</th></tr></thead>
-                <tbody>{attendance.slice(0,50).map(a=>(<tr key={a.id} className="border-b border-border/50"><td className="px-3 py-2.5 text-[11px]">{String(a.att_date).slice(0,10)}</td><td className="px-3 py-2.5 text-[11px]">{a.full_name}</td><td className="px-3 py-2.5 text-[11px]">{a.status}</td></tr>))}{!attendance.length && <tr><td colSpan={3} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No attendance records.</td></tr>}</tbody>
+              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Employee</th><th className="px-2 py-1.5">Status</th></tr></thead>
+                <tbody>{attendance.slice(0,50).map(a=>(<tr key={a.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px]">{String(a.att_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px]">{a.full_name}</td><td className="px-2 py-1.5 text-[11px]">{a.status}</td></tr>))}{!attendance.length && <tr><td colSpan={3} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No attendance records.</td></tr>}</tbody>
               </table>
             </Panel>
             <Panel title="Leave Requests">
-              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Employee</th><th className="px-3 py-2.5">Period</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Action</th></tr></thead>
-                <tbody>{leaves.map(l=>(<tr key={l.id} className="border-b border-border/50"><td className="px-3 py-2.5 text-[11px]">{l.full_name}<div className="text-muted-foreground">{l.leave_type}</div></td><td className="px-3 py-2.5 text-[11px]">{String(l.from_date).slice(0,10)}→{String(l.to_date).slice(0,10)}</td><td className="px-3 py-2.5 text-[11px]">{l.status}</td><td className="px-3 py-2.5 text-[11px] space-x-1">{isAdmin && l.status==='PENDING' && <><button onClick={()=>updateLeave(l.id,'APPROVED')} className="btn btn-success btn-sm">Approve</button><button onClick={()=>updateLeave(l.id,'REJECTED')} className="btn btn-outline btn-sm">Reject</button></>}</td></tr>))}{!leaves.length && <tr><td colSpan={4} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No leave requests.</td></tr>}</tbody>
+              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Employee</th><th className="px-2 py-1.5">Period</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Action</th></tr></thead>
+                <tbody>{leaves.map(l=>(<tr key={l.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px]">{l.full_name}<div className="text-muted-foreground">{l.leave_type}</div></td><td className="px-2 py-1.5 text-[11px]">{String(l.from_date).slice(0,10)}→{String(l.to_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px]">{l.status}</td><td className="px-2 py-1.5 text-[11px] space-x-1">{isAdmin && l.status==='PENDING' && <><button onClick={()=>updateLeave(l.id,'APPROVED')} className="btn btn-success btn-sm">Approve</button><button onClick={()=>updateLeave(l.id,'REJECTED')} className="btn btn-outline btn-sm">Reject</button></>}</td></tr>))}{!leaves.length && <tr><td colSpan={4} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No leave requests.</td></tr>}</tbody>
               </table>
             </Panel>
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold mb-3">Payroll Runs</h2>
             <div className="table-wrap overflow-auto max-h-[260px]">
-              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Period</th><th className="px-3 py-2.5">Status</th><th className="px-3 py-2.5">Total</th><th className="px-3 py-2.5">Actions</th></tr></thead>
-                <tbody>{runs.map(r=>(<tr key={r.id} className="border-b border-border/50"><td className="px-3 py-2.5 text-[11px] font-medium">{r.period_month}</td><td className="px-3 py-2.5 text-[11px]">{r.status}</td><td className="px-3 py-2.5 text-[11px] font-semibold tabular-nums">{money(r.total_amount)}</td><td className="px-3 py-2.5 text-[11px] space-x-2"><button onClick={()=>viewRun(r.id)} className="btn btn-outline btn-sm">View</button><button onClick={()=>viewPayslips(r.id)} className="btn btn-outline btn-sm">Payslips</button>{isAdmin && r.status!=='POSTED' && <button onClick={()=>postRun(r.id)} className="btn btn-primary btn-sm">Post</button>}</td></tr>))}{!runs.length && <tr><td colSpan={4} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No payroll runs.</td></tr>}</tbody>
+              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Period</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Total</th><th className="px-2 py-1.5">Actions</th></tr></thead>
+                <tbody>{runs.map(r=>(<tr key={r.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-medium">{r.period_month}</td><td className="px-2 py-1.5 text-[11px]">{r.status}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(r.total_amount)}</td><td className="px-2 py-1.5 text-[11px] space-x-2"><button onClick={()=>viewRun(r.id)} className="btn btn-outline btn-sm">View</button><button onClick={()=>viewPayslips(r.id)} className="btn btn-outline btn-sm">Payslips</button>{isAdmin && r.status!=='POSTED' && <button onClick={()=>postRun(r.id)} className="btn btn-primary btn-sm">Post</button>}</td></tr>))}{!runs.length && <tr><td colSpan={4} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No payroll runs.</td></tr>}</tbody>
               </table>
             </div>
             {selectedRun && (
@@ -154,7 +154,7 @@ export default function HrPage() {
           </div>
         </div>
 
-        <div className="space-y-5">
+        <div className="space-y-3">
           <FormCard title="Add Employee" onSubmit={addEmployee} disabled={!isAdmin || !emp.full_name} btn="Add Employee">
             <input placeholder="Full name" className="form-control" value={emp.full_name} onChange={e=>setEmp({...emp,full_name:e.target.value})} />
             <input placeholder="Designation" className="form-control" value={emp.designation} onChange={e=>setEmp({...emp,designation:e.target.value})} />
@@ -180,5 +180,5 @@ export default function HrPage() {
   );
 }
 
-function Panel({title,children}:any){ return <div className="card p-4"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[320px]">{children}</div></div>; }
+function Panel({title,children}:any){ return <div className="card p-3"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[320px]">{children}</div></div>; }
 function FormCard({title,onSubmit,disabled,btn,children}:any){ return <div className="card p-4 space-y-3"><h2 className="card-title"><Plus className="w-4 h-4 text-primary"/>{title}</h2><div className="space-y-2 text-sm">{children}</div><button onClick={onSubmit} disabled={disabled} className="btn btn-primary w-full">{btn||'Save'}</button></div>; }

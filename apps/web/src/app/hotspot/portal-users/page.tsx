@@ -164,7 +164,7 @@ export default function HotspotPortalUsers() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot</span>
@@ -180,7 +180,7 @@ export default function HotspotPortalUsers() {
       {err && <div className="alert alert-danger" role="alert">{err}</div>}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
-      <div className="card p-4">
+      <div className="card p-3">
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" aria-hidden="true" />
@@ -196,9 +196,9 @@ export default function HotspotPortalUsers() {
           <table className="table table-hover text-[11px]">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
-                <th className="text-left px-3 py-2.5">Phone</th><th className="text-left px-3 py-2.5">Name</th><th className="text-left px-3 py-2.5">Profile</th>
-                <th className="text-left px-3 py-2.5">Plan</th><th className="text-left px-3 py-2.5">Status</th><th className="text-left px-3 py-2.5">Valid until</th>
-                <th className="text-left px-3 py-2.5">Last login</th><th className="text-right px-3 py-2.5">Sessions</th><th className="text-right px-3 py-2.5">Actions</th>
+                <th className="text-left px-2 py-1.5">Phone</th><th className="text-left px-2 py-1.5">Name</th><th className="text-left px-2 py-1.5">Profile</th>
+                <th className="text-left px-2 py-1.5">Plan</th><th className="text-left px-2 py-1.5">Status</th><th className="text-left px-2 py-1.5">Valid until</th>
+                <th className="text-left px-2 py-1.5">Last login</th><th className="text-right px-2 py-1.5">Sessions</th><th className="text-right px-2 py-1.5">Actions</th>
               </tr>
             </thead>
             <tbody>

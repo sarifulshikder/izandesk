@@ -140,7 +140,7 @@ export default function OltsPage() {
   }, [onus, onuStatusFilter, linkedOnly, allOnly]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Optical operations · Access network</span>
@@ -214,7 +214,7 @@ export default function OltsPage() {
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="card p-4">
+        <div className="card p-3">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />OLTs</h2>
             {selectedOlt && <button onClick={()=>setSelectedOlt('')} className="text-xs text-primary hover:underline">Clear filter</button>}

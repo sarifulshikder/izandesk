@@ -254,7 +254,7 @@ export default function BwPage() {
   const openInvoices = useMemo(() => (detail?.invoices || []).filter((i: any) => ['UNPAID', 'PARTIAL', 'OVERDUE'].includes(String(i.status))), [detail]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Dedicated bandwidth · Corporate & upstream billing</span>
@@ -279,7 +279,7 @@ export default function BwPage() {
       {!canWrite && <div className="alert alert-info">You have read-only access to dedicated bandwidth billing.</div>}
 
       {tab === 'overview' && (
-        <div className="space-y-5">
+        <div className="space-y-3">
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
             <Stat label="BW Clients" value={summary?.clients ?? 0} hint={`${summary?.active_clients ?? 0} active`} icon={Building2} />
             <Stat label="Monthly BW Revenue" value={money(summary?.monthly_revenue)} hint="active lines" icon={Wallet} tone="success" />
@@ -378,7 +378,7 @@ export default function BwPage() {
                 <button onClick={closeClient} className="btn btn-ghost btn-sm"><X className="w-4 h-4" />Close</button>
               </div>
 
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
                 <div className="xl:col-span-2 space-y-3">
                   <div className="font-semibold text-sm flex items-center gap-2"><Gauge className="w-4 h-4 text-primary" />Bandwidth lines</div>
                   <div className="table-wrap overflow-auto">

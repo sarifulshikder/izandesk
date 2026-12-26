@@ -192,7 +192,7 @@ export default function OltDetailPage() {
   const s = olt.stats || {};
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div className="space-y-1">
           <Link href="/olts" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="w-3.5 h-3.5" />Back to OLTs</Link>
@@ -236,7 +236,7 @@ export default function OltDetailPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-1 space-y-4">
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Activity className="w-4 h-4 text-primary" />Device information</h2>
             <KV k="Cabinet name" v={olt.name} />
             <KV k="Brand / model" v={`${olt.vendor || '-'} ${olt.model || ''}`} />
@@ -245,7 +245,7 @@ export default function OltDetailPage() {
             <KV k="Active" v={olt.is_enabled ? 'Yes' : 'No'} />
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Server className="w-4 h-4 text-primary" />Technical details <span className="text-[10px] font-medium text-muted-foreground">(for engineers)</span></h2>
             <KV k="OLT ID" v={olt.id} mono />
             <KV k="SSH port (login)" v={olt.ssh_port ?? 23} />
@@ -254,7 +254,7 @@ export default function OltDetailPage() {
             <KV k="Monitoring key (SNMP community)" v={olt.snmp_community || '-'} />
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Network className="w-4 h-4 text-primary" />Location &amp; connection</h2>
             <KV k="Site" v={olt.site || '-'} />
             <KV k="Private tunnel (WireGuard)" v={olt.wg_peer_name || 'Direct connection'} />
@@ -266,7 +266,7 @@ export default function OltDetailPage() {
             <KV k="Updated" v={olt.updated_at ? new Date(olt.updated_at).toLocaleString() : '-'} />
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Gauge className="w-4 h-4 text-primary" />Signal health — in plain words</h2>
             <div className="grid grid-cols-2 gap-2 text-sm">
               <button type="button" onClick={() => applyChip('GOOD')} className="dash-stat compact dash-stat-success text-left"><span className="dash-stat-body"><span className="dash-stat-label">Good signal</span><span className="dash-stat-value tabular-nums">{derived.normal}</span></span></button>
@@ -277,7 +277,7 @@ export default function OltDetailPage() {
             <div className="alert alert-warning mt-3 text-xs flex items-start gap-2"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-warning" /><span>Signal strength is measured in <b>dBm</b>. Between <b>-27 and -8 dBm</b> is normal. Weaker than -27 (more negative) or stronger than -8 needs attention — usually a dirty/damaged fiber connector or a very long fiber run.</span></div>
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Layers className="w-4 h-4 text-primary" />Fiber ports (PON)</h2>
             <div className="space-y-2 max-h-[260px] overflow-auto">
               {derived.ponRows.map(p => (
@@ -323,7 +323,7 @@ export default function OltDetailPage() {
           )}
 
           <div className="card overflow-hidden">
-            <div className="px-4 py-3 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="px-3 py-2 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div className="font-semibold">All home devices ({chipFiltered.length}{(chip || q) ? ` / ${activeOnus.length}` : ''})</div>
                 <div className="text-[11px] text-muted-foreground">Signal strength, distance and device temperature — tap “Trend” for history.</div>
@@ -338,25 +338,25 @@ export default function OltDetailPage() {
             <div id="onu-table" className="table-wrap overflow-auto max-h-[620px] scroll-mt-24">
               <table className="table table-hover text-[11px]">
                 <thead className="sticky top-0 z-10"><tr>
-                  <th className="px-3 py-2.5">Device</th>
-                  <th className="px-3 py-2.5">Customer</th>
-                  <th className="px-3 py-2.5">Signal</th>
-                  <th className="px-3 py-2.5">Distance</th>
-                  <th className="px-3 py-2.5">Temperature</th>
-                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-2 py-1.5">Device</th>
+                  <th className="px-2 py-1.5">Customer</th>
+                  <th className="px-2 py-1.5">Signal</th>
+                  <th className="px-2 py-1.5">Distance</th>
+                  <th className="px-2 py-1.5">Temperature</th>
+                  <th className="px-2 py-1.5">Status</th>
                 </tr></thead>
                 <tbody>
                   {chipFiltered.map(o => (
                     <tr key={o.id} className="border-t border-border/70">
-                      <td className="px-3 py-2.5"><div className="font-semibold">{o.name || o.serial_number}</div><div className="text-muted-foreground font-mono">{o.serial_number} • PON {o.pon_port}{o.onu_id ? ` • ONU ${o.onu_id}` : ''}{o.mac_address ? ` • ${o.mac_address}` : ''}</div></td>
-                      <td className="px-3 py-2.5">{o.subscriber_name ? <><div>{o.subscriber_name}</div><div className="text-muted-foreground">{o.subscriber_code || ''}</div></> : <span className="text-muted-foreground">Unlinked</span>}</td>
-                      <td className="px-3 py-2.5"><SignalMeter rx={o.rx_power_dbm} /><div className="text-[10px] text-muted-foreground tabular-nums mt-0.5">Sent {o.tx_power_dbm ?? '-'} dBm</div></td>
-                      <td className="px-3 py-2.5 tabular-nums">{o.distance_m != null ? `${o.distance_m} m` : <span className="text-muted-foreground">-</span>}</td>
-                      <td className="px-3 py-2.5 text-muted-foreground tabular-nums">
+                      <td className="px-2 py-1.5"><div className="font-semibold">{o.name || o.serial_number}</div><div className="text-muted-foreground font-mono">{o.serial_number} • PON {o.pon_port}{o.onu_id ? ` • ONU ${o.onu_id}` : ''}{o.mac_address ? ` • ${o.mac_address}` : ''}</div></td>
+                      <td className="px-2 py-1.5">{o.subscriber_name ? <><div>{o.subscriber_name}</div><div className="text-muted-foreground">{o.subscriber_code || ''}</div></> : <span className="text-muted-foreground">Unlinked</span>}</td>
+                      <td className="px-2 py-1.5"><SignalMeter rx={o.rx_power_dbm} /><div className="text-[10px] text-muted-foreground tabular-nums mt-0.5">Sent {o.tx_power_dbm ?? '-'} dBm</div></td>
+                      <td className="px-2 py-1.5 tabular-nums">{o.distance_m != null ? `${o.distance_m} m` : <span className="text-muted-foreground">-</span>}</td>
+                      <td className="px-2 py-1.5 text-muted-foreground tabular-nums">
                         <div>{o.temperature_c != null ? `${Number(o.temperature_c).toFixed(1)} °C` : '-'}</div>
                         <div className="text-[10px]">Power {o.voltage_v != null ? `${Number(o.voltage_v).toFixed(2)} V` : '-'} · Current {o.tx_bias_ma != null ? `${Number(o.tx_bias_ma).toFixed(1)} mA` : '-'}</div>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-2 py-1.5">
                         <OnuStatusBadge status={o.status} />
                         <div className="mt-1"><OpticalBadge status={o.optical_status} /></div>
                         {o.last_seen_at && <div className="text-[10px] text-muted-foreground mt-0.5">Last checked {new Date(o.last_seen_at).toLocaleString()}</div>}

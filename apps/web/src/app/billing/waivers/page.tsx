@@ -105,7 +105,7 @@ export default function WaiversPage() {
           <div className="text-xs text-muted-foreground">Recorded as a finance adjustment transaction (reference type WAIVER). A dedicated waiver approval workflow/ledger UI is not fully implemented; use narration/notes for approval traceability.</div>
         </div>
 
-        <div className="card p-4">
+        <div className="card p-3">
           <h2 className="card-title mb-3">Eligible Invoices (Unpaid/Overdue)</h2>
           <div className="space-y-2 max-h-[520px] overflow-auto">
             {invoices.map(i => (

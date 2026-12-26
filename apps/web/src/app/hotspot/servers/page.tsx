@@ -67,7 +67,7 @@ export default function HotspotServers() {
   const legacyIps: string[] = Array.isArray(pay.ips) ? pay.ips : [];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Hotspot</span>
@@ -84,7 +84,7 @@ export default function HotspotServers() {
       {!canManage && <div className="text-xs text-muted-foreground">Profile edits require a Super Admin or Network Engineer account.</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-        <div className="card p-4">
+        <div className="card p-3">
           <h2 className="font-bold mb-3 flex items-center gap-2"><Server className="w-4 h-4 text-primary" /> Hotspot servers</h2>
           {loading && !data ? (
             <div className="text-sm text-muted-foreground py-4">Loading servers…</div>
@@ -146,12 +146,12 @@ export default function HotspotServers() {
         </div>
       </div>
 
-      <div className="card p-4">
+      <div className="card p-3">
         <h2 className="font-bold mb-3">User profiles (rate limits)</h2>
         <div className="table-wrap overflow-auto max-h-[420px]">
           <table className="table table-hover text-[11px]">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
-              <tr><th className="text-left px-3 py-2.5">Profile</th><th className="text-left px-3 py-2.5">Rate limit</th><th className="text-left px-3 py-2.5">↓ Mbps</th><th className="text-left px-3 py-2.5">Session timeout</th><th className="text-left px-3 py-2.5">Idle timeout</th><th className="text-left px-3 py-2.5">Address pool</th><th className="text-right px-3 py-2.5"><span className="sr-only">Actions</span></th></tr>
+              <tr><th className="text-left px-2 py-1.5">Profile</th><th className="text-left px-2 py-1.5">Rate limit</th><th className="text-left px-2 py-1.5">↓ Mbps</th><th className="text-left px-2 py-1.5">Session timeout</th><th className="text-left px-2 py-1.5">Idle timeout</th><th className="text-left px-2 py-1.5">Address pool</th><th className="text-right px-2 py-1.5"><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
               {loading && !data && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">Loading profiles…</td></tr>}

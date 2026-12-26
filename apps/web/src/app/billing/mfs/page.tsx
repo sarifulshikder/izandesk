@@ -128,7 +128,7 @@ export default function MfsReconciliationPage() {
   const found = counts.MATCH_FOUND?.count || 0;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">{t('Collections · MFS reconciliation')}</span>

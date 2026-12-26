@@ -70,7 +70,7 @@ export default function FinancePage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div><span className="page-eyebrow">Finance operations · Ledger &amp; controls</span><h1 className="page-title"><span className="page-title-icon"><Landmark /></span>Finance &amp; Accounts</h1><p className="page-subtitle">Income/expense, vouchers, journals/ledger, reconciliation and exports (Phase 7).</p></div>
         <div className="page-actions">
@@ -92,21 +92,21 @@ export default function FinancePage() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 space-y-5">
           <Panel title="Transactions">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">Date</th><th className="px-3 py-2.5">Type</th><th className="px-3 py-2.5">Account</th><th className="px-3 py-2.5">Method</th><th className="px-3 py-2.5">Amount</th><th className="px-3 py-2.5">Description</th></tr></thead>
-              <tbody>{txns.map(t=>(<tr key={t.id} className="border-b border-border/50"><td className="px-3 py-2.5 text-[11px] whitespace-nowrap">{String(t.txn_date).slice(0,10)}</td><td className="px-3 py-2.5 text-[11px]"><span className={`badge ${['INCOME','COLLECTION'].includes(t.txn_type)?'badge-success':'badge-danger'}`}>{t.txn_type}</span></td><td className="px-3 py-2.5 text-[11px]">{t.account_name||'-'}</td><td className="px-3 py-2.5 text-[11px]">{t.method||'-'}</td><td className="px-3 py-2.5 text-[11px] font-semibold tabular-nums">{money(t.amount)}</td><td className="px-3 py-2.5 text-[11px] text-muted-foreground truncate max-w-[260px]" title={t.description||''}>{t.description||t.reference_id||'-'}</td></tr>))}{!txns.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No transactions yet.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Account</th><th className="px-2 py-1.5">Method</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Description</th></tr></thead>
+              <tbody>{txns.map(t=>(<tr key={t.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] whitespace-nowrap">{String(t.txn_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px]"><span className={`badge ${['INCOME','COLLECTION'].includes(t.txn_type)?'badge-success':'badge-danger'}`}>{t.txn_type}</span></td><td className="px-2 py-1.5 text-[11px]">{t.account_name||'-'}</td><td className="px-2 py-1.5 text-[11px]">{t.method||'-'}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(t.amount)}</td><td className="px-2 py-1.5 text-[11px] text-muted-foreground truncate max-w-[260px]" title={t.description||''}>{t.description||t.reference_id||'-'}</td></tr>))}{!txns.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No transactions yet.</td></tr>}</tbody>
             </table>
           </Panel>
           <Panel title="Journal Entries (Double-entry-lite)">
             <div className="space-y-3">{journals.slice(0,30).map((j:any)=>(<div key={j.id} className="card card-body-sm"><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><div><b>{j.entry_no}</b> • {String(j.entry_date).slice(0,10)} • {j.source_type||'MANUAL'} {j.source_id||''}</div><div className="text-muted-foreground">{j.description||''}</div></div><table className="table table-hover mt-2"><tbody>{(j.lines||[]).map((l:any,i:number)=>(<tr key={i} className="border-t border-border/40"><td className="px-3 py-2 text-[11px]">{l.account_code} {l.account_name||''}</td><td className="px-3 py-2 text-[11px] text-right tabular-nums">{Number(l.debit)>0?money(l.debit):''}</td><td className="px-3 py-2 text-[11px] text-right tabular-nums">{Number(l.credit)>0?money(l.credit):''}</td></tr>))}</tbody></table></div>))}{!journals.length && <div className="py-6 text-center text-muted-foreground text-sm">No journal entries yet (post vouchers or transactions with debit/credit accounts).</div>}</div>
           </Panel>
           <Panel title="Vouchers">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-3 py-2.5">No</th><th className="px-3 py-2.5">Type</th><th className="px-3 py-2.5">Date</th><th className="px-3 py-2.5">Amount</th><th className="px-3 py-2.5">Narration</th></tr></thead>
-              <tbody>{vouchers.map(v=>(<tr key={v.id} className="border-b border-border/50"><td className="px-3 py-2.5 text-[11px] font-mono">{v.voucher_no}</td><td className="px-3 py-2.5 text-[11px]">{v.voucher_type}</td><td className="px-3 py-2.5 text-[11px]">{String(v.date).slice(0,10)}</td><td className="px-3 py-2.5 text-[11px] font-semibold tabular-nums">{money(v.amount)}</td><td className="px-3 py-2.5 text-[11px] text-muted-foreground">{v.narration||'-'}</td></tr>))}{!vouchers.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No vouchers.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">No</th><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Narration</th></tr></thead>
+              <tbody>{vouchers.map(v=>(<tr key={v.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-mono">{v.voucher_no}</td><td className="px-2 py-1.5 text-[11px]">{v.voucher_type}</td><td className="px-2 py-1.5 text-[11px]">{String(v.date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(v.amount)}</td><td className="px-2 py-1.5 text-[11px] text-muted-foreground">{v.narration||'-'}</td></tr>))}{!vouchers.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No vouchers.</td></tr>}</tbody>
             </table>
           </Panel>
         </div>
 
-        <div className="space-y-5">
+        <div className="space-y-3">
           <div className="card p-4 space-y-3">
             <h2 className="card-title">Reconciliation</h2>
             <div className="text-sm space-y-1"><div className="flex justify-between"><span className="text-muted-foreground">Completed payments</span><span className="font-semibold">{money(recon?.completed_payments?.completed)} ({recon?.completed_payments?.count||0})</span></div><div className="flex justify-between"><span className="text-muted-foreground">Finance collections</span><span className="font-semibold">{money(recon?.finance_collections?.collected)} ({recon?.finance_collections?.count||0})</span></div><div className="flex justify-between"><span className="text-muted-foreground">Unmatched completed</span><span className={`font-semibold ${(recon?.unmatched_completed_payments?.length||0)>0?'text-warning tabular-nums':''}`}>{recon?.unmatched_completed_payments?.length||0}</span></div></div>
@@ -174,7 +174,7 @@ export default function FinancePage() {
             <button onClick={addVoucher} disabled={!canManage || !voucherForm.amount} className="btn btn-outline w-full">Post Voucher</button>
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="card-title mb-2">Accounts & Balances</h2>
             <div className="space-y-1 max-h-56 overflow-auto text-xs">
               {accounts.map(a=>(<div key={a.id} className="flex items-center justify-between p-2 rounded-lg bg-muted/30 gap-2"><span className="truncate"><span className="text-muted-foreground">{a.code}</span> {a.name}</span><span className="text-muted-foreground whitespace-nowrap">{a.type} • {money(a.balance)}</span></div>))}
@@ -187,5 +187,5 @@ export default function FinancePage() {
   );
 }
 
-function Panel({title,children}:any){ return <div className="card p-4"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[360px]">{children}</div></div>; }
+function Panel({title,children}:any){ return <div className="card p-3"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[360px]">{children}</div></div>; }
 function Card({ label, value, sub, tone = 'primary', icon: Icon }: any) { return (<div className={`dash-stat dash-stat-${tone}`}><span className="dash-stat-icon"><Icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span>{sub && <span className="dash-stat-hint">{sub}</span>}</span></div>); }

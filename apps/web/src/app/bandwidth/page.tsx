@@ -87,7 +87,7 @@ export default function BandwidthPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · QoS</span>
@@ -108,7 +108,7 @@ export default function BandwidthPage() {
         <div className="xl:col-span-2 card overflow-hidden">
           <div className="table-wrap overflow-auto">
             <table className="table table-hover text-[11px]">
-              <thead className="sticky top-0 z-10"><tr><th className="px-3 py-2.5">Package</th><th className="px-3 py-2.5">Speed</th><th className="px-3 py-2.5">Burst / Queue</th><th className="px-3 py-2.5">Validity</th><th className="px-3 py-2.5">Cap / FUP</th><th className="px-3 py-2.5">Price</th><th className="px-3 py-2.5">Actions</th></tr></thead>
+              <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5">Package</th><th className="px-2 py-1.5">Speed</th><th className="px-2 py-1.5">Burst / Queue</th><th className="px-2 py-1.5">Validity</th><th className="px-2 py-1.5">Cap / FUP</th><th className="px-2 py-1.5">Price</th><th className="px-2 py-1.5">Actions</th></tr></thead>
               <tbody>
                 {packages.map(p => {
                   const vu = String(p.validity_unit || 'CALENDAR_MONTH').toUpperCase();
@@ -116,13 +116,13 @@ export default function BandwidthPage() {
                   const validityLabel = vu === 'CALENDAR_MONTH' ? '1 Calendar Month' : vu === 'MONTHS' ? `${vv} Month${vv===1?'':'s'}` : vu === 'DAYS' ? `${vv} Day${vv===1?'':'s'}` : (p.validity_unit ? `${vv} ${p.validity_unit}` : '-');
                   return (
                   <tr key={p.id} className="border-t border-border/70">
-                    <td className="px-3 py-2.5"><div className="font-semibold">{p.name}</div><div className="text-xs text-muted-foreground font-mono">{p.profile_name || '-'}</div><div className="text-xs text-muted-foreground">{p.description || ''}</div></td>
-                    <td className="px-3 py-2.5"><div className="font-medium text-info tabular-nums">{p.download_mbps != null || p.upload_mbps != null ? `${p.download_mbps ?? '-'} / ${p.upload_mbps ?? '-'} Mbps` : '-'}</div><div className="text-xs text-muted-foreground">Down / Up</div></td>
-                    <td className="px-3 py-2.5 text-xs"><div>{p.queue_type || 'Auto'} • Priority {p.priority}</div><div className="text-muted-foreground tabular-nums">{p.burst_download_mbps ? `Burst ${p.burst_download_mbps}/${p.burst_upload_mbps}M, Thr ${p.burst_threshold_download_mbps||'-'}/${p.burst_threshold_upload_mbps||'-'}M, ${p.burst_time_sec||'-'}s` : 'No burst'}</div></td>
-                    <td className="px-3 py-2.5 text-xs"><div>{validityLabel}</div><div className="text-muted-foreground">{vu === 'CALENDAR_MONTH' ? 'From activation' : ''}</div></td>
-                    <td className="px-3 py-2.5 text-xs"><div>{p.data_cap_gb ? `${Number(p.data_cap_gb)} GB/mo` : 'Unlimited'}</div><div className="text-muted-foreground">{p.fup_speed_mbps ? `FUP ${p.fup_speed_mbps} Mbps` : (p.data_cap_gb ? 'No FUP speed set' : '')}</div></td>
-                    <td className="px-3 py-2.5 text-xs tabular-nums">{p.price ? `৳${p.price}` : '-'} {p.is_active ? <span className="badge badge-success">Active</span> : <span className="badge badge-secondary">Inactive</span>}</td>
-                    <td className="px-3 py-2.5 text-right"><button onClick={()=>{setForm({...p, validity_unit: p.validity_unit || 'CALENDAR_MONTH', validity_value: p.validity_value ?? 1}); setModal(p);}} className="btn btn-ghost btn-icon btn-sm"><Pencil className="w-4 h-4"/></button><button onClick={()=>del(p.id)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button></td>
+                    <td className="px-2 py-1.5"><div className="font-semibold">{p.name}</div><div className="text-xs text-muted-foreground font-mono">{p.profile_name || '-'}</div><div className="text-xs text-muted-foreground">{p.description || ''}</div></td>
+                    <td className="px-2 py-1.5"><div className="font-medium text-info tabular-nums">{p.download_mbps != null || p.upload_mbps != null ? `${p.download_mbps ?? '-'} / ${p.upload_mbps ?? '-'} Mbps` : '-'}</div><div className="text-xs text-muted-foreground">Down / Up</div></td>
+                    <td className="px-2 py-1.5 text-xs"><div>{p.queue_type || 'Auto'} • Priority {p.priority}</div><div className="text-muted-foreground tabular-nums">{p.burst_download_mbps ? `Burst ${p.burst_download_mbps}/${p.burst_upload_mbps}M, Thr ${p.burst_threshold_download_mbps||'-'}/${p.burst_threshold_upload_mbps||'-'}M, ${p.burst_time_sec||'-'}s` : 'No burst'}</div></td>
+                    <td className="px-2 py-1.5 text-xs"><div>{validityLabel}</div><div className="text-muted-foreground">{vu === 'CALENDAR_MONTH' ? 'From activation' : ''}</div></td>
+                    <td className="px-2 py-1.5 text-xs"><div>{p.data_cap_gb ? `${Number(p.data_cap_gb)} GB/mo` : 'Unlimited'}</div><div className="text-muted-foreground">{p.fup_speed_mbps ? `FUP ${p.fup_speed_mbps} Mbps` : (p.data_cap_gb ? 'No FUP speed set' : '')}</div></td>
+                    <td className="px-2 py-1.5 text-xs tabular-nums">{p.price ? `৳${p.price}` : '-'} {p.is_active ? <span className="badge badge-success">Active</span> : <span className="badge badge-secondary">Inactive</span>}</td>
+                    <td className="px-2 py-1.5 text-right"><button onClick={()=>{setForm({...p, validity_unit: p.validity_unit || 'CALENDAR_MONTH', validity_value: p.validity_value ?? 1}); setModal(p);}} className="btn btn-ghost btn-icon btn-sm"><Pencil className="w-4 h-4"/></button><button onClick={()=>del(p.id)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button></td>
                   </tr>
                 );})}
                 {!packages.length && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">No bandwidth packages.</td></tr>}
@@ -131,7 +131,7 @@ export default function BandwidthPage() {
           </div>
         </div>
 
-        <div className="card p-4">
+        <div className="card p-3">
           <h2 className="font-bold mb-3 flex items-center gap-2"><Zap className="w-4 h-4 text-primary"/>Router Sync Status</h2>
           <div className="text-xs text-muted-foreground mb-2 tabular-nums">{routers.length} routers • {packages.length} packages</div>
           <div className="space-y-2 max-h-[520px] overflow-auto">
@@ -185,25 +185,25 @@ export default function BandwidthPage() {
               <div className="max-h-[420px] overflow-auto">
                 <table className="table table-hover text-[11px]">
                   <thead className="sticky top-0 z-10"><tr>
-                    <th className="px-3 py-2.5 w-10"></th>
-                    <th className="px-3 py-2.5">Profile Name</th>
-                    <th className="px-3 py-2.5">Rate Limit</th>
-                    <th className="px-3 py-2.5">Details</th>
-                    <th className="px-3 py-2.5">State</th>
+                    <th className="px-2 py-1.5 w-10"></th>
+                    <th className="px-2 py-1.5">Profile Name</th>
+                    <th className="px-2 py-1.5">Rate Limit</th>
+                    <th className="px-2 py-1.5">Details</th>
+                    <th className="px-2 py-1.5">State</th>
                   </tr></thead>
                   <tbody>
                     {importItems.map((it:any)=> (
                       <tr key={it.name} className="border-b border-border/50 hover:bg-muted/20">
-                        <td className="px-3 py-2.5"><input type="checkbox" checked={!!importSelected[it.name]} onChange={()=>setImportSelected(s=>({...s,[it.name]:!s[it.name]}))} /></td>
-                        <td className="px-3 py-2.5"><div className="font-mono font-medium text-foreground">{it.name}</div>{it.comment ? <div className="text-muted-foreground truncate max-w-[260px]">{it.comment}</div> : null}</td>
-                        <td className="px-3 py-2.5"><div className="text-info tabular-nums">{it.rate_limit || '-'}</div><div className="text-muted-foreground">{(it.download_mbps||it.upload_mbps) ? `~${Math.max(it.download_mbps||0,it.upload_mbps||0)} Mbps` : ''}</div></td>
-                        <td className="px-3 py-2.5 text-muted-foreground">
+                        <td className="px-2 py-1.5"><input type="checkbox" checked={!!importSelected[it.name]} onChange={()=>setImportSelected(s=>({...s,[it.name]:!s[it.name]}))} /></td>
+                        <td className="px-2 py-1.5"><div className="font-mono font-medium text-foreground">{it.name}</div>{it.comment ? <div className="text-muted-foreground truncate max-w-[260px]">{it.comment}</div> : null}</td>
+                        <td className="px-2 py-1.5"><div className="text-info tabular-nums">{it.rate_limit || '-'}</div><div className="text-muted-foreground">{(it.download_mbps||it.upload_mbps) ? `~${Math.max(it.download_mbps||0,it.upload_mbps||0)} Mbps` : ''}</div></td>
+                        <td className="px-2 py-1.5 text-muted-foreground">
                           {it.local_address ? <div>local: {it.local_address}</div> : null}
                           {it.remote_address ? <div>remote: {it.remote_address}</div> : null}
                           {it.address_pool ? <div>pool: {it.address_pool}</div> : null}
                           {it.session_timeout || it.idle_timeout ? <div>timeouts: {it.session_timeout||'-'} / {it.idle_timeout||'-'}</div> : null}
                         </td>
-                        <td className="px-3 py-2.5">{it.exists ? <span className="badge badge-info">exists</span> : <span className="badge badge-success">new</span>}</td>
+                        <td className="px-2 py-1.5">{it.exists ? <span className="badge badge-info">exists</span> : <span className="badge badge-success">new</span>}</td>
                       </tr>
                     ))}
                     {!importItems.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground">{importLoading ? 'Fetching from MikroTik...' : 'Select a router and click "Fetch Profiles".'}</td></tr>}

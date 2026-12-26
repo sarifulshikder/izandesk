@@ -160,7 +160,7 @@ export default function RouterDetailPage() {
   const st = router.stats || {};
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div className="space-y-1">
           <Link href="/routers" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="w-3.5 h-3.5" />Back to Routers</Link>
@@ -198,7 +198,7 @@ export default function RouterDetailPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-1 space-y-4">
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Activity className="w-4 h-4 text-primary" />Identity &amp; Integration</h2>
             <KV k="Router ID" v={router.id} mono />
             <KV k="Name" v={router.name} />
@@ -209,7 +209,7 @@ export default function RouterDetailPage() {
             <KV k="Enabled" v={router.is_enabled ? 'Yes' : 'No'} />
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Network className="w-4 h-4 text-primary" />Connectivity &amp; Access</h2>
             <KV k="Host / IP" v={router.host} mono />
             {isDirect ? <>
@@ -229,7 +229,7 @@ export default function RouterDetailPage() {
             <KV k="Updated" v={router.updated_at ? new Date(router.updated_at).toLocaleString() : '-'} />
           </div>
 
-          <div className="card p-4">
+          <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Signal className="w-4 h-4 text-primary" />Capabilities &amp; Notes</h2>
             <div className="text-sm space-y-2 text-muted-foreground">
               {isDirect ? (
@@ -289,7 +289,7 @@ export default function RouterDetailPage() {
           </div>
 
           <div className="card overflow-hidden">
-            <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
+            <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2">
               <div>
                 <div className="font-semibold flex items-center gap-2"><Wifi className="w-4 h-4 text-primary" />Live Sessions on this Router ({sessions.length})</div>
                 <div className="text-[11px] text-muted-foreground tabular-nums">{derived.online} online • RX {fmtBps(derived.totalRx)} • TX {fmtBps(derived.totalTx)}</div>
@@ -299,20 +299,20 @@ export default function RouterDetailPage() {
             <div className="table-wrap overflow-auto max-h-[560px]">
               <table className="table table-hover text-[11px]">
                 <thead className="sticky top-0 z-10"><tr>
-                  <th className="px-3 py-2.5">Subscriber</th>
-                  <th className="px-3 py-2.5">IP / MAC</th>
-                  <th className="px-3 py-2.5">Throughput</th>
-                  <th className="px-3 py-2.5">Mode</th>
-                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-2 py-1.5">Subscriber</th>
+                  <th className="px-2 py-1.5">IP / MAC</th>
+                  <th className="px-2 py-1.5">Throughput</th>
+                  <th className="px-2 py-1.5">Mode</th>
+                  <th className="px-2 py-1.5">Status</th>
                 </tr></thead>
                 <tbody>
                   {sessions.map((s: any, i: number) => (
                     <tr key={s.id || `${s.username}-${i}`} className="border-t border-border/70">
-                      <td className="px-3 py-2.5"><div className="font-medium">{s.full_name || s.username}</div><div className="text-muted-foreground font-mono">{s.username}</div><div className="text-[10px] text-muted-foreground">{s.client_code || ''}</div></td>
-                      <td className="px-3 py-2.5"><div>{s.ip_address || '-'}</div><div className="text-muted-foreground font-mono">{s.mac_address || '-'}</div></td>
-                      <td className="px-3 py-2.5 tabular-nums"><div className="text-info">↓ {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ {fmtBps(Number(s.tx_bps || 0))}</div></td>
-                      <td className="px-3 py-2.5"><span className="badge badge-outline">{s.provisioning_mode || '-'}</span></td>
-                      <td className="px-3 py-2.5"><span className={`badge ${s.status==='ONLINE'?'badge-success':'badge-secondary'}`}>{s.status}</span></td>
+                      <td className="px-2 py-1.5"><div className="font-medium">{s.full_name || s.username}</div><div className="text-muted-foreground font-mono">{s.username}</div><div className="text-[10px] text-muted-foreground">{s.client_code || ''}</div></td>
+                      <td className="px-2 py-1.5"><div>{s.ip_address || '-'}</div><div className="text-muted-foreground font-mono">{s.mac_address || '-'}</div></td>
+                      <td className="px-2 py-1.5 tabular-nums"><div className="text-info">↓ {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ {fmtBps(Number(s.tx_bps || 0))}</div></td>
+                      <td className="px-2 py-1.5"><span className="badge badge-outline">{s.provisioning_mode || '-'}</span></td>
+                      <td className="px-2 py-1.5"><span className={`badge ${s.status==='ONLINE'?'badge-success':'badge-secondary'}`}>{s.status}</span></td>
                     </tr>
                   ))}
                   {!sessions.length && <tr><td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">No session data for this router yet.</td></tr>}
@@ -325,7 +325,7 @@ export default function RouterDetailPage() {
 
       {isDirect && (
         <div className="card overflow-hidden">
-          <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+          <div className="px-3 py-2 border-b border-border flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="font-semibold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary" />PPPoE Audit <span className="text-xs font-normal text-muted-foreground">router /ppp/secret vs IzanDesk</span></div>
               <div className="text-[11px] text-muted-foreground">Detects secrets missing in the app, subscribers missing on the router, and profile / status / MAC / password mismatches. Fix either side in place.</div>
@@ -347,15 +347,15 @@ export default function RouterDetailPage() {
               </div>
               <div className="table-wrap overflow-auto max-h-[520px]">
                 <table className="table table-hover text-[11px]">
-                  <thead className="sticky top-0 z-10"><tr><th className="px-3 py-2.5">Username</th><th className="px-3 py-2.5">Subscriber</th><th className="px-3 py-2.5">Issues</th><th className="px-3 py-2.5">Router state</th><th className="px-3 py-2.5">Fixes</th></tr></thead>
+                  <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5">Username</th><th className="px-2 py-1.5">Subscriber</th><th className="px-2 py-1.5">Issues</th><th className="px-2 py-1.5">Router state</th><th className="px-2 py-1.5">Fixes</th></tr></thead>
                   <tbody>
                     {(audit.rows || []).filter((r: any) => !auditFilter || `${r.username} ${r.full_name || ''} ${(r.issues || []).map((i: any) => i.type).join(' ')}`.toLowerCase().includes(auditFilter.toLowerCase())).map((r: any) => (
                       <tr key={r.username} className="border-t border-border/70">
-                        <td className="px-3 py-2.5 font-mono">{r.username}</td>
-                        <td className="px-3 py-2.5">{r.subscriber_id ? <><div className="font-medium">{r.full_name}</div><div className="text-muted-foreground">{r.client_code} · {r.status}</div></> : <span className="text-warning">Not in IzanDesk</span>}</td>
-                        <td className="px-3 py-2.5">{(r.issues || []).map((i: any) => <div key={i.type} className="flex items-start gap-1"><AlertTriangle className="w-3 h-3 mt-0.5 text-warning shrink-0" /><span><b>{String(i.type).replace(/_/g, ' ')}</b> — {i.detail}</span></div>)}</td>
-                        <td className="px-3 py-2.5">{r.router ? <><div>profile: <span className="font-mono">{r.router.profile}</span></div><div>disabled: <b>{String(!!r.router.disabled)}</b></div><div className="text-muted-foreground font-mono">{r.router.caller_id || '-'}</div></> : '-'}</td>
-                        <td className="px-3 py-2.5">
+                        <td className="px-2 py-1.5 font-mono">{r.username}</td>
+                        <td className="px-2 py-1.5">{r.subscriber_id ? <><div className="font-medium">{r.full_name}</div><div className="text-muted-foreground">{r.client_code} · {r.status}</div></> : <span className="text-warning">Not in IzanDesk</span>}</td>
+                        <td className="px-2 py-1.5">{(r.issues || []).map((i: any) => <div key={i.type} className="flex items-start gap-1"><AlertTriangle className="w-3 h-3 mt-0.5 text-warning shrink-0" /><span><b>{String(i.type).replace(/_/g, ' ')}</b> — {i.detail}</span></div>)}</td>
+                        <td className="px-2 py-1.5">{r.router ? <><div>profile: <span className="font-mono">{r.router.profile}</span></div><div>disabled: <b>{String(!!r.router.disabled)}</b></div><div className="text-muted-foreground font-mono">{r.router.caller_id || '-'}</div></> : '-'}</td>
+                        <td className="px-2 py-1.5">
                           <div className="flex flex-wrap gap-1.5">
                             {r.subscriber_id && <button onClick={() => fixPpp(r, 'PUSH_TO_ROUTER')} disabled={!!auditBusy} className="btn btn-outline btn-sm"><Wrench className="w-3 h-3" />Push</button>}
                             {!r.subscriber_id && <button onClick={() => importPpp(r)} disabled={!!auditBusy} className="btn btn-outline btn-sm">Import</button>}

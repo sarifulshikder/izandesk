@@ -72,7 +72,7 @@ export default function LiveSubscribersPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network operations · Live sessions</span>
@@ -131,11 +131,11 @@ export default function LiveSubscribersPage() {
         <div className="card-header text-xs text-muted-foreground">Data source: <code className="font-mono">/api/network/sessions?nopoll=1</code> (DB polling, no router login). SSE/WS endpoints exist for live streams when explicitly used.</div>
         <div className="table-wrap overflow-auto">
           <table className="table table-hover min-w-[720px]">
-            <thead className="sticky top-0 z-10"><tr><th className="text-left px-3 py-2.5">Subscriber</th><th className="text-left px-3 py-2.5">Router / NAS</th><th className="text-left px-3 py-2.5">Session / IP</th><th className="text-left px-3 py-2.5">Throughput</th><th className="text-left px-3 py-2.5">Status</th></tr></thead>
+            <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">Router / NAS</th><th className="text-left px-2 py-1.5">Session / IP</th><th className="text-left px-2 py-1.5">Throughput</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
             <tbody>
               {filtered.map((s: AnyObj, i: number) => (
                 <tr key={s.id || s.username || i} className="border-t border-border/70 hover:bg-muted/20">
-                  <td className="px-3 py-2.5 text-[11px]">
+                  <td className="px-2 py-1.5 text-[11px]">
                     {s.subscriber_id ? (
                       <Link href={`/subscribers/${s.subscriber_id}/live`} className="block group">
                         <div className="font-semibold text-foreground group-hover:text-primary group-hover:underline underline-offset-2 truncate max-w-[210px]" title={s.full_name || s.username || ''}>{s.full_name || s.username || '-'}</div>
@@ -150,10 +150,10 @@ export default function LiveSubscribersPage() {
                       </>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 text-[11px]"><div className="flex items-center gap-2"><Router className="w-3.5 h-3.5 text-muted-foreground"/><span className="truncate max-w-[130px]">{s.router_name || '-'}</span></div><div className="text-[10px] text-muted-foreground">{s.integration_mode || ''}</div></td>
-                  <td className="px-3 py-2.5 text-[11px] tabular-nums"><div className="font-mono">{s.ip_address || '-'}</div><div className="text-[10px] text-muted-foreground">Uptime: {s.uptime || fmtUptime(s.uptime_sec)}</div></td>
-                  <td className="px-3 py-2.5 text-[11px] tabular-nums whitespace-nowrap"><div className="text-info">↓ RX {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ TX {fmtBps(Number(s.tx_bps || 0))}</div></td>
-                  <td className="px-3 py-2.5"><span className={`badge ${String(s.status).toUpperCase()==='ONLINE' ? 'badge-success' : 'badge-secondary'}`}>{s.status || 'UNKNOWN'}</span></td>
+                  <td className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-2"><Router className="w-3.5 h-3.5 text-muted-foreground"/><span className="truncate max-w-[130px]">{s.router_name || '-'}</span></div><div className="text-[10px] text-muted-foreground">{s.integration_mode || ''}</div></td>
+                  <td className="px-2 py-1.5 text-[11px] tabular-nums"><div className="font-mono">{s.ip_address || '-'}</div><div className="text-[10px] text-muted-foreground">Uptime: {s.uptime || fmtUptime(s.uptime_sec)}</div></td>
+                  <td className="px-2 py-1.5 text-[11px] tabular-nums whitespace-nowrap"><div className="text-info">↓ RX {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ TX {fmtBps(Number(s.tx_bps || 0))}</div></td>
+                  <td className="px-2 py-1.5"><span className={`badge ${String(s.status).toUpperCase()==='ONLINE' ? 'badge-success' : 'badge-secondary'}`}>{s.status || 'UNKNOWN'}</span></td>
                 </tr>
               ))}
               {!filtered.length && <tr><td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">{loading ? 'Loading live sessions...' : 'No live sessions found for current filter.'}</td></tr>}

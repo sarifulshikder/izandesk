@@ -154,7 +154,7 @@ export default function IpamPage() {
   const conflictCount = Number(conflicts?.summary?.duplicate_subscriber_ips || 0) + Number(conflicts?.summary?.duplicate_allocations || 0) + Number(conflicts?.summary?.unmanaged_subscriber_ips || 0);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · IP address management</span>

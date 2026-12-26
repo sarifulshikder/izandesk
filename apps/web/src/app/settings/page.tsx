@@ -169,7 +169,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Workspace administration · Control plane</span>
@@ -208,7 +208,7 @@ export default function SettingsPage() {
 
       {tab === 'appearance' && (
         <div className="card overflow-hidden">
-          <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-border bg-card-cap/60">
+          <div className="flex items-start justify-between gap-3 px-2 py-1.5 border-b border-border bg-card-cap/60">
             <div>
               <h2 className="text-[13px] font-bold text-foreground">Appearance &amp; Theme</h2>
               <p className="text-[11px] text-muted-foreground mt-0.5">Make the workspace comfortable for your eyes and screen. Preferences are saved on this device.</p>
@@ -223,7 +223,7 @@ export default function SettingsPage() {
 
       {schema && tab !== 'staff' && tab !== 'appearance' && (
         <div className="card overflow-hidden">
-          <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-border bg-card-cap/60">
+          <div className="flex items-start justify-between gap-3 px-2 py-1.5 border-b border-border bg-card-cap/60">
             <div>
               <h2 className="text-[13px] font-bold text-foreground">{schema.categories[tab]?.label}</h2>
               <p className="text-[11px] text-muted-foreground mt-0.5">{schema.categories[tab]?.description}</p>
@@ -241,7 +241,7 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap px-4 py-3 border-t border-border bg-card-cap/50">
+          <div className="flex items-center gap-2 flex-wrap px-3 py-2 border-t border-border bg-card-cap/50">
             {isAdmin ? (
               <>
                 <button onClick={save} disabled={busy} className="btn btn-primary"><Save className="w-4 h-4"/>{busy ? 'Saving…' : 'Save changes'}</button>

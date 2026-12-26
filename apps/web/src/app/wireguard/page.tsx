@@ -84,7 +84,7 @@ export default function WireGuardPage() {
   const onlineCount = peers.filter(p=>p.online).length;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Network · Overlay VPN</span>
@@ -212,7 +212,7 @@ function F({label,children}:any){ return <label className="block"><div className
 function Modal({title,onClose,onSave,children,wide}:any){ return (
   <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className={`w-full ${wide?'max-w-3xl':'max-w-2xl'} card my-8`}>
     <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold">{title}</h2><button onClick={onClose} className="btn btn-ghost btn-icon" aria-label="Close"><X className="w-4 h-4"/></button></div>
-    <div className="p-5">{children}</div>
+    <div className="p-4">{children}</div>
     <div className="px-5 py-4 border-t border-border flex justify-end gap-2"><button onClick={onClose} className="btn btn-outline">Cancel</button><button onClick={onSave} className="btn btn-primary">Save</button></div>
   </div></div>
 ); }
