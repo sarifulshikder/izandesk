@@ -70,9 +70,9 @@ export default function HotspotServers() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
+          <span className="page-eyebrow">Hotspot · Router setup</span>
           <h1 className="page-title"><span className="page-title-icon"><Server /></span>Servers &amp; Profiles</h1>
-          <p className="page-subtitle">Hotspot servers, rate-limit user profiles, walled garden and the payment pass-through allow-list on the router.</p>
+          <p className="page-subtitle">Router-side hotspot servers, rate-limit profiles, walled garden, and payment pass-through allow-list configuration.</p>
         </div>
         <div className="page-actions">
           <button type="button" onClick={() => void load()} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>

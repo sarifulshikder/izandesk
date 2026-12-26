@@ -67,9 +67,9 @@ export default function HotspotPortal() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
+          <span className="page-eyebrow">Hotspot · Portal setup</span>
           <h1 className="page-title"><span className="page-title-icon"><Settings /></span>Portal &amp; Template</h1>
-          <p className="page-subtitle">Captive-portal endpoints, sellable packages and the MikroTik hotspot template provisioning (login pages served to joining phones).</p>
+          <p className="page-subtitle">Captive-portal endpoints, package availability, and MikroTik hotspot login template sync/provisioning for joining devices.</p>
         </div>
         <div className="page-actions">
           {canManage && <button type="button" onClick={() => void sync(false)} disabled={syncBusy} className="btn btn-primary">{syncBusy ? <><RefreshCw className="w-4 h-4 animate-spin" /> Syncing…</> : <><CloudDownload className="w-4 h-4" /> Sync template</>}</button>}

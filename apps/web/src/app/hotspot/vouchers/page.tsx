@@ -102,9 +102,9 @@ export default function HotspotVouchers() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
+          <span className="page-eyebrow">Hotspot · Prepaid vouchers</span>
           <h1 className="page-title"><span className="page-title-icon"><Ticket /></span>Vouchers</h1>
-          <p className="page-subtitle">Prepaid Wi-Fi vouchers: create batches, sell them, and track which are used or expired.</p>
+          <p className="page-subtitle">Generate voucher batches, sell/activate/expire them, and reconcile sold value with finance records.</p>
         </div>
         <div className="page-actions">
           {canGenerate && <button type="button" onClick={() => setShowGen(true)} className="btn btn-primary"><Plus className="w-4 h-4" /> Generate vouchers</button>}

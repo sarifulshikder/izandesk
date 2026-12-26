@@ -167,9 +167,9 @@ export default function HotspotPortalUsers() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
-          <h1 className="page-title"><span className="page-title-icon"><Smartphone /></span>Portal Users</h1>
-          <p className="page-subtitle">Mobile number + PIN accounts for the Wi-Fi captive portal (staff, regulars, resold access). PINs are stored only as bcrypt hashes.</p>
+          <span className="page-eyebrow">Hotspot · Portal accounts</span>
+          <h1 className="page-title"><span className="page-title-icon"><Smartphone /></span>Portal Accounts</h1>
+          <p className="page-subtitle">Mobile number + PIN accounts for captive-portal sign-in (staff/regulars/resold access). PINs are stored as secure hashes.</p>
         </div>
         <div className="page-actions">
           {canManage && <button type="button" onClick={openCreate} className="btn btn-primary"><Plus className="w-4 h-4" /> Add User</button>}

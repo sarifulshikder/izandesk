@@ -99,7 +99,7 @@ export default function HotspotLive() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
+          <span className="page-eyebrow">Hotspot · Live</span>
           <h1 className="page-title"><span className="page-title-icon"><Activity /></span>Live Sessions</h1>
           <p className="page-subtitle">Real-time authenticated hotspot sessions from the router. Auto-refreshes every 5 seconds while this tab is visible.</p>
         </div>

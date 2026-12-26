@@ -65,9 +65,9 @@ export default function HotspotPurchases() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
+          <span className="page-eyebrow">Hotspot · Online sales</span>
           <h1 className="page-title"><span className="page-title-icon"><CreditCard /></span>Online Purchases</h1>
-          <p className="page-subtitle">Customers who bought a pass from the Wi-Fi sign-in page (bKash tokenized checkout). Paid purchases mint a voucher and auto-provision the device.</p>
+          <p className="page-subtitle">Portal bKash checkout purchases. Paid orders mint/provision hotspot access automatically; review pending/failed attempts here.</p>
         </div>
         <div className="page-actions">
           <button type="button" onClick={() => void load()} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>

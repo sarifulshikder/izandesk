@@ -152,9 +152,9 @@ export default function HotspotUsers() {
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
-          <span className="page-eyebrow">Hotspot</span>
-          <h1 className="page-title"><span className="page-title-icon"><Users /></span>Hotspot Users</h1>
-          <p className="page-subtitle">Router hotspot users with izandesk expiry overlay: legacy subscription expiry, online state, live traffic and izandesk sessions.</p>
+          <span className="page-eyebrow">Hotspot · Router users</span>
+          <h1 className="page-title"><span className="page-title-icon"><Users /></span>Router Hotspot Users</h1>
+          <p className="page-subtitle">MikroTik hotspot users with IzanDesk expiry overlay (legacy expiry, online state, traffic, tracked sessions). Manage users directly on the router from here.</p>
         </div>
         <div className="page-actions">
           {canManage && <button type="button" onClick={openCreate} className="btn btn-primary"><Plus className="w-4 h-4" /> New User</button>}
