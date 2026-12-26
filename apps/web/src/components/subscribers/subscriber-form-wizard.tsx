@@ -167,6 +167,7 @@ export function SubscriberFormWizard({
   const [form, setForm] = useState<any>(() => ({
     ...emptyForm,
     ...(initial || {}),
+    installation_date: initial ? (initial.installation_date ? String(initial.installation_date).slice(0, 10) : '') : todayYmd(),
     latitude: initial?.latitude ?? '',
     longitude: initial?.longitude ?? '',
     bandwidth_mbps: initial?.bandwidth_mbps ?? '',
@@ -879,8 +880,8 @@ export function SubscriberFormWizard({
     } finally { setQuickBusy(false); }
   };
 
-  const sectionCls = 'p-4 rounded-xl border border-border bg-muted/20 space-y-3';
-  const sectionTitle = 'font-semibold text-sm';
+  const sectionCls = 'p-3 rounded-xl border border-border bg-muted/20 space-y-2.5';
+  const sectionTitle = 'font-semibold text-[13px]';
 
   // ---------- Saved-results screen ----------
   if (results) {
@@ -976,10 +977,10 @@ export function SubscriberFormWizard({
         {saveMsg && <div className="mx-3 sm:mx-5 mt-3 alert alert-success text-xs">{saveMsg}</div>}
         {refDataError && <div className="mx-3 sm:mx-5 mt-3 alert alert-warning flex items-center justify-between gap-2"><span className="text-xs">{refDataError}</span><button onClick={loadRefData} className="btn btn-outline btn-sm shrink-0" disabled={refDataLoading}>{refDataLoading ? 'Loading…' : 'Retry'}</button></div>}
 
-        <div className="p-3 sm:p-5 flex-1 overflow-y-auto">
+        <div className="p-3 sm:p-4 flex-1 overflow-y-auto">
           {/* ---------- Step 1 ---------- */}
           {step === 1 && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {!initial?.id && (
                 <div className="flex flex-wrap items-center gap-2 p-1 rounded-xl border border-border bg-muted/20 w-fit">
                   <button onClick={() => setMode('single')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 ${mode === 'single' ? 'bg-primary text-primary-foreground' : ''}`}><UserPlus className="w-3.5 h-3.5" />{t('single')}</button>
@@ -1036,27 +1037,12 @@ export function SubscriberFormWizard({
               )}
 
               {!initial?.id && form.package_name && <div className="text-[11px] text-warning">{t('paymentGated')}</div>}
-
-              {!(mode === 'bulk' && !initial?.id) && (
-                <div className={sectionCls}>
-                  <div className={sectionTitle}>{t('kyc')}</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <Select label="Document type" value={kycDocType} onChange={setKycDocType} options={KYC_DOC_TYPES} />
-                    <label className="block sm:col-span-2">
-                      <div className="text-xs font-semibold text-muted-foreground mb-1">Scan / photo (PNG, JPEG, WebP, PDF · max 5 MB)</div>
-                      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" onChange={e => setKycFile(e.target.files?.[0] || null)} className="form-control w-full text-xs" />
-                      {kycFile && <div className="text-[11px] text-muted-foreground mt-1">{kycFile.name} · {(kycFile.size / 1024 / 1024).toFixed(2)} MB</div>}
-                      <div className="text-[11px] text-muted-foreground mt-1">Uploaded after the subscriber is created. You can also add documents later from the subscriber panel.</div>
-                    </label>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
           {/* ---------- Step 2 ---------- */}
           {step === 2 && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div className={sectionCls}>
                 <div className={sectionTitle}>Network provisioning (required)</div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1099,16 +1085,8 @@ export function SubscriberFormWizard({
                     </>}
                   />
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <Select label="Connection type" value={form.connection_type} onChange={v => setForm((f: any) => ({ ...f, connection_type: v }))} options={['PPPOE', 'STATIC_IP', 'DHCP']} />
-                  <Input label="IP Address" name="ip_address" value={form.ip_address || ''} error={fieldErrors.ip_address} onChange={v => setField('ip_address', v)} />
-                  <Input label="MAC Address" name="mac_address" value={form.mac_address || ''} error={fieldErrors.mac_address} onChange={v => setField('mac_address', v)} />
-                </div>
-              </div>
-
-              <div className={sectionCls}>
-                <div className={sectionTitle}>Package &amp; billing</div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <Select label="Package" name="package_name" value={selectedPackage?.id || (form.package_name ? '__legacy' : '')} error={fieldErrors.package_name} onChange={v => {
                     if (v === '__legacy') return;
                     const pkg = packages.find((p: any) => p.id === v);
@@ -1125,28 +1103,24 @@ export function SubscriberFormWizard({
                     ...(form.package_name && !selectedPackage ? [{ v: '__legacy', l: `${form.package_name} (current / legacy)` }] : []),
                     ...visiblePackages.map((p: any) => ({ v: p.id, l: `${p.name} (${p.download_mbps ?? '-'}↓/${p.upload_mbps ?? '-'}↑ Mbps • ${money(p.price, currency)})` })),
                   ]} />
-                  <ComboInput
-                    label="Custom package name"
-                    name="package_name_manual"
-                    value={form.package_id ? '' : (form.package_name || '')}
-                    options={visiblePackages.map((p: any) => p.name)}
-                    onChange={v => setForm((f: any) => ({ ...f, package_id: '', package_name: v }))}
-                    hint="Only if the package is missing above; existing legacy names are kept as-is."
-                  />
-                  <Input label="Bandwidth (Mbps)" name="bandwidth_mbps" value={form.bandwidth_mbps ?? ''} error={fieldErrors.bandwidth_mbps} onChange={v => setField('bandwidth_mbps', v)} />
-                  <Input label="Monthly Bill" name="monthly_bill" value={form.monthly_bill ?? ''} error={fieldErrors.monthly_bill} onChange={v => setField('monthly_bill', v)} />
-                  <Select label="Billing cycle day" name="billing_cycle_day" value={String(form.billing_cycle_day || '1')} error={fieldErrors.billing_cycle_day} onChange={v => setField('billing_cycle_day', v)} options={Array.from({ length: 31 }, (_, i) => String(i + 1))} />
-                  <Input label="Tax / VAT (%)" name="tax_percent" value={form.tax_percent ?? ''} error={fieldErrors.tax_percent} onChange={v => setField('tax_percent', v)} hint="Applied to future invoices generated by the billing engine." />
+                </div>
+              </div>
+
+              <div className={sectionCls}>
+                <div className={sectionTitle}>Billing</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <Select label="Billing mode" name="billing_mode" value={form.billing_mode || 'POSTPAID'} onChange={v => setField('billing_mode', v)}
-                    options={[{ v: 'POSTPAID', l: 'Postpaid (monthly invoices)' }, { v: 'PREPAID', l: 'Prepaid (renewal-driven; skipped by monthly run)' }, { v: 'FREE', l: 'Free (never invoiced)' }]}
-                    hint="Prepaid and Free subscribers are skipped by the monthly batch invoicing run." />
+                    options={[{ v: 'POSTPAID', l: 'Postpaid (monthly)' }, { v: 'PREPAID', l: 'Prepaid (renewal)' }, { v: 'FREE', l: 'Free' }]} />
+                  <Select label="Billing cycle day" name="billing_cycle_day" value={String(form.billing_cycle_day || '1')} error={fieldErrors.billing_cycle_day} onChange={v => setField('billing_cycle_day', v)} options={Array.from({ length: 31 }, (_, i) => String(i + 1))} />
+                  <Input label="Expiry date (override)" name="expiry_date" value={form.expiry_date ? String(form.expiry_date).slice(0, 10) : ''} onChange={v => setField('expiry_date', v)} type="date" hint="Blank = package validity." />
+                  <Input label="Grace days" name="grace_days" value={form.grace_days ?? ''} onChange={v => setField('grace_days', v)} hint="0-60 (optional)." />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <Input label="Tax / VAT (%)" name="tax_percent" value={form.tax_percent ?? ''} error={fieldErrors.tax_percent} onChange={v => setField('tax_percent', v)} />
                   <Select label="Tax profile" name="tax_profile_id" value={form.tax_profile_id || ''} onChange={v => setField('tax_profile_id', v)}
-                    options={[{ v: '', l: 'Use Tax / VAT (%) above' }, ...taxProfiles.map((t: any) => ({ v: t.id, l: `${t.name} (${t.rate}%)${t.is_default ? ' • default' : ''}` }))]}
-                    hint="A tax profile overrides the per-subscriber tax percentage on future invoices." />
-                  <Input label="Permanent monthly discount" name="permanent_discount" value={form.permanent_discount ?? ''} onChange={v => setField('permanent_discount', v)} hint="Deducted from the monthly bill before tax on every invoice." />
-                  <Input label="Invoice due day (1-31)" name="invoice_due_day" value={form.invoice_due_day ?? ''} onChange={v => setField('invoice_due_day', v)} hint="Leave blank for the default due-in-7-days rule." />
-                  <Input label="Grace days override" name="grace_days" value={form.grace_days ?? ''} onChange={v => setField('grace_days', v)} hint="Overrides the global due-policy grace period for this client (0-60)." />
-                  <Input label="Expiry date (override)" name="expiry_date" value={form.expiry_date ? String(form.expiry_date).slice(0, 10) : ''} onChange={v => setField('expiry_date', v)} type="date" hint="Leave blank to use package validity." />
+                    options={[{ v: '', l: 'Use VAT %' }, ...taxProfiles.map((t: any) => ({ v: t.id, l: `${t.name} (${t.rate}%)${t.is_default ? ' • default' : ''}` }))]} />
+                  <Input label="Permanent discount" name="permanent_discount" value={form.permanent_discount ?? ''} onChange={v => setField('permanent_discount', v)} />
+                  <Input label="Invoice due day" name="invoice_due_day" value={form.invoice_due_day ?? ''} onChange={v => setField('invoice_due_day', v)} hint="1-31 (optional)." />
                 </div>
                 <div className="flex flex-wrap gap-4 pt-1 text-sm">
                   <label className="flex items-center gap-2"><input type="checkbox" checked={form.auto_suspend_enabled !== false} onChange={e => setField('auto_suspend_enabled', e.target.checked)} /> Auto-suspend on non-payment</label>
@@ -1194,7 +1168,7 @@ export function SubscriberFormWizard({
 
           {/* ---------- Step 3 ---------- */}
           {step === 3 && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {dupMatches.length > 0 && (
                 <div className="alert alert-warning text-xs">
                   <div className="font-semibold inline-flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" />{t('possibleDuplicate')}</div>
@@ -1255,7 +1229,7 @@ export function SubscriberFormWizard({
 
           {/* ---------- Step 4 ---------- */}
           {step === 4 && (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {dupMatches.length > 0 && (
                 <div className="alert alert-warning text-xs">
                   <div className="font-semibold inline-flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" />{t('possibleDuplicate')}</div>
@@ -1266,12 +1240,12 @@ export function SubscriberFormWizard({
               )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <ReviewCard title="Basic & Contact" items={[
-                  ['Name', mode === 'bulk' ? `${parseBulkRows().length} subscribers (bulk)` : form.full_name], ['Type', form.subscriber_type], ['Status', (!initial?.id && form.package_name) ? 'EXPIRED (payment-gated, API-enforced)' : (!initial?.id ? 'PENDING (no package)' : form.status)], ['Ownership', ownershipLabel], ['Phone', form.phone || '-'], ['Email', form.email || '-'], ['NID', form.nid_number || '-'], ['KYC', kycFile ? `${kycDocType}: ${kycFile.name}` : 'Not attached'],
+                  ['Name', mode === 'bulk' ? `${parseBulkRows().length} subscribers (bulk)` : form.full_name], ['Type', form.subscriber_type], ['Status', (!initial?.id && form.package_name) ? 'EXPIRED (payment-gated)' : (!initial?.id ? 'PENDING (no package)' : form.status)], ['Ownership', ownershipLabel], ['Phone', form.phone || '-'], ['Email', form.email || '-'], ['NID', form.nid_number || '-'], ['Installation', form.installation_date ? String(form.installation_date).slice(0, 10) : '-'],
                 ]} />
                 <ReviewCard title="Connection & Package" items={[
                   ['Provision Via', form.provisioning_mode === 'ROUTER' ? 'Specific Router (API/REST)' : 'RADIUS (all RADIUS-enabled routers)'],
                   ['Router', form.provisioning_mode === 'ROUTER' ? (routers.find((r: any) => r.id === form.router_id)?.name || '-') : `RADIUS pool (${radiusRouters.length} NAS)`],
-                  ['Connection', form.connection_type], ['PPPoE Username', mode === 'bulk' ? 'auto-generated per row' : (form.username || '-')], ['Package', form.package_name || '-'], ['Bandwidth', form.bandwidth_mbps ? `${form.bandwidth_mbps} Mbps` : '-'], ['Monthly Bill / Tax', `${form.monthly_bill ? money(form.monthly_bill, currency) : '-'} / ${form.tax_percent ? form.tax_percent + '%' : '0%'}`], ['Cycle day', form.billing_cycle_day || '1'], ['IP/MAC', `${form.ip_address || '-'} / ${form.mac_address || '-'}`],
+                  ['Connection', form.connection_type], ['PPPoE Username', mode === 'bulk' ? 'auto-generated per row' : (form.username || '-')], ['Package', form.package_name || '-'], ['Billing mode', form.billing_mode || 'POSTPAID'], ['Cycle day', form.billing_cycle_day || '1'], ['Expiry override', form.expiry_date ? String(form.expiry_date).slice(0, 10) : '-'],
                 ]} />
                 <ReviewCard title="Location & Address" items={[
                   ['Latitude, Longitude', (form.latitude && form.longitude) ? `${form.latitude}, ${form.longitude}` : '-'], ['District', form.district || '-'], ['Thana/Upazila', form.thana || form.upazila || '-'], ['Post Office', form.post_office || '-'], ['Village/Area', form.village || form.area_name || '-'], ['Ward/Road/House', [form.ward_no, form.road_no, form.house_no].filter(Boolean).join(', ') || '-'], ['Full Address', form.address || '-'],
