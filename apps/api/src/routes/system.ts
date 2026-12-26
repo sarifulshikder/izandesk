@@ -728,18 +728,32 @@ if [ -f "$SRC/.git-commit" ]; then
 else
   echo "$3" > "$DST/.git-commit" || true
 fi
-# Next.js standalone server serves static/public from INSIDE the standalone
-# dir (the image build copies them there). Refresh them from the fresh build
-# so the served HTML and the on-disk chunks stay in sync (otherwise the new
-# page references chunk files that do not exist -> 404 -> stuck loading UI).
+# Next.js standalone server serves static/public/server-build from INSIDE the
+# standalone dir (the image build copies them there). Refresh ALL build outputs
+# from the fresh build so the served HTML/RSC and the on-disk chunks/manifests
+# stay in sync. (Otherwise the running standalone server can keep serving an
+# old prerendered index.html or reference chunk files that do not exist.)
 WEB="$DST/apps/web"
-if [ -d "$WEB/.next/static" ]; then
-  mkdir -p "$WEB/.next/standalone/apps/web/.next/static"
-  cp -R "$WEB/.next/static/." "$WEB/.next/standalone/apps/web/.next/static/" 2>/dev/null || true
+ST="$WEB/.next/standalone/apps/web/.next"
+if [ -d "$WEB/.next" ]; then
+  mkdir -p "$ST"
+  if [ -d "$WEB/.next/static" ]; then
+    rm -rf "$ST/static"
+    cp -R "$WEB/.next/static" "$ST/static"
+  fi
+  if [ -d "$WEB/.next/server" ]; then
+    rm -rf "$ST/server"
+    cp -R "$WEB/.next/server" "$ST/server"
+  fi
+  for f in BUILD_ID app-path-routes-manifest.json build-manifest.json app-build-manifest.json fallback-build-manifest.json images-manifest.json next-minimal-server.js.nft.json next-server.js.nft.json package.json prerender-manifest.json react-loadable-manifest.json required-server-files.json routes-manifest.json; do
+    if [ -f "$WEB/.next/$f" ]; then cp -f "$WEB/.next/$f" "$ST/$f"; fi
+  done
+  # clear next image/fetch cache so stale prerender artifacts don't survive
+  rm -rf "$ST/cache" "$WEB/.next/cache" 2>/dev/null || true
 fi
 if [ -d "$WEB/public" ]; then
-  mkdir -p "$WEB/.next/standalone/apps/web/public"
-  cp -R "$WEB/public/." "$WEB/.next/standalone/apps/web/public/" 2>/dev/null || true
+  rm -rf "$WEB/.next/standalone/apps/web/public"
+  cp -R "$WEB/public" "$WEB/.next/standalone/apps/web/public"
 fi
 ` , '--', src, APP_ROOT, String(req.body?.ref || req.body?.commit || '').slice(0, 120)], 180000);
     if (!copy.ok) throw new Error(`Copy failed: ${copy.stderr || copy.stdout}`);
