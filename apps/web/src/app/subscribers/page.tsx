@@ -567,7 +567,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Client operations · BSS Core</span>
@@ -585,7 +585,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
       {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {notice && <div className="alert alert-success flex items-center justify-between gap-2">{notice}<button onClick={()=>setNotice(null)} className="p-1 rounded hover:bg-success/10"><X className="w-3.5 h-3.5"/></button></div>}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
         <button onClick={()=>{ setStatus(''); setDueOnly(false); setValidityExpired(false); setExpiringDays(null); setExpiringTomorrow(false); setNeedsConfirmation(false); }} className={`dash-stat dash-stat-primary compact ${status === '' && !dueOnly && !validityExpired && !expiringDays && !expiringTomorrow && !needsConfirmation ? '!border-primary/50' : ''}`}>
           <span className="dash-stat-icon"><Users /></span>
           <span className="dash-stat-body"><span className="dash-stat-label">Total Clients</span><span className="dash-stat-value">{total}</span><span className="dash-stat-hint">all records</span></span>
@@ -689,7 +689,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
         )}
       </div>
 
-      <div className="card p-3 grid grid-cols-1 md:grid-cols-5 gap-2.5">
+      <div className="card p-2.5 grid grid-cols-1 md:grid-cols-5 gap-2">
         <div className="md:col-span-2 input-icon">
           <Search />
           <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search name, client code, username, phone, email, MAC or IP…" className="form-control w-full"/>
@@ -711,22 +711,22 @@ This account was found automatically on a router (it is not billed yet). Confirm
         </select>
       </div>
 
-      <div className={`grid grid-cols-1 ${clientView === 'detailed' ? '' : 'xl:grid-cols-3'} gap-5`}>
+      <div className={`grid grid-cols-1 ${clientView === 'detailed' ? '' : 'xl:grid-cols-3'} gap-3`}>
         <div className={`${clientView === 'detailed' ? '' : 'xl:col-span-2'} card overflow-hidden`}>
           <div className="table-wrap">
-            <table className="table table-hover text-sm min-w-[820px]">
+            <table className="table table-hover text-[12px] min-w-[780px]">
               <thead className="sticky top-0 z-10">
                 <tr>
-                  <th className="text-center px-3 py-2.5 w-10"><input type="checkbox" checked={selectedIds.length === rows.length && rows.length > 0} onChange={selectedIds.length === rows.length ? clearSelection : selectAll} className="w-4 h-4"/></th>
-                  <th className="text-left px-3 py-2.5">Client</th>
-                  {clientView === 'detailed' && <th className="text-left px-3 py-2.5">Contact</th>}
-                  {clientView === 'detailed' && <th className="text-left px-3 py-2.5">Address</th>}
-                  <th className="text-left px-3 py-2.5">Connection</th>
-                  <th className="text-left px-3 py-2.5">Package</th>
-                  {clientView === 'detailed' && <th className="text-left px-3 py-2.5">Billing</th>}
-                  <th className="text-left px-3 py-2.5">Location / Topology</th>
-                  <th className="text-left px-3 py-2.5">Status</th>
-                  <th className="text-right px-3 py-2.5">Actions</th>
+                  <th className="text-center px-2 py-2 w-9"><input type="checkbox" checked={selectedIds.length === rows.length && rows.length > 0} onChange={selectedIds.length === rows.length ? clearSelection : selectAll} className="w-4 h-4"/></th>
+                  <th className="text-left px-2 py-2">Client</th>
+                  {clientView === 'detailed' && <th className="text-left px-2 py-2">Contact</th>}
+                  {clientView === 'detailed' && <th className="text-left px-2 py-2">Address</th>}
+                  <th className="text-left px-2 py-2">Connection</th>
+                  <th className="text-left px-2 py-2">Package</th>
+                  {clientView === 'detailed' && <th className="text-left px-2 py-2">Billing</th>}
+                  <th className="text-left px-2 py-2">Location / Topology</th>
+                  <th className="text-left px-2 py-2">Status</th>
+                  <th className="text-right px-2 py-2">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -746,8 +746,8 @@ This account was found automatically on a router (it is not billed yet). Confirm
                     role="button"
                     aria-label={`Open subscriber ${r.full_name || r.client_code || ''}`}
                   >
-                    <td className="px-3 py-2.5 text-center"><input type="checkbox" checked={selectedIds.includes(r.id)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(r.id); }} aria-label={`Select ${r.full_name || r.client_code || 'subscriber'}`} className="w-4 h-4"/></td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={selectedIds.includes(r.id)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(r.id); }} aria-label={`Select ${r.full_name || r.client_code || 'subscriber'}`} className="w-4 h-4"/></td>
+                    <td className="px-2 py-1.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="avatar avatar-sm avatar-primary">{String(r.full_name || '?').charAt(0).toUpperCase()}</span>
                         <div className="min-w-0">
@@ -757,27 +757,27 @@ This account was found automatically on a router (it is not billed yet). Confirm
                         </div>
                       </div>
                     </td>
-                    {clientView === 'detailed' && <td className="px-3 py-2.5">
+                    {clientView === 'detailed' && <td className="px-2 py-1.5">
                       <div className="text-xs">{r.phone || '-'}</div>
                       <div className="text-xs text-muted-foreground truncate max-w-[150px]" title={r.email || ''}>{r.email || '-'}</div>
                     </td>}
                     {clientView === 'detailed' && (
-                      <td className="px-3 py-2.5">
+                      <td className="px-2 py-1.5">
                         <div className="text-xs max-w-[180px] truncate" title={r.address || ''}>{r.address || '-'}</div>
                         <div className="text-[10px] text-muted-foreground truncate max-w-[180px]">{[r.village, r.thana || r.upazila, r.district].filter(Boolean).join(', ') || '-'}</div>
                       </td>
                     )}
-                    <td className="px-3 py-2.5">
+                    <td className="px-2 py-1.5">
                       <div className="text-xs font-medium">{r.connection_type}</div>
                       <div className="text-[10px] text-muted-foreground truncate max-w-[140px]" title={r.username || ''}>{r.username ? `PPPoE: ${r.username}` : (r.subscriber_type || 'HOME')}</div>
                       <div className="text-[9.5px] mt-0.5 truncate max-w-[140px]">{r.provisioning_mode === 'ROUTER' ? <span className="text-teal">Router: {r.router_name || 'selected'}</span> : <span className="text-purple">RADIUS pool</span>}</div>
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-2 py-1.5">
                       <div className="text-xs truncate max-w-[140px]">{r.package_name || '-'}</div>
                       <div className="text-[10px] text-muted-foreground tabular-nums">{r.bandwidth_mbps ? `${r.bandwidth_mbps} Mbps` : ''} {r.monthly_bill ? `• ৳${r.monthly_bill}` : ''}</div>
                     </td>
                     {clientView === 'detailed' && (
-                      <td className="px-3 py-2.5">
+                      <td className="px-2 py-1.5">
                         <div className="text-xs tabular-nums">Bill: {r.monthly_bill != null ? `৳${Number(r.monthly_bill).toLocaleString()}` : '-'}</div>
                         <div className={`text-[10px] font-medium tabular-nums ${Number(r.current_due || 0) > 0 ? 'text-warning' : 'text-muted-foreground'}`}>Due: ৳{Number(r.current_due || 0).toLocaleString()}</div>
                         <div className={`text-[10px] tabular-nums ${Number(r.current_due || 0) - Number(r.excess_amount || 0) < 0 ? 'text-success' : 'text-muted-foreground'}`}>Balance: ৳{(Number(r.current_due || 0) - Number(r.excess_amount || 0)).toLocaleString()}{Number(r.excess_amount || 0) > 0 ? ` (adv ৳${Number(r.excess_amount).toLocaleString()})` : ''}</div>
@@ -785,18 +785,18 @@ This account was found automatically on a router (it is not billed yet). Confirm
                         {String(r.status || '').toUpperCase() === 'LEFT' && <div className="text-[10px] font-semibold text-warning">LEFT</div>}
                       </td>
                     )}
-                    <td className="px-3 py-2.5">
+                    <td className="px-2 py-1.5">
                       <div className="text-[11px] truncate max-w-[175px]" title={[r.area_name, r.village, r.thana || r.upazila, r.district].filter(Boolean).join(', ')}>{[r.area_name, r.village, r.thana || r.upazila, r.district].filter(Boolean).join(', ') || `${r.area_name_db || r.area_name || '-'}`}</div>
                       <div className="text-[9.5px] text-muted-foreground truncate max-w-[175px]">{r.distribution_box_name || r.distribution_box_code || '-'} {r.latitude ? '• 📍' : ''}</div>
                     </td>
-                    <td className="px-3 py-2.5"><div className="flex flex-col gap-1 items-start">
+                    <td className="px-2 py-1.5"><div className="flex flex-col gap-1 items-start">
                       <span className={`badge ${statusBadge(r.status)}`}>{r.status}</span>
                       {onlineIds.has(String(r.id)) ? <span className="badge badge-success" title="Connected in MikroTik (/ppp/active)">Online</span> : <span className="badge badge-secondary" title="Not connected in MikroTik">Offline</span>}
                       {(r.walled_garden || String(r.suspension_stage || '').toUpperCase() === 'WALLED_GARDEN') && <span className="badge badge-warning" title="Restricted: portal-only; pay online to restore">Walled</span>}
                       {r.fup_exceeded && <span className="badge badge-warning">FUP Throttled</span>}
                       {r.auto_discovered && <span className="badge badge-warning" title="Found automatically on a router — confirm before normal billing applies">Auto-found</span>}
                     </div></td>
-                    <td className="px-3 py-2.5 text-right" onClick={e=>e.stopPropagation()}>
+                    <td className="px-2 py-1.5 text-right" onClick={e=>e.stopPropagation()}>
                       <div className="inline-flex items-center gap-0.5">
                         <Link href={`/subscribers/${r.id}`} onClick={e=>e.stopPropagation()} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Open 360° View"><ExternalLink className="w-3.5 h-3.5"/></Link>
                         <Link href={`/subscribers/${r.id}/live`} onClick={e=>e.stopPropagation()} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Open Live Dashboard"><Activity className="w-3.5 h-3.5"/></Link>
@@ -815,7 +815,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
         <div className="card overflow-hidden">
           {!detail ? (
-            <div className="p-4">
+            <div className="p-3">
               <div className="empty-panel">
                 <span className="empty-panel-icon"><Users className="w-5 h-5" /></span>
                 <div>
@@ -829,7 +829,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
               </div>
             </div>
           ) : (
-            <div className="p-4 space-y-4">
+            <div className="p-3 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-bold text-foreground flex items-center gap-2"><User className="w-4 h-4 text-primary"/><span className="truncate">{detail.full_name}</span></div>
