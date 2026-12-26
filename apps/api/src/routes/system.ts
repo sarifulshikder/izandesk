@@ -760,6 +760,15 @@ fi
 
     await auditLog({ ...reqActor(req), action: 'SYSTEM_SELF_UPDATE_APPLY', entity_type: 'system', details: { url: bundleUrl, ref: req.body?.ref || null } }).catch(() => {});
 
+    const webIndex = path.join(APP_ROOT, 'apps/web/.next/standalone/apps/web/.next/server/app/index.html');
+    let webIndexSample: string | null = null;
+    let webIndexMtime: string | null = null;
+    try {
+      const html = fs.readFileSync(webIndex, 'utf8');
+      webIndexSample = (html.match(/\/_next\/static\/chunks\/[^\"\\]+/) || [null])[0];
+      webIndexMtime = fs.statSync(webIndex).mtime.toISOString();
+    } catch {}
+
     // Restart web/caddy first and this API process last, from a detached helper
     // with no stdio pipes. Restarting the API first tore down the parent process
     // and could abort supervisorctl before it reached `web`, leaving the old
@@ -775,7 +784,7 @@ fi
       } catch {}
     }, 300);
 
-    res.json({ ok: true, message: 'Update applied. Services are restarting.', app_root: APP_ROOT, url: bundleUrl });
+    res.json({ ok: true, message: 'Update applied. Services are restarting.', app_root: APP_ROOT, url: bundleUrl, web_index_sample: webIndexSample, web_index_mtime: webIndexMtime });
   } finally {
     try { fs.rmSync(work, { recursive: true, force: true }); } catch {}
   }
