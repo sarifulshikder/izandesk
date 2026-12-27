@@ -81,7 +81,7 @@ export default function AiChatBubble() {
   if (hidden) return null;
 
   return (
-    <div className="fixed z-50 bottom-20 lg:bottom-5 right-3 lg:right-5 flex flex-col items-end gap-2.5 pointer-events-none">
+    <div className="fixed z-50 bottom-[4.5rem] lg:bottom-4 right-3 lg:right-4 flex flex-col items-end gap-2 pointer-events-none">
       {open && (
         <div className="pointer-events-auto palette-panel w-[calc(100vw-1.5rem)] sm:w-[376px] h-[60vh] sm:h-[520px] max-h-[calc(100dvh-8.5rem)] flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
           <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-card-cap shrink-0">
@@ -171,12 +171,12 @@ export default function AiChatBubble() {
       <button
         type="button"
         onClick={() => { setOpen((o) => !o); if (!open) void loadStatus(); }}
-        className="pointer-events-auto h-11 rounded-xl bg-primary text-primary-foreground shadow-lg hover:bg-[var(--primary-hover)] transition-all flex items-center gap-2 px-3.5 border border-white/15"
+        className="pointer-events-auto h-9 rounded-full bg-primary text-primary-foreground shadow-md hover:bg-[var(--primary-hover)] transition-all flex items-center gap-1.5 px-3 border border-white/15"
         title={open ? 'Close AI Copilot' : 'Open AI Copilot'}
         aria-label={open ? 'Close AI Copilot' : 'Open AI Copilot'}
       >
-        {open ? <X className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
-        <span className="text-[12px] font-bold tracking-tight hidden sm:inline">{open ? 'Close' : 'Copilot'}</span>
+        {open ? <X className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+        <span className="text-[11.5px] font-semibold hidden sm:inline">{open ? 'Close' : 'Copilot'}</span>
       </button>
     </div>
   );

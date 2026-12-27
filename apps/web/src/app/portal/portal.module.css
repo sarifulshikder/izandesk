@@ -82,7 +82,7 @@
   overflow: hidden;
   flex-direction: column;
   justify-content: space-between;
-  gap: 2.25rem;
+  gap: 2rem;
   padding: 2.25rem;
   border-radius: 22px;
   color: #f4fbf7;
@@ -90,6 +90,11 @@
     radial-gradient(520px 320px at 92% 6%, rgb(var(--primary-rgb) / 0.3), transparent 70%),
     linear-gradient(148deg, var(--auth-bg) 0%, var(--auth-bg-2) 100%);
   box-shadow: 0 28px 68px -34px rgba(4, 24, 18, 0.7);
+}
+.loginStory h1,
+.loginStory h2,
+.loginStory h3 {
+  color: #f4fbf7;
 }
 
 @media (min-width: 900px) { .loginStory { display: flex; } }
@@ -142,9 +147,10 @@
   position: relative;
   z-index: 1;
   max-width: 430px;
-  font-size: clamp(2rem, 3.6vw, 3.05rem);
-  line-height: 1.06;
-  letter-spacing: -.055em;
+  color: #f4fbf7;
+  font-size: clamp(2rem, 3.6vw, 2.9rem);
+  line-height: 1.08;
+  letter-spacing: -.028em;
   font-weight: 800;
 }
 
@@ -162,8 +168,9 @@
   position: relative;
   z-index: 1;
   display: grid;
-  gap: .8rem;
+  gap: .85rem;
   margin-top: 2rem;
+  margin-bottom: 1.5rem;
 }
 
 .loginPoint {
@@ -231,8 +238,8 @@
 .loginCardTitle {
   margin-top: 1rem;
   font-size: 1.4rem;
-  line-height: 1.2;
-  letter-spacing: -.045em;
+  line-height: 1.22;
+  letter-spacing: -.022em;
   font-weight: 800;
 }
 
@@ -654,11 +661,18 @@
   letter-spacing: .08em;
 }
 
+.hero h1,
+.hero h2,
+.hero h3 {
+  color: #f4fbf7;
+}
+
 .heroTitle {
   margin-top: .7rem;
+  color: #f4fbf7;
   font-size: clamp(1.55rem, 3vw, 2.35rem);
-  line-height: 1.1;
-  letter-spacing: -.05em;
+  line-height: 1.12;
+  letter-spacing: -.024em;
   font-weight: 800;
 }
 

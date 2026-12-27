@@ -7,6 +7,7 @@ import McpAdmin from '@/components/settings/mcp-admin';
 import { SecurityAdmin } from '@/components/settings/security-admin';
 import { StaffAdmin } from '@/components/settings/staff-admin';
 import { AppearanceControls } from '@/components/settings/appearance-controls';
+import { CardSkeleton } from '@/components/ui/state-panels';
 import {
   Settings as SettingsIcon, Shield, Bell, Palette, Receipt, Network as NetworkIcon,
   Save, RotateCcw, KeyRound, Send, AlertTriangle, CheckCircle2, Building2, Bot, ClipboardCheck, Users,
@@ -218,6 +219,12 @@ export default function SettingsPage() {
           <div className="card-body max-w-xl">
             <AppearanceControls showSidebarOption />
           </div>
+        </div>
+      )}
+
+      {!schema && !err && tab !== 'staff' && tab !== 'appearance' && (
+        <div className="card overflow-hidden">
+          <CardSkeleton lines={6} />
         </div>
       )}
 

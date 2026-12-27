@@ -625,29 +625,29 @@ This account was found automatically on a router (it is not billed yet). Confirm
         </button>
       </div>
 
-      <div className="toolbar-strip">
+      <div className="toolbar-strip !gap-1.5 !py-1.5">
         {[
           ['', 'All'],
           ['ACTIVE', 'Active'],
           ['SUSPENDED', 'Suspended'],
           ['PENDING', 'Pending'],
         ].map(([k, label]) => (
-          <button key={k || 'all'} onClick={() => { setStatus(k); setValidityExpired(false); if (k === '') { setDueOnly(false); setExpiringDays(null); setExpiringTomorrow(false); } }} className={`filter-chip ${status === k && !validityExpired ? 'active' : ''}`}>{label}</button>
+          <button key={k || 'all'} onClick={() => { setStatus(k); setValidityExpired(false); if (k === '') { setDueOnly(false); setExpiringDays(null); setExpiringTomorrow(false); } }} className={`filter-chip !px-2.5 !text-[11px] ${status === k && !validityExpired ? 'active' : ''}`}>{label}</button>
         ))}
-        <button onClick={() => { setStatus(''); setDueOnly(false); setExpiringTomorrow(false); setExpiringDays(null); setValidityExpired(true); }} className={`filter-chip ${validityExpired ? 'active' : ''}`}>Expired Validity</button>
-        <button onClick={() => setNeedsConfirmation(v => !v)} className={`filter-chip ${needsConfirmation ? 'active' : ''}`} title="Accounts found automatically on a router, waiting for a human to confirm them">Needs Confirmation</button>
+        <button onClick={() => { setStatus(''); setDueOnly(false); setExpiringTomorrow(false); setExpiringDays(null); setValidityExpired(true); }} className={`filter-chip !px-2.5 !text-[11px] ${validityExpired ? 'active' : ''}`}>Expired</button>
+        <button onClick={() => setNeedsConfirmation(v => !v)} className={`filter-chip !px-2.5 !text-[11px] ${needsConfirmation ? 'active' : ''}`} title="Accounts found automatically on a router, waiting for a human to confirm them">Unconfirmed</button>
         <span className="toolbar-divider" />
-        <Link href="/gis" className="btn btn-ghost btn-sm"><MapPin className="w-3.5 h-3.5"/>Client Locations</Link>
-        <select value={areaFilter} onChange={e => { setAreaFilter(e.target.value); setZoneFilter(''); }} className="form-select !h-[30px] !w-auto !text-[11px]">
+        <Link href="/gis" className="btn btn-ghost btn-sm !px-2" title="Client Locations"><MapPin className="w-3.5 h-3.5"/>Map</Link>
+        <select value={areaFilter} onChange={e => { setAreaFilter(e.target.value); setZoneFilter(''); }} className="form-select !h-[28px] !w-auto !text-[11px] !pl-2 !pr-7">
           <option value="">All areas</option>
           {areas.map((a:any) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select>
-        <select value={zoneFilter} onChange={e => setZoneFilter(e.target.value)} className="form-select !h-[30px] !w-auto !text-[11px]">
+        <select value={zoneFilter} onChange={e => setZoneFilter(e.target.value)} className="form-select !h-[28px] !w-auto !text-[11px] !pl-2 !pr-7">
           <option value="">All zones</option>
           {(areaFilter ? zones.filter((z:any) => z.area_id === areaFilter) : zones).map((z:any) => <option key={z.id} value={z.id}>{z.name}</option>)}
         </select>
-        <button onClick={() => setClientView(v => v === 'detailed' ? 'compact' : 'detailed')} className={`filter-chip ${clientView === 'detailed' ? 'active' : ''}`}>All Client Info</button>
-        <button onClick={() => { setTrashOnly(v => !v); }} className={`filter-chip inline-flex items-center gap-1 ${trashOnly ? 'active !bg-danger/15 !text-danger !border-danger/35' : ''}`} title="Show soft-deleted subscribers">
+        <button onClick={() => setClientView(v => v === 'detailed' ? 'compact' : 'detailed')} className={`filter-chip !px-2.5 !text-[11px] ${clientView === 'detailed' ? 'active' : ''}`}>All Info</button>
+        <button onClick={() => { setTrashOnly(v => !v); }} className={`filter-chip !px-2.5 !text-[11px] inline-flex items-center gap-1 ${trashOnly ? 'active !bg-danger/15 !text-danger !border-danger/35' : ''}`} title="Show soft-deleted subscribers">
           <Trash2 className="w-3 h-3" /> Trash {trashOnly && <X className="w-3 h-3" />}
         </button>
         {(dueOnly || validityExpired || expiringDays || expiringTomorrow || needsConfirmation) && <span className="toolbar-divider" />}
@@ -676,7 +676,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
             <Clock3 className="w-3 h-3" /> Expiring in {expiringDays} days <X className="w-3 h-3" />
           </button>
         )}
-        <button onClick={async()=>{ try{ setDriftBusy(true); const r=await apiFetch<any>('/api/reports/expired-online-pppoe',{},token!); setDriftRows(Array.isArray(r.data)?r.data:[]); }catch(e:any){ setError(String((e as any)?.message||e)); } finally { setDriftBusy(false);} }} className="filter-chip inline-flex items-center gap-1" title="Audit: expired PPPoE users currently online">
+        <button onClick={async()=>{ try{ setDriftBusy(true); const r=await apiFetch<any>('/api/reports/expired-online-pppoe',{},token!); setDriftRows(Array.isArray(r.data)?r.data:[]); }catch(e:any){ setError(String((e as any)?.message||e)); } finally { setDriftBusy(false);} }} className="filter-chip !px-2.5 !text-[11px] inline-flex items-center gap-1" title="Audit: expired PPPoE users currently online">
           <Clock3 className="w-3 h-3" /> {driftBusy ? 'Checking...' : 'Expired Online'}
         </button>
         {selectedIds.length > 0 && (

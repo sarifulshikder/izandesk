@@ -104,6 +104,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
+    root.classList.add('theme-switching');
     if (theme === 'dark') {
       root.classList.add('dark');
       root.classList.remove('light');
@@ -112,6 +113,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       root.classList.remove('dark');
     }
     if (typeof window !== 'undefined') localStorage.setItem('izandesk_theme', theme);
+    const raf = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => root.classList.remove('theme-switching'));
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      root.classList.remove('theme-switching');
+    };
   }, [theme]);
 
   useEffect(() => {

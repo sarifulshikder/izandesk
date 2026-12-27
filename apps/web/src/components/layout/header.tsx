@@ -175,11 +175,12 @@ export function Header() {
 
       <button
         onClick={() => setCommandPaletteOpen(true)}
-        className="topbar-search flex-1 md:flex-none md:w-[270px] lg:w-[310px] min-w-0"
+        className="topbar-search w-8 h-8 justify-center !p-0 sm:!px-2.5 sm:w-auto sm:flex-1 sm:justify-start md:flex-none md:w-[270px] lg:w-[310px] min-w-0 shrink-0 sm:shrink"
         title={t('Search (Ctrl/⌘ + K)')}
+        aria-label={t('Search pages, clients, routers…')}
       >
         <Search className="w-3.5 h-3.5 shrink-0" />
-        <span className="flex-1 truncate text-left">{t('Search pages, clients, routers…')}</span>
+        <span className="hidden sm:block flex-1 truncate text-left">{t('Search pages, clients, routers…')}</span>
         <span className="kbd hidden sm:inline-flex"><Command className="w-2.5 h-2.5" />K</span>
       </button>
 
@@ -232,7 +233,7 @@ export function Header() {
           >
             <ShieldCheck className="w-3.5 h-3.5 text-primary" />
             <span className="hidden xl:inline">{roles.find((r) => r.role === activeRole)?.label}</span>
-            <ChevronDown className="w-3 h-3 text-muted-foreground" />
+            <ChevronDown className="w-3 h-3 text-muted-foreground hidden sm:block" />
           </button>
           {roleOpen && (
             <div className="dropdown-menu right-0 w-64">
