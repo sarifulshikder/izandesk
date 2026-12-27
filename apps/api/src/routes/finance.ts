@@ -73,7 +73,7 @@ router.post('/transactions', asyncHandler(async (req,res)=>{
     [b.txn_date||new Date(), b.txn_type, b.account_id||null, b.counter_account_id||null, b.method||null, amount, b.currency||'BDT', b.reference_type||'MANUAL', b.reference_id||null, b.subscriber_id||null, b.reseller_id||null, b.vendor_id||null, b.employee_id||null, b.description||null, (req as any).user?.email||'user']);
   // auto journal (double-entry-lite) if accounts provided
   if (b.account_id || b.counter_account_id) {
-    const debitAcc = ['EXPENSE','PAYMENT','TRANSFER'].includes(b.txn_type) ? b.account_id : b.account_id; // best-effort
+    const debitAcc = b.account_id || null;
     const creditAcc = b.counter_account_id || null;
     if (debitAcc && creditAcc) {
       await createJournal({ date:b.txn_date, description:b.description||b.txn_type, source_type:'TRANSACTION', source_id:r.rows[0].id, created_by:(req as any).user?.email, lines:[{account_id:debitAcc,debit:amount,memo:'debit'},{account_id:creditAcc,credit:amount,memo:'credit'}] });

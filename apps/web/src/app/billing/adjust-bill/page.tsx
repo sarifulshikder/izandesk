@@ -17,6 +17,7 @@ export default function AdjustBillPage() {
   const [invoices, setInvoices] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [form, setForm] = useState({ invoice_id: '', account_id: '', counter_account_id: '', amount: '', method: 'CASH', description: '' });
@@ -43,8 +44,13 @@ export default function AdjustBillPage() {
   const selected = useMemo(() => invoices.find(i => i.id === form.invoice_id), [invoices, form.invoice_id]);
 
   const submit = async () => {
-    if (!token || !form.invoice_id || !Number(form.amount)) return;
-    setErr(null); setMsg(null);
+    if (!token || !form.invoice_id || submitting) return;
+    const amt = Number(form.amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setErr('Adjustment amount must be greater than 0.');
+      return;
+    }
+    setSubmitting(true); setErr(null); setMsg(null);
     try {
       const desc = form.description || `Bill adjustment for invoice ${selected?.invoice_number || form.invoice_id}${selected?.subscriber_name ? ` (${selected.subscriber_name})` : ''}`;
       await apiFetch('/api/finance/transactions', {
@@ -55,16 +61,17 @@ export default function AdjustBillPage() {
           account_id: form.account_id || null,
           counter_account_id: form.counter_account_id || null,
           method: form.method,
-          amount: Number(form.amount),
+          amount: amt,
           description: desc,
           reference_type: 'INVOICE_ADJUSTMENT',
           reference_id: form.invoice_id,
+          subscriber_id: selected?.subscriber_id || null,
         }),
       }, token);
       setMsg('Adjustment transaction recorded in Finance. Review the invoice/subscriber balance as needed in Billing/Finance.');
       setForm(f => ({ ...f, amount: '', description: '' }));
       await load();
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setErr(e.message); } finally { setSubmitting(false); }
   };
 
   return (
@@ -94,14 +101,14 @@ export default function AdjustBillPage() {
             </select>
             {selected && <div className="text-xs text-muted-foreground p-2 rounded-lg bg-muted/30 border border-border">Subscriber: <b className="text-foreground">{selected.subscriber_name || '-'}</b> {selected.client_code ? `(${selected.client_code})` : ''} • Total {money(selected.total_amount)} • Paid {money(selected.paid_amount)} • Due {money(selected.due_amount)}</div>}
             <div className="grid grid-cols-2 gap-2">
-              <input type="number" className="form-control" placeholder="Adjustment amount" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} />
+              <input type="number" min="0.01" step="0.01" className="form-control" placeholder="Adjustment amount" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} />
               <select className="form-select" value={form.method} onChange={e=>setForm({...form,method:e.target.value})}>{['CASH','BANK','BKASH','NAGAD','ROCKET','OTHER'].map(x=><option key={x} value={x}>{x}</option>)}</select>
               <select className="form-select" value={form.account_id} onChange={e=>setForm({...form,account_id:e.target.value})}><option value="">Debit/Account (optional)</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code?`${a.code} - `:''}{a.name}</option>)}</select>
               <select className="form-select" value={form.counter_account_id} onChange={e=>setForm({...form,counter_account_id:e.target.value})}><option value="">Credit/Counter (optional)</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code?`${a.code} - `:''}{a.name}</option>)}</select>
             </div>
             <textarea className="form-control w-full min-h-[90px]" placeholder="Reason / narration (e.g. discount, correction, late-fee reversal)" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} />
           </div>
-          <button onClick={submit} disabled={!canManage || !form.invoice_id || !Number(form.amount)} className="btn btn-primary w-full">Record Adjustment Transaction</button>
+          <button onClick={submit} disabled={submitting || !canManage || !form.invoice_id || !(Number(form.amount) > 0)} className="btn btn-primary w-full">{submitting ? 'Recording…' : 'Record Adjustment Transaction'}</button>
           {!canManage && <div className="alert alert-warning text-xs">You need billing/admin permissions to record adjustments.</div>}
           <div className="text-xs text-muted-foreground">This records a finance adjustment entry linked to the invoice reference for audit/accounting. Dedicated invoice line-item credit/debit-note recalculation UI may require additional backend workflow support.</div>
         </div>

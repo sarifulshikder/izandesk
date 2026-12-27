@@ -16,6 +16,7 @@ export default function WaiversPage() {
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
   const [invoices, setInvoices] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [form, setForm] = useState({ invoice_id: '', amount: '', reason: 'Late fee waiver', notes: '' });
@@ -38,8 +39,13 @@ export default function WaiversPage() {
   const selected = useMemo(() => invoices.find(i => i.id === form.invoice_id), [invoices, form.invoice_id]);
 
   const submit = async () => {
-    if (!token || !form.invoice_id || !Number(form.amount)) return;
-    setErr(null); setMsg(null);
+    if (!token || submitting) return;
+    const amt = Number(form.amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setErr('Waiver amount must be greater than 0.');
+      return;
+    }
+    setSubmitting(true); setErr(null); setMsg(null);
     try {
       const desc = `WAIVER: ${form.reason}${selected?.invoice_number ? ` • Invoice ${selected.invoice_number}` : ''}${selected?.subscriber_name ? ` • ${selected.subscriber_name}` : ''}${form.notes ? ` • ${form.notes}` : ''}`;
       await apiFetch('/api/finance/transactions', {
@@ -48,15 +54,16 @@ export default function WaiversPage() {
           txn_date: todayYmd(),
           txn_type: 'ADJUSTMENT',
           method: 'OTHER',
-          amount: Number(form.amount),
+          amount: amt,
           description: desc,
           reference_type: 'WAIVER',
-          reference_id: form.invoice_id,
+          reference_id: form.invoice_id || null,
+          subscriber_id: selected?.subscriber_id || null,
         }),
       }, token);
       setMsg('Waiver recorded as a finance adjustment transaction. Review balances/service eligibility in Billing and Finance as needed.');
       setForm(f => ({ ...f, amount: '', notes: '' }));
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setErr(e.message); } finally { setSubmitting(false); }
   };
 
   return (
@@ -88,10 +95,10 @@ export default function WaiversPage() {
             <select className="form-select w-full" value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})}>
               {['Late fee waiver','Partial due waiver','Goodwill concession','Service outage compensation','Billing correction waiver','Other waiver'].map(x => <option key={x} value={x}>{x}</option>)}
             </select>
-            <input type="number" className="form-control w-full" placeholder="Waiver amount" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} />
+            <input type="number" min="0.01" step="0.01" className="form-control w-full" placeholder="Waiver amount" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} />
             <textarea className="form-control w-full min-h-[90px]" placeholder="Notes / approval reference (optional)" value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} />
           </div>
-          <button onClick={submit} disabled={!canManage || !Number(form.amount)} className="btn btn-primary w-full">Record Waiver</button>
+          <button onClick={submit} disabled={submitting || !canManage || !(Number(form.amount) > 0)} className="btn btn-primary w-full">{submitting ? 'Recording…' : 'Record Waiver'}</button>
           {!canManage && <div className="alert alert-warning text-xs">You need billing/admin permissions to record waivers.</div>}
           <div className="text-xs text-muted-foreground">Recorded as a finance adjustment transaction (reference type WAIVER). A dedicated waiver approval workflow/ledger UI is not fully implemented; use narration/notes for approval traceability.</div>
         </div>

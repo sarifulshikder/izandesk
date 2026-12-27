@@ -39,9 +39,16 @@ export default function TaxProfilesPage() {
 
   const save = async () => {
     if (!token) return;
+    const name = String(draft.name || '').trim();
+    const rate = Number(draft.rate);
+    if (!name) { setError('Profile name is required.'); return; }
+    if (draft.rate === '' || !Number.isFinite(rate) || rate < 0 || rate > 100) {
+      setError('Tax rate must be between 0 and 100.');
+      return;
+    }
     setBusy('save'); setError(null); setMsg(null);
     try {
-      const body = { ...draft, rate: Number(draft.rate) };
+      const body = { ...draft, name, rate };
       if (editing) await apiFetch<any>(`/api/billing/tax-profiles/${editing}`, { method: 'PUT', body: JSON.stringify(body) }, token);
       else await apiFetch<any>('/api/billing/tax-profiles', { method: 'POST', body: JSON.stringify(body) }, token);
       setMsg(editing ? 'Tax profile updated.' : 'Tax profile created.');
@@ -106,7 +113,7 @@ export default function TaxProfilesPage() {
           <label className="flex items-center gap-2"><input type="checkbox" checked={draft.is_active !== false} onChange={e => setDraft((d: any) => ({ ...d, is_active: e.target.checked }))} />Active</label>
           <div className="ml-auto flex gap-2">
             {editing && <button onClick={() => { setEditing(null); setDraft(emptyDraft); }} className="btn btn-outline">Cancel</button>}
-            <button onClick={save} disabled={busy === 'save' || !draft.name || draft.rate === ''} className="btn btn-primary">
+            <button onClick={save} disabled={busy === 'save' || !String(draft.name || '').trim() || draft.rate === '' || !Number.isFinite(Number(draft.rate)) || Number(draft.rate) < 0 || Number(draft.rate) > 100} className="btn btn-primary">
               {editing ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}{busy === 'save' ? 'Saving…' : editing ? 'Save changes' : 'Create profile'}
             </button>
           </div>
@@ -130,7 +137,7 @@ export default function TaxProfilesPage() {
                   <td>
                     <div className="flex gap-2">
                       <button onClick={() => edit(row)} className="btn btn-outline btn-sm">Edit</button>
-                      <button onClick={() => remove(row)} disabled={busy === 'del-' + row.id} className="btn btn-outline btn-sm text-danger"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => remove(row)} disabled={busy === 'del-' + row.id} className="btn btn-outline btn-sm text-danger" aria-label={`Delete ${row.name}`} title="Delete tax profile"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </td>
                 </tr>
