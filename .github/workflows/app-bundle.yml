@@ -45,8 +45,33 @@ jobs:
       - name: Create bundle
         run: |
           set -euo pipefail
-          SHA="$(git rev-parse HEAD)"
+          export SHA="$(git rev-parse HEAD)"
+          export SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(date -u +%Y.%m.%d)"
+          export BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export BASE_VERSION="$(node -p "require('./package.json').version || '1.0.0'")"
+          export GIT_TAG="$(git describe --tags --exact-match 2>/dev/null || true)"
+          if [ -n "$GIT_TAG" ]; then
+            export DISPLAY_VERSION="${GIT_TAG#v}"
+          else
+            export DISPLAY_VERSION="${BASE_VERSION}+${BUILD_DATE}.${SHORT_SHA}"
+          fi
           echo "$SHA" > .git-commit
+          node -e "
+            const fs = require('fs');
+            fs.writeFileSync('.build-info.json', JSON.stringify({
+              version: process.env.DISPLAY_VERSION,
+              base_version: process.env.BASE_VERSION,
+              commit: process.env.SHA,
+              short_sha: process.env.SHORT_SHA,
+              built_at: process.env.BUILT_AT,
+              tag: process.env.GIT_TAG || null,
+              run_id: process.env.GITHUB_RUN_ID || null,
+              run_url: process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
+                ? process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID
+                : null
+            }, null, 2) + '\n');
+          "
           mkdir -p out
           tar -czf out/izandesk-app-bundle.tar.gz \
             --exclude='./node_modules' \
@@ -56,6 +81,10 @@ jobs:
             --exclude='./apps/web/.next/dev' \
             --exclude='./data' \
             --exclude='./.git' \
+            --exclude='./.env' \
+            --exclude='./.env.*' \
+            --exclude='./apps/*/.env' \
+            --exclude='./apps/*/.env.*' \
             --exclude='./out' \
             --exclude='./tmp' \
             --exclude='./backups' \

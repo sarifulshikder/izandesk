@@ -4,6 +4,7 @@ import { createClient } from 'redis';
 import fs = require('fs');
 import path = require('path');
 import os = require('os');
+import crypto = require('crypto');
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
 import { LITE_MODE } from '../config/runtime';
@@ -612,52 +613,229 @@ router.post('/rotate-secrets', asyncHandler(async (req, res) => {
 
 const APP_ROOT = process.env.APP_ROOT || '/app';
 const UPDATE_REPO = process.env.UPDATE_GITHUB_REPO || 'sarifulshikder/izandesk';
+const UPDATE_LOG_PATH = '/tmp/izandesk-self-update.log';
+const UPDATE_BACKUP_PATH = process.env.UPDATE_BACKUP_PATH || path.join(APP_ROOT, '.update-rollback.tar.gz');
+const UPDATE_MAX_BUNDLE_BYTES = Math.max(10 * 1024 * 1024, Number(process.env.UPDATE_MAX_BUNDLE_BYTES || 400 * 1024 * 1024));
+const UPDATE_ALLOW_HTTP = /^(1|true|yes)$/i.test(String(process.env.UPDATE_ALLOW_HTTP || ''));
+const GITHUB_CACHE_TTL_MS = 60_000;
+
+let updateApplying = false;
+const ghCommitCache = new Map<string, { at: number; data: any }>();
+let ghReleaseCache: { at: number; data: any } | null = null;
 
 function canSelfUpdate() {
   // Only meaningful inside the router appliance (supervisord + /app mount).
   return fs.existsSync('/etc/supervisor/supervisord.conf') && fs.existsSync(APP_ROOT);
 }
 
-async function latestGithubCommit(ref = 'master') {
-  const url = `https://api.github.com/repos/${UPDATE_REPO}/commits/${encodeURIComponent(ref)}`;
-  const r = await fetch(url, { headers: { 'accept': 'application/vnd.github+json', 'user-agent': 'izandesk-updater' } } as any);
-  if (!r.ok) throw new Error(`GitHub API ${r.status}`);
-  const j: any = await r.json();
-  return { sha: String(j.sha || ''), message: String(j.commit?.message || '').split('\n')[0], date: j.commit?.committer?.date || null, url: j.html_url || null };
+function githubHeaders() {
+  const h: Record<string, string> = {
+    accept: 'application/vnd.github+json',
+    'user-agent': 'izandesk-updater',
+  };
+  const token = String(process.env.UPDATE_GITHUB_TOKEN || process.env.GITHUB_TOKEN || '').trim();
+  if (token) h.authorization = `Bearer ${token}`;
+  return h;
 }
 
-async function latestBundleRelease() {
+function allowedUpdateHosts(): string[] {
+  const out = new Set<string>(['github.com', 'api.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
+  const extra = String(process.env.UPDATE_ALLOWED_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  for (const h of extra) out.add(h);
+  const envDefault = String(process.env.UPDATE_BUNDLE_URL || '').trim();
+  if (envDefault) {
+    try { out.add(new URL(envDefault).hostname.toLowerCase()); } catch {}
+  }
+  return [...out];
+}
+
+function isPrivateHost(hostname: string) {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1') return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+export function validateUpdateBundleUrl(raw: string): { ok: boolean; url?: URL; error?: string } {
+  let u: URL;
+  try { u = new URL(String(raw || '').trim()); } catch { return { ok: false, error: 'Invalid bundle URL' }; }
+  if (u.protocol !== 'https:' && !(UPDATE_ALLOW_HTTP && u.protocol === 'http:')) {
+    return { ok: false, error: 'Only https:// bundle URLs are allowed' };
+  }
+  const host = u.hostname.toLowerCase();
+  const explicit = String(process.env.UPDATE_ALLOWED_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (isPrivateHost(host) && !explicit.includes(host)) {
+    return { ok: false, error: `Refusing private/loopback bundle host "${host}"` };
+  }
+  const allow = allowedUpdateHosts();
+  const okHost = allow.includes(host) || host.endsWith('.githubusercontent.com') || host.endsWith('.github.com');
+  if (!okHost) {
+    return { ok: false, error: `Bundle host "${host}" is not in the allowed list (${allow.join(', ')})` };
+  }
+  return { ok: true, url: u };
+}
+
+async function fetchWithValidatedRedirects(initialUrl: string, timeoutMs: number, headers: Record<string, string> = {}) {
+  let cur = initialUrl;
+  for (let hop = 0; hop < 6; hop++) {
+    const v = validateUpdateBundleUrl(cur);
+    if (!v.ok || !v.url) throw new Error(v.error || 'Invalid bundle URL');
+    const r = await fetch(v.url.toString(), {
+      headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    } as any);
+    if ([301, 302, 303, 307, 308].includes(r.status)) {
+      const loc = r.headers.get('location');
+      if (!loc) throw new Error(`Redirect (${r.status}) missing Location header`);
+      cur = new URL(loc, v.url).toString();
+      continue;
+    }
+    return { res: r, finalUrl: v.url.toString() };
+  }
+  throw new Error('Too many redirects while downloading update bundle');
+}
+
+async function downloadBundleToFile(url: string, destPath: string, maxBytes: number, timeoutMs: number) {
+  const { res, finalUrl } = await fetchWithValidatedRedirects(url, timeoutMs, { 'user-agent': 'izandesk-updater' });
+  if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
+  const cl = Number(res.headers.get('content-length') || 0);
+  if (cl > maxBytes) throw new Error(`Bundle exceeds maximum allowed size (${Math.round(maxBytes / 1024 / 1024)} MB)`);
+  if (!res.body) throw new Error('Download response had no body');
+  const hash = crypto.createHash('sha256');
+  const out = fs.createWriteStream(destPath);
+  const reader = (res.body as any).getReader();
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      total += chunk.length;
+      if (total > maxBytes) throw new Error(`Bundle exceeds maximum allowed size (${Math.round(maxBytes / 1024 / 1024)} MB)`);
+      hash.update(chunk);
+      if (!out.write(chunk)) {
+        await new Promise<void>((resolve, reject) => {
+          out.once('drain', resolve);
+          out.once('error', reject);
+        });
+      }
+    }
+    await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => err ? reject(err) : resolve()));
+  } catch (e) {
+    out.destroy();
+    throw e;
+  }
+  if (total < 100) throw new Error('Downloaded file too small');
+  return { bytes: total, sha256: hash.digest('hex'), finalUrl };
+}
+
+function parseSha256Text(text: string): string | null {
+  const m = String(text || '').trim().match(/^([0-9a-f]{64})(?:\s|$)/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function readBuildInfo(appRoot: string): { version: string | null; base_version: string | null; commit: string | null; built_at: string | null; run_url: string | null; tag: string | null } {
+  let pkgVersion: string | null = null;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8'));
+    pkgVersion = pkg?.version || null;
+  } catch {}
+  let info: any = null;
+  try {
+    const p = path.join(appRoot, '.build-info.json');
+    if (fs.existsSync(p)) info = JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch {}
+  let commit: string | null = info?.commit ? String(info.commit).trim() : null;
+  for (const p of [path.join(appRoot, '.git-commit'), path.join(appRoot, 'VERSION')]) {
+    try {
+      if (!commit && fs.existsSync(p)) { commit = fs.readFileSync(p, 'utf8').trim() || null; }
+    } catch {}
+  }
+  const baseVersion = info?.base_version || pkgVersion || null;
+  const displayVersion = info?.version || (baseVersion && commit ? `${baseVersion}+${commit.slice(0, 7)}` : baseVersion);
+  return {
+    version: displayVersion,
+    base_version: baseVersion,
+    commit,
+    built_at: info?.built_at || null,
+    run_url: info?.run_url || null,
+    tag: info?.tag || null,
+  };
+}
+
+function readLastUpdateLog(): string | null {
+  try {
+    if (!fs.existsSync(UPDATE_LOG_PATH)) return null;
+    const raw = fs.readFileSync(UPDATE_LOG_PATH, 'utf8');
+    return raw.length > 2048 ? raw.slice(-2048) : raw;
+  } catch { return null; }
+}
+
+function spawnServiceRestart() {
+  setTimeout(() => {
+    try {
+      const helper = spawn(
+        '/bin/sh',
+        ['-c', `sleep 1; supervisorctl restart web caddy api >${UPDATE_LOG_PATH} 2>&1`],
+        { detached: true, stdio: 'ignore' },
+      );
+      helper.unref();
+    } catch {}
+  }, 300);
+}
+
+async function latestGithubCommit(ref = 'master', force = false) {
+  const cached = ghCommitCache.get(ref);
+  if (!force && cached && Date.now() - cached.at < GITHUB_CACHE_TTL_MS) return cached.data;
+  const url = `https://api.github.com/repos/${UPDATE_REPO}/commits/${encodeURIComponent(ref)}`;
+  const r = await fetch(url, { headers: githubHeaders(), signal: AbortSignal.timeout(10_000) } as any);
+  if (!r.ok) throw new Error(`GitHub API ${r.status}`);
+  const j: any = await r.json();
+  const data = { sha: String(j.sha || ''), message: String(j.commit?.message || '').split('\n')[0], date: j.commit?.committer?.date || null, url: j.html_url || null };
+  ghCommitCache.set(ref, { at: Date.now(), data });
+  return data;
+}
+
+async function latestBundleRelease(force = false) {
+  if (!force && ghReleaseCache && Date.now() - ghReleaseCache.at < GITHUB_CACHE_TTL_MS) return ghReleaseCache.data;
   const url = `https://api.github.com/repos/${UPDATE_REPO}/releases/tags/app-latest`;
-  const r = await fetch(url, { headers: { 'accept': 'application/vnd.github+json', 'user-agent': 'izandesk-updater' } } as any);
+  const r = await fetch(url, { headers: githubHeaders(), signal: AbortSignal.timeout(10_000) } as any);
   if (!r.ok) throw new Error(`GitHub release API ${r.status}`);
   const j: any = await r.json();
   const body = String(j.body || '');
   const m = body.match(/Built from master commit\s+([0-9a-f]{7,40})/i);
   const sha = m?.[1] || null;
-  const asset = Array.isArray(j.assets) ? j.assets.find((a: any) => String(a?.name || '') === 'izandesk-app-bundle.tar.gz') : null;
-  return {
+  const assets = Array.isArray(j.assets) ? j.assets : [];
+  const asset = assets.find((a: any) => String(a?.name || '') === 'izandesk-app-bundle.tar.gz') || null;
+  const shaAsset = assets.find((a: any) => String(a?.name || '') === 'izandesk-app-bundle.sha256') || null;
+  const data = {
     tag: String(j.tag_name || 'app-latest'),
     published_at: j.published_at || null,
+    release_url: j.html_url || null,
     bundle_commit: sha,
     bundle_url: asset?.browser_download_url || null,
+    sha256_url: shaAsset?.browser_download_url || null,
+    size_bytes: asset?.size ?? null,
     asset_updated_at: asset?.updated_at || null,
   };
+  ghReleaseCache = { at: Date.now(), data };
+  return data;
 }
 
 router.get('/update', asyncHandler(async (req, res) => {
   if (!requireAdmin(req, res)) return;
-  let pkg: any = {};
-  try { pkg = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')); } catch {}
-  let currentCommit: string | null = null;
-  for (const p of [path.join(APP_ROOT, '.git-commit'), path.join(APP_ROOT, 'VERSION')]) {
-    try { if (fs.existsSync(p)) { currentCommit = fs.readFileSync(p, 'utf8').trim() || currentCommit; break; } } catch {}
-  }
+  const force = ['1', 'true', 'yes'].includes(String(req.query.force || '').toLowerCase());
+  const info = readBuildInfo(APP_ROOT);
+  const currentCommit = info.commit;
   let latest: any = null;
   let latestError: string | null = null;
-  try { latest = await latestGithubCommit(String(req.query.ref || 'master')); } catch (e: any) { latestError = String(e?.message || e); }
+  try { latest = await latestGithubCommit(String(req.query.ref || 'master'), force); } catch (e: any) { latestError = String(e?.message || e); }
   let bundleRelease: any = null;
   let bundleReleaseError: string | null = null;
-  try { bundleRelease = await latestBundleRelease(); } catch (e: any) { bundleReleaseError = String(e?.message || e); }
+  try { bundleRelease = await latestBundleRelease(force); } catch (e: any) { bundleReleaseError = String(e?.message || e); }
   const bundleUrlDefault = process.env.UPDATE_BUNDLE_URL || bundleRelease?.bundle_url || `https://github.com/${UPDATE_REPO}/releases/download/app-latest/izandesk-app-bundle.tar.gz`;
   const latestSha = String(latest?.sha || '').trim();
   const current = String(currentCommit || '').trim();
@@ -669,9 +847,14 @@ router.get('/update', asyncHandler(async (req, res) => {
   res.json({
     ok: true,
     can_self_update: canSelfUpdate(),
+    update_in_progress: updateApplying,
+    rollback_available: fs.existsSync(UPDATE_BACKUP_PATH),
     app_root: APP_ROOT,
     repo: UPDATE_REPO,
-    version: pkg.version || null,
+    version: info.version,
+    base_version: info.base_version,
+    built_at: info.built_at,
+    build_run_url: info.run_url,
     current_commit: currentCommit,
     latest,
     latest_error: latestError,
@@ -682,7 +865,8 @@ router.get('/update', asyncHandler(async (req, res) => {
     is_latest: isLatest,
     update_state: updateState,
     bundle_url_default: bundleUrlDefault,
-    note: 'Push to master auto-builds the update bundle (GitHub Actions, ~1-2 min). Then press Apply Update here. Image/base updates remain a manual tar import.',
+    last_update_log: readLastUpdateLog(),
+    note: 'Push to master auto-builds the update bundle (GitHub Actions, ~1-3 min). Then press Apply Update here. Image/base updates remain a manual tar import.',
   });
 }));
 
@@ -691,26 +875,63 @@ router.post('/update/apply', asyncHandler(async (req, res) => {
   if (!user || String(user.role) !== 'SUPER_ADMIN') return res.status(403).json({ ok: false, message: 'Self-update requires SUPER_ADMIN' });
   if (!await stepUpSatisfied(req, user)) return res.status(403).json({ ok: false, message: 'MFA step-up required', step_up_required: true });
   if (!canSelfUpdate()) return res.status(400).json({ ok: false, message: 'Self-update is only available on the router appliance (supervisord + /app mount).' });
+  if (updateApplying) return res.status(409).json({ ok: false, message: 'Another update is already in progress. Please wait for it to finish.' });
 
   const bundleUrl = String(req.body?.url || '').trim();
   if (!bundleUrl) return res.status(400).json({ ok: false, message: 'url is required (https URL to a prebuilt app bundle .tar.gz)' });
-  let u: URL;
-  try { u = new URL(bundleUrl); } catch { return res.status(400).json({ ok: false, message: 'Invalid url' }); }
-  if (!['https:', 'http:'].includes(u.protocol)) return res.status(400).json({ ok: false, message: 'Only http/https urls are allowed' });
+  const checked = validateUpdateBundleUrl(bundleUrl);
+  if (!checked.ok || !checked.url) return res.status(400).json({ ok: false, message: checked.error || 'Invalid bundle URL' });
 
+  const explicitSha = String(req.body?.sha256 || '').trim().toLowerCase();
+  if (explicitSha && !/^[0-9a-f]{64}$/.test(explicitSha)) {
+    return res.status(400).json({ ok: false, message: 'sha256 must be a 64-character hex string' });
+  }
+  const skipChecksum = req.body?.skip_checksum === true;
+
+  updateApplying = true;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'iz-update-'));
   const tarPath = path.join(work, 'bundle.tar.gz');
   const extractDir = path.join(work, 'extract');
   fs.mkdirSync(extractDir, { recursive: true });
   try {
-    const r = await fetch(bundleUrl, { headers: { 'user-agent': 'izandesk-updater' }, redirect: 'follow' } as any);
-    if (!r.ok) throw new Error(`Download failed: HTTP ${r.status}`);
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length < 100) throw new Error('Downloaded file too small');
-    fs.writeFileSync(tarPath, buf);
+    const dl = await downloadBundleToFile(checked.url.toString(), tarPath, UPDATE_MAX_BUNDLE_BYTES, 120_000);
+
+    // SHA-256 verification: explicit sha256, explicit sha256_url, or release asset checksum.
+    let expectedSha: string | null = explicitSha || null;
+    let checksumSource: string | null = explicitSha ? 'request' : null;
+    if (!expectedSha && !skipChecksum) {
+      let shaUrl = String(req.body?.sha256_url || '').trim();
+      if (!shaUrl) {
+        const rel = await latestBundleRelease(true).catch(() => null);
+        if (rel?.sha256_url && (rel.bundle_url === bundleUrl || /\/releases\/download\/app-latest\/izandesk-app-bundle\.tar\.gz$/i.test(bundleUrl))) {
+          shaUrl = rel.sha256_url;
+        }
+      }
+      if (shaUrl) {
+        const { res: sr } = await fetchWithValidatedRedirects(shaUrl, 15_000, { 'user-agent': 'izandesk-updater' });
+        if (!sr.ok) throw new Error(`Checksum download failed: HTTP ${sr.status}`);
+        expectedSha = parseSha256Text(await sr.text());
+        if (!expectedSha) throw new Error('Checksum file did not contain a valid SHA-256 digest');
+        checksumSource = shaUrl;
+      }
+    }
+    if (expectedSha && dl.sha256 !== expectedSha) {
+      throw new Error(`SHA-256 checksum mismatch (expected ${expectedSha.slice(0, 12)}…, got ${dl.sha256.slice(0, 12)}…)`);
+    }
+
+    // Validate tar entries before extraction to reject path traversal / absolute paths.
+    const list = await run('tar', ['-tzf', tarPath], 60_000);
+    if (!list.ok) throw new Error(`Invalid archive: ${list.stderr || list.stdout}`);
+    for (const line of list.stdout.split('\n')) {
+      const entry = line.trim();
+      if (!entry) continue;
+      if (entry.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(entry)) {
+        throw new Error(`Unsafe archive path rejected: ${entry}`);
+      }
+    }
 
     // extract
-    const ex = await run('tar', ['-xzf', tarPath, '-C', extractDir], 120000);
+    const ex = await run('tar', ['-xzf', tarPath, '-C', extractDir], 120_000);
     if (!ex.ok) throw new Error(`Extract failed: ${ex.stderr || ex.stdout}`);
 
     // determine source root (allow bundle to contain a single top-level dir)
@@ -724,11 +945,24 @@ router.post('/update/apply', asyncHandler(async (req, res) => {
       throw new Error('Bundle does not look like an IzanDesk app root (missing apps/ or package.json)');
     }
 
-    // copy over /app preserving node_modules and runtime data
+    // Save a lightweight rollback snapshot before overwriting /app.
+    let rollbackBackupCreated = false;
+    try {
+      const bk = await run('sh', ['-lc', `
+set -e
+DST="$1"; OUT="$2"; ITEMS=""
+for p in .git-commit .build-info.json package.json apps/api/dist apps/web/.next/standalone/apps/web/.next apps/web/.next/static; do
+  if [ -e "$DST/$p" ]; then ITEMS="$ITEMS $p"; fi
+done
+if [ -n "$ITEMS" ]; then tar -C "$DST" -czf "$OUT" $ITEMS; fi
+`, '--', APP_ROOT, UPDATE_BACKUP_PATH], 90_000);
+      rollbackBackupCreated = bk.ok && fs.existsSync(UPDATE_BACKUP_PATH);
+    } catch {}
+
+    // copy over /app preserving node_modules, runtime data, and env/secret files
     const copy = await run('sh', ['-lc', `
 set -e
 SRC="$1"; DST="$2"
-# preserve node_modules and runtime dirs
 mkdir -p "$DST"
 tar -C "$SRC" \
   --exclude='./node_modules' \
@@ -736,18 +970,23 @@ tar -C "$SRC" \
   --exclude='./apps/web/node_modules' \
   --exclude='./apps/api/uploads' \
   --exclude='./data' \
+  --exclude='./backups' \
+  --exclude='./.env' \
+  --exclude='./.env.*' \
+  --exclude='./apps/*/.env' \
+  --exclude='./apps/*/.env.*' \
+  --exclude='./.update-rollback.tar.gz' \
   -cf - . | tar -C "$DST" -xf -
-# commit marker: prefer the one shipped inside the bundle, else the caller's ref
+# commit and build metadata markers: prefer the ones shipped inside the bundle
 if [ -f "$SRC/.git-commit" ]; then
   cat "$SRC/.git-commit" > "$DST/.git-commit" 2>/dev/null || true
-else
+elif [ -n "$3" ]; then
   echo "$3" > "$DST/.git-commit" || true
 fi
-# Next.js standalone server serves static/public/server-build from INSIDE the
-# standalone dir (the image build copies them there). Refresh ALL build outputs
-# from the fresh build so the served HTML/RSC and the on-disk chunks/manifests
-# stay in sync. (Otherwise the running standalone server can keep serving an
-# old prerendered index.html or reference chunk files that do not exist.)
+if [ -f "$SRC/.build-info.json" ]; then
+  cp -f "$SRC/.build-info.json" "$DST/.build-info.json" 2>/dev/null || true
+fi
+# Refresh Next.js standalone build outputs so served HTML/RSC and chunks stay in sync.
 WEB="$DST/apps/web"
 ST="$WEB/.next/standalone/apps/web/.next"
 if [ -d "$WEB/.next" ]; then
@@ -763,45 +1002,73 @@ if [ -d "$WEB/.next" ]; then
   for f in BUILD_ID app-path-routes-manifest.json build-manifest.json app-build-manifest.json fallback-build-manifest.json images-manifest.json next-minimal-server.js.nft.json next-server.js.nft.json package.json prerender-manifest.json react-loadable-manifest.json required-server-files.json routes-manifest.json; do
     if [ -f "$WEB/.next/$f" ]; then cp -f "$WEB/.next/$f" "$ST/$f"; fi
   done
-  # clear next image/fetch cache so stale prerender artifacts don't survive
   rm -rf "$ST/cache" "$WEB/.next/cache" 2>/dev/null || true
 fi
 if [ -d "$WEB/public" ]; then
   rm -rf "$WEB/.next/standalone/apps/web/public"
   cp -R "$WEB/public" "$WEB/.next/standalone/apps/web/public"
 fi
-` , '--', src, APP_ROOT, String(req.body?.ref || req.body?.commit || '').slice(0, 120)], 180000);
+`, '--', src, APP_ROOT, String(req.body?.ref || req.body?.commit || '').slice(0, 120)], 180_000);
     if (!copy.ok) throw new Error(`Copy failed: ${copy.stderr || copy.stdout}`);
 
-    await auditLog({ ...reqActor(req), action: 'SYSTEM_SELF_UPDATE_APPLY', entity_type: 'system', details: { url: bundleUrl, ref: req.body?.ref || null } }).catch(() => {});
+    let targetCommit: string | null = null;
+    try { targetCommit = fs.readFileSync(path.join(APP_ROOT, '.git-commit'), 'utf8').trim() || null; } catch {}
+
+    await auditLog({
+      ...reqActor(req),
+      action: 'SYSTEM_SELF_UPDATE_APPLY',
+      entity_type: 'system',
+      details: { url: bundleUrl, ref: req.body?.ref || null, target_commit: targetCommit, sha256: dl.sha256, checksum_verified: !!expectedSha, rollback_backup_created: rollbackBackupCreated },
+    }).catch(() => {});
 
     const webIndex = path.join(APP_ROOT, 'apps/web/.next/standalone/apps/web/.next/server/app/index.html');
     let webIndexSample: string | null = null;
     let webIndexMtime: string | null = null;
     try {
       const html = fs.readFileSync(webIndex, 'utf8');
-      webIndexSample = (html.match(/\/_next\/static\/chunks\/[^\"\\]+/) || [null])[0];
+      webIndexSample = (html.match(/\/_next\/static\/chunks\/[^"\\]+/) || [null])[0];
       webIndexMtime = fs.statSync(webIndex).mtime.toISOString();
     } catch {}
 
-    // Restart web/caddy first and this API process last, from a detached helper
-    // with no stdio pipes. Restarting the API first tore down the parent process
-    // and could abort supervisorctl before it reached `web`, leaving the old
-    // Next.js server (and its cached prerendered index) running after an update.
-    setTimeout(() => {
-      try {
-        const helper = spawn(
-          '/bin/sh',
-          ['-c', 'sleep 1; supervisorctl restart web caddy api >/tmp/izandesk-self-update.log 2>&1'],
-          { detached: true, stdio: 'ignore' },
-        );
-        helper.unref();
-      } catch {}
-    }, 300);
+    spawnServiceRestart();
 
-    res.json({ ok: true, message: 'Update applied. Services are restarting.', app_root: APP_ROOT, url: bundleUrl, web_index_sample: webIndexSample, web_index_mtime: webIndexMtime });
+    res.json({
+      ok: true,
+      message: 'Update applied. Services are restarting.',
+      app_root: APP_ROOT,
+      url: bundleUrl,
+      target_commit: targetCommit,
+      sha256: dl.sha256,
+      bytes: dl.bytes,
+      checksum_verified: !!expectedSha,
+      checksum_source: checksumSource,
+      rollback_backup_created: rollbackBackupCreated,
+      web_index_sample: webIndexSample,
+      web_index_mtime: webIndexMtime,
+    });
   } finally {
+    updateApplying = false;
     try { fs.rmSync(work, { recursive: true, force: true }); } catch {}
+  }
+}));
+
+router.post('/update/rollback', asyncHandler(async (req, res) => {
+  const user = (req as any).user;
+  if (!user || String(user.role) !== 'SUPER_ADMIN') return res.status(403).json({ ok: false, message: 'Rollback requires SUPER_ADMIN' });
+  if (!await stepUpSatisfied(req, user)) return res.status(403).json({ ok: false, message: 'MFA step-up required', step_up_required: true });
+  if (!canSelfUpdate()) return res.status(400).json({ ok: false, message: 'Rollback is only available on the router appliance (supervisord + /app mount).' });
+  if (updateApplying) return res.status(409).json({ ok: false, message: 'Another update operation is already in progress.' });
+  if (!fs.existsSync(UPDATE_BACKUP_PATH)) return res.status(404).json({ ok: false, message: 'No rollback snapshot is available.' });
+
+  updateApplying = true;
+  try {
+    const restore = await run('tar', ['-xzf', UPDATE_BACKUP_PATH, '-C', APP_ROOT], 120_000);
+    if (!restore.ok) throw new Error(`Rollback restore failed: ${restore.stderr || restore.stdout}`);
+    await auditLog({ ...reqActor(req), action: 'SYSTEM_SELF_UPDATE_ROLLBACK', entity_type: 'system', details: { backup: UPDATE_BACKUP_PATH } }).catch(() => {});
+    spawnServiceRestart();
+    res.json({ ok: true, message: 'Rollback restored. Services are restarting.' });
+  } finally {
+    updateApplying = false;
   }
 }));
 
