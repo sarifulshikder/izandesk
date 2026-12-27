@@ -101,6 +101,30 @@ const STATUSES = ['PENDING', 'ACTIVE', 'SUSPENDED', 'EXPIRED', 'TERMINATED', 'LE
 const SUSPENSION_STAGES = ['NONE', 'WARNING', 'GRACE', 'ISOLATED', 'WALLED_GARDEN', 'SUSPENDED'];
 const MAX_KYC_BYTES = 5 * 1024 * 1024;
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+const BILLING_EDIT_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR'];
+const NETWORK_EDIT_ROLES = ['SUPER_ADMIN', 'NOC_ENGINEER', 'BILLING_OPERATOR'];
+const STAFF_LIFECYCLE_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR'];
+const IMPORT_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'];
+const PROTECTED_BILLING_FIELDS = [
+  'monthly_bill', 'price_override', 'tax_percent', 'expiry_date', 'due_date',
+  'next_bill_date', 'old_expiry_date', 'extended_expiry', 'auto_suspend_enabled',
+  'auto_pay_enabled', 'billing_cycle_day', 'billing_mode', 'permanent_discount',
+  'invoice_due_day', 'grace_days', 'tax_profile_id', 'auto_renew',
+  'package_name', 'package_id', 'bandwidth_mbps',
+];
+const PROTECTED_NETWORK_FIELDS = ['router_id', 'provisioning_mode'];
+const BLOCKED_STATUSES = ['EXPIRED', 'SUSPENDED', 'TERMINATED', 'LEFT'];
+
+function sanitizeFilenamePart(v: any, fallback = 'document'): string {
+  const s = String(v || '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '').slice(0, 64);
+  return s || fallback;
+}
+
+function csvCell(v: any): string {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
 
 // KYC uploads stay in memory until they are encrypted; plaintext never lands in the document store.
 const kycStorage = multer.memoryStorage();
@@ -690,10 +714,6 @@ router.get('/export', asyncHandler(async (req, res) => {
   const rows = (await pool.query(`${LIST_SELECT} ${scopedWhere} ORDER BY s.created_at DESC LIMIT 5000`, scopedParams)).rows;
 
   const headers = ['Client Code', 'Full Name', 'Type', 'Status', 'Phone', 'Email', 'Username', 'Package', 'Bandwidth Mbps', 'Monthly Bill', 'Current Due', 'Connection', 'Provisioning', 'Router', 'Reseller', 'Area', 'Zone', 'Distribution Box', 'Address', 'District', 'Thana', 'Upazila', 'Post Office', 'Village', 'Ward', 'Road', 'House', 'Installation Date', 'Expiry Date', 'Due Date', 'Next Bill Date', 'Latitude', 'Longitude', 'Created At', 'Notes'];
-  const esc = (v: any) => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const lines = [headers.join(',')];
   for (const r of rows) {
     lines.push([
@@ -702,7 +722,7 @@ router.get('/export', asyncHandler(async (req, res) => {
       r.reseller_name, r.area_name, r.zone_name, r.distribution_box_name, r.address, r.district, r.thana, r.upazila,
       r.post_office, r.village, r.ward_no, r.road_no, r.house_no, r.installation_date, r.expiry_date, r.due_date,
       r.next_bill_date, r.latitude, r.longitude, r.created_at, r.notes,
-    ].map(esc).join(','));
+    ].map(csvCell).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="subscribers.csv"');
@@ -740,9 +760,14 @@ router.get('/check-phone', asyncHandler(async (req, res) => {
   if (!phone) return res.json({ available: false, reason: 'Phone is required' });
   if (!/^\+?[0-9\s\-()]{7,20}$/.test(phone)) return res.json({ available: false, reason: 'Invalid phone format' });
   const norm = phone.replace(/[\s\-()]/g, '');
-  const r = excludeId
-    ? await pool.query("SELECT id FROM subscribers WHERE regexp_replace(COALESCE(phone,''), '[\\s\\-()]+', '', 'g')=$1 AND id <> $2 LIMIT 1", [norm, excludeId])
-    : await pool.query("SELECT id FROM subscribers WHERE regexp_replace(COALESCE(phone,''), '[\\s\\-()]+', '', 'g')=$1 LIMIT 1", [norm]);
+  const scope = await clientScope(req);
+  if (scope.restricted && scope.empty) return res.json({ available: true });
+  const params: any[] = [norm];
+  let where = `regexp_replace(COALESCE(phone,''), '[\\s\\-()]+', '', 'g')=$1`;
+  const scoped = scopeWhere(scope, 'subscribers', params);
+  if (scoped) where += ` AND ${scoped}`;
+  if (excludeId) { params.push(excludeId); where += ` AND id <> $${params.length}`; }
+  const r = await pool.query(`SELECT id FROM subscribers WHERE ${where} LIMIT 1`, params);
   res.json({ available: r.rows.length === 0 });
 }));
 
@@ -931,13 +956,32 @@ router.post('/', asyncHandler(async (req, res) => {
   // Payment-gated creation: every package-assigned subscriber starts EXPIRED (blocked),
   // whichever role creates it. Admin no-package creations keep legacy PENDING behavior.
   // Callers can never create an already-active subscriber.
+  const role = String((req as any).user?.role || '');
   const createdExpired = !!p.package_name;
   if (scope.restricted && !createdExpired) throw new ValidationError('package_name is required for reseller-created subscribers');
+  // Non-billing roles (e.g. resellers/technicians) cannot override billing terms on creation.
+  if (!BILLING_EDIT_ROLES.includes(role)) {
+    p.price_override = null;
+    p.tax_percent = 0;
+    p.auto_suspend_enabled = true;
+    p.auto_pay_enabled = false;
+    p.extended_expiry = false;
+    if (pkgForExpiry) {
+      if (Number(pkgForExpiry.price || 0) > 0) p.monthly_bill = Number(pkgForExpiry.price);
+      if (Number(pkgForExpiry.download_mbps || 0) > 0) p.bandwidth_mbps = Number(pkgForExpiry.download_mbps);
+    }
+    if (p.billing_settings) {
+      if (p.billing_settings.billing_mode === 'FREE') p.billing_settings.billing_mode = 'PREPAID';
+      p.billing_settings.permanent_discount = 0;
+      p.billing_settings.grace_days = null;
+      p.billing_settings.tax_profile_id = null;
+    }
+  }
   if (createdExpired) {
     p.status = 'EXPIRED';
     // created-expired: default to today (not pre-granting package validity);
-    // activation re-computes expiry after payment. But respect an explicit override.
-    if (!p.expiry_date) p.expiry_date = await getBusinessDateYmd();
+    // activation re-computes expiry after payment. Staff billing roles may override.
+    if (!p.expiry_date || !BILLING_EDIT_ROLES.includes(role)) p.expiry_date = await getBusinessDateYmd();
   } else {
     // no-package creations keep legacy PENDING; callers cannot create an already-active subscriber.
     p.status = 'PENDING';
@@ -951,6 +995,9 @@ router.post('/', asyncHandler(async (req, res) => {
 
   let clientCode = nullableStr(b.client_code);
   if (clientCode) {
+    if (!/^[A-Za-z0-9._-]{2,40}$/.test(clientCode)) {
+      throw new ValidationError('client_code must be 2-40 characters (letters, digits, . _ -)');
+    }
     const dup = await pool.query('SELECT id FROM subscribers WHERE client_code=$1', [clientCode]);
     if (dup.rows[0]) throw new ConflictError(`Client code "${clientCode}" is already in use`);
   } else {
@@ -1065,11 +1112,23 @@ router.put('/:id', asyncHandler(async (req, res) => {
   const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
   const scope = await resellerScope(req);
+  const role = String((req as any).user?.role || '');
+  const canEditBilling = BILLING_EDIT_ROLES.includes(role);
+  const canEditNetwork = NETWORK_EDIT_ROLES.includes(role);
 
-  // Resellers must never be able to move a subscriber to another partner via PUT.
-  // Override before validation so a client-supplied id cannot change ownership
-  // (or fail validation) at all.
-  const body = scope.restricted ? { ...b, reseller_id: scope.uuid } : b;
+  // Strip privileged fields from callers without billing/network edit rights so
+  // resellers/technicians can still update contact/location details via the
+  // wizard without tampering with validity, pricing, package, or router bindings.
+  const body: any = { ...b };
+  if (scope.restricted) body.reseller_id = scope.uuid;
+  else if (!canEditBilling) delete body.reseller_id;
+  if (!canEditBilling) {
+    for (const key of PROTECTED_BILLING_FIELDS) delete body[key];
+    delete body.auto_discovered;
+  }
+  if (!canEditNetwork) {
+    for (const key of PROTECTED_NETWORK_FIELDS) delete body[key];
+  }
   const p = await buildPayload(body, existing);
   const staffScope = await clientScope(req);
   if (staffScope.restricted && staffScope.scopeType !== 'RESELLER') {
@@ -1080,13 +1139,11 @@ router.put('/:id', asyncHandler(async (req, res) => {
     p.reseller_id = staffScope.scopeId;
   }
   // Payment-gated activation: a raw field update must never restore service
-  // for an EXPIRED/SUSPENDED/TERMINATED account. The old gate only blocked
-  // EXPIRED→ACTIVE (and only for resellers/created-expired rows), so a PUT
-  // could clear an unpaid suspension. Activation goes through renew or the
-  // billing reactivation endpoint, both of which record who did it and why.
+  // OR reset a blocked/terminated/left account back to PENDING (which would
+  // bypass the payment gate on batch activate).
   const oldStatus = String(existing.status || '').toUpperCase();
   const newStatus = String(p.status || '').toUpperCase();
-  if (newStatus === 'ACTIVE' && ['EXPIRED', 'SUSPENDED', 'TERMINATED'].includes(oldStatus)) {
+  if (newStatus === 'ACTIVE' && BLOCKED_STATUSES.includes(oldStatus)) {
     if (scope.restricted) {
       return res.status(403).json({ message: 'Resellers must pay from wallet balance via POST /api/resellers/:id/renew-subscriber to activate a blocked subscriber' });
     }
@@ -1094,6 +1151,9 @@ router.put('/:id', asyncHandler(async (req, res) => {
       return res.status(400).json({ message: 'Created-expired subscriber must be recharged: use POST /api/subscribers/:id/renew (recorded payment >= package price)' });
     }
     return res.status(409).json({ message: `${oldStatus} → ACTIVE requires a payment or an audited reactivation: use POST /api/subscribers/:id/renew or POST /api/billing/subscribers/:id/reactivate` });
+  }
+  if (newStatus === 'PENDING' && BLOCKED_STATUSES.includes(oldStatus)) {
+    return res.status(409).json({ message: `${oldStatus} → PENDING is not allowed via PUT; use renew, reactivate, or undo-left` });
   }
   let pkgForExpiry: any = null;
   if (p.package_name) {
@@ -1148,9 +1208,8 @@ router.put('/:id', asyncHandler(async (req, res) => {
 
   await saveBillingSettings(req.params.id, p.billing_settings);
 
-  // Confirm (or re-flag) an auto-discovered subscriber: clearing the flag
-  // subjects the account to normal invoicing/enforcement.
-  if ('auto_discovered' in b) {
+  // Confirm (or re-flag) an auto-discovered subscriber: billing staff only.
+  if (canEditBilling && 'auto_discovered' in b) {
     await pool.query('UPDATE subscribers SET auto_discovered=$2, auto_discovered_at=CASE WHEN $2 THEN COALESCE(auto_discovered_at, now()) ELSE auto_discovered_at END, updated_at=now() WHERE id=$1', [req.params.id, !!b.auto_discovered]).catch(() => {});
   }
 
@@ -1287,6 +1346,10 @@ router.post('/:id/renew', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
+  const role = String((req as any).user?.role || '');
+  if (!['SUPER_ADMIN', 'BILLING_OPERATOR', 'RESELLER'].includes(role)) {
+    return res.status(403).json({ message: 'Insufficient permissions to delete subscribers' });
+  }
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
@@ -1294,10 +1357,13 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   // First DELETE moves the subscriber to Trash (soft delete): provisioning is
   // torn down exactly like a hard delete, but invoices/payments/history are
   // preserved and the record can be restored. A second DELETE on an already
-  // trashed subscriber is the permanent hard delete (blocked when money
-  // records exist — trash + TERMINATED remains the terminal state then).
+  // trashed subscriber is the permanent hard delete (SUPER_ADMIN only, blocked
+  // when money records exist).
   const alreadyTrashed = !!existing.deleted_at;
   if (alreadyTrashed) {
+    if (role !== 'SUPER_ADMIN') {
+      return res.status(403).json({ message: 'Only Super Admin can permanently delete a trashed subscriber' });
+    }
     const deps = (await pool.query(`SELECT
       (SELECT COUNT(*)::int FROM invoices WHERE subscriber_id=$1) AS invoices,
       (SELECT COUNT(*)::int FROM payments WHERE subscriber_id=$1) AS payments,
@@ -1338,6 +1404,10 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 
 /* Restore a trashed subscriber (clears soft delete; status unchanged). */
 router.post('/:id/restore', asyncHandler(async (req, res) => {
+  const role = String((req as any).user?.role || '');
+  if (!STAFF_LIFECYCLE_ROLES.includes(role)) {
+    return res.status(403).json({ message: 'Only Super Admin / Billing Operator can restore subscribers' });
+  }
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
@@ -1354,6 +1424,10 @@ router.post('/:id/restore', asyncHandler(async (req, res) => {
  * left state returns the account to PENDING so reactivation still goes
  * through the payment-gated renew path. */
 router.post('/:id/mark-left', asyncHandler(async (req, res) => {
+  const role = String((req as any).user?.role || '');
+  if (!STAFF_LIFECYCLE_ROLES.includes(role)) {
+    return res.status(403).json({ message: 'Only Super Admin / Billing Operator can mark subscribers left' });
+  }
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
@@ -1373,6 +1447,10 @@ router.post('/:id/mark-left', asyncHandler(async (req, res) => {
 }));
 
 router.post('/:id/undo-left', asyncHandler(async (req, res) => {
+  const role = String((req as any).user?.role || '');
+  if (!STAFF_LIFECYCLE_ROLES.includes(role)) {
+    return res.status(403).json({ message: 'Only Super Admin / Billing Operator can undo left status' });
+  }
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const existing = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!existing) return res.status(404).json({ message: 'Subscriber not found' });
@@ -1540,16 +1618,18 @@ router.get('/:id/ledger', asyncHandler(async (req, res) => {
 /* ------------------------------------------------------------------ */
 
 router.get('/:id/caf', asyncHandler(async (req, res) => {
+  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
   const r = await pool.query(`${LIST_SELECT} WHERE s.id=$1`, [req.params.id]);
   const sub = r.rows[0];
   if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
 
   const kyc = await pool.query('SELECT * FROM kyc_documents WHERE subscriber_id=$1 ORDER BY uploaded_at DESC', [req.params.id]);
 
   const doc = new PDFDocument({ margin: 40, size: 'A4' });
+  const safeCode = sanitizeFilenamePart(sub.client_code, String(sub.id));
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="CAF-${sub.client_code}.pdf"`);
+  res.setHeader('Content-Disposition', `attachment; filename="CAF-${safeCode}.pdf"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   doc.pipe(res);
 
   // Helper functions
@@ -1586,7 +1666,7 @@ router.get('/:id/caf', asyncHandler(async (req, res) => {
   drawLabelValue('Router:', sub.router_name || (sub.provisioning_mode === 'RADIUS' ? 'RADIUS Pool' : '-'), y); y += 18;
   drawLabelValue('Package:', sub.package_name || '-', y); y += 18;
   drawLabelValue('Bandwidth:', sub.bandwidth_mbps ? `${sub.bandwidth_mbps} Mbps` : '-', y); y += 18;
-  drawLabelValue('Monthly Bill:', sub.monthly_bill ? `৳${sub.monthly_bill}` : '-', y); y += 18;
+  drawLabelValue('Monthly Bill:', sub.monthly_bill ? `BDT ${sub.monthly_bill}` : '-', y); y += 18;
   drawLabelValue('IP Address:', sub.ip_address || '-', y); y += 18;
   drawLabelValue('MAC Address:', sub.mac_address || '-', y); y += 25;
 
@@ -1650,8 +1730,15 @@ const IMPORT_FIELDS = [
 ];
 
 type ImportRefs = {
-  areaMap: Map<string, string>; zoneMap: Map<string, string>; boxMap: Map<string, string>;
-  routerMap: Map<string, string>; resellerMap: Map<string, string>; packageSet: Set<string>;
+  areaMap: Map<string, string>;
+  zoneMap: Map<string, string>;
+  zoneByArea: Map<string, string>;
+  zoneArea: Map<string, string>;
+  boxMap: Map<string, string>;
+  boxZone: Map<string, string>;
+  routerMap: Map<string, { id: string; mode: string }>;
+  resellerMap: Map<string, string>;
+  packageSet: Set<string>;
 };
 
 async function loadImportRefs(): Promise<ImportRefs> {
@@ -1666,8 +1753,11 @@ async function loadImportRefs(): Promise<ImportRefs> {
   return {
     areaMap: new Map(areas.rows.map((a: any) => [a.name.toLowerCase(), a.id])),
     zoneMap: new Map(zones.rows.map((z: any) => [z.name.toLowerCase(), z.id])),
+    zoneByArea: new Map(zones.rows.map((z: any) => [`${z.area_id}:${z.name.toLowerCase()}`, z.id])),
+    zoneArea: new Map(zones.rows.map((z: any) => [z.id, z.area_id])),
     boxMap: new Map(boxes.rows.map((b: any) => [b.name.toLowerCase(), b.id])),
-    routerMap: new Map(routers.rows.map((r: any) => [r.name.toLowerCase(), r.id])),
+    boxZone: new Map(boxes.rows.map((b: any) => [b.id, b.zone_id])),
+    routerMap: new Map(routers.rows.map((r: any) => [r.name.toLowerCase(), { id: r.id, mode: str(r.integration_mode).toUpperCase() }])),
     resellerMap: new Map(resellers.rows.map((r: any) => [r.name.toLowerCase(), r.id])),
     packageSet: new Set(packages.rows.map((p: any) => p.name.toLowerCase())),
   };
@@ -1707,11 +1797,17 @@ function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: Clien
   const areaName = str(pick('area_id', 'Area', 'Area Name'));
   let areaId = resolveRef(areaName, refs.areaMap, 'area');
   const zoneName = str(pick('zone_id', 'Zone'));
-  let zoneId = resolveRef(zoneName, refs.zoneMap, 'zone');
+  let zoneId: string | null = null;
+  if (zoneName) {
+    zoneId = (areaId ? refs.zoneByArea.get(`${areaId}:${zoneName.toLowerCase()}`) : null) || refs.zoneMap.get(zoneName.toLowerCase()) || null;
+    if (!zoneId) err(`zone "${zoneName}" not found`);
+  }
   const boxName = str(pick('distribution_box_id', 'Distribution Box'));
   const boxId = resolveRef(boxName, refs.boxMap, 'distribution box');
   const routerName = str(pick('router_id', 'Router'));
-  let routerId = resolveRef(routerName, refs.routerMap, 'router');
+  const routerRef = routerName ? refs.routerMap.get(routerName.toLowerCase()) || null : null;
+  if (routerName && !routerRef) err(`router "${routerName}" not found`);
+  let routerId = routerRef?.id || null;
   const resellerName = str(pick('reseller_id', 'Reseller'));
   let resellerId = resolveRef(resellerName, refs.resellerMap, 'reseller');
   if (scope.restricted) {
@@ -1720,8 +1816,17 @@ function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: Clien
     if (scope.scopeType === 'AREA') areaId = scope.scopeId;
     if (scope.scopeType === 'ZONE') zoneId = scope.scopeId;
   }
+  if (areaId && zoneId && refs.zoneArea.get(zoneId) && refs.zoneArea.get(zoneId) !== areaId) {
+    err(`zone "${zoneName || zoneId}" does not belong to selected area`);
+  }
+  if (zoneId && boxId && refs.boxZone.get(boxId) && refs.boxZone.get(boxId) !== zoneId) {
+    err(`distribution box "${boxName}" does not belong to selected zone`);
+  }
   if (provMode === 'RADIUS') routerId = null;
-  else if (provMode === 'ROUTER' && !routerId) err('router_id required for ROUTER mode');
+  else if (provMode === 'ROUTER') {
+    if (!routerId) err('router_id required for ROUTER mode');
+    else if (routerRef?.mode === 'RADIUS') err(`router "${routerName}" is RADIUS-mode; choose an API/REST router`);
+  }
 
   const pkgName = str(pick('package_name', 'Package'));
   if (pkgName && !refs.packageSet.has(pkgName.toLowerCase())) err(`package "${pkgName}" not found in catalog`);
@@ -1733,11 +1838,18 @@ function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: Clien
     err('invalid latitude/longitude');
   }
 
+  const ipAddress = nullableStr(pick('ip_address', 'IP'));
+  if (ipAddress && !/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(ipAddress)) err('invalid IPv4 address');
+  const macAddress = nullableStr(pick('mac_address', 'MAC'));
+  if (macAddress && !/^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$/.test(macAddress)) err('invalid MAC address');
+  const customClientCode = nullableStr(pick('client_code', 'Client Code'));
+  if (customClientCode && !/^[A-Za-z0-9._-]{2,40}$/.test(customClientCode)) err('invalid client_code format');
+
   const bwRaw = pick('bandwidth_mbps', 'Bandwidth');
   const billRaw = pick('monthly_bill', 'Monthly Bill');
   const cycleRaw = pick('billing_cycle_day', 'Billing Cycle Day');
   const data = {
-    client_code: nullableStr(pick('client_code', 'Client Code')),
+    client_code: customClientCode,
     full_name: fullName,
     subscriber_type: subType,
     connection_type: connType,
@@ -1753,8 +1865,8 @@ function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: Clien
     address: nullableStr(pick('address', 'Address')),
     latitude: Number.isFinite(latitude as any) ? Number(latitude) : null,
     longitude: Number.isFinite(longitude as any) ? Number(longitude) : null,
-    ip_address: nullableStr(pick('ip_address', 'IP')),
-    mac_address: nullableStr(pick('mac_address', 'MAC')),
+    ip_address: ipAddress,
+    mac_address: macAddress,
     installation_date: checked(() => dateVal(pick('installation_date', 'Installation Date'), 'installation_date'), null),
     district: nullableStr(pick('district', 'District')),
     thana: nullableStr(pick('thana', 'Thana')),
@@ -1780,8 +1892,16 @@ function buildImportRow(row: any, rowNum: number, refs: ImportRefs, scope: Clien
 }
 
 router.post('/import/preview', importUpload.single('file'), asyncHandler(async (req, res) => {
+  const role = String((req as any).user?.role || '');
+  if (!IMPORT_ROLES.includes(role)) {
+    if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+    return res.status(403).json({ message: 'Forbidden: import requires staff role' });
+  }
   const importScope = await clientScope(req);
-  if (importScope.restricted && importScope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
+  if (importScope.restricted && importScope.empty) {
+    if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+    return res.status(403).json({ message: 'No client scope linked to this login' });
+  }
   if (!req.file) return res.status(400).json({ message: 'file is required' });
 
   let rows: any[];
@@ -1807,8 +1927,16 @@ router.post('/import/preview', importUpload.single('file'), asyncHandler(async (
 /* ------------------------------------------------------------------ */
 
 router.post('/import/execute', importUpload.single('file'), asyncHandler(async (req, res) => {
+  const role = String((req as any).user?.role || '');
+  if (!IMPORT_ROLES.includes(role)) {
+    if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+    return res.status(403).json({ message: 'Forbidden: import requires staff role' });
+  }
   const importScope = await clientScope(req);
-  if (importScope.restricted && importScope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
+  if (importScope.restricted && importScope.empty) {
+    if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+    return res.status(403).json({ message: 'No client scope linked to this login' });
+  }
   if (!req.file) return res.status(400).json({ message: 'file is required' });
   const force = boolVal(req.body.force, false); // skip validation errors if true
 
@@ -1853,11 +1981,13 @@ router.post('/import/execute', importUpload.single('file'), asyncHandler(async (
       p.password = rawPass;
       p.portal_password = rawPass ? await hashPassword(rawPass) : null;
 
-      // Client code
+      const explicitClientCode = !!p.client_code;
       let clientCode = p.client_code;
       if (!clientCode) clientCode = await nextClientCode(p.area_id);
-      const dup = await pool.query('SELECT id FROM subscribers WHERE client_code=$1', [clientCode]);
-      if (dup.rows[0]) throw new ConflictError(`Client code exists: ${clientCode}`);
+      if (explicitClientCode) {
+        const dup = await pool.query('SELECT id FROM subscribers WHERE client_code=$1', [clientCode]);
+        if (dup.rows[0]) throw new ConflictError(`Client code exists: ${clientCode}`);
+      }
 
       // Insert
       const insertSql = `
@@ -1884,7 +2014,21 @@ router.post('/import/execute', importUpload.single('file'), asyncHandler(async (
         p.provisioning_mode, p.router_id, p.reseller_id,
         p.portal_password ?? null,
       ];
-      const createdRow = (await pool.query(insertSql, values)).rows[0];
+      let createdRow: any = null;
+      for (let attempt = 0; attempt < 4 && !createdRow; attempt++) {
+        try {
+          createdRow = (await pool.query(insertSql, values)).rows[0];
+        } catch (e: any) {
+          const isCodeConflict = e.code === '23505' && /client_code/i.test(e.message || '');
+          if (isCodeConflict && !explicitClientCode) {
+            clientCode = await nextClientCode(p.area_id);
+            values[0] = clientCode;
+            continue;
+          }
+          throw e;
+        }
+      }
+      if (!createdRow) throw new Error('Could not allocate a unique client code');
 
       if (createdExpired) {
         await pool.query(`UPDATE subscribers SET suspension_stage='ISOLATED', walled_garden=false, suspension_source='CREATION', suspension_reason='Created expired; payment required to activate', grace_until=NULL, updated_at=now() WHERE id=$1`, [createdRow.id]);
@@ -1940,13 +2084,15 @@ router.post('/batch', asyncHandler(async (req, res) => {
   if (!action || !ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ message: 'action and ids[] are required' });
   }
+  const role = String((req as any).user?.role || '');
   const scope = await clientScope(req);
   if (scope.restricted && scope.empty) return res.status(403).json({ message: 'No client scope linked to this login' });
 
   // The raw provision action writes arbitrary status/stage values and can bypass
-  // billing suspension, so it is admin/ops only. Validate its inputs for admins.
+  // billing suspension, so it is admin/NOC only. Validate its inputs for admins.
   if (action === 'provision') {
     if (scope.restricted) throw new ValidationError('Scoped users cannot use the provision action');
+    if (!['SUPER_ADMIN', 'NOC_ENGINEER'].includes(role)) return res.status(403).json({ message: 'Only Super Admin / NOC Engineer can run raw provision' });
     if (params?.status && !STATUSES.includes(String(params.status).toUpperCase())) throw new ValidationError(`status must be one of: ${STATUSES.join(', ')}`);
     if (params?.stage && !SUSPENSION_STAGES.includes(String(params.stage).toUpperCase())) throw new ValidationError(`stage must be one of: ${SUSPENSION_STAGES.join(', ')}`);
   }
@@ -1954,6 +2100,29 @@ router.post('/batch', asyncHandler(async (req, res) => {
     if (!params?.package_name) throw new ValidationError('package_name required');
     const pkg = await pool.query('SELECT name FROM bandwidth_packages WHERE name=$1', [params.package_name]);
     if (!pkg.rows[0]) throw new ValidationError('Selected package does not exist');
+    if (!BILLING_EDIT_ROLES.includes(role)) return res.status(403).json({ message: 'Only Super Admin / Billing Operator can bulk-change packages' });
+  }
+  if (action === 'set_reseller') {
+    if (scope.restricted) throw new ValidationError('Resellers cannot reassign subscribers to another partner');
+    if (!BILLING_EDIT_ROLES.includes(role)) return res.status(403).json({ message: 'Only Super Admin / Billing Operator can bulk-assign resellers' });
+    if (!params?.reseller_id) throw new ValidationError('reseller_id required');
+    const rs = await pool.query('SELECT id FROM resellers WHERE id=$1', [params.reseller_id]);
+    if (!rs.rows[0]) throw new ValidationError('Selected reseller does not exist');
+  }
+  if (action === 'delete' && !['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(role)) {
+    return res.status(403).json({ message: 'Only Super Admin / Billing Operator can bulk-trash subscribers' });
+  }
+  if (action === 'suspend' && !['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'RESELLER'].includes(role)) {
+    return res.status(403).json({ message: 'Insufficient permissions to suspend subscribers' });
+  }
+  if (action === 'activate' && !['SUPER_ADMIN', 'BILLING_OPERATOR', 'RESELLER'].includes(role)) {
+    return res.status(403).json({ message: 'Insufficient permissions to activate subscribers' });
+  }
+  if (action === 'walled_garden' && !['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(role)) {
+    return res.status(403).json({ message: 'Insufficient permissions to apply walled garden' });
+  }
+  if (action === 'renew' && !RENEW_ROLES.includes(role)) {
+    return res.status(403).json({ message: 'Only Super Admin / Billing Operator can renew subscribers' });
   }
 
   // Verify all IDs belong to the caller's area/zone/reseller scope.
@@ -1972,12 +2141,24 @@ router.post('/batch', asyncHandler(async (req, res) => {
   for (const id of targetIds) {
     try {
       let result: any = { id, ok: false };
-      // Batch activate is not a money path: EXPIRED/SUSPENDED/TERMINATED
-      // accounts must be renewed or reactivated with an audited payment.
+      const cur = (await pool.query('SELECT id, status, suspension_source, deleted_at, username, router_id, provisioning_mode, client_code, full_name, package_name FROM subscribers WHERE id=$1', [id])).rows[0];
+      if (!cur) {
+        results.push({ id, ok: false, skipped: true, message: 'Subscriber not found' });
+        continue;
+      }
+      // Batch activate is not a money path: blocked, created-expired, left, or
+      // trashed accounts must go through renew, reactivate, undo-left, or restore.
       if (action === 'activate') {
-        const cur = (await pool.query('SELECT status FROM subscribers WHERE id=$1', [id])).rows[0];
-        if (cur && ['EXPIRED', 'SUSPENDED', 'TERMINATED'].includes(String(cur.status || '').toUpperCase())) {
+        const curStatus = String(cur.status || '').toUpperCase();
+        if (cur.deleted_at || BLOCKED_STATUSES.includes(curStatus) || String(cur.suspension_source || '').toUpperCase() === 'CREATION') {
           results.push({ id, ok: false, skipped: true, message: 'Payment or audited reactivation required' });
+          continue;
+        }
+      }
+      if (action === 'walled_garden') {
+        const curStatus = String(cur.status || '').toUpperCase();
+        if (cur.deleted_at || ['TERMINATED', 'LEFT'].includes(curStatus)) {
+          results.push({ id, ok: false, skipped: true, message: 'Cannot apply walled garden to deleted/terminated/left subscriber' });
           continue;
         }
       }
@@ -1989,7 +2170,8 @@ router.post('/batch', asyncHandler(async (req, res) => {
           result = await applyProvisioningState(id, { status: 'ACTIVE', stage: 'NONE', walled_garden: false, reason: params?.reason || 'Batch activate', sendCoa: true });
           break;
         case 'walled_garden':
-          result = await applyProvisioningState(id, { status: 'ACTIVE', stage: 'WALLED_GARDEN', walled_garden: true, reason: params?.reason || 'Batch walled garden', sendCoa: true });
+          // Preserve current status so walled_garden can never act as a free EXPIRED→ACTIVE bypass.
+          result = await applyProvisioningState(id, { status: cur.status, stage: 'WALLED_GARDEN', walled_garden: true, reason: params?.reason || 'Batch walled garden', sendCoa: true });
           break;
         case 'provision':
           result = await applyProvisioningState(id, {
@@ -1999,38 +2181,47 @@ router.post('/batch', asyncHandler(async (req, res) => {
           });
           break;
         case 'delete':
-          // Only allow if no invoices/payments
-          const deps = await pool.query(`SELECT (SELECT COUNT(*) FROM invoices WHERE subscriber_id=$1) as inv, (SELECT COUNT(*) FROM payments WHERE subscriber_id=$1) as pay`, [id]);
-          if (Number(deps.rows[0].inv) > 0 || Number(deps.rows[0].pay) > 0) throw new ConflictError('Has invoices/payments');
-          const ex = await pool.query('SELECT * FROM subscribers WHERE id=$1', [id]);
-          if (ex.rows[0]?.username) await removeSubscriberFromRadiusDb(ex.rows[0].username);
-          if (ex.rows[0]?.router_id && ex.rows[0]?.username) await removePppSecretFromRouter(ex.rows[0].router_id, ex.rows[0].username);
-          await pool.query('DELETE FROM subscribers WHERE id=$1', [id]);
-          result = { ok: true };
+          // Soft delete (Trash) — matches DELETE /:id and preserves money/ticket history.
+          if (cur.deleted_at) {
+            results.push({ id, ok: false, skipped: true, message: 'Already in Trash' });
+            continue;
+          }
+          if (str(cur.provisioning_mode).toUpperCase() === 'ROUTER' && cur.router_id && cur.username) {
+            await removePppSecretFromRouter(cur.router_id, cur.username);
+          }
+          if (cur.username) {
+            try { await removeSubscriberFromRadiusDb(cur.username); } catch {}
+          }
+          await pool.query(
+            `UPDATE subscribers SET deleted_at=now(), deleted_by=$2, updated_at=now() WHERE id=$1`,
+            [id, (req as any).user?.email || (req as any).user?.id || 'staff'],
+          );
+          await auditLog({
+            ...reqActor(req),
+            action: 'SUBSCRIBER_TRASH',
+            entity_type: 'subscriber',
+            entity_id: id,
+            details: { client_code: cur.client_code, full_name: cur.full_name, username: cur.username, source: 'batch' },
+          });
+          result = { ok: true, trashed: true };
           break;
         case 'set_package': {
-          if (!params?.package_name) throw new ValidationError('package_name required');
-          const before = (await pool.query('SELECT client_code, full_name, username, package_name FROM subscribers WHERE id=$1', [id])).rows[0] || {};
           await pool.query('UPDATE subscribers SET package_name=$2, updated_at=now() WHERE id=$1', [id, params.package_name]);
-          if (before.package_name !== params.package_name) {
+          if (cur.package_name !== params.package_name) {
             await emitEventAlert(
               'SUBSCRIBER_PACKAGE_CHANGED',
-              `${before.client_code || id} (${before.full_name || before.username || 'unnamed'})`,
-              { subscriber_id: id, from: before.package_name || null, to: params.package_name, by: reqActor(req).actor_name || 'system' },
+              `${cur.client_code || id} (${cur.full_name || cur.username || 'unnamed'})`,
+              { subscriber_id: id, from: cur.package_name || null, to: params.package_name, by: reqActor(req).actor_name || 'system' },
             ).catch(() => null);
           }
           result = { ok: true };
           break;
         }
         case 'set_reseller':
-          if (scope.restricted) throw new ValidationError('Resellers cannot reassign subscribers to another partner');
-          if (!params?.reseller_id) throw new ValidationError('reseller_id required');
           await pool.query('UPDATE subscribers SET reseller_id=$2, updated_at=now() WHERE id=$1', [id, params.reseller_id]);
           result = { ok: true };
           break;
         case 'renew': {
-          const role = String((req as any).user?.role || '');
-          if (!RENEW_ROLES.includes(role)) throw new ValidationError('Only Super Admin / Billing Operator can renew subscribers');
           const r = await renewSubscriber(id, {
             amount: params?.amount === '' || params?.amount == null ? undefined : Number(params.amount),
             method: params?.method ? String(params.method) : undefined,
