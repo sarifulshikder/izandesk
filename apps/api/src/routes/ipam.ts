@@ -441,12 +441,16 @@ router.put('/pools/:id', asyncHandler(async (req, res) => {
   const r = await pool.query(`UPDATE ip_pools SET name=COALESCE($2,name), cidr=$3, gateway=$4, dns1=$5, dns2=$6,
       vlan=$7, router_id=$8, description=$9, is_active=COALESCE($10,is_active), pool_type=COALESCE($11,pool_type), mikrotik_pool_name=COALESCE($12,mikrotik_pool_name), updated_at=now()
     WHERE id=$1 RETURNING *`,
-    [req.params.id, b.name ? String(b.name).trim() : null, cidr, b.gateway || null, b.dns1 || null, b.dns2 || null,
-     b.vlan === '' || b.vlan == null ? null : Number(b.vlan), b.router_id || null,
+    [req.params.id, b.name ? String(b.name).trim() : null, cidr,
+     b.gateway === undefined ? cur.gateway : (b.gateway || null),
+     b.dns1 === undefined ? cur.dns1 : (b.dns1 || null),
+     b.dns2 === undefined ? cur.dns2 : (b.dns2 || null),
+     b.vlan === undefined ? cur.vlan : (b.vlan === '' || b.vlan == null ? null : Number(b.vlan)),
+     b.router_id === undefined ? cur.router_id : (b.router_id || null),
      b.description === undefined ? cur.description : (b.description || null),
      b.is_active === undefined ? null : !!b.is_active,
      b.pool_type ? String(b.pool_type).toUpperCase() : null,
-     b.mikrotik_pool_name === undefined ? null : (b.mikrotik_pool_name || null)]);
+     b.mikrotik_pool_name === undefined ? cur.mikrotik_pool_name : (b.mikrotik_pool_name || null)]);
   await auditLog({ ...reqActor(req), action: 'IPAM_POOL_UPDATE', entity_type: 'ip_pool', entity_id: req.params.id, details: { name: r.rows[0].name } });
   res.json({ ok: true, pool: r.rows[0] });
 }));
