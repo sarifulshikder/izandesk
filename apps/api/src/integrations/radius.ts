@@ -11,21 +11,35 @@ export async function syncNasForRouter(router: any, oldHost?: string | null) {
   const host = String(router.host || '').trim();
   const secret = decryptSecretValue(router.radius_secret);
   const shortname = String(router.nas_identifier || router.name || '').trim() || null;
-  const desc = `IzanDesk router ${router.id || ''}`.trim();
+  const desc = router.id ? `IzanDesk router ${router.id}` : 'IzanDesk router';
 
-  // remove old NAS entry if host changed
+  // Remove old managed NAS entry if host changed — scoped by description so we
+  // never wipe another router's or an operator's manually created row.
   if (oldHost && oldHost !== host) {
-    try { await pool.query('DELETE FROM nas WHERE nasname=$1', [oldHost]); } catch {}
+    if (router.id) {
+      await pool.query('DELETE FROM nas WHERE nasname=$1 AND description=$2', [oldHost, desc]);
+    } else {
+      await pool.query('DELETE FROM nas WHERE nasname=$1', [oldHost]);
+    }
   }
 
   if (mode === 'RADIUS' && host && secret && router.is_enabled !== false) {
+    const existing = await pool.query('SELECT id, description FROM nas WHERE nasname=$1 LIMIT 1', [host]).catch(() => ({ rows: [] as any[] }));
+    const ex = existing.rows[0];
+    if (ex && ex.description && String(ex.description).startsWith('IzanDesk router ') && ex.description !== desc) {
+      throw new Error(`NAS host ${host} is already managed by ${ex.description}`);
+    }
     await pool.query(`INSERT INTO nas(nasname, shortname, type, ports, secret, description)
       VALUES ($1,$2,$3,$4,$5,$6)
       ON CONFLICT (nasname) DO UPDATE SET shortname=EXCLUDED.shortname, type=EXCLUDED.type, ports=EXCLUDED.ports, secret=EXCLUDED.secret, description=EXCLUDED.description`,
       [host, shortname, 'other', router.coa_port ? Number(router.coa_port) : 3799, secret, desc]);
   } else if (host) {
-    // if not a RADIUS NAS (or disabled/secret removed), remove managed NAS entry for this host
-    try { await pool.query('DELETE FROM nas WHERE nasname=$1', [host]); } catch {}
+    // If not an active RADIUS NAS, remove only this router's managed NAS entry.
+    if (router.id) {
+      await pool.query('DELETE FROM nas WHERE nasname=$1 AND description=$2', [host, desc]);
+    } else {
+      await pool.query('DELETE FROM nas WHERE nasname=$1', [host]);
+    }
   }
   return { ok: true, nasname: host, mode };
 }
@@ -33,13 +47,47 @@ export async function syncNasForRouter(router: any, oldHost?: string | null) {
 export async function removeNasForRouter(router: any) {
   if (!router) return;
   const host = String(router.host || '').trim();
-  if (host) { try { await pool.query('DELETE FROM nas WHERE nasname=$1', [host]); } catch {} }
+  const desc = router.id ? `IzanDesk router ${router.id}` : null;
+  if (!host) return;
+  if (desc) {
+    await pool.query('DELETE FROM nas WHERE nasname=$1 AND description=$2', [host, desc]);
+  } else {
+    await pool.query('DELETE FROM nas WHERE nasname=$1', [host]);
+  }
 }
 
 export async function syncAllRadiusNas() {
   const r = await pool.query("SELECT * FROM network_routers WHERE integration_mode='RADIUS'");
-  for (const row of r.rows) await syncNasForRouter(row);
-  return { synced: r.rows.length };
+  let synced = 0;
+  let removed = 0;
+  const errors: Array<{ router_id: string; name: string; error: string }> = [];
+  const activeDescriptions = new Set<string>();
+
+  for (const row of r.rows) {
+    const isActive = row.is_enabled !== false && Boolean(String(row.host || '').trim()) && Boolean(decryptSecretValue(row.radius_secret));
+    try {
+      await syncNasForRouter(row);
+      if (isActive) {
+        synced++;
+        if (row.id) activeDescriptions.add(`IzanDesk router ${row.id}`);
+      } else {
+        removed++;
+      }
+    } catch (e: any) {
+      errors.push({ router_id: String(row.id || ''), name: String(row.name || row.host || ''), error: e?.message || String(e) });
+    }
+  }
+
+  // Prune stale managed entries whose router was deleted or switched away from RADIUS.
+  const managed = await pool.query("SELECT id, description FROM nas WHERE description LIKE 'IzanDesk router %'").catch(() => ({ rows: [] as any[] }));
+  for (const m of managed.rows) {
+    if (!activeDescriptions.has(String(m.description || ''))) {
+      await pool.query('DELETE FROM nas WHERE id=$1', [m.id]).catch(() => {});
+      removed++;
+    }
+  }
+
+  return { synced, removed, total_radius_routers: r.rows.length, errors };
 }
 
 /** Address list a router admin must define to enforce parental filtering.

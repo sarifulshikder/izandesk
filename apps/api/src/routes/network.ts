@@ -106,28 +106,83 @@ router.get('/routers', asyncHandler(async (req, res) => {
       const rateAvailable = merged.rate_available !== false;
       const rxBps = rateAvailable ? (merged.rx_bps ?? null) : null;
       const txBps = rateAvailable ? (merged.tx_bps ?? null) : null;
-      await pool.query('UPDATE network_routers SET cpu_load=$1,memory_used_mb=$2,memory_total_mb=$3,rx_bps=$4,tx_bps=$5,uptime_seconds=$6,status=$7,last_seen_at=COALESCE($8,last_seen_at),identity=COALESCE($9,identity),board_name=COALESCE($10,board_name),updated_at=now() WHERE id=$11',
-        [merged.cpu_load ?? row.cpu_load ?? null, merged.memory_used_mb ?? row.memory_used_mb ?? null, merged.memory_total_mb ?? row.memory_total_mb ?? null, rxBps, txBps, merged.uptime_seconds ?? row.uptime_seconds ?? null, merged.status || row.status, merged.last_seen_at || null, merged.identity || null, merged.board_name || null, row.id]);
+      const nextStatus = merged.status || row.status;
+      const nextError = String(nextStatus || '').toUpperCase() === 'ONLINE'
+        ? null
+        : (merged.last_error ?? row.last_error ?? null);
+      merged.last_error = nextError;
+      await pool.query('UPDATE network_routers SET cpu_load=$1,memory_used_mb=$2,memory_total_mb=$3,rx_bps=$4,tx_bps=$5,uptime_seconds=$6,status=$7,last_seen_at=COALESCE($8,last_seen_at),identity=COALESCE($9,identity),board_name=COALESCE($10,board_name),last_error=$11,updated_at=now() WHERE id=$12',
+        [merged.cpu_load ?? row.cpu_load ?? null, merged.memory_used_mb ?? row.memory_used_mb ?? null, merged.memory_total_mb ?? row.memory_total_mb ?? null, rxBps, txBps, merged.uptime_seconds ?? row.uptime_seconds ?? null, nextStatus, merged.last_seen_at || null, merged.identity || null, merged.board_name || null, nextError ? String(nextError).slice(0, 500) : null, row.id]);
     }
     rows.push(merged);
   }
-  res.json({ data: sanitizeRouters(rows) });
+  const [sessStats, subStats, nasRows, globalAgg] = await Promise.all([
+    pool.query(`SELECT router_id,
+        COUNT(*)::int AS total_sessions,
+        COUNT(*) FILTER (WHERE status='ONLINE' AND updated_at >= now() - interval '10 minutes')::int AS online_sessions,
+        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(rx_bps,0) ELSE 0 END),0)::bigint AS agg_rx_bps,
+        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(tx_bps,0) ELSE 0 END),0)::bigint AS agg_tx_bps
+      FROM subscriber_sessions GROUP BY router_id`).catch(() => ({ rows: [] as any[] })),
+    pool.query(`SELECT router_id, COUNT(*)::int AS assigned_subscribers FROM subscribers WHERE router_id IS NOT NULL GROUP BY router_id`).catch(() => ({ rows: [] as any[] })),
+    pool.query(`SELECT nasname, shortname, ports, description FROM nas`).catch(() => ({ rows: [] as any[] })),
+    pool.query(`SELECT COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE status='ONLINE' AND updated_at >= now() - interval '10 minutes')::int AS online,
+        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(rx_bps,0) ELSE 0 END),0)::bigint AS agg_rx_bps,
+        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(tx_bps,0) ELSE 0 END),0)::bigint AS agg_tx_bps
+      FROM subscriber_sessions`).catch(() => ({ rows: [{}] as any[] })),
+  ]);
+  const sessByRouter = new Map<string, any>(sessStats.rows.map((x: any) => [String(x.router_id), x]));
+  const subsByRouter = new Map<string, number>(subStats.rows.map((x: any) => [String(x.router_id), Number(x.assigned_subscribers || 0)]));
+  const nasByHost = new Map<string, any>(nasRows.rows.map((x: any) => [String(x.nasname || '').trim(), x]));
+  const enriched = rows.map((row: any) => {
+    const ss = sessByRouter.get(String(row.id)) || {};
+    const nas = nasByHost.get(String(row.host || '').trim());
+    const nasExpectedDesc = `IzanDesk router ${row.id}`;
+    const nasSynced = Boolean(nas && (!nas.description || nas.description === nasExpectedDesc) && (!nas.ports || Number(nas.ports) === Number(row.coa_port || 3799)));
+    return {
+      ...row,
+      online_sessions: Number(ss.online_sessions || 0),
+      total_sessions: Number(ss.total_sessions || 0),
+      agg_rx_bps: Number(ss.agg_rx_bps || 0),
+      agg_tx_bps: Number(ss.agg_tx_bps || 0),
+      assigned_subscribers: subsByRouter.get(String(row.id)) || 0,
+      nas_synced: nasSynced,
+    };
+  });
+  const ga = globalAgg.rows[0] || {};
+  res.json({
+    data: sanitizeRouters(enriched),
+    summary: {
+      online: Number(ga.online || 0),
+      total: Number(ga.total || 0),
+      aggRxBps: Number(ga.agg_rx_bps || 0),
+      aggTxBps: Number(ga.agg_tx_bps || 0),
+    },
+  });
 }));
 
 router.get('/routers/:id', asyncHandler(async (req, res) => {
   const r = await pool.query('SELECT * FROM network_routers WHERE id=$1', [req.params.id]);
   const row = r.rows[0];
   if (!row) return res.status(404).json({ message: 'Router not found' });
-  const [sess, subs] = await Promise.all([
+  const [sess, subs, nasRes] = await Promise.all([
     pool.query(`SELECT
         COUNT(*)::int AS total_sessions,
-        COUNT(*) FILTER (WHERE status='ONLINE')::int AS online_sessions,
-        COALESCE(SUM(COALESCE(rx_bps,0)),0)::bigint AS agg_rx_bps,
-        COALESCE(SUM(COALESCE(tx_bps,0)),0)::bigint AS agg_tx_bps
+        COUNT(*) FILTER (WHERE status='ONLINE' AND updated_at >= now() - interval '10 minutes')::int AS online_sessions,
+        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(rx_bps,0) ELSE 0 END),0)::bigint AS agg_rx_bps,
+        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(tx_bps,0) ELSE 0 END),0)::bigint AS agg_tx_bps
       FROM subscriber_sessions WHERE router_id=$1`, [req.params.id]),
     pool.query(`SELECT COUNT(*)::int AS assigned_subscribers FROM subscribers WHERE router_id=$1`, [req.params.id]).catch(()=>({ rows:[{ assigned_subscribers: 0 }] } as any)),
+    pool.query(`SELECT id, nasname, shortname, type, ports, description FROM nas WHERE nasname=$1 OR description=$2 LIMIT 1`, [String(row.host || '').trim(), `IzanDesk router ${row.id}`]).catch(() => ({ rows: [] as any[] })),
   ]);
-  res.json({ ...sanitizeRouter(row), stats: { ...(sess.rows[0] || {}), ...(subs.rows[0] || {}) } });
+  const nasRow = nasRes.rows[0] || null;
+  const nasSynced = Boolean(nasRow && nasRow.nasname === String(row.host || '').trim() && (!nasRow.ports || Number(nasRow.ports) === Number(row.coa_port || 3799)) && (!nasRow.description || nasRow.description === `IzanDesk router ${row.id}`));
+  res.json({
+    ...sanitizeRouter(row),
+    nas_synced: nasSynced,
+    nas_entry: nasRow,
+    stats: { ...(sess.rows[0] || {}), ...(subs.rows[0] || {}) },
+  });
 }));
 
 router.get('/routers/:id/history', asyncHandler(async (req, res) => {
@@ -157,15 +212,16 @@ router.post('/routers', asyncHandler(async (req, res) => {
   }
   const encPass = encryptSecretValue(b.password);
   const encRadius = mode === 'RADIUS' ? encryptSecretValue(b.radius_secret) : null;
-  const encSnmpCommunity = encryptSecretValue(String(b.snmp_community || 'public'));
-  const snmpPort = Math.min(65535, Math.max(1, Number(b.snmp_port || 161) || 161));
+  const encSnmpCommunity = b.snmp_community
+    ? encryptSecretValue(String(b.snmp_community))
+    : (b.snmp_enabled ? encryptSecretValue('public') : null);
   const r = await pool.query(`INSERT INTO network_routers(
       name,host,api_port,rest_port,username,password,router_type,ros_version,use_ssl,tls_verify,tls_ca_cert,site,is_enabled,status,integration_mode,radius_secret,coa_port,nas_identifier,snmp_enabled,snmp_community,snmp_port
     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'UNKNOWN',$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
     [
       b.name,b.host,
-      mode === 'REST' ? (b.api_port != null ? ports.api_port : null) : (ports.api_port ?? 8728),
-      b.rest_port != null ? ports.rest_port : (mode === 'REST' ? 443 : null),
+      mode === 'RADIUS' ? null : (mode === 'REST' ? (b.api_port != null ? ports.api_port : null) : (ports.api_port ?? 8728)),
+      mode === 'RADIUS' ? null : (b.rest_port != null ? ports.rest_port : (mode === 'REST' ? 443 : null)),
       b.username || (mode === 'RADIUS' ? '' : 'admin'),
       encPass,
       b.router_type || 'MIKROTIK',
@@ -181,13 +237,18 @@ router.post('/routers', asyncHandler(async (req, res) => {
       b.nas_identifier || null,
       !!b.snmp_enabled, encSnmpCommunity, ports.snmp_port,
     ]);
-  try { await syncNasForRouter(r.rows[0]); } catch {}
-  // Auto-provision captive portal rules for API/REST routers
-  if (['API','REST'].includes(mode)) {
-    try { await mikrotikProvisionWalledGardenRedirect(r.rows[0], { addressList: 'izn-expired', portalUrl: process.env.CAPTIVE_EXPIRY_PORTAL_URL || 'https://izandesk.duckdns.org/expired', tag: 'IzanDesk-Expired' }).catch(()=>{}); } catch {}
-    try { await mikrotikProvisionWalledGardenRedirect(r.rows[0], { addressList: 'izn-walled-garden', portalUrl: process.env.WALLED_GARDEN_PORTAL_URL || 'https://izandesk.duckdns.org/walled-garden', tag: 'IzanDesk-WalledGarden' }).catch(()=>{}); } catch {}
+  const warnings: string[] = [];
+  try { await syncNasForRouter(r.rows[0]); } catch (e: any) { warnings.push(`NAS sync failed: ${e?.message || e}`); }
+  await auditLog({ ...reqActor(req), action: 'ROUTER_CREATED', entity_type: 'router', entity_id: r.rows[0].id, details: { name: b.name, host: b.host, integration_mode: mode, is_enabled: b.is_enabled !== false, warnings: warnings.length ? warnings : undefined } }).catch(() => {});
+  // Auto-provision captive portal rules in background so slow/offline routers never block creation.
+  if (['API','REST'].includes(mode) && b.is_enabled !== false) {
+    const created = r.rows[0];
+    void Promise.allSettled([
+      mikrotikProvisionWalledGardenRedirect(created, { addressList: 'izn-expired', portalUrl: process.env.CAPTIVE_EXPIRY_PORTAL_URL || 'https://izandesk.duckdns.org/expired', tag: 'IzanDesk-Expired' }),
+      mikrotikProvisionWalledGardenRedirect(created, { addressList: 'izn-walled-garden', portalUrl: process.env.WALLED_GARDEN_PORTAL_URL || 'https://izandesk.duckdns.org/walled-garden', tag: 'IzanDesk-WalledGarden' }),
+    ]);
   }
-  res.status(201).json(sanitizeRouter(r.rows[0]));
+  res.status(201).json({ ...sanitizeRouter(r.rows[0]), ...(warnings.length ? { warnings } : {}) });
 }));
 
 router.put('/routers/:id', asyncHandler(async (req, res) => {
@@ -198,9 +259,19 @@ router.put('/routers/:id', asyncHandler(async (req, res) => {
   const mode = String(b.integration_mode ?? c.integration_mode ?? 'API').toUpperCase();
   if (!['API','REST','RADIUS'].includes(mode)) return res.status(400).json({ message: 'integration_mode must be API, REST, or RADIUS' });
   if (mode === 'RADIUS' && !(b.radius_secret || c.radius_secret)) return res.status(400).json({ message: 'radius_secret is required for RADIUS routers' });
+  const nextApiPort = mode === 'RADIUS'
+    ? null
+    : (Object.prototype.hasOwnProperty.call(b, 'api_port')
+        ? (b.api_port === null || b.api_port === '' ? null : Number(b.api_port))
+        : (c.api_port ?? (mode === 'API' ? 8728 : null)));
+  const nextRestPort = mode === 'RADIUS'
+    ? null
+    : (Object.prototype.hasOwnProperty.call(b, 'rest_port')
+        ? (b.rest_port === null || b.rest_port === '' ? null : Number(b.rest_port))
+        : (c.rest_port ?? (mode === 'REST' ? 443 : null)));
   for (const [name, value] of [
-    ['api_port', b.api_port ?? c.api_port],
-    ['rest_port', b.rest_port ?? c.rest_port],
+    ['api_port', nextApiPort],
+    ['rest_port', nextRestPort],
     ['coa_port', b.coa_port ?? c.coa_port ?? 3799],
     ['snmp_port', b.snmp_port ?? c.snmp_port ?? 161],
   ] as Array<[string, any]>) {
@@ -208,8 +279,13 @@ router.put('/routers/:id', asyncHandler(async (req, res) => {
     const port = Number(value);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ValidationError(`${name} must be an integer between 1 and 65535`);
   }
+  const nextEnabled = b.is_enabled !== undefined ? !!b.is_enabled : !!c.is_enabled;
+  const nextSnmpEnabled = b.snmp_enabled !== undefined ? !!b.snmp_enabled : !!c.snmp_enabled;
   const encPass = b.password ? (encryptSecretValue(b.password) || '') : '';
   const encRadius = b.radius_secret ? (encryptSecretValue(b.radius_secret) || '') : '';
+  const encSnmp = b.snmp_community
+    ? (encryptSecretValue(String(b.snmp_community)) || '')
+    : (nextSnmpEnabled && !c.snmp_community ? (encryptSecretValue('public') || '') : '');
   const r = await pool.query(`UPDATE network_routers SET
       name=$1,host=$2,api_port=$3,rest_port=$4,username=$5,password=COALESCE(NULLIF($6,''),password),
       router_type=$7,ros_version=$8,use_ssl=$9,tls_verify=$10,tls_ca_cert=COALESCE($11,tls_ca_cert),
@@ -222,16 +298,16 @@ router.put('/routers/:id', asyncHandler(async (req, res) => {
     WHERE id=$21 RETURNING *`,
     [
       b.name??c.name,b.host??c.host,
-      b.api_port != null ? Number(b.api_port) : c.api_port,
-      b.rest_port != null ? Number(b.rest_port) : c.rest_port,
+      nextApiPort,
+      nextRestPort,
       b.username??c.username,encPass,
       b.router_type??c.router_type,b.ros_version??c.ros_version,b.use_ssl??c.use_ssl,
       b.tls_verify!==undefined?!!b.tls_verify:!!c.tls_verify,
       b.tls_ca_cert!==undefined?(b.tls_ca_cert?String(b.tls_ca_cert).trim():''):null,
-      b.site??c.site,b.is_enabled??c.is_enabled,
+      b.site??c.site,nextEnabled,
       mode, encRadius, Number(b.coa_port ?? c.coa_port ?? 3799), b.nas_identifier ?? c.nas_identifier,
-      b.snmp_enabled!==undefined?!!b.snmp_enabled:!!c.snmp_enabled,
-      b.snmp_community?encryptSecretValue(String(b.snmp_community)):'',
+      nextSnmpEnabled,
+      encSnmp,
       Math.min(65535, Math.max(1, Number(b.snmp_port ?? c.snmp_port ?? 161) || 161)),
       req.params.id
     ]);
@@ -239,28 +315,57 @@ router.put('/routers/:id', asyncHandler(async (req, res) => {
   if (!r.rows[0].snmp_enabled) clearSnmpBaselines(String(req.params.id));
   await redisDel(`iz:router:telemetry:${req.params.id}`);
   await invalidateMikrotikApi(String(req.params.id)).catch(() => {});
-  try { await syncNasForRouter(r.rows[0], c.host); } catch {}
-  // Auto-provision captive portal rules for API/REST routers
-  if (['API','REST'].includes(mode)) {
-    try { await mikrotikProvisionWalledGardenRedirect(r.rows[0], { addressList: 'izn-expired', portalUrl: process.env.CAPTIVE_EXPIRY_PORTAL_URL || 'https://izandesk.duckdns.org/expired', tag: 'IzanDesk-Expired' }).catch(()=>{}); } catch {}
-    try { await mikrotikProvisionWalledGardenRedirect(r.rows[0], { addressList: 'izn-walled-garden', portalUrl: process.env.WALLED_GARDEN_PORTAL_URL || 'https://izandesk.duckdns.org/walled-garden', tag: 'IzanDesk-WalledGarden' }).catch(()=>{}); } catch {}
+  const warnings: string[] = [];
+  try { await syncNasForRouter(r.rows[0], c.host); } catch (e: any) { warnings.push(`NAS sync failed: ${e?.message || e}`); }
+  await auditLog({ ...reqActor(req), action: 'ROUTER_UPDATED', entity_type: 'router', entity_id: req.params.id, details: { name: r.rows[0].name, host: r.rows[0].host, integration_mode: mode, is_enabled: nextEnabled, warnings: warnings.length ? warnings : undefined } }).catch(() => {});
+  // Only re-provision captive portal rules when connectivity/mode fields changed (background, non-blocking).
+  const connectivityChanged =
+    String(r.rows[0].host || '') !== String(c.host || '') ||
+    mode !== String(c.integration_mode || 'API').toUpperCase() ||
+    nextApiPort !== c.api_port ||
+    nextRestPort !== c.rest_port ||
+    Boolean(r.rows[0].use_ssl) !== Boolean(c.use_ssl) ||
+    Boolean(r.rows[0].tls_verify) !== Boolean(c.tls_verify) ||
+    Boolean(b.password) ||
+    String(r.rows[0].username || '') !== String(c.username || '') ||
+    (nextEnabled && !c.is_enabled);
+  if (['API','REST'].includes(mode) && nextEnabled && connectivityChanged) {
+    const updated = r.rows[0];
+    void Promise.allSettled([
+      mikrotikProvisionWalledGardenRedirect(updated, { addressList: 'izn-expired', portalUrl: process.env.CAPTIVE_EXPIRY_PORTAL_URL || 'https://izandesk.duckdns.org/expired', tag: 'IzanDesk-Expired' }),
+      mikrotikProvisionWalledGardenRedirect(updated, { addressList: 'izn-walled-garden', portalUrl: process.env.WALLED_GARDEN_PORTAL_URL || 'https://izandesk.duckdns.org/walled-garden', tag: 'IzanDesk-WalledGarden' }),
+    ]);
   }
-  res.json(sanitizeRouter(r.rows[0]));
+  res.json({ ...sanitizeRouter(r.rows[0]), ...(warnings.length ? { warnings } : {}) });
 }));
 
 router.delete('/routers/:id', asyncHandler(async (req, res) => {
   const cur = await pool.query('SELECT * FROM network_routers WHERE id=$1',[req.params.id]);
+  if (!cur.rows[0]) return res.status(404).json({ message: 'Router not found' });
+  const [subCnt, sessCnt] = await Promise.all([
+    pool.query('SELECT COUNT(*)::int AS n FROM subscribers WHERE router_id=$1', [req.params.id]).catch(() => ({ rows: [{ n: 0 }] })),
+    pool.query('SELECT COUNT(*)::int AS n FROM subscriber_sessions WHERE router_id=$1', [req.params.id]).catch(() => ({ rows: [{ n: 0 }] })),
+  ]);
   await pool.query('DELETE FROM network_routers WHERE id=$1',[req.params.id]);
   telemetryCache.delete(req.params.id);
   clearSnmpBaselines(String(req.params.id));
   await redisDel(`iz:router:telemetry:${req.params.id}`);
   await invalidateMikrotikApi(String(req.params.id)).catch(() => {});
-  try { if (cur.rows[0]) await removeNasForRouter(cur.rows[0]); } catch {}
-  res.json({ ok: true });
+  const warnings: string[] = [];
+  try { await removeNasForRouter(cur.rows[0]); } catch (e: any) { warnings.push(`NAS removal failed: ${e?.message || e}`); }
+  await auditLog({ ...reqActor(req), action: 'ROUTER_DELETED', entity_type: 'router', entity_id: req.params.id, details: { name: cur.rows[0].name, host: cur.rows[0].host, affected_subscribers: Number(subCnt.rows[0]?.n || 0), removed_sessions: Number(sessCnt.rows[0]?.n || 0) } }).catch(() => {});
+  res.json({
+    ok: true,
+    deleted_id: req.params.id,
+    affected_subscribers: Number(subCnt.rows[0]?.n || 0),
+    removed_sessions: Number(sessCnt.rows[0]?.n || 0),
+    ...(warnings.length ? { warnings } : {}),
+  });
 }));
 
-router.post('/routers/sync-radius-nas', asyncHandler(async (_req, res) => {
+router.post('/routers/sync-radius-nas', asyncHandler(async (req, res) => {
   const result = await syncAllRadiusNas();
+  await auditLog({ ...reqActor(req), action: 'RADIUS_NAS_SYNC', entity_type: 'nas', entity_id: 'all', details: result }).catch(() => {});
   res.json({ ok: true, ...result, note: 'RADIUS-mode routers synced to FreeRADIUS nas table. Restart/reload FreeRADIUS if clients are not picked up dynamically.' });
 }));
 
@@ -269,24 +374,32 @@ router.post('/routers/:id/test', asyncHandler(async (req, res) => {
   if (!r.rows[0]) return res.status(404).json({ message: 'Router not found' });
   const row = r.rows[0];
   const mode = String(row.integration_mode || 'API').toUpperCase();
+  const clearCache = async () => {
+    telemetryCache.delete(req.params.id);
+    await redisDel(`iz:router:telemetry:${req.params.id}`).catch(() => {});
+  };
   try {
     if (mode === 'API' || mode === 'REST') {
       const result = await mikrotikTest(row);
       await pool.query(`UPDATE network_routers SET status='ONLINE', last_seen_at=now(), last_error=NULL, identity=$1, updated_at=now() WHERE id=$2`, [result.identity || row.identity || row.name, req.params.id]);
+      await clearCache();
       return res.json({ ok: true, message: `Real ${mode} connection successful. Identity: ${result.identity}`, identity: result.identity, integration_mode: mode });
     } else {
       if (!row.radius_secret) return res.status(400).json({ message: 'RADIUS shared secret is required' });
       const probe = await probeRadiusNas(row);
       if (probe.reachable) {
         await pool.query(`UPDATE network_routers SET status='ONLINE', last_seen_at=now(), last_error=NULL, identity=COALESCE(identity,$1), updated_at=now() WHERE id=$2`, [row.nas_identifier || row.name.replace(/\s+/g,'-').toUpperCase(), req.params.id]);
+        await clearCache();
         return res.json({ ok: true, message: `RADIUS NAS reachable on CoA port ${row.coa_port||3799}.`, identity: row.nas_identifier || row.identity || row.name, integration_mode: mode, coa_port: row.coa_port || 3799, probe_code: probe.code ?? null });
       }
       const errMsg = String(probe.error || 'RADIUS NAS unreachable').slice(0, 500);
       await pool.query(`UPDATE network_routers SET status='OFFLINE', last_error=$2, updated_at=now() WHERE id=$1`, [req.params.id, errMsg]);
+      await clearCache();
       return res.status(502).json({ ok: false, message: `RADIUS NAS unreachable: ${errMsg}`, integration_mode: mode, coa_port: row.coa_port || 3799 });
     }
   } catch (e: any) {
     await pool.query(`UPDATE network_routers SET status='OFFLINE', last_error=$2, updated_at=now() WHERE id=$1`, [req.params.id, mikrotikErrorMessage(e, row).slice(0, 500)]);
+    await clearCache();
     return res.status(502).json({ ok: false, message: `Connection failed: ${mikrotikErrorMessage(e, row)}`, integration_mode: mode });
   }
 }));
@@ -314,7 +427,11 @@ router.post('/routers/:id/snmp-test', asyncHandler(async (req, res) => {
 router.post('/routers/:id/sync-plan-speeds', asyncHandler(async (req, res) => {
   const r = await pool.query('SELECT * FROM network_routers WHERE id=$1', [req.params.id]);
   if (!r.rows[0]) return res.status(404).json({ message: 'Router not found' });
-  const profiles = await mikrotikProfileSpeeds(r.rows[0]);
+  const row = r.rows[0];
+  if (!['API', 'REST'].includes(String(row.integration_mode || 'API').toUpperCase())) {
+    return res.status(400).json({ message: 'Plan speed sync is supported only for direct API/REST MikroTik routers' });
+  }
+  const profiles = await mikrotikProfileSpeeds(row);
   let updated = 0;
   for (const p of profiles) {
     const res2 = await pool.query(
@@ -323,6 +440,7 @@ router.post('/routers/:id/sync-plan-speeds', asyncHandler(async (req, res) => {
     ).catch(() => ({ rowCount: 0 }));
     updated += Number(res2.rowCount || 0);
   }
+  await auditLog({ ...reqActor(req), action: 'ROUTER_PLAN_SPEEDS_SYNCED', entity_type: 'router', entity_id: req.params.id, details: { found: profiles.length, updated } }).catch(() => {});
   res.json({ ok: true, found: profiles.length, updated, profiles });
 }));
 
@@ -479,10 +597,10 @@ router.get('/routers/:id/ppp-audit', asyncHandler(async (req, res) => {
   }
   const names = secrets.map((s: any) => String(s.name)).filter(Boolean);
   const subs = (await pool.query(
-    `SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.package_name, s.password, s.mac_address, s.ip_address,
+    `SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.connection_type, s.package_name, s.password, s.mac_address, s.ip_address,
             s.provisioning_mode, s.router_id, s.suspension_stage, s.walled_garden, bp.profile_name AS package_profile
      FROM subscribers s LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name
-     WHERE s.username = ANY($1::text[]) OR (s.router_id=$2 AND COALESCE(s.provisioning_mode,'')='ROUTER')`,
+     WHERE s.username = ANY($1::text[]) OR (s.router_id=$2 AND COALESCE(s.provisioning_mode,'')='ROUTER' AND UPPER(COALESCE(s.connection_type,'')) <> 'HOTSPOT')`,
     [names.length ? names : [''], req.params.id])).rows;
   const byUsername = new Map<string, any>();
   for (const s of subs) if (s.username) byUsername.set(String(s.username), s);
@@ -517,9 +635,9 @@ router.get('/routers/:id/ppp-audit', asyncHandler(async (req, res) => {
         issues.push({ type: 'RESTRICTION_NOT_APPLIED', detail: `Subscriber is walled-garden but router profile "${routerProfile}" is full speed` });
       }
       const hardBlocked = ['SUSPENDED', 'TERMINATED', 'EXPIRED'].includes(String(sub.status));
-      const expectedDisabled = hardBlocked && !sub.walled_garden;
+      const expectedDisabled = hardBlocked && !subWalled;
       if (!!secret.disabled !== expectedDisabled) {
-        issues.push({ type: 'STATUS_MISMATCH', detail: `Router disabled=${!!secret.disabled} but subscriber ${sub.status}${sub.walled_garden ? ' (walled garden)' : ''} expects disabled=${expectedDisabled}` });
+        issues.push({ type: 'STATUS_MISMATCH', detail: `Router disabled=${!!secret.disabled} but subscriber ${sub.status}${subWalled ? ' (walled garden)' : ''} expects disabled=${expectedDisabled}` });
       }
       if (sub.mac_address && secret.caller_id && norm(sub.mac_address) !== norm(secret.caller_id)) {
         issues.push({ type: 'MAC_MISMATCH', detail: `Router caller-id ${secret.caller_id} != subscriber MAC ${sub.mac_address}` });
@@ -545,19 +663,20 @@ router.get('/routers/:id/ppp-audit', asyncHandler(async (req, res) => {
         status: sub?.status || null,
         issues,
         router: { profile: secret.profile, disabled: !!secret.disabled, caller_id: secret.caller_id || null, remote_address: secret.remote_address || null },
-        app: sub ? { package_name: sub.package_name, profile: sub.package_profile || null, status: sub.status, mac_address: sub.mac_address || null } : null,
+        app: sub ? { package_name: sub.package_name, profile: sub.package_profile || null, status: sub.status, mac_address: sub.mac_address || null, ip_address: sub.ip_address || null } : null,
       });
     }
   }
   for (const s of subs) {
     if (!s.username || seen.has(String(s.username))) continue;
     if (String(s.provisioning_mode || '').toUpperCase() !== 'ROUTER' || String(s.router_id) !== String(req.params.id)) continue;
+    if (String(s.connection_type || '').toUpperCase() === 'HOTSPOT') continue;
     const issue = { type: 'MISSING_ON_ROUTER', detail: 'Subscriber is assigned to this router but has no PPP secret' };
     addIssue(issue.type);
     rows.push({
       username: s.username, subscriber_id: s.id, client_code: s.client_code, full_name: s.full_name, status: s.status,
       issues: [issue], router: null,
-      app: { package_name: s.package_name, profile: s.package_profile || null, status: s.status, mac_address: s.mac_address || null },
+      app: { package_name: s.package_name, profile: s.package_profile || null, status: s.status, mac_address: s.mac_address || null, ip_address: s.ip_address || null },
     });
   }
   res.json({ ok: true, router: { id: row.id, name: row.name }, router_secrets: secrets.length, matched_subscribers: subs.length, issues: rows.length, summary, rows });
@@ -828,23 +947,37 @@ router.get('/sessions', asyncHandler(async (req, res) => {
   }
 
   const q = String(req.query.q || '').toLowerCase();
-  const qParams: any[] = q ? [`%${q}%`] : [];
-  const qWhere = q ? `WHERE (lower(COALESCE(ss.username,'')) LIKE $1
-      OR lower(COALESCE(s.full_name,'')) LIKE $1
-      OR lower(COALESCE(s.client_code,'')) LIKE $1
-      OR lower(COALESCE(ss.ip_address::text,'')) LIKE $1
-      OR lower(COALESCE(r.name,'')) LIKE $1)` : '';
+  const routerIdFilter = String(req.query.router_id || '').trim();
+  const statusFilter = String(req.query.status || '').trim().toUpperCase();
+  const limitRaw = parseInt(String(req.query.limit || '200'), 10);
+  const limit = Math.min(1000, Math.max(1, Number.isFinite(limitRaw) ? limitRaw : 200));
+  const qParams: any[] = [];
+  const conds: string[] = [];
+  if (routerIdFilter) { qParams.push(routerIdFilter); conds.push(`ss.router_id = $${qParams.length}`); }
+  if (statusFilter === 'ONLINE' || statusFilter === 'OFFLINE') { qParams.push(statusFilter); conds.push(`ss.status = $${qParams.length}`); }
+  if (q) {
+    qParams.push(`%${q}%`);
+    const p = `$${qParams.length}`;
+    conds.push(`(lower(COALESCE(ss.username,'')) LIKE ${p}
+      OR lower(COALESCE(s.full_name,'')) LIKE ${p}
+      OR lower(COALESCE(s.client_code,'')) LIKE ${p}
+      OR lower(COALESCE(ss.ip_address::text,'')) LIKE ${p}
+      OR lower(COALESCE(r.name,'')) LIKE ${p})`);
+  }
+  const qWhere = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const rows = (await pool.query(`SELECT ss.*, s.full_name, s.client_code, s.provisioning_mode, r.name as router_name, r.integration_mode
     FROM subscriber_sessions ss
     LEFT JOIN subscribers s ON s.id=ss.subscriber_id LEFT JOIN network_routers r ON r.id=ss.router_id
     ${qWhere}
-    ORDER BY ss.status DESC, ss.updated_at DESC LIMIT 200`, qParams)).rows;
-  // Totals describe every stored session, not the filtered/displayed 200 rows.
+    ORDER BY ss.status DESC, ss.updated_at DESC LIMIT ${limit}`, qParams)).rows;
+  // Totals describe every stored session (scoped to router_id when requested), not the capped page.
+  const aggParams: any[] = routerIdFilter ? [routerIdFilter] : [];
+  const aggWhere = routerIdFilter ? 'WHERE router_id = $1' : '';
   const agg = (await pool.query(`SELECT COUNT(*)::int AS total,
        COUNT(*) FILTER (WHERE status='ONLINE' AND updated_at >= now() - interval '10 minutes')::int AS online,
        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(rx_bps,0) ELSE 0 END),0)::bigint AS aggRxBps,
        COALESCE(SUM(CASE WHEN updated_at >= now() - interval '10 minutes' THEN COALESCE(tx_bps,0) ELSE 0 END),0)::bigint AS aggTxBps
-     FROM subscriber_sessions`)).rows[0] || {};
+     FROM subscriber_sessions ${aggWhere}`, aggParams)).rows[0] || {};
   const safeRows = rows.map((x:any) => ({ ...x, uptime: formatUptimeSec(Number(x.uptime_sec || 0)) }));
   // NOTE: ONU↔subscriber auto-linking is intentionally NOT run here. It performs
   // SNMP/FDB lookups against every enabled OLT and can block this endpoint for
