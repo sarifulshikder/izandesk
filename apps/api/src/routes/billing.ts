@@ -384,13 +384,14 @@ router.get('/fup/logs', asyncHandler(async (req, res) => {
 router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
-  const sub = (await pool.query('SELECT id, status, suspension_source, deleted_at FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  const sub = (await pool.query('SELECT id, status, connection_type, suspension_source, deleted_at FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!sub || sub.deleted_at) return res.status(404).json({ message: 'Subscriber not found' });
   const curStatus = String(sub.status || '').toUpperCase();
   if (['TERMINATED', 'LEFT'].includes(curStatus)) return res.status(400).json({ message: `Cannot suspend a ${curStatus} subscriber` });
   const isCreation = String(sub.suspension_source || '').toUpperCase() === 'CREATION';
+  const isHotspot = String(sub.connection_type || '').toUpperCase() === 'HOTSPOT';
   const b = req.body || {};
-  const walled = !!b.walled_garden;
+  const walled = !isHotspot && !!b.walled_garden;
   const stage = walled ? 'WALLED_GARDEN' : 'ISOLATED';
   // Never flip a creation-gated subscriber to ACTIVE via walled-garden suspend.
   const status = walled ? (isCreation ? curStatus : 'ACTIVE') : 'SUSPENDED';
@@ -410,15 +411,16 @@ router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
 router.post('/subscribers/:id/expire', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
-  const sub = (await pool.query('SELECT id, status, suspension_source, deleted_at FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  const sub = (await pool.query('SELECT id, status, connection_type, suspension_source, deleted_at FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!sub || sub.deleted_at) return res.status(404).json({ message: 'Subscriber not found' });
   const curStatus = String(sub.status || '').toUpperCase();
   if (['TERMINATED', 'LEFT'].includes(curStatus)) return res.status(400).json({ message: `Cannot expire a ${curStatus} subscriber` });
   // Preserve CREATION gate so created-expired subscribers cannot later be reactivated without recharging.
   const nextSource = String(sub.suspension_source || '').toUpperCase() === 'CREATION' ? 'CREATION' : 'POLICY';
+  const isHotspot = String(sub.connection_type || '').toUpperCase() === 'HOTSPOT';
   const b = req.body || {};
   const reason = b.reason || 'Manual expiry';
-  const hard = b.hard === true || String(b.mode || '').toLowerCase() === 'purge';
+  const hard = isHotspot || b.hard === true || String(b.mode || '').toLowerCase() === 'purge';
 
   if (hard) {
     await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='ISOLATED', walled_garden=false, suspension_reason=$2, suspension_source=$3, updated_at=now() WHERE id=$1`, [req.params.id, reason, nextSource]);

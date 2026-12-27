@@ -579,6 +579,9 @@ router.post('/routers/:id/ppp-audit/fix', asyncHandler(async (req, res) => {
     const sub = (await pool.query(
       `SELECT s.*, bp.profile_name FROM subscribers s LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name WHERE s.username=$1`, [username])).rows[0];
     if (!sub) return res.status(404).json({ message: 'No subscriber with this username' });
+    if (String(sub.connection_type || '').toUpperCase() === 'HOTSPOT') {
+      return res.status(400).json({ message: 'HOTSPOT subscribers cannot be pushed to /ppp/secret' });
+    }
     result = await mikrotikSyncPppSecret(row, sub);
   } else if (action === 'ENABLE_ON_ROUTER' || action === 'DISABLE_ON_ROUTER') {
     result = await mikrotikSetPppSecretDisabled(row, username, action === 'DISABLE_ON_ROUTER');

@@ -2141,7 +2141,7 @@ router.post('/batch', asyncHandler(async (req, res) => {
   for (const id of targetIds) {
     try {
       let result: any = { id, ok: false };
-      const cur = (await pool.query('SELECT id, status, suspension_source, deleted_at, username, router_id, provisioning_mode, client_code, full_name, package_name FROM subscribers WHERE id=$1', [id])).rows[0];
+      const cur = (await pool.query('SELECT id, status, connection_type, suspension_source, deleted_at, username, router_id, provisioning_mode, client_code, full_name, package_name FROM subscribers WHERE id=$1', [id])).rows[0];
       if (!cur) {
         results.push({ id, ok: false, skipped: true, message: 'Subscriber not found' });
         continue;
@@ -2159,6 +2159,10 @@ router.post('/batch', asyncHandler(async (req, res) => {
         const curStatus = String(cur.status || '').toUpperCase();
         if (cur.deleted_at || ['TERMINATED', 'LEFT'].includes(curStatus)) {
           results.push({ id, ok: false, skipped: true, message: 'Cannot apply walled garden to deleted/terminated/left subscriber' });
+          continue;
+        }
+        if (String(cur.connection_type || '').toUpperCase() === 'HOTSPOT') {
+          results.push({ id, ok: false, skipped: true, message: 'PPPoE walled garden does not apply to HOTSPOT subscribers' });
           continue;
         }
       }

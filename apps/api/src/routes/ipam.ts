@@ -76,6 +76,7 @@ async function resyncSubscriberIp(subscriberId: string) {
   try {
     const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
     if (!sub?.router_id || String(sub.provisioning_mode || '').toUpperCase() !== 'ROUTER') return;
+    if (String(sub.connection_type || '').toUpperCase() === 'HOTSPOT') return;
     const router = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0];
     if (!router || !['API', 'REST'].includes(String(router.integration_mode || '').toUpperCase())) return;
     await mikrotikSyncPppSecret(router, sub);

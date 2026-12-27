@@ -3,7 +3,7 @@ import { pool } from '../db';
 import { withSchedulerRun } from './scheduler-observability';
 import { emitNocAlert } from './noc-alerts';
 import { emitEventAlert, type EventAlertKey } from './event-alerts';
-import { mikrotikSyncPppSecret, mikrotikRemovePppSecret, mikrotikPurgePppUser, mikrotikEnsureWalledGarden, mikrotikEnsureFupProfile, mikrotikEnsureParentalProfile, mikrotikDisconnectPppUser, mikrotikProvisionWalledGardenRedirect, mikrotikAddressListAdd, mikrotikAddressListRemove, mikrotikAddressListRemoveByComment, mikrotikActiveAddressForUser, PARENTAL_CONTROL_PROFILE } from './mikrotik';
+import { mikrotikSyncPppSecret, mikrotikRemovePppSecret, mikrotikPurgePppUser, mikrotikSetHotspotUserDisabled, mikrotikCleanupBogusHotspotPppSecret, mikrotikEnsureWalledGarden, mikrotikEnsureFupProfile, mikrotikEnsureParentalProfile, mikrotikDisconnectPppUser, mikrotikProvisionWalledGardenRedirect, mikrotikAddressListAdd, mikrotikAddressListRemove, mikrotikAddressListRemoveByComment, mikrotikActiveAddressForUser, PARENTAL_CONTROL_PROFILE } from './mikrotik';
 import { syncSubscriberToRadiusDb, sendCoaPacket } from './radius';
 import { runMessagingSchedulerSweep, trySendTemplateToSubscriber } from './messaging';
 import { auditLog } from './audit';
@@ -326,10 +326,22 @@ async function resolveNasForSubscriber(sub: AnyObj) {
 export async function applyProvisioningState(subId: string, desired: { status?: string; stage?: string; walled_garden?: boolean; reason?: string; sendCoa?: boolean; coaAction?: 'DISCONNECT'|'COA'; coaRateLimit?: string; profileOverride?: string; addressList?: string; captive?: 'expired'|'walled' }) {
   const sub0 = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subId])).rows[0];
   if (!sub0) throw new Error('Subscriber not found');
+  const isHotspot0 = String(sub0.connection_type || '').toUpperCase() === 'HOTSPOT';
   const updates: any = {};
   if (desired.status) updates.status = desired.status;
-  if (desired.stage !== undefined) updates.suspension_stage = desired.stage;
-  if (desired.walled_garden !== undefined) updates.walled_garden = desired.walled_garden;
+  if (desired.stage !== undefined) {
+    if (isHotspot0 && String(desired.stage).toUpperCase() === SUSPENSION_STAGES.WALLED_GARDEN) {
+      const targetSt = String(desired.status || sub0.status || '').toUpperCase();
+      updates.suspension_stage = ['EXPIRED', 'SUSPENDED', 'TERMINATED', 'LEFT'].includes(targetSt) ? SUSPENSION_STAGES.ISOLATED : SUSPENSION_STAGES.NONE;
+    } else {
+      updates.suspension_stage = desired.stage;
+    }
+  }
+  if (isHotspot0) {
+    if (desired.walled_garden || sub0.walled_garden) updates.walled_garden = false;
+  } else if (desired.walled_garden !== undefined) {
+    updates.walled_garden = desired.walled_garden;
+  }
   if (desired.reason !== undefined) updates.suspension_reason = desired.reason;
   const setParts: string[] = []; const params: any[] = [subId];
   for (const [k,v] of Object.entries(updates)) { params.push(v); setParts.push(`${k}=$${params.length}`); }
@@ -351,17 +363,22 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
   const results: AnyObj = { subscriber_id: subId, mode };
 
   const effective = { ...cur, profile_name: cur.package_profile_name || cur.package_name || 'default' };
+  // HOTSPOT subscribers live in /ip/hotspot/user, never /ppp/secret. PPPoE
+  // walled-garden profiles (izn-walled-garden / izn-expired) must never be
+  // applied to them.
+  const isHotspot = String(cur.connection_type || '').toUpperCase() === 'HOTSPOT';
   // An explicit walled_garden flag is authoritative: within-grace validity
   // expiry keeps status ACTIVE while restricting the session (walled garden +
   // captive redirect), so the old `status !== 'ACTIVE'` guard must only apply
   // when the flag is derived from the subscriber's current state.
-  const walled = desired.walled_garden !== undefined
+  const walled = !isHotspot && (desired.walled_garden !== undefined
     ? !!desired.walled_garden
-    : (!!effective.walled_garden && desired.status !== 'ACTIVE');
+    : (!!effective.walled_garden && desired.status !== 'ACTIVE'));
+  if (isHotspot) effective.walled_garden = false;
   // Captive-portal address list: validity expiry redirects to the /expired
   // notice page, money-dues walled garden to /walled-garden.
-  const captiveList = desired.addressList || (walled ? (desired.captive === 'expired' ? 'izn-expired' : 'izn-walled-garden') : undefined);
-  const restrictedProfile = desired.profileOverride || (walled ? 'izn-walled-garden' : null);
+  const captiveList = !isHotspot ? (desired.addressList || (walled ? (desired.captive === 'expired' ? 'izn-expired' : 'izn-walled-garden') : undefined)) : undefined;
+  const restrictedProfile = !isHotspot ? (desired.profileOverride || (walled ? 'izn-walled-garden' : null)) : null;
   if (restrictedProfile) effective.profile_name = restrictedProfile;
   if (desired.status === 'SUSPENDED' || desired.stage === SUSPENSION_STAGES.ISOLATED || desired.stage === SUSPENSION_STAGES.SUSPENDED) {
     if (!walled) effective.status = 'SUSPENDED';
@@ -370,15 +387,38 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
   // ROUTER mode: RADIUS replies never reach the device, so apply parental
   // control by moving the PPPoE secret to a dedicated filtered profile.
   const hardSuspended = effective.status === 'SUSPENDED' || effective.status === 'EXPIRED' || effective.status === 'TERMINATED';
-  const parentalProfile = !walled && !hardSuspended ? parentalProfileFor(effective) : null;
+  const parentalProfile = !isHotspot && !walled && !hardSuspended ? parentalProfileFor(effective) : null;
   if (parentalProfile && mode === 'ROUTER' && router && ['API', 'REST'].includes(String(router.integration_mode || '').toUpperCase())) {
     effective.profile_name = parentalProfile;
     await mikrotikEnsureParentalProfile(router, {}).catch(() => {});
   }
 
-  // Direct router provisioning (PPPoE secrets/profiles)
+  // Direct router provisioning (Hotspot users vs PPPoE secrets/profiles)
   if (mode === 'ROUTER' && router && ['API','REST'].includes(String(router.integration_mode||'').toUpperCase())) {
     try {
+      const effStatus = String(desired.status || effective.status || '').toUpperCase();
+      if (isHotspot) {
+        // Never call mikrotikSyncPppSecret or create izn-walled-garden PPP
+        // secrets for HOTSPOT subscribers. Manage /ip/hotspot/user instead and
+        // clean up any unmistakably bogus auto-walled PPP secret left behind.
+        const effStage = String(updates.suspension_stage ?? desired.stage ?? effective.suspension_stage ?? '').toUpperCase();
+        const shouldDisable = ['EXPIRED', 'TERMINATED', 'SUSPENDED', 'LEFT'].includes(effStatus)
+          || [SUSPENSION_STAGES.ISOLATED, SUSPENSION_STAGES.SUSPENDED].includes(effStage as any);
+        if (effective.username) {
+          results.router = await mikrotikSetHotspotUserDisabled(router, String(effective.username), shouldDisable);
+          if (shouldDisable && results.router?.ok) {
+            await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'HOTSPOT_DISABLED',$2,$3,$4::jsonb,$5)`,
+              [subId, effStage || 'ISOLATED', `Hotspot user disabled on router ${router.name || router.host} (${desired.reason || 'expired'})`,
+               JSON.stringify({ router: router.name || router.host, username: effective.username, action: results.router.action, active_removed: results.router.active_removed ?? 0, mode: results.router.mode }), 'enforcement']).catch(() => {});
+            await auditLog({ action: 'SUBSCRIBER_HOTSPOT_DISABLED', entity_type: 'subscriber', entity_id: subId, details: { username: effective.username, router: router.name || router.host, active_removed: results.router.active_removed ?? 0, reason: desired.reason || null } }).catch(() => {});
+          }
+          if (shouldDisable && cur.client_code) {
+            results.stale_ppp_cleanup = await mikrotikCleanupBogusHotspotPppSecret(router, String(effective.username), String(cur.client_code)).catch((e: any) => ({ ok: false, error: e.message }));
+          }
+        } else {
+          results.router = { ok: true, skipped: true, reason: 'hotspot subscriber has no username' };
+        }
+      } else {
       if (walled) {
         results.walled_garden_profile = await mikrotikEnsureWalledGarden(router, { profileName: restrictedProfile || 'izn-walled-garden', rateLimit: desired.coaRateLimit || '2M/2M' }).catch((e: any) => ({ ok: false, error: e.message }));
       }
@@ -395,7 +435,6 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
       } catch {}
       // desired.status is authoritative: stage ISOLATED/SUSPENDED below can
       // rewrite effective.status to SUSPENDED, so check the requested status.
-      const effStatus = String(desired.status || effective.status || '').toUpperCase();
       const hardExpired = ['EXPIRED', 'TERMINATED'].includes(effStatus) && !walled;
       if (hardExpired && effective.username) {
         // Expiry/termination event: remove the subscriber from the MikroTik
@@ -464,6 +503,7 @@ export async function applyProvisioningState(subId: string, desired: { status?: 
         if (effective.username && (desired.sendCoa !== false)) {
           results.router_disconnect = await mikrotikDisconnectPppUser(router, String(effective.username)).catch((e: any) => ({ ok: false, error: e.message }));
         }
+      }
       }
     } catch (e:any) { results.router = { ok:false, error: e.message }; }
   }
@@ -590,6 +630,8 @@ export async function evaluateDuePolicies() {
     let walled = !!(ref.walled_garden ?? s.walled_garden);
     let graceUntil: Date | null = toDate(ref.grace_until || s.grace_until);
     let reason: string | null = (ref.suspension_reason ?? s.suspension_reason) || null;
+    const isHotspot = String(s.connection_type || '').toUpperCase() === 'HOTSPOT';
+    const canWall = !!policy.enable_walled_garden && !isHotspot;
 
     if (daysToDue <= warnBefore && daysToDue >= 0) {
       if (!['GRACE','ISOLATED','SUSPENDED','WALLED_GARDEN'].includes(targetStage)) {
@@ -611,24 +653,22 @@ export async function evaluateDuePolicies() {
       const stillInGrace = graceDeadlineYmd ? today <= graceDeadlineYmd : (daysOverdue <= effectiveGraceDays);
       if (stillInGrace) {
         if (!['ISOLATED','SUSPENDED','WALLED_GARDEN'].includes(targetStage)) {
-          targetStage = policy.enable_walled_garden ? SUSPENSION_STAGES.WALLED_GARDEN : SUSPENSION_STAGES.GRACE;
-          walled = !!policy.enable_walled_garden;
-          targetStatus = policy.enable_walled_garden ? 'EXPIRED' : targetStatus; // expired validity, but restricted walled-garden (not hard reject)
+          targetStage = canWall ? SUSPENSION_STAGES.WALLED_GARDEN : SUSPENSION_STAGES.GRACE;
+          walled = canWall;
+          targetStatus = canWall ? 'EXPIRED' : targetStatus; // expired validity, but restricted walled-garden (not hard reject)
           reason = `${currentDue > 0 ? 'Overdue' : 'Validity expired'}: grace period until ${ymd(graceUntil)}${walled ? ' (walled garden)' : ''}`;
         }
       } else {
         // beyond grace
         if (policy.auto_suspend) {
-          if (!(currentDue > 0) && !policy.enable_walled_garden) {
-            // Pure validity expiry (no money due): hard-expire so the expiry
-            // event purges the subscriber from the MikroTik /ppp/secret and
-            // /ppp/active. Only when walled garden is disabled; otherwise
-            // fall through to restricted walled-garden (not hard disconnect).
+          if (isHotspot || (!(currentDue > 0) && !canWall)) {
+            // HOTSPOT subscribers and pure validity expiry without walled garden:
+            // hard-expire (never put HOTSPOT users into PPPoE walled garden).
             targetStage = SUSPENSION_STAGES.ISOLATED;
             targetStatus = 'EXPIRED';
             walled = false;
             reason = 'Validity expired beyond grace: expired';
-          } else if (policy.enable_walled_garden) {
+          } else if (canWall) {
             targetStage = SUSPENSION_STAGES.WALLED_GARDEN;
             targetStatus = 'EXPIRED'; // expired validity + restricted walled-garden; pay online restores ACTIVE
             walled = true;
@@ -646,6 +686,19 @@ export async function evaluateDuePolicies() {
           }
         }
       }
+    }
+    // Self-heal legacy HOTSPOT rows stuck in WALLED_GARDEN from older code so
+    // the next sweep drops walled_garden=false, disables /ip/hotspot/user, and
+    // stops re-creating bogus /ppp/secret entries.
+    if (isHotspot && (walled || targetStage === SUSPENSION_STAGES.WALLED_GARDEN)) {
+      walled = false;
+      const expOrSusp = ['EXPIRED', 'SUSPENDED'].includes(targetStatus) || daysOverdue > 0;
+      targetStage = expOrSusp ? SUSPENSION_STAGES.ISOLATED : SUSPENSION_STAGES.NONE;
+      if (expOrSusp && targetStatus === 'ACTIVE') targetStatus = 'EXPIRED';
+      if (expOrSusp && /walled garden/i.test(String(reason || ''))) {
+        reason = 'Validity expired beyond grace: expired';
+      }
+      lastWalledEnforcement.delete(s.id);
     }
 
     const stageChanged = targetStage !== String(ref.suspension_stage || 'NONE');
@@ -1862,7 +1915,7 @@ export function decideFupState(sub: any, usedBytes: number, opts: { forceAction?
 }
 
 const FUP_SUB_SELECT = `
-  SELECT s.id, s.username, s.password, s.status, s.suspension_stage, s.walled_garden, s.ip_address, s.ipv6_address, s.ipv6_prefix, s.package_name, s.router_id, s.provisioning_mode, s.fup_exceeded, s.fup_exempt, s.fup_rollover_bytes, s.fup_rollover_month, s.fup_blocked,
+  SELECT s.id, s.username, s.password, s.connection_type, s.status, s.suspension_stage, s.walled_garden, s.ip_address, s.ipv6_address, s.ipv6_prefix, s.package_name, s.router_id, s.provisioning_mode, s.fup_exceeded, s.fup_exempt, s.fup_rollover_bytes, s.fup_rollover_month, s.fup_blocked,
          bp.profile_name, bp.data_cap_gb, bp.fup_speed_mbps, bp.fup_daily_cap_gb, bp.fup_weekly_cap_gb, bp.fup_block_after_gb, bp.fup_rollover_enabled
   FROM subscribers s
   LEFT JOIN bandwidth_packages bp ON bp.name=s.package_name`;
@@ -1896,7 +1949,7 @@ async function executeFupDecision(sub: any, d: FupDecision, opts: { forceAction?
   // Direct router PPPoE (ROUTER mode): switch secret profile to the FUP (or
   // FUP+parental) profile, and restore the package profile when clearing.
   try {
-    if (String(sub.provisioning_mode||'').toUpperCase() === 'ROUTER' && sub.router_id && sub.username) {
+    if (String(sub.provisioning_mode||'').toUpperCase() === 'ROUTER' && String(sub.connection_type||'').toUpperCase() !== 'HOTSPOT' && sub.router_id && sub.username) {
       const rr = (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0];
       if (rr && ['API','REST'].includes(String(rr.integration_mode||'').toUpperCase()) && rr.is_enabled !== false) {
         const prof = resolveFupProfile(sub, d.fupMbps, d.shouldFup);

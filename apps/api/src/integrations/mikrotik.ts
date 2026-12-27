@@ -858,6 +858,89 @@ export async function mikrotikRemovePppSecret(r: RouterRow, username: string) {
  * expires or is terminated, so the credentials no longer exist on the router
  * at all (reactivation re-creates the secret via mikrotikSyncPppSecret).
  */
+/**
+ * Enable or disable a MikroTik /ip/hotspot/user without ever touching /ppp/secret.
+ * When disabling, active /ip/hotspot/active sessions for that username are dropped.
+ */
+export async function mikrotikSetHotspotUserDisabled(r: RouterRow, username: string, disabled: boolean) {
+  const mode = String(r.integration_mode || 'API').toUpperCase();
+  const uname = String(username || '').trim();
+  if (!uname) return { ok: false, skipped: true, reason: 'no username' };
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    let activeRemoved = 0;
+    if (disabled) {
+      const actives: any[] = await restFetch(o, `/ip/hotspot/active?user=${encodeURIComponent(uname)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ip/hotspot/active?user=${encodeURIComponent(uname)}`); throw e; }) as any;
+      for (const a of (Array.isArray(actives) ? actives : [])) {
+        const id = a?.['.id'] || a?.id;
+        if (!id) continue;
+        try { await restSend(o, 'DELETE', `/ip/hotspot/active/${id}`).catch(async (e) => { if (o.scheme === 'https') return restSendHttps(o, 'DELETE', `/ip/hotspot/active/${id}`); throw e; }); activeRemoved++; } catch {}
+      }
+    }
+    const users: any[] = await restFetch(o, `/ip/hotspot/user?name=${encodeURIComponent(uname)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ip/hotspot/user?name=${encodeURIComponent(uname)}`); throw e; }) as any;
+    if (!Array.isArray(users) || !users.length) {
+      return { ok: true, mode: 'REST', action: 'not_found', disabled, ...(disabled ? { active_removed: activeRemoved } : {}) };
+    }
+    const id = users[0]['.id'] || users[0].id;
+    await restSend(o, 'PATCH', `/ip/hotspot/user/${id}`, { disabled: disabled ? 'true' : 'false' }).catch(async (e) => { if (o.scheme === 'https') return restSendHttps(o, 'PATCH', `/ip/hotspot/user/${id}`, { disabled: disabled ? 'true' : 'false' }); throw e; });
+    return { ok: true, mode: 'REST', action: 'updated', disabled, ...(disabled ? { active_removed: activeRemoved } : {}) };
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let __ok = true;
+  try {
+    let activeRemoved = 0;
+    if (disabled) {
+      const actives: any[] = await rosPrint(api, '/ip/hotspot/active/print');
+      for (const m of (actives || []).filter((x: any) => String(x.user || x.name || '') === uname)) {
+        try { await api.write('/ip/hotspot/active/remove', [`=.id=${m['.id']}`]); activeRemoved++; } catch {}
+      }
+    }
+    const users: any[] = await rosPrint(api, '/ip/hotspot/user/print');
+    const existing = (users || []).find((x: any) => String(x.name || '') === uname);
+    if (!existing) {
+      return { ok: true, mode: 'API', action: 'not_found', disabled, ...(disabled ? { active_removed: activeRemoved } : {}) };
+    }
+    await api.write('/ip/hotspot/user/set', [`=.id=${existing['.id']}`, `=disabled=${disabled ? 'yes' : 'no'}`]);
+    return { ok: true, mode: 'API', action: 'updated', disabled, ...(disabled ? { active_removed: activeRemoved } : {}) };
+  } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+}
+
+/**
+ * Remove a stray /ppp/secret ONLY when it unmistakably matches an auto-walled
+ * secret that older IzanDesk code mistakenly created for a HOTSPOT subscriber:
+ * exact username + profile='izn-walled-garden' + comment='IzanDesk:<clientCode>'.
+ */
+export async function mikrotikCleanupBogusHotspotPppSecret(r: RouterRow, username: string, clientCode: string) {
+  const mode = String(r.integration_mode || 'API').toUpperCase();
+  const uname = String(username || '').trim();
+  const code = String(clientCode || '').trim();
+  if (!uname || !code) return { ok: true, skipped: true, reason: 'missing username or client_code' };
+  const expectedComment = `IzanDesk:${code}`;
+  const isBogus = (s: any) =>
+    String(s?.name || '') === uname &&
+    String(s?.profile || '') === 'izn-walled-garden' &&
+    String(s?.comment || '') === expectedComment;
+
+  if (mode === 'REST') {
+    const o = rosOpts(r, 'REST') as any;
+    const secrets: any[] = await restFetch(o, `/ppp/secret?name=${encodeURIComponent(uname)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ppp/secret?name=${encodeURIComponent(uname)}`); throw e; }) as any;
+    const match = (Array.isArray(secrets) ? secrets : []).find(isBogus);
+    if (!match) return { ok: true, mode: 'REST', removed: false };
+    const id = match['.id'] || match.id;
+    await restSend(o, 'DELETE', `/ppp/secret/${id}`).catch(async (e) => { if (o.scheme === 'https') return restSendHttps(o, 'DELETE', `/ppp/secret/${id}`); throw e; });
+    return { ok: true, mode: 'REST', removed: true, id };
+  }
+  const api = await acquireMikrotikApi(r, 'API');
+  let __ok = true;
+  try {
+    const secrets: any[] = await rosPrint(api, '/ppp/secret/print');
+    const match = (secrets || []).find(isBogus);
+    if (!match) return { ok: true, mode: 'API', removed: false };
+    await api.write('/ppp/secret/remove', [`=.id=${match['.id']}`]);
+    return { ok: true, mode: 'API', removed: true, id: match['.id'] };
+  } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
+}
+
 export async function mikrotikPurgePppUser(r: RouterRow, username: string) {
   const mode = String(r.integration_mode || 'API').toUpperCase();
   const uname = String(username || '').trim();
@@ -988,6 +1071,7 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
     } catch { /* keep hostname */ }
   }
 
+  const portalIpValid = ipv4.test(portalIp);
   const results: any = { ok: true, mode, addressList: list, portalUrl, portalHost, portalIp, portalPort, steps: {} };
 
   const ensureRest = async (o:any) => {
@@ -1000,30 +1084,35 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
       results.steps.dns = { ok: true };
     } catch (e:any) { results.steps.dns = { ok:false, error:e.message }; }
     // 2) allow access to portal host (dst-nat accept + forward accept, ordered above drop-other)
-    try {
-      const nat1: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':allow-portal')}`) as any;
-      if (!Array.isArray(nat1) || !nat1.length) {
-        await restSend(o, 'PUT', '/ip/firewall/nat', { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80,443', 'dst-address': portalIp, action: 'accept', comment: commentTag + ':allow-portal' });
-      }
-      const fwf1: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':portal-fw')}`) as any;
-      if (!Array.isArray(fwf1) || !fwf1.length) {
-        // RouterOS `filter/add` has no `place` parameter; add then move above drop-other.
-        await restSend(o, 'PUT', '/ip/firewall/filter', { chain: 'forward', 'src-address-list': list, 'dst-address': portalIp, protocol: 'tcp', 'dst-port': '80,443', action: 'accept', comment: commentTag + ':portal-fw' } as any);
-      }
-      results.steps.allowPortal = { ok: true, portal_ip: portalIp };
-    } catch (e:any) { results.steps.allowPortal = { ok:false, error:e.message }; }
-    // 3) redirect HTTP to portal
-    try {
-      const nat2: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':redirect-http')}`) as any;
-      const body:any = { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80', action: 'dst-nat', 'to-addresses': portalIp, 'to-ports': '80', comment: commentTag + ':redirect-http' };
-      if (Array.isArray(nat2) && nat2.length) {
-        await restSend(o, 'PATCH', `/ip/firewall/nat/${nat2[0]['.id']||nat2[0].id}`, body);
-        results.steps.redirect = { ok: true, action: 'updated' };
-      } else {
-        await restSend(o, 'PUT', '/ip/firewall/nat', body);
-        results.steps.redirect = { ok: true, action: 'created' };
-      }
-    } catch (e:any) { results.steps.redirect = { ok:false, error:e.message }; }
+    if (!portalIpValid) {
+      results.steps.allowPortal = { ok: false, skipped: true, error: `portal host "${portalHost}" did not resolve to an IPv4 address` };
+      results.steps.redirect = { ok: false, skipped: true, error: `portal host "${portalHost}" did not resolve to an IPv4 address` };
+    } else {
+      try {
+        const nat1: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':allow-portal')}`) as any;
+        if (!Array.isArray(nat1) || !nat1.length) {
+          await restSend(o, 'PUT', '/ip/firewall/nat', { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80,443', 'dst-address': portalIp, action: 'accept', comment: commentTag + ':allow-portal' });
+        }
+        const fwf1: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':portal-fw')}`) as any;
+        if (!Array.isArray(fwf1) || !fwf1.length) {
+          // RouterOS `filter/add` has no `place` parameter; add then move above drop-other.
+          await restSend(o, 'PUT', '/ip/firewall/filter', { chain: 'forward', 'src-address-list': list, 'dst-address': portalIp, protocol: 'tcp', 'dst-port': '80,443', action: 'accept', comment: commentTag + ':portal-fw' } as any);
+        }
+        results.steps.allowPortal = { ok: true, portal_ip: portalIp };
+      } catch (e:any) { results.steps.allowPortal = { ok:false, error:e.message }; }
+      // 3) redirect HTTP to portal
+      try {
+        const nat2: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':redirect-http')}`) as any;
+        const body:any = { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80', action: 'dst-nat', 'to-addresses': portalIp, 'to-ports': '80', comment: commentTag + ':redirect-http' };
+        if (Array.isArray(nat2) && nat2.length) {
+          await restSend(o, 'PATCH', `/ip/firewall/nat/${nat2[0]['.id']||nat2[0].id}`, body);
+          results.steps.redirect = { ok: true, action: 'updated' };
+        } else {
+          await restSend(o, 'PUT', '/ip/firewall/nat', body);
+          results.steps.redirect = { ok: true, action: 'created' };
+        }
+      } catch (e:any) { results.steps.redirect = { ok:false, error:e.message }; }
+    }
     // 4) optional drop other forwarded traffic for walled users (keeps isolation strong)
     try {
       const fwd: any[] = await restFetch(o, `/ip/firewall/filter?comment=${encodeURIComponent(commentTag + ':drop-other')}`) as any;
@@ -1081,26 +1170,32 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
         results.steps.dns = { ok:true };
       } catch(e:any){ results.steps.dns={ok:false,error:e.message}; }
       // allow portal host (dst-nat accept + forward accept, ordered above drop-other)
-      try {
-        const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':allow-portal');
-        if (!ex) await api.write('/ip/firewall/nat/add', [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80,443`,`=dst-address=${portalIp}`,`=action=accept`,`=comment=${commentTag}:allow-portal`]);
-        // RouterOS `filter/add` has no `place` parameter; add then explicitly
-        // `move` above `drop-other`. Do NOT swallow errors — surface them.
-        const fw = await safe('/ip/firewall/filter/print') as any[]; const exf = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':portal-fw');
-        if (!exf) {
-          const added: any = await api.write('/ip/firewall/filter/add', [`=chain=forward`,`=src-address-list=${list}`,`=dst-address=${portalIp}`,`=protocol=tcp`,`=dst-port=80,443`,`=action=accept`,`=comment=${commentTag}:portal-fw`]);
-          results.steps.portalFw = { ok:true, action:'added', id: String(added?.[0]?.ret || added?.[0]?.['.id'] || '') || undefined };
-        } else { results.steps.portalFw = { ok:true, action:'exists', id: String(exf['.id']||'') || undefined }; }
-        results.steps.allowPortal = { ok:true, portal_ip: portalIp };
-      } catch(e:any){ results.steps.allowPortal={ok:false,error:e.message}; results.steps.portalFw={ok:false,error:e.message}; }
-      // redirect http
-      try {
-        const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':redirect-http');
-        const params = [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80`,`=action=dst-nat`,`=to-addresses=${portalIp}`,`=to-ports=80`,`=comment=${commentTag}:redirect-http`];
-        if (ex) await api.write('/ip/firewall/nat/set', [`=.id=${ex['.id']}`, ...params.slice(0)]);
-        else await api.write('/ip/firewall/nat/add', params);
-        results.steps.redirect = { ok:true, action: ex?'updated':'created' };
-      } catch(e:any){ results.steps.redirect={ok:false,error:e.message}; }
+      if (!portalIpValid) {
+        results.steps.allowPortal = { ok: false, skipped: true, error: `portal host "${portalHost}" did not resolve to an IPv4 address` };
+        results.steps.portalFw = { ok: false, skipped: true, error: `portal host "${portalHost}" did not resolve to an IPv4 address` };
+        results.steps.redirect = { ok: false, skipped: true, error: `portal host "${portalHost}" did not resolve to an IPv4 address` };
+      } else {
+        try {
+          const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':allow-portal');
+          if (!ex) await api.write('/ip/firewall/nat/add', [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80,443`,`=dst-address=${portalIp}`,`=action=accept`,`=comment=${commentTag}:allow-portal`]);
+          // RouterOS `filter/add` has no `place` parameter; add then explicitly
+          // `move` above `drop-other`. Do NOT swallow errors — surface them.
+          const fw = await safe('/ip/firewall/filter/print') as any[]; const exf = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':portal-fw');
+          if (!exf) {
+            const added: any = await api.write('/ip/firewall/filter/add', [`=chain=forward`,`=src-address-list=${list}`,`=dst-address=${portalIp}`,`=protocol=tcp`,`=dst-port=80,443`,`=action=accept`,`=comment=${commentTag}:portal-fw`]);
+            results.steps.portalFw = { ok:true, action:'added', id: String(added?.[0]?.ret || added?.[0]?.['.id'] || '') || undefined };
+          } else { results.steps.portalFw = { ok:true, action:'exists', id: String(exf['.id']||'') || undefined }; }
+          results.steps.allowPortal = { ok:true, portal_ip: portalIp };
+        } catch(e:any){ results.steps.allowPortal={ok:false,error:e.message}; results.steps.portalFw={ok:false,error:e.message}; }
+        // redirect http
+        try {
+          const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':redirect-http');
+          const params = [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80`,`=action=dst-nat`,`=to-addresses=${portalIp}`,`=to-ports=80`,`=comment=${commentTag}:redirect-http`];
+          if (ex) await api.write('/ip/firewall/nat/set', [`=.id=${ex['.id']}`, ...params.slice(0)]);
+          else await api.write('/ip/firewall/nat/add', params);
+          results.steps.redirect = { ok:true, action: ex?'updated':'created' };
+        } catch(e:any){ results.steps.redirect={ok:false,error:e.message}; }
+      }
       // drop other
       try {
         const fw = await safe('/ip/firewall/filter/print') as any[]; const ex = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':drop-other');

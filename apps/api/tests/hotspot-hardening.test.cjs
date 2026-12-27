@@ -250,6 +250,78 @@ async function testCompleteFailClosedTests() {
   }
 }
 
+async function hotspotProvisioningRegressionTests() {
+  const mikrotik = require('../dist/integrations/mikrotik.js');
+  const radius = require('../dist/integrations/radius.js');
+  const origSyncPpp = mikrotik.mikrotikSyncPppSecret;
+  const origEnsureWg = mikrotik.mikrotikEnsureWalledGarden;
+  const origRedirect = mikrotik.mikrotikProvisionWalledGardenRedirect;
+  const origHsDisable = mikrotik.mikrotikSetHotspotUserDisabled;
+  const origCleanup = mikrotik.mikrotikCleanupBogusHotspotPppSecret;
+  const origRadiusSync = radius.syncSubscriberToRadiusDb;
+
+  const events = [];
+  mikrotik.mikrotikSyncPppSecret = async () => { events.push('syncPpp'); return { ok: true }; };
+  mikrotik.mikrotikEnsureWalledGarden = async () => { events.push('ensureWg'); return { ok: true }; };
+  mikrotik.mikrotikProvisionWalledGardenRedirect = async () => { events.push('redirect'); return { ok: true }; };
+  mikrotik.mikrotikSetHotspotUserDisabled = async (_r, u, d) => { events.push(`hsDisable:${u}:${d}`); return { ok: true, mode: 'API', action: 'updated', disabled: d, active_removed: 0 }; };
+  mikrotik.mikrotikCleanupBogusHotspotPppSecret = async (_r, u, c) => { events.push(`cleanup:${u}:${c}`); return { ok: true, mode: 'API', removed: true }; };
+  radius.syncSubscriberToRadiusDb = async (_s, opts) => { events.push(`radius:wg=${!!opts?.walledGarden}`); return { ok: true }; };
+
+  const billing = require('../dist/integrations/billing.js');
+  const hsRow = {
+    id: 'hs-1', client_code: 'NUX-00209', full_name: 'Mim khatun', username: '01893091723',
+    connection_type: 'HOTSPOT', provisioning_mode: 'ROUTER', router_id: 'r-1',
+    package_name: 'hs888', package_profile_name: 'hs888', status: 'EXPIRED',
+    suspension_stage: 'WALLED_GARDEN', walled_garden: true, suspension_source: 'POLICY',
+    expiry_date: '2026-12-23', current_due: '0', auto_suspend_enabled: true,
+    router_row_id: 'r-1', router_name: 'RB1100AHx4', router_host: '172.27.0.1',
+    router_integration_mode: 'API', router_enabled: true,
+  };
+  const calls = [];
+  const origQuery = db.pool.query;
+  db.pool.query = async (sql, params) => {
+    const s = String(sql).replace(/\s+/g, ' ').trim();
+    calls.push({ sql: s, params: params || [] });
+    if (s.includes('FROM billing_policies')) return { rows: [{ grace_days: 7, warning_days: 3, auto_suspend: true, isolate_on_suspend: true, enable_walled_garden: true }] };
+    if (s.includes('LEFT JOIN subscriber_billing_settings')) return { rows: [hsRow] };
+    if (s.includes('SELECT * FROM subscribers WHERE id=$1')) return { rows: [hsRow] };
+    if (s.includes('FROM subscribers s LEFT JOIN bandwidth_packages bp')) return { rows: [hsRow] };
+    if (s.includes('current_earliest_due')) return { rows: [{ ...hsRow, current_earliest_due: null }] };
+    if (s.includes('SELECT value FROM app_settings') || s.includes('FROM app_settings')) return { rows: [] };
+    return { rows: [] };
+  };
+  try {
+    const applied = await billing.applyProvisioningState('hs-1', {
+      status: 'EXPIRED', stage: 'WALLED_GARDEN', walled_garden: true, reason: 'test',
+    });
+    check('hotspot apply: never calls mikrotikSyncPppSecret', !events.includes('syncPpp'));
+    check('hotspot apply: never calls mikrotikEnsureWalledGarden', !events.includes('ensureWg'));
+    check('hotspot apply: never calls mikrotikProvisionWalledGardenRedirect', !events.includes('redirect'));
+    check('hotspot apply: disables hotspot user on router', events.includes('hsDisable:01893091723:true'));
+    check('hotspot apply: cleans up bogus auto-walled PPP secret', events.includes('cleanup:01893091723:NUX-00209'));
+    check('hotspot apply: radius sync receives walledGarden=false', events.includes('radius:wg=false'));
+    const upd = calls.find((c) => c.sql.startsWith('UPDATE subscribers SET') && c.sql.includes('suspension_stage'));
+    check('hotspot apply: coerces stage to ISOLATED and walled_garden to false', !!upd && upd.params.includes('ISOLATED') && upd.params.includes(false));
+    check('hotspot apply: returns stale_ppp_cleanup result', applied?.results?.stale_ppp_cleanup?.removed === true);
+
+    events.length = 0;
+    const sweep = await billing.evaluateDuePolicies();
+    const act = (sweep.actions || []).find((a) => a.subscriber_id === 'hs-1');
+    check('hotspot sweep: self-heals stuck WALLED_GARDEN to ISOLATED', !!act && act.targetStage === 'ISOLATED' && act.walled_garden === false);
+    check('hotspot sweep: never calls mikrotikSyncPppSecret', !events.includes('syncPpp'));
+    check('hotspot sweep: disables hotspot user', events.includes('hsDisable:01893091723:true'));
+  } finally {
+    db.pool.query = origQuery;
+    mikrotik.mikrotikSyncPppSecret = origSyncPpp;
+    mikrotik.mikrotikEnsureWalledGarden = origEnsureWg;
+    mikrotik.mikrotikProvisionWalledGardenRedirect = origRedirect;
+    mikrotik.mikrotikSetHotspotUserDisabled = origHsDisable;
+    mikrotik.mikrotikCleanupBogusHotspotPppSecret = origCleanup;
+    radius.syncSubscriberToRadiusDb = origRadiusSync;
+  }
+}
+
 (async () => {
   legacyParserTests();
   await radiusTests();
@@ -258,6 +330,7 @@ async function testCompleteFailClosedTests() {
   packageHelpersTests();
   await sweepTests();
   await testCompleteFailClosedTests();
+  await hotspotProvisioningRegressionTests();
   console.log(`hotspot-hardening: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
