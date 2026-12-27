@@ -212,7 +212,9 @@ async function collectStaticIpCandidates(router: any, dynamicRanges: string[], p
     [router.id])).rows;
   const candidates: Array<{ id: string; ip: string; pool_id: string }> = [];
   const seen = new Set<string>();
+  const excluded = String((await getCached('mikrotik.excluded_pools', '').catch(() => '')) || '').split(/[\n,]/).map(s=>s.trim().toLowerCase()).filter(Boolean);
   for (const p of pools) {
+    if (excluded.includes(String(p.name||'').toLowerCase())) continue;
     const rows = (await pool.query(`SELECT id, ip FROM ip_addresses WHERE pool_id=$1 AND status='FREE'`, [p.id])).rows;
     const eligible = rows.filter((r: any) => {
       const ip = String(r.ip || '').trim();
@@ -883,7 +885,7 @@ router.post('/sync-mikrotik', asyncHandler(async (req, res) => {
         [name, canonical, gw, routerRow.id, `Synced from MikroTik pool ${p.name} on ${routerRow.name}`, !p.disabled, p.name, poolType]);
       let row = ins.rows[0];
       if (!row) row = (await pool.query('SELECT * FROM ip_pools WHERE name=$1', [name])).rows[0];
-      if (row && parsed.size <= 65536) {
+      if (row && parsed.size <= 4096) {
         const ips: string[] = [];
         for (let n = parsed.first; n <= parsed.last; n++) { const ip = intToIpv4(n); if (gw && ip === gw) continue; ips.push(ip); }
         for (let j = 0; j < ips.length; j += 500) {
@@ -891,6 +893,8 @@ router.post('/sync-mikrotik', asyncHandler(async (req, res) => {
           const vals = chunk.map((_, k) => `($1,$${k + 2},'FREE','MIKROTIK_SYNC')`).join(',');
           await pool.query(`INSERT INTO ip_addresses(pool_id,ip,status,source) VALUES ${vals} ON CONFLICT (pool_id, ip) DO NOTHING`, [row.id, ...chunk]);
         }
+      } else if (row) {
+        await pool.query(`UPDATE ip_pools SET meta = COALESCE(meta,'{}'::jsonb) || $2::jsonb WHERE id=$1`, [row.id, JSON.stringify({ large_range: true, size: parsed.size, note: 'Rows not auto-expanded; generate manually if needed.' })]).catch(()=>{});
       }
     }
   }
