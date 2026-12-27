@@ -82,7 +82,7 @@ export default function LocationPicker({ lat, lng, onChange }: {
         applyBasemap(m, streetsRef.current);
         const el = document.createElement('div');
         el.className = 'gis-picker-marker';
-        el.innerHTML = '<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#2563eb;border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,.45)"></div>';
+        el.innerHTML = '<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--primary);border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,.45)"></div>';
         const marker = new maplibregl.Marker({ element: el, draggable: true, anchor: 'bottom' })
           .setLngLat(hasPoint ? [Number(lng), Number(lat)] : DEFAULT_CENTER).addTo(m);
         if (!hasPoint) el.style.display = 'none';
@@ -97,11 +97,6 @@ export default function LocationPicker({ lat, lng, onChange }: {
         });
         markerRef.current = marker;
         setReady(true);
-        // No saved point yet: open at the device's current location so the
-        // operator starts from where they (or the customer) actually are.
-        if (!hasPoint) {
-          try { void (geoControl.trigger() as any)?.catch?.(() => {}); } catch {}
-        }
       });
     })();
     return () => {

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { ArrowLeft, RefreshCw, Wifi, Activity, Gauge, Globe, KeyRound, Signal, Server, AlertTriangle, Eye, EyeOff, Stethoscope, Copy, Play, Square } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Wifi, Activity, Gauge, Globe, KeyRound, Signal, Server, AlertTriangle, Stethoscope, Copy, Play, Square } from 'lucide-react';
 
 function fmtBps(bps: number) {
   const n = Number(bps || 0);
@@ -29,10 +29,11 @@ export default function SubscriberLivePage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showPass, setShowPass] = useState(false);
   const [bwHistory, setBwHistory] = useState<Array<{ t: number; rx: number; tx: number }>>([]);
   const [latencyState, setLatencyState] = useState<any>(null);
   const inFlight = useRef(false);
+  const focusFailures = useRef(0);
+  const [ticketBusy, setTicketBusy] = useState(false);
 
   // On-demand call-handling diagnostics (separate from the 5s cached live poll)
   const [diag, setDiag] = useState<any>(null);
@@ -82,12 +83,22 @@ export default function SubscriberLivePage() {
 
   const focusPoll = useCallback(async () => {
     if (!token || !id || focusInFlight.current) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     focusInFlight.current = true;
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/diagnostics/focus-poll`, { method: 'POST' }, token);
-      if (r.ok) setFocusSamples((s) => [...s.slice(-299), r]); // up to 5 min at 1s
-    } catch (e: any) { setDiagMsg(e.message || 'Focused poll failed'); }
-    finally { focusInFlight.current = false; }
+      if (r.ok) {
+        focusFailures.current = 0;
+        setFocusSamples((s) => [...s.slice(-299), r]); // up to 5 min at 1s
+      }
+    } catch (e: any) {
+      focusFailures.current += 1;
+      if (focusFailures.current === 1) setDiagMsg(e.message || 'Focused poll unavailable');
+      if (focusFailures.current >= 3) {
+        setFocusOn(false);
+        setDiagMsg((e.message || 'Focused poll unavailable') + ' — live 1s polling paused (click Resume to retry).');
+      }
+    } finally { focusInFlight.current = false; }
   }, [token, id]);
 
   useEffect(() => {
@@ -115,7 +126,8 @@ export default function SubscriberLivePage() {
   };
 
   const logTicket = async () => {
-    if (!token || !id || !diag?.evidence) return;
+    if (!token || !id || !diag?.evidence || ticketBusy) return;
+    setTicketBusy(true);
     try {
       const r = await apiFetch<any>('/api/tickets', {
         method: 'POST',
@@ -131,13 +143,18 @@ export default function SubscriberLivePage() {
       setTicketNo(r?.data?.ticket_no || null);
       setDiagMsg(r?.data?.ticket_no ? `Ticket ${r.data.ticket_no} created with evidence` : 'Ticket created');
     } catch (e: any) { setDiagMsg(e.message || 'Failed to create ticket'); }
+    finally { setTicketBusy(false); }
   };
 
   useEffect(() => {
     if (!token || !id) return;
     let cancelled = false;
     void load({ silent: true });
-    const t = setInterval(() => { if (!cancelled) void load({ silent: true }); }, 5000);
+    const t = setInterval(() => {
+      if (!cancelled && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+        void load({ silent: true });
+      }
+    }, 5000);
     return () => { cancelled = true; clearInterval(t); };
   }, [token, id, load]);
 
@@ -182,8 +199,6 @@ export default function SubscriberLivePage() {
   }, [bwHistory, focusView.view]);
 
   const liveNow = focusView.view[focusView.view.length - 1] || null;
-  const passwordValue = useMemo(() => String(sub.password || ''), [sub.password]);
-  const isHashed = passwordValue.startsWith('$2') || passwordValue.length > 40;
 
   return (
     <div className="space-y-3">
@@ -234,7 +249,7 @@ export default function SubscriberLivePage() {
             <select className="form-select !w-auto !h-8 !text-xs" value={focusWindow} onChange={(e) => setFocusWindow(Number(e.target.value))} title="Chart window">
               <option value={30}>30 s</option><option value={60}>1 min</option><option value={120}>2 min</option><option value={300}>5 min</option>
             </select>
-            <button onClick={() => setFocusOn((v) => !v)} className={`btn btn-sm ${focusOn ? 'btn-danger' : 'btn-primary'}`}>{focusOn ? <><Square className="w-3.5 h-3.5"/>Pause</> : <><Play className="w-3.5 h-3.5"/>Resume</>}</button>
+            <button onClick={() => setFocusOn((v) => { if (!v) focusFailures.current = 0; return !v; })} className={`btn btn-sm ${focusOn ? 'btn-danger' : 'btn-primary'}`}>{focusOn ? <><Square className="w-3.5 h-3.5"/>Pause</> : <><Play className="w-3.5 h-3.5"/>Resume</>}</button>
             <div className="badge badge-info font-mono">RX {fmtBps(Number(liveNow?.rx_bps ?? bw.rx_bps ?? 0))}</div>
             <div className="badge badge-primary font-mono">TX {fmtBps(Number(liveNow?.tx_bps ?? bw.tx_bps ?? 0))}</div>
           </div>
@@ -267,7 +282,7 @@ export default function SubscriberLivePage() {
             <button onClick={() => void loadDiag()} className="btn btn-outline btn-sm"><RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`}/>Refresh</button>
             <button onClick={() => void runProbe()} disabled={probing} className="btn btn-outline btn-sm"><Play className="w-3.5 h-3.5"/>{probing ? 'Probing…' : 'Probe now'}</button>
             <button onClick={() => void copyEvidence()} className="btn btn-outline btn-sm"><Copy className="w-3.5 h-3.5"/>Copy evidence</button>
-            <button onClick={() => void logTicket()} className="btn btn-outline btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>Log ticket{ticketNo ? ` (${ticketNo})` : ''}</button>
+            <button onClick={() => void logTicket()} disabled={ticketBusy || !diag?.evidence} className="btn btn-outline btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>{ticketBusy ? 'Creating…' : `Log ticket${ticketNo ? ` (${ticketNo})` : ''}`}</button>
           </div>
         </div>
         {diagMsg && <div className="alert alert-warning">
@@ -341,14 +356,7 @@ export default function SubscriberLivePage() {
           <h2 className="font-bold flex items-center gap-2"><KeyRound className="w-4 h-4 text-primary"/>Account & Connection</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             <Info label="Username" value={sub.username || '-'} mono />
-            <div>
-              <div className="text-xs text-muted-foreground mb-1 flex items-center justify-between">
-                <span>Password (stored)</span>
-                <button onClick={()=>setShowPass(s=>!s)} className="btn btn-outline btn-sm">{showPass ? <><EyeOff className="w-3 h-3"/>Hide</> : <><Eye className="w-3 h-3"/>Show</>}</button>
-              </div>
-              <div className="font-mono text-xs p-2 rounded-lg bg-muted/30 border border-border break-all">{showPass ? (passwordValue || '-') : (passwordValue ? '••••••••••••' : '-')}</div>
-              {isHashed && showPass && <div className="text-[11px] text-warning mt-1">Stored as hash (plain text not available). PPPoE provisioning may require re-setting a known password.</div>}
-            </div>
+            <Info label="Credentials" value="Protected (never exposed in live API)" />
             <Info label="IP Address" value={bw.ip_address || sub.ip_address || '-'} mono />
             <Info label="MAC Address" value={bw.mac_address || sub.mac_address || '-'} mono />
             <Info label="Connection Type" value={sub.connection_type || '-'} />

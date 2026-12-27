@@ -46,7 +46,7 @@ const EXTRA_DETAIL_FIELDS: [string, string][] = [
   ['Cable Serial', 'cable_serial_no'], ['Cable Length', 'cable_length'], ['Cable Info', 'cable_info'],
   ['ONU Info', 'onu_info'], ['ONU Owner', 'onu_owner'], ['Established By', 'connection_established_by'],
   ['IPv6 Address', 'ipv6_address'], ['IPv6 Prefix', 'ipv6_prefix'],
-  ['Old Expiry', 'old_expiry_date'], ['Excess Amount', 'excess_amount'],
+  ['Old Expiry', 'old_expiry_date'],
   ['Expiry Date', 'expiry_date'], ['Price Override', 'price_override'],
   ['Custom Package Note', 'custom_package_note'], ['Branch', 'branch_name'],
 ];
@@ -152,8 +152,9 @@ interface SubscriberFormWizardProps {
 export function SubscriberFormWizard({
   initial, lockedResellerId, lockedResellerName, onSaved, onCancel, token: tokenProp, showExtraFields = false, onRefresh,
 }: SubscriberFormWizardProps) {
-  const { token: ctxToken } = useAuth();
+  const { token: ctxToken, user } = useAuth();
   const token = tokenProp ?? ctxToken;
+  const isRestrictedRole = !!lockedResellerId || ['RESELLER', 'TECHNICIAN'].includes(String(user?.role || ''));
   const activeSteps = showExtraFields
     ? [...BASE_STEPS, { id: 5, title: 'Additional Details', desc: 'SRZone parity fields' }]
     : BASE_STEPS;
@@ -253,14 +254,14 @@ export function SubscriberFormWizard({
       ['/api/topology/areas', (d: any[]) => setAreas(d)],
       ['/api/topology/zones', (d: any[]) => setZones(d)],
       ['/api/topology/boxes', (d: any[]) => setBoxes(d)],
-      // Staff-only catalogues: a reseller token is denied these and the 403s
+      // Staff-only catalogues: restricted roles are denied these and the 403s
       // would otherwise surface as a noisy "could not load" banner.
-      ...(lockedResellerId ? [] : [
+      ...(isRestrictedRole ? [] : [
         ['/api/network/routers', (d: any[]) => setRouters(d)] as [string, (d: any[]) => void],
         ['/api/resellers', (d: any[]) => setResellers(d)] as [string, (d: any[]) => void],
       ]),
       ['/api/subscribers/packages/catalog', (d: any[]) => setPackages(d)],
-      ...(lockedResellerId ? [] : [
+      ...(isRestrictedRole ? [] : [
         ['/api/billing/tax-profiles', (d: any[]) => setTaxProfiles(d)] as [string, (d: any[]) => void],
       ]),
     ];
@@ -272,7 +273,7 @@ export function SubscriberFormWizard({
     });
     if (failed.length) setRefDataError(`Could not load: ${failed.join(', ')}. You can retry or continue with available data.`);
     setRefDataLoading(false);
-  }, [token, lockedResellerId]);
+  }, [token, isRestrictedRole]);
 
   useEffect(() => { loadRefData(); }, [loadRefData]);
 
@@ -302,7 +303,8 @@ export function SubscriberFormWizard({
     if (!isDirty && !bulkNames) return;
     const timer = setTimeout(() => {
       try {
-        const { password, ...safe } = form;
+        const safe = { ...form };
+        delete safe.password;
         window.localStorage.setItem(draftKey, JSON.stringify(safe));
       } catch { /* storage full / disabled */ }
     }, 700);
@@ -311,10 +313,14 @@ export function SubscriberFormWizard({
 
   useEffect(() => { if (lockedResellerId) setForm((f: any) => ({ ...f, reseller_id: lockedResellerId })); }, [lockedResellerId]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') requestClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (quickAdd) { setQuickAdd(null); setQuickName(''); return; }
+      requestClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [requestClose]);
+  }, [requestClose, quickAdd]);
   useEffect(() => {
     const root = modalRef.current;
     if (!root) return;
@@ -592,7 +598,6 @@ export function SubscriberFormWizard({
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.email = 'Invalid email address';
       if (phone && !/^\+?[0-9\s\-()]{7,20}$/.test(phone)) errs.phone = 'Invalid phone number';
       if (phone && phoneCheck.available === false) errs.phone = phoneCheck.message || 'Phone number already in use';
-      if (!String(form.nid_number || '').trim() && false) errs.nid_number = 'NID is required';
     }
     if (s === 2 || targetStep === undefined) {
       if (form.provisioning_mode === 'ROUTER' && !form.router_id) errs.router_id = 'Select a router or use RADIUS mode';
@@ -767,7 +772,13 @@ export function SubscriberFormWizard({
     refresh();
     if (createAnother && !initial?.id) {
       resetForAnother();
+      const warnings = [
+        extras.kycError ? `KYC: ${extras.kycError}` : '',
+        extras.equipmentError ? `Equipment: ${extras.equipmentError}` : '',
+        extras.orderError ? `Install order: ${extras.orderError}` : '',
+      ].filter(Boolean);
       setSaveMsg(`Created ${result?.client_code || result?.username || 'subscriber'} — form reset for the next one.`);
+      if (warnings.length) setError(`Saved with follow-up warning(s) — ${warnings.join(' · ')}`);
       return;
     }
     if (initial?.id) { onSaved(result); return; }
@@ -982,7 +993,7 @@ export function SubscriberFormWizard({
           <div className="mx-3 sm:mx-5 mt-3 alert alert-warning flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs inline-flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" />{t('draftFound')}</span>
             <div className="flex gap-2">
-              <button onClick={() => { setForm((f: any) => ({ ...f, ...draft })); initialSnapshot.current = JSON.stringify({ ...form, ...draft }); setDraft(null); }} className="btn btn-outline btn-sm">{t('restore')}</button>
+              <button onClick={() => { setForm((f: any) => ({ ...f, ...draft })); setDraft(null); }} className="btn btn-outline btn-sm">{t('restore')}</button>
               <button onClick={() => { setDraft(null); try { window.localStorage.removeItem(draftKey); } catch {} }} className="btn btn-outline btn-sm">{t('discardDraft')}</button>
             </div>
           </div>
@@ -1013,7 +1024,19 @@ export function SubscriberFormWizard({
                   <Input label="Full Name" required name="full_name" value={form.full_name} error={fieldErrors.full_name} onChange={v => setField('full_name', v)} autoComplete="name" />
                   <Select label="Subscriber Type" value={form.subscriber_type} onChange={v => setField('subscriber_type', v)} options={['HOME', 'CORPORATE']} />
                   {initial?.id ? (
-                    <Select label="Status" value={form.status} disabled={false} error={fieldErrors.status} onChange={v => setField('status', v)} options={['PENDING', 'ACTIVE', 'SUSPENDED', 'EXPIRED', 'TERMINATED']} />
+                    <Select
+                      label="Status"
+                      value={form.status}
+                      disabled={false}
+                      error={fieldErrors.status}
+                      onChange={v => setField('status', v)}
+                      hint={['EXPIRED', 'SUSPENDED', 'TERMINATED', 'LEFT'].includes(String(initial.status || '').toUpperCase()) ? 'Blocked accounts reactivate via Renew / Reactivate / Undo Left.' : undefined}
+                      options={[
+                        ...(!['EXPIRED', 'SUSPENDED', 'TERMINATED', 'LEFT'].includes(String(initial.status || '').toUpperCase()) ? ['PENDING', 'ACTIVE'] : []),
+                        'SUSPENDED', 'EXPIRED', 'TERMINATED',
+                        ...(String(initial.status || '').toUpperCase() === 'LEFT' ? ['LEFT'] : []),
+                      ]}
+                    />
                   ) : (
                     <div className="p-3 rounded-xl border border-border bg-muted/30">
                       <div className="text-xs font-semibold text-muted-foreground mb-1">Status</div>
@@ -1085,7 +1108,7 @@ export function SubscriberFormWizard({
                   </div>
                   <Input
                     label={String(form.connection_type || '').toUpperCase() === 'PPPOE' ? `PPPoE/Access Password ${initial ? '' : '*'}`.trim() : 'Access Password'}
-                    required={mode === 'single' && !initial?.id}
+                    required={mode === 'single' && !initial?.id && String(form.connection_type || '').toUpperCase() === 'PPPOE'}
                     name="password"
                     value={form.password || ''}
                     error={fieldErrors.password}
@@ -1139,6 +1162,7 @@ export function SubscriberFormWizard({
                 <div className="flex flex-wrap gap-4 pt-1 text-sm">
                   <label className="flex items-center gap-2"><input type="checkbox" checked={form.auto_suspend_enabled !== false} onChange={e => setField('auto_suspend_enabled', e.target.checked)} /> Auto-suspend on non-payment</label>
                   <label className="flex items-center gap-2"><input type="checkbox" checked={!!form.auto_pay_enabled} onChange={e => setField('auto_pay_enabled', e.target.checked)} /> Auto-pay / advance credit</label>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={!!form.auto_renew} onChange={e => setField('auto_renew', e.target.checked)} /> Auto-renew</label>
                 </div>
                 {!lockedResellerId && (
                   <button type="button" onClick={() => { setQuickAdd('package'); setQuickName(''); setQuickExtra({ down: form.bandwidth_mbps ? String(form.bandwidth_mbps) : '', up: form.bandwidth_mbps ? String(form.bandwidth_mbps) : '', price: form.monthly_bill ? String(form.monthly_bill) : '' }); }} className="text-[11px] text-primary inline-flex items-center gap-1"><Plus className="w-3 h-3" />{t('quickAdd')} New package</button>
@@ -1170,8 +1194,22 @@ export function SubscriberFormWizard({
                   <Input label="Serial number" value={equip.serial} onChange={v => setEquip(e => ({ ...e, serial: v }))} placeholder="e.g. ONU serial / CPE S/N" />
                   <Input label="MAC (optional)" value={equip.mac} onChange={v => setEquip(e => ({ ...e, mac: v }))} />
                 </div>
-                <div className="text-[11px] text-muted-foreground">Assigned to the subscriber after save and recorded in equipment/inventory. Leave serial blank to skip.</div>
+                <div className="text-[11px] text-muted-foreground">{mode === 'bulk' ? 'Skipped in Bulk / MDU mode — assign equipment per subscriber after save.' : 'Assigned to the subscriber after save and recorded in equipment/inventory. Leave serial blank to skip.'}</div>
               </div>
+
+              {mode === 'single' && (
+                <div className={sectionCls}>
+                  <div className={sectionTitle}>{t('kyc')}</div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                    <Select label="Document type" value={kycDocType} onChange={setKycDocType} options={KYC_DOC_TYPES} />
+                    <label className="block md:col-span-2">
+                      <div className="form-label">File (PNG, JPEG, WebP, GIF, or PDF)</div>
+                      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" className="text-xs w-full" onChange={e => setKycFile(e.target.files?.[0] || null)} />
+                    </label>
+                  </div>
+                  {kycFile && <div className="text-[11px] text-muted-foreground">Ready to upload: <b>{kycFile.name}</b></div>}
+                </div>
+              )}
 
               <label className="flex items-center gap-2 text-sm p-3 rounded-xl border border-border bg-muted/20">
                 <input type="checkbox" checked={createInstallOrder} onChange={e => setCreateInstallOrder(e.target.checked)} />
@@ -1299,12 +1337,12 @@ export function SubscriberFormWizard({
           {showExtraFields && step === 5 && (
             <div className="space-y-4">
               <div className="text-xs text-muted-foreground p-3 rounded-xl border border-border bg-muted/20">
-                These are the partner-portal fields from the subscriber record. Values already captured in the previous steps (name, address, IPv4/MAC, package) are edited there.
+                These are the partner-portal fields from the subscriber record. Values already captured in the previous steps (name, address, IPv4/MAC, package) are edited there. Advance credit (excess amount) is managed only through payment/refund flows.
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {EXTRA_DETAIL_FIELDS.map(([label, key]) => (
                   <Input key={key} label={label} value={form[key] ?? ''}
-                    type={key === 'old_expiry_date' || key === 'expiry_date' ? 'date' : key === 'excess_amount' || key === 'price_override' ? 'number' : 'text'}
+                    type={key === 'old_expiry_date' || key === 'expiry_date' ? 'date' : key === 'price_override' ? 'number' : 'text'}
                     onChange={v => setForm((f: any) => ({ ...f, [key]: v }))} />
                 ))}
               </div>

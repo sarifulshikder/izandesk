@@ -45,6 +45,7 @@ export default function Subscriber360Page() {
   const [ipamAssign, setIpamAssign] = useState({ pool_id: '', ip: '' });
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
   // recharge & activate (created-EXPIRED / expired)
   const [rechargeBusy, setRechargeBusy] = useState(false);
   const [rechargeMsg, setRechargeMsg] = useState<string | null>(null);
@@ -80,30 +81,22 @@ export default function Subscriber360Page() {
         setExpiryEdit((prev)=>prev || `${String(sub.expiry_date).slice(0,10)}T23:59`);
       }
       try { const lg = await apiFetch<any>(`/api/subscribers/${id}/ledger`, {}, token); setLedger(lg?.data || null); } catch { setLedger(null); }
-      // Best-effort ONU enrichment: prefer explicit subscriber link, then equipment ONU ID/MAC/serial, then exact username.
+      // Use subscriber-scoped live payload (ping=0) instead of downloading the full /api/olt/onus catalog.
       try {
-        const onuList = await apiFetch<any>('/api/olt/onus', {}, token).catch(()=>({data:[]}));
-        const all = Array.isArray(onuList?.data) ? onuList.data : [];
-        const wantedIds = new Set(eqRows.map((e:any)=>String(e.onu_id||'')).filter(Boolean));
-        const wantedMacs = new Set(eqRows.map((e:any)=>String(e.mac_address||'').toLowerCase()).filter(Boolean));
-        const wantedSerials = new Set(eqRows.map((e:any)=>String(e.serial_number||'').toLowerCase()).filter(Boolean));
-        const uname = String(sub?.username || '').toLowerCase();
-        const matched = all.filter((o:any) =>
-          String(o.subscriber_id || '') === String(id) ||
-          wantedIds.has(String(o.id||'')) ||
-          (o.mac_address && wantedMacs.has(String(o.mac_address).toLowerCase())) ||
-          (o.serial_number && wantedSerials.has(String(o.serial_number).toLowerCase())) ||
-          (uname && String(o.name||'').toLowerCase() === uname)
-        );
-        const uniq = new Map<string, any>();
-        for (const o of matched) uniq.set(String(o.id), o);
-        setOnuRows([...uniq.values()]);
+        const live = await apiFetch<any>(`/api/subscribers/${id}/live?ping=0`, {}, token).catch(()=>null);
+        setOnuRows(Array.isArray(live?.onu?.linked) ? live.onu.linked : []);
       } catch { setOnuRows([]); }
     } catch (e: any) { setErr(e.message || 'Failed to load subscriber'); }
     finally { setLoading(false); }
   }, [token, id]);
+  const loadIpamPools = useCallback(async () => {
+    if (!token) return;
+    try { const r = await apiFetch<any>('/api/ipam/pools', {}, token); setIpamPools(r.data || []); } catch {}
+    if (id) { try { const r = await apiFetch<any>(`/api/ipam/subscriber/${id}`, {}, token); setIpamRows(r.data || []); } catch {} }
+  }, [token, id]);
+
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void loadIpamPools(); }, [token, id]);
+  useEffect(() => { void loadIpamPools(); }, [loadIpamPools]);
   useEffect(() => {
     if (!d?.id) return;
     if (String(d.connection_type || '').toUpperCase() !== 'PPPOE') return;
@@ -112,34 +105,27 @@ export default function Subscriber360Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d?.id, d?.connection_type, d?.router_id, d?.username]);
 
-  const loadIpamPools = async () => {
-    if (!token) return;
-    try { const r = await apiFetch<any>('/api/ipam/pools', {}, token); setIpamPools(r.data || []); } catch {}
-    if (id) { try { const r = await apiFetch<any>(`/api/ipam/subscriber/${id}`, {}, token); setIpamRows(r.data || []); } catch {} }
-  };
-
   const releaseIpamIp = async () => {
     if (!token || !id) return;
     if (!confirm('Release allocated IPAM/static IP for this subscriber?')) return;
-    setIpamBusy(true); setErr(null); setRechargeMsg(null);
+    setIpamBusy(true); setActionErr(null); setRechargeMsg(null);
     try {
       const r = await apiFetch<any>(`/api/ipam/subscriber/${id}/release`, { method:'POST', body: JSON.stringify({}) }, token);
       setRechargeMsg(`Released ${r?.released || 0} IPAM allocation(s).`);
-      await load(); await loadIpamPools(); await loadRouterState();
-    } catch(e:any){ setErr(e?.message || 'Release failed'); }
+      await Promise.all([load(), loadIpamPools(), loadRouterState()]);
+    } catch(e:any){ setActionErr(e?.message || 'Release failed'); }
     finally { setIpamBusy(false); }
   };
 
   const allocateIpamIp = async () => {
     if (!token || !id) return;
-    setIpamBusy(true); setErr(null); setRechargeMsg(null);
+    setIpamBusy(true); setActionErr(null); setRechargeMsg(null);
     try {
       const r = await apiFetch<any>('/api/ipam/addresses/allocate', { method:'POST', body: JSON.stringify({ subscriber_id: id, pool_id: ipamAssign.pool_id || undefined, ip: ipamAssign.ip || undefined }) }, token);
       setRechargeMsg(`IP ${r?.address?.ip || ipamAssign.ip || ''} allocated to subscriber and synced.`);
       setIpamAssign({ pool_id:'', ip:'' });
-      await load();
-      await loadRouterState();
-    } catch(e:any){ setErr(e?.message || 'IP allocation failed'); }
+      await Promise.all([load(), loadIpamPools(), loadRouterState()]);
+    } catch(e:any){ setActionErr(e?.message || 'IP allocation failed'); }
     finally { setIpamBusy(false); }
   };
 
@@ -162,7 +148,7 @@ export default function Subscriber360Page() {
   const fixDrift = async () => {
     if (!token || !id) return;
     if (!confirm('Re-apply provisioning for this subscriber based on current IzanDesk state?')) return;
-    setFixBusy(true); setRechargeMsg(null); setErr(null);
+    setFixBusy(true); setRechargeMsg(null); setActionErr(null);
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/fix-drift`, { method: 'POST', body: JSON.stringify({}) }, token);
       const prov = r?.result?.results || {};
@@ -176,7 +162,7 @@ export default function Subscriber360Page() {
       const active = st?.active?.name ? `online (${st?.active?.address || '-'})` : 'offline';
       if (rs?.ok) setRechargeMsg(`Drift fix applied.${bits ? ` ${bits}.` : ''} Router check: profile ${prof}, queue ${q}, session ${active}.`);
     } catch (e: any) {
-      setErr(e?.message || 'Failed to fix drift');
+      setActionErr(e?.message || 'Failed to fix drift');
     } finally {
       setFixBusy(false);
     }
@@ -184,7 +170,7 @@ export default function Subscriber360Page() {
 
   const recharge = async () => {
     if (!token || !id) return;
-    setRechargeBusy(true); setRechargeMsg(null); setErr(null);
+    setRechargeBusy(true); setRechargeMsg(null); setActionErr(null);
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/renew`, { method: 'POST', body: JSON.stringify({ method: rechargeMethod }) }, token);
       setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Payment recorded. Verifying router state...`);
@@ -200,32 +186,32 @@ export default function Subscriber360Page() {
       } catch {
         setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Router check unavailable.`);
       }
-    } catch (e: any) { setErr(e.message || 'Recharge failed'); }
+    } catch (e: any) { setActionErr(e.message || 'Recharge failed'); }
     finally { setRechargeBusy(false); }
   };
 
   const grantGrace = async () => {
     if (!token || !id) return;
     const days = Number(graceDays);
-    if (!Number.isFinite(days) || days < 1 || days > 90) { setErr('Grace days must be between 1 and 90.'); return; }
-    setGraceBusy(true); setRechargeMsg(null); setErr(null);
+    if (!Number.isFinite(days) || days < 1 || days > 90) { setActionErr('Grace days must be between 1 and 90.'); return; }
+    setGraceBusy(true); setRechargeMsg(null); setActionErr(null);
     try {
       const r = await apiFetch<any>(`/api/billing/subscribers/${id}/grant-grace`, { method: 'POST', body: JSON.stringify({ days }) }, token);
       setRechargeMsg(`Grace granted for ${r.days} day(s). Grace until ${r.grace_until}. Subscriber stays in restricted/walled-garden access until then.`);
       await load();
-    } catch (e: any) { setErr(e.message || 'Failed to grant grace'); }
+    } catch (e: any) { setActionErr(e.message || 'Failed to grant grace'); }
     finally { setGraceBusy(false); }
   };
 
   const saveExpiry = async () => {
     if (!token || !id) return;
-    if (!expiryEdit) { setErr('Pick an expiry date and time.'); return; }
-    setExpiryBusy(true); setRechargeMsg(null); setErr(null);
+    if (!expiryEdit) { setActionErr('Pick an expiry date and time.'); return; }
+    setExpiryBusy(true); setRechargeMsg(null); setActionErr(null);
     try {
       const r = await apiFetch<any>(`/api/billing/subscribers/${id}/set-expiry`, { method: 'POST', body: JSON.stringify({ expiry_at: expiryEdit }) }, token);
       setRechargeMsg(`Validity updated. Expiry: ${displayDateTime(r.expiry_at || r.expiry_date)} (${r.is_future ? 'ACTIVE' : 'EXPIRED'}).`);
       await load();
-    } catch (e: any) { setErr(e.message || 'Failed to update expiry'); }
+    } catch (e: any) { setActionErr(e.message || 'Failed to update expiry'); }
     finally { setExpiryBusy(false); }
   };
 
@@ -315,6 +301,7 @@ export default function Subscriber360Page() {
           </div>
         </div>
       )}
+      {actionErr && <div className="alert alert-danger text-xs">{actionErr}</div>}
       {rechargeMsg && <div className="alert alert-success text-xs">{rechargeMsg}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

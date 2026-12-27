@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
@@ -13,7 +13,8 @@ function fmtBps(bps: number) {
   const n = Number(bps || 0);
   if (n > 1e9) return `${(n / 1e9).toFixed(2)} Gbps`;
   if (n > 1e6) return `${(n / 1e6).toFixed(2)} Mbps`;
-  return `${(n / 1e3).toFixed(1)} Kbps`;
+  if (n > 1e3) return `${(n / 1e3).toFixed(1)} Kbps`;
+  return `${n.toFixed(0)} bps`;
 }
 function fmtUptime(sec: any) {
   const s = Math.max(0, Number(sec || 0));
@@ -35,20 +36,31 @@ export default function LiveSubscribersPage() {
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('ONLINE');
+  const inFlight = useRef(false);
 
-  const load = useCallback(async () => {
-    if (!token) return;
-    setLoading(true); setError(null);
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!token || (opts?.silent && inFlight.current)) return;
+    inFlight.current = true;
+    if (!opts?.silent) { setLoading(true); setError(null); }
     try {
       const res = await apiFetch<{ data: AnyObj[]; summary: AnyObj }>('/api/network/sessions?nopoll=1', {}, token);
       setSessions(res.data || []);
       setSummary(res.summary || {});
-    } catch (e: any) { setError(e.message); } finally { setLoading(false); }
+    } catch (e: any) {
+      if (!opts?.silent) setError(e.message);
+    } finally {
+      inFlight.current = false;
+      if (!opts?.silent) setLoading(false);
+    }
   }, [token]);
 
   useEffect(() => {
-    load();
-    const t = setInterval(load, 5000);
+    void load();
+    const t = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void load({ silent: true });
+      }
+    }, 5000);
     return () => clearInterval(t);
   }, [load]);
 
@@ -63,12 +75,14 @@ export default function LiveSubscribersPage() {
 
   const findSubscriber = async () => {
     if (!token || !lookup.trim()) return;
+    setError(null);
     try {
       const res = await apiFetch<{ data: AnyObj[] }>(`/api/subscribers?q=${encodeURIComponent(lookup.trim())}&limit=5`, {}, token);
       const rows = res.data || [];
       setLookupResults(rows);
       if (rows.length === 1) router.push(`/subscribers/${rows[0].id}/live`);
-    } catch { setLookupResults([]); }
+      else if (rows.length === 0) setError(`No subscriber matched "${lookup.trim()}".`);
+    } catch (e: any) { setLookupResults([]); setError(e?.message || 'Quick lookup failed'); }
   };
 
   return (
@@ -80,7 +94,7 @@ export default function LiveSubscribersPage() {
           <p className="page-subtitle">PPPoE/RADIUS subscriber sessions, router/NAS binding and provisioning mode from last known state (auto-refreshing, no router polling).</p>
         </div>
         <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
+          <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>Refresh</button>
         </div>
       </div>
 
@@ -131,7 +145,7 @@ export default function LiveSubscribersPage() {
       </div>
 
       <div className="card overflow-hidden">
-        <div className="card-header text-xs text-muted-foreground">Data source: <code className="font-mono">/api/network/sessions?nopoll=1</code> (DB polling, no router login). SSE/WS endpoints exist for live streams when explicitly used.</div>
+        <div className="card-header text-xs text-muted-foreground">Live snapshot from session store · auto-refreshes every 5s when tab is active (no router login polling).</div>
         <div className="table-wrap overflow-auto">
           <table className="table table-hover min-w-[720px]">
             <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">Router / NAS</th><th className="text-left px-2 py-1.5">Session / IP</th><th className="text-left px-2 py-1.5">Throughput</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>

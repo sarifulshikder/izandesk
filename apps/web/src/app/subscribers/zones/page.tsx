@@ -33,14 +33,18 @@ export default function ZoneHealthPage() {
   useEffect(() => { void load(); }, [load]);
 
   const exportCsv = () => {
+    const cell = (v: any) => {
+      let s = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
     const header = ['Area', 'Zone', 'Total', 'Active', 'Online', 'Offline', 'Suspended', 'Expired', 'Expired Validity', 'Due', 'Expiring'];
     const lines = [header.join(',')];
     for (const z of zones) {
       lines.push([
-        `"${String(z.area_name || '').replace(/"/g, '""')}"`,
-        `"${String(z.zone_name || '').replace(/"/g, '""')}"`,
+        z.area_name, z.zone_name,
         z.total, z.active, z.online, z.offline, z.suspended, z.expired, z.expired_validity, z.due, z.expiring,
-      ].join(','));
+      ].map(cell).join(','));
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -98,7 +102,7 @@ export default function ZoneHealthPage() {
                 const total = Number(z.total || 0);
                 const activePct = total > 0 ? Math.round((Number(z.active || 0) / total) * 100) : 0;
                 return (
-                  <tr key={z.zone_id || z.zone_name}>
+                  <tr key={`${z.area_id || 'none'}:${z.zone_id || 'none'}`}>
                     <td className="text-muted-foreground">{z.area_name || 'Unassigned'}</td>
                     <td>
                       <div className="font-semibold text-foreground">{z.zone_name || 'Unassigned'}</div>
@@ -116,7 +120,11 @@ export default function ZoneHealthPage() {
                     <td className="num">{Number(z.due || 0) > 0 ? <span className="text-warning font-semibold">{z.due}</span> : z.due}</td>
                     <td className="num">{z.expiring}</td>
                     <td className="num">
-                      <Link href={`/subscribers?zone_id=${encodeURIComponent(z.zone_id || '')}`} className="btn btn-outline btn-sm">View</Link>
+                      {z.zone_id ? (
+                        <Link href={`/subscribers?zone_id=${encodeURIComponent(z.zone_id)}`} className="btn btn-outline btn-sm">View</Link>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground" title="No zone assigned">—</span>
+                      )}
                     </td>
                   </tr>
                 );
