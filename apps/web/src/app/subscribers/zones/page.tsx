@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { MapPin, Download, ArrowLeft } from 'lucide-react';
+import { ErrorState, TableSkeleton, EmptyState } from '@/components/ui/state-panels';
+import { MapPin, Download, ArrowLeft, RefreshCw } from 'lucide-react';
 
 export default function ZoneHealthPage() {
   const { token } = useAuth();
@@ -29,16 +30,16 @@ export default function ZoneHealthPage() {
     finally { setLoading(false); }
   }, [token, areaFilter]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   const exportCsv = () => {
-    const header = ['Area','Zone','Total','Active','Online','Offline','Suspended','Expired','Expired Validity','Due','Expiring'];
+    const header = ['Area', 'Zone', 'Total', 'Active', 'Online', 'Offline', 'Suspended', 'Expired', 'Expired Validity', 'Due', 'Expiring'];
     const lines = [header.join(',')];
     for (const z of zones) {
       lines.push([
-        `"${String(z.area_name || '').replace(/"/g,'""')}"`,
-        `"${String(z.zone_name || '').replace(/"/g,'""')}"`,
-        z.total, z.active, z.online, z.offline, z.suspended, z.expired, z.expired_validity, z.due, z.expiring
+        `"${String(z.area_name || '').replace(/"/g, '""')}"`,
+        `"${String(z.zone_name || '').replace(/"/g, '""')}"`,
+        z.total, z.active, z.online, z.offline, z.suspended, z.expired, z.expired_validity, z.due, z.expiring,
       ].join(','));
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
@@ -49,51 +50,77 @@ export default function ZoneHealthPage() {
   };
 
   return (
-    <div className="p-4 space-y-4">
-      <div className="page-header">
+    <div className="space-y-3">
+      <div className="page-header items-start">
         <div>
-          <Link href="/subscribers" className="btn btn-ghost btn-sm mb-1"><ArrowLeft className="w-3.5 h-3.5" />Subscribers</Link>
+          <span className="page-eyebrow">Subscribers · Geographic coverage</span>
           <h1 className="page-title"><span className="page-title-icon"><MapPin /></span>Zone Health</h1>
-          <p className="page-subtitle">Subscriber health by zone — online, offline, due and expiring at a glance.</p>
+          <p className="page-subtitle">Active ratios, online sessions, dues, and upcoming renewals grouped by service zone.</p>
         </div>
         <div className="page-actions">
-          <select value={areaFilter} onChange={e => setAreaFilter(e.target.value)} className="form-select !h-[34px] !w-auto">
+          <Link href="/subscribers" className="btn btn-ghost btn-sm"><ArrowLeft className="w-3.5 h-3.5" />Subscribers</Link>
+          <select value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)} className="form-select !w-auto min-w-[140px]">
             <option value="">All areas</option>
             {areas.map((a: any) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-          <Link href="/gis?manage=1" className="btn btn-ghost btn-sm"><MapPin className="w-3.5 h-3.5" />Manage areas/zones</Link>
-          <button onClick={exportCsv} className="btn btn-outline btn-sm"><Download className="w-3.5 h-3.5" />Export CSV</button>
+          <Link href="/gis?manage=1" className="btn btn-outline btn-sm"><MapPin className="w-3.5 h-3.5" />Manage GIS</Link>
+          <button onClick={() => void load()} disabled={loading} className="btn btn-outline btn-sm"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+          <button onClick={exportCsv} className="btn btn-primary btn-sm"><Download className="w-3.5 h-3.5" />Export CSV</button>
         </div>
       </div>
-      {error && <div className="text-danger text-sm">{error}</div>}
-      <div className="card">
-        <div className="card-body p-0 overflow-auto">
-          <table className="table w-full text-sm">
+
+      {error && <ErrorState message={error} onRetry={() => void load()} />}
+
+      <div className="card overflow-hidden">
+        <div className="table-wrap">
+          <table className="table table-hover min-w-[760px]">
             <thead>
               <tr>
-                <th>Area</th><th>Zone</th><th>Total</th><th>Active</th><th>Online</th><th>Offline</th><th>Suspended</th><th>Expired</th><th>Due</th><th>Expiring</th><th></th>
+                <th>Area</th>
+                <th>Zone</th>
+                <th className="num">Total</th>
+                <th className="num">Active</th>
+                <th className="num">Online</th>
+                <th className="num">Offline</th>
+                <th className="num">Suspended</th>
+                <th className="num">Expired</th>
+                <th className="num">Due</th>
+                <th className="num">Expiring</th>
+                <th className="num"></th>
               </tr>
             </thead>
             <tbody>
-              {loading ? (
-                <tr><td colSpan={11} className="text-center py-6 text-muted-foreground">Loading…</td></tr>
+              {loading && !zones.length ? (
+                <tr><td colSpan={11} className="p-0"><TableSkeleton rows={6} cols={8} /></td></tr>
               ) : zones.length === 0 ? (
-                <tr><td colSpan={11} className="text-center py-6 text-muted-foreground">No zones found.</td></tr>
-              ) : zones.map((z) => (
-                <tr key={z.zone_id || z.zone_name}>
-                  <td>{z.area_name}</td>
-                  <td>{z.zone_name}</td>
-                  <td>{z.total}</td>
-                  <td>{z.active}</td>
-                  <td>{z.online}</td>
-                  <td>{z.offline}</td>
-                  <td>{z.suspended}</td>
-                  <td>{z.expired_validity}</td>
-                  <td>{z.due}</td>
-                  <td>{z.expiring}</td>
-                  <td><Link href={`/subscribers?zone_id=${encodeURIComponent(z.zone_id || '')}`} className="btn btn-ghost btn-sm">View</Link></td>
-                </tr>
-              ))}
+                <tr><td colSpan={11} className="p-3"><EmptyState icon={<MapPin className="w-4 h-4" />} title="No zones found" description="Create service areas and zones in the Fiber GIS workbench to track health here." /></td></tr>
+              ) : zones.map((z) => {
+                const total = Number(z.total || 0);
+                const activePct = total > 0 ? Math.round((Number(z.active || 0) / total) * 100) : 0;
+                return (
+                  <tr key={z.zone_id || z.zone_name}>
+                    <td className="text-muted-foreground">{z.area_name || 'Unassigned'}</td>
+                    <td>
+                      <div className="font-semibold text-foreground">{z.zone_name || 'Unassigned'}</div>
+                      <div className="flex items-center gap-1.5 mt-1 max-w-[140px]">
+                        <div className="progress !h-1"><div className="progress-bar" style={{ width: `${activePct}%` }} /></div>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{activePct}%</span>
+                      </div>
+                    </td>
+                    <td className="num font-semibold">{total}</td>
+                    <td className="num text-success font-semibold">{z.active}</td>
+                    <td className="num">{z.online}</td>
+                    <td className="num text-muted-foreground">{z.offline}</td>
+                    <td className="num">{Number(z.suspended || 0) > 0 ? <span className="text-danger font-semibold">{z.suspended}</span> : z.suspended}</td>
+                    <td className="num">{Number(z.expired_validity || 0) > 0 ? <span className="text-warning font-semibold">{z.expired_validity}</span> : z.expired_validity}</td>
+                    <td className="num">{Number(z.due || 0) > 0 ? <span className="text-warning font-semibold">{z.due}</span> : z.due}</td>
+                    <td className="num">{z.expiring}</td>
+                    <td className="num">
+                      <Link href={`/subscribers?zone_id=${encodeURIComponent(z.zone_id || '')}`} className="btn btn-outline btn-sm">View</Link>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

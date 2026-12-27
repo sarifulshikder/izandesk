@@ -84,21 +84,24 @@ export default function LiveSubscribersPage() {
         </div>
       </div>
 
-      <div className="card p-3 flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-muted-foreground">Customer called? Find by phone / client code / username:</span>
-        <input
-          className="form-control !w-[260px]"
-          placeholder="e.g. 01923774843 or IZN-00072"
-          value={lookup}
-          onChange={(e) => setLookup(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') void findSubscriber(); }}
-        />
-        <button onClick={() => void findSubscriber()} className="btn btn-primary btn-sm"><Search className="w-3.5 h-3.5"/>Open live diagnostics</button>
+      <div className="card p-2.5 flex flex-wrap items-center gap-2">
+        <span className="text-[11.5px] font-semibold text-muted-foreground">Quick lookup:</span>
+        <div className="input-icon flex-1 min-w-[210px] max-w-[320px]">
+          <Search />
+          <input
+            className="form-control"
+            placeholder="Phone, client code, or username…"
+            value={lookup}
+            onChange={(e) => setLookup(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void findSubscriber(); }}
+          />
+        </div>
+        <button onClick={() => void findSubscriber()} className="btn btn-primary btn-sm"><Activity className="w-3.5 h-3.5"/>Open live diagnostics</button>
         {lookupResults.length > 1 && (
-          <div className="w-full flex flex-wrap gap-2 pt-1">
+          <div className="w-full flex flex-wrap gap-1.5 pt-1">
             {lookupResults.map((s) => (
-              <Link key={s.id} href={`/subscribers/${s.id}/live`} className="text-xs px-2 py-1 rounded-lg border border-border hover:bg-muted">
-                {s.full_name || s.username} <span className="font-mono text-muted-foreground">{s.client_code || s.phone || ''}</span>
+              <Link key={s.id} href={`/subscribers/${s.id}/live`} className="filter-chip">
+                {s.full_name || s.username} <span className="font-mono opacity-75">{s.client_code || s.phone || ''}</span>
               </Link>
             ))}
           </div>
@@ -115,9 +118,9 @@ export default function LiveSubscribersPage() {
       </div>
 
       <div className="toolbar-strip">
-        <div className="relative flex-1 min-w-[220px] input-icon">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input className="form-control pl-9" placeholder="Search username, name, client code, router, IP..." value={q} onChange={e=>setQ(e.target.value)} />
+        <div className="flex-1 min-w-[210px] input-icon">
+          <Search />
+          <input className="form-control" placeholder="Search username, name, client code, router, IP…" value={q} onChange={e=>setQ(e.target.value)} />
         </div>
         <span className="toolbar-divider"/>
         <select className="form-select !w-[150px]" value={status} onChange={e=>setStatus(e.target.value)}>

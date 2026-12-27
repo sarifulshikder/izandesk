@@ -229,9 +229,9 @@ export default function Subscriber360Page() {
     finally { setExpiryBusy(false); }
   };
 
-  if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading subscriber 360° view...</div>;
-  if (err) return <div className="p-6"><div className="alert alert-danger mb-3">{err}</div><Link href="/subscribers" className="btn btn-outline"><ArrowLeft className="w-4 h-4"/>Back</Link></div>;
-  if (!d) return <div className="p-6">Subscriber not found.</div>;
+  if (loading) return <div className="card p-6"><div className="flex items-center gap-2.5 text-xs text-muted-foreground" role="status"><span className="w-4 h-4 rounded-full border-2 border-primary/25 border-t-primary animate-spin" />Loading subscriber profile…</div></div>;
+  if (err) return <div className="space-y-3"><div className="alert alert-danger">{err}</div><Link href="/subscribers" className="btn btn-outline btn-sm"><ArrowLeft className="w-3.5 h-3.5"/>Back to subscribers</Link></div>;
+  if (!d) return <div className="empty-state">Subscriber not found.</div>;
 
   const liveSession = diag?.session || null;
   const liveIp = d.ip_address || liveSession?.ip_address || liveSession?.address || diag?.ip_address || '-';

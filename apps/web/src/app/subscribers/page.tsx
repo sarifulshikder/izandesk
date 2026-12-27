@@ -647,13 +647,8 @@ This account was found automatically on a router (it is not billed yet). Confirm
           {(areaFilter ? zones.filter((z:any) => z.area_id === areaFilter) : zones).map((z:any) => <option key={z.id} value={z.id}>{z.name}</option>)}
         </select>
         <button onClick={() => setClientView(v => v === 'detailed' ? 'compact' : 'detailed')} className={`filter-chip ${clientView === 'detailed' ? 'active' : ''}`}>All Client Info</button>
-        {trashOnly && (
-          <button onClick={() => setTrashOnly(false)} className="filter-chip active !bg-danger/10 !text-danger !border-danger/30 inline-flex items-center gap-1">
-            <Trash2 className="w-3 h-3" /> Trash <X className="w-3 h-3" />
-          </button>
-        )}
-        <button onClick={() => { setTrashOnly(v => !v); }} className={`filter-chip inline-flex items-center gap-1 ${trashOnly ? '' : ''}`} title="Show soft-deleted subscribers">
-          <Trash2 className="w-3 h-3" /> Trash
+        <button onClick={() => { setTrashOnly(v => !v); }} className={`filter-chip inline-flex items-center gap-1 ${trashOnly ? 'active !bg-danger/15 !text-danger !border-danger/35' : ''}`} title="Show soft-deleted subscribers">
+          <Trash2 className="w-3 h-3" /> Trash {trashOnly && <X className="w-3 h-3" />}
         </button>
         {(dueOnly || validityExpired || expiringDays || expiringTomorrow || needsConfirmation) && <span className="toolbar-divider" />}
         {needsConfirmation && (

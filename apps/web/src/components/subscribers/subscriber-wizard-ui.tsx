@@ -3,11 +3,11 @@
 import React, { useId } from 'react';
 
 export function ReviewCard({ title, items }: { title: string; items: [string, any][] }) {
-  return <div className="p-4 rounded-xl border border-border bg-muted/20"><div className="font-semibold mb-2 text-sm">{title}</div><div className="space-y-1.5 text-xs">{items.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="text-muted-foreground">{k}</span><span className="text-foreground font-medium text-right break-words">{String(v ?? '-')}</span></div>)}</div></div>;
+  return <div className="p-3.5 rounded-xl border border-border bg-card-cap/60"><div className="font-bold mb-2 text-[12.5px]">{title}</div><div className="space-y-1.5 text-[11.5px]">{items.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="text-muted-foreground">{k}</span><span className="text-foreground font-semibold text-right break-words font-mono text-[11px]">{String(v ?? '-')}</span></div>)}</div></div>;
 }
 
 const fieldWrap = 'block';
-const labelCls = 'text-xs font-semibold text-muted-foreground mb-1';
+const labelCls = 'form-label';
 
 export function Input({
   label, value, onChange, type = 'text', placeholder = '', error, hint, disabled = false,
@@ -90,7 +90,7 @@ export function Select({
         value={value}
         onChange={e => onChange(e.target.value)}
         disabled={disabled}
-        className={`form-control w-full text-foreground outline-none focus:border-primary/50 disabled:opacity-60 ${error ? 'border-danger/60' : ''}`}
+        className={`form-select w-full disabled:opacity-60 ${error ? 'border-danger/60' : ''}`}
       >
         {opts.map((o: any) => <option key={o.v} value={o.v}>{o.l}</option>)}
       </select>
