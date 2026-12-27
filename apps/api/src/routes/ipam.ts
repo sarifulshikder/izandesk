@@ -743,6 +743,53 @@ router.post('/subscriber/:id/release', asyncHandler(async (req, res) => {
   res.json({ ok: true, released });
 }));
 
+router.post('/scan-mikrotik', asyncHandler(async (req, res) => {
+  if (!guardRead(req, res)) return;
+  const routerRow = await loadDirectRouter(String(req.body?.router_id || ''));
+  if (!routerRow) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
+  const [secrets, sessionsRaw] = await Promise.all([
+    mikrotikListPppSecrets(routerRow).catch(() => [] as any[]),
+    mikrotikActiveSessions(routerRow).catch(() => [] as any[]),
+  ]);
+  const sessions: any[] = Array.isArray(sessionsRaw) ? sessionsRaw : ((sessionsRaw as any)?.sessions || []);
+  const subs = (await pool.query(`SELECT id, client_code, full_name, username, ip_address, status, router_id FROM subscribers WHERE deleted_at IS NULL AND UPPER(COALESCE(connection_type,''))='PPPOE'`)).rows;
+  const allocRows = (await pool.query(`SELECT a.*, p.name as pool_name FROM ip_addresses a JOIN ip_pools p ON p.id=a.pool_id WHERE a.status='ALLOCATED'`)).rows;
+  const subByUser = new Map(subs.map((s:any)=>[String(s.username||'').toLowerCase(), s]));
+  const subById = new Map(subs.map((s:any)=>[String(s.id), s]));
+  const allocBySub = new Map<string, any[]>();
+  for (const a of allocRows) { const k=String(a.subscriber_id||''); if(!k) continue; (allocBySub.get(k) || allocBySub.set(k,[]).get(k)!).push(a); }
+  const allocByIp = new Map(allocRows.map((a:any)=>[String(a.ip), a]));
+
+  const issues: any[] = [];
+  for (const sec of secrets as any[]) {
+    const username = String(sec.name||'').trim();
+    const secretIp = String(sec['remote-address']||sec.remote_address||'').trim();
+    const sub = subByUser.get(username.toLowerCase());
+    const sess = sessions.find((s:any)=>String(s.name||'').trim().toLowerCase()===username.toLowerCase());
+    const sessIp = String(sess?.address||'').trim();
+    if (secretIp && net.isIPv4(secretIp)) {
+      if (!sub) issues.push({ type:'SECRET_IP_NO_SUBSCRIBER', username, secretIp, sessionIp:sessIp||null });
+      else {
+        if (String(sub.ip_address||'') !== secretIp) issues.push({ type:'SECRET_IP_DB_MISMATCH', username, subscriber_id:sub.id, client_code:sub.client_code, name:sub.full_name, secretIp, subscriber_ip:sub.ip_address||null, sessionIp:sessIp||null });
+        const a = allocByIp.get(secretIp);
+        if (!a) issues.push({ type:'SECRET_IP_NOT_ALLOCATED', username, subscriber_id:sub?.id, client_code:sub?.client_code, secretIp });
+        else if (sub && String(a.subscriber_id) !== String(sub.id)) issues.push({ type:'SECRET_IP_ALLOCATED_TO_OTHER', username, subscriber_id:sub.id, secretIp, allocated_to:a.subscriber_id, allocated_name:a.subscriber_name });
+      }
+    }
+    if (sessIp && net.isIPv4(sessIp) && sub && sub.ip_address && String(sub.ip_address) !== sessIp) {
+      issues.push({ type:'ACTIVE_IP_DIFFERS_FROM_DB', username, subscriber_id:sub.id, client_code:sub.client_code, name:sub.full_name, sessionIp:sessIp, subscriber_ip:sub.ip_address });
+    }
+  }
+  for (const sub of subs) {
+    const a = allocBySub.get(String(sub.id)) || [];
+    if (a.length > 1) issues.push({ type:'MULTIPLE_ALLOCATIONS', subscriber_id:sub.id, client_code:sub.client_code, username:sub.username, ips:a.map((x:any)=>x.ip) });
+    if (sub.ip_address && !a.find((x:any)=>String(x.ip)===String(sub.ip_address))) {
+      issues.push({ type:'SUBSCRIBER_IP_NOT_ALLOCATED', subscriber_id:sub.id, client_code:sub.client_code, username:sub.username, subscriber_ip:sub.ip_address });
+    }
+  }
+  res.json({ ok:true, router:{id:routerRow.id,name:routerRow.name}, counts:{secrets:secrets.length,sessions:sessions.length,subscribers:subs.length,allocated:allocRows.length,issues:issues.length}, issues: issues.slice(0,500) });
+}));
+
 router.get('/export.csv', asyncHandler(async (req, res) => {
   if (!guardRead(req, res)) return;
   const r = await pool.query(`

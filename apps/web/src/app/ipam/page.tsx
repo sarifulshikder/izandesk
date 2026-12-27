@@ -37,6 +37,7 @@ export default function IpamPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [historyFor, setHistoryFor] = useState<any>(null);
   const [historyRows, setHistoryRows] = useState<any[]>([]);
+  const [scan, setScan] = useState<any>(null);
   const [mtRouterId, setMtRouterId] = useState('');
   const [mtPools, setMtPools] = useState<AnyObj[]>([]);
   const [mtSelected, setMtSelected] = useState<string[]>([]);
@@ -51,6 +52,15 @@ export default function IpamPage() {
       setMtPools(list);
       setMtSelected(list.filter((p: AnyObj) => !p.matched_pool).map((p: AnyObj) => p.name));
     } catch (e: any) { setError(e.message); } finally { setMtBusy(null); }
+  };
+
+  const scanMikrotik = async () => {
+    if (!token || !mtRouterId) return;
+    setMtBusy('scan'); setError(null);
+    try {
+      const r = await apiFetch<any>('/api/ipam/scan-mikrotik', { method:'POST', body: JSON.stringify({ router_id: mtRouterId }) }, token);
+      setScan(r);
+    } catch(e:any){ setError(e.message); } finally { setMtBusy(null); }
   };
 
   const syncMikrotik = async (dryRun=false) => {
@@ -311,6 +321,7 @@ export default function IpamPage() {
           <button onClick={importMtPools} disabled={!mtPools.length || !mtSelected.length || mtBusy === 'import'} className="btn btn-primary"><Plus className="w-4 h-4" />{mtBusy === 'import' ? 'Importing…' : `Import selected (${mtSelected.length})`}</button>
           <button onClick={() => syncMikrotik(true)} disabled={!mtRouterId || !!mtBusy} className="btn btn-outline">Dry-run sync</button>
           <button onClick={() => syncMikrotik(false)} disabled={!mtRouterId || !!mtBusy} className="btn btn-primary">{mtBusy === 'sync' ? 'Syncing…' : 'Sync pools + usage'}</button>
+          <button onClick={scanMikrotik} disabled={!mtRouterId || !!mtBusy} className="btn btn-outline">{mtBusy === 'scan' ? 'Scanning…' : 'Scan conflicts'}</button>
           <button onClick={async () => {
             if (!token || !mtRouterId) return;
             setMtBusy('reconcile'); setError(null);
@@ -429,6 +440,26 @@ export default function IpamPage() {
           </div>
         </div>
       </div>
+
+      {scan && (
+        <div className="card p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-bold">MikroTik conflict scan</h2>
+            <button className="btn btn-ghost btn-sm" onClick={()=>setScan(null)}>Hide</button>
+          </div>
+          <div className="text-xs text-muted-foreground">Router: {scan.router?.name} · secrets {scan.counts?.secrets} · sessions {scan.counts?.sessions} · subscribers {scan.counts?.subscribers} · allocated {scan.counts?.allocated} · issues {scan.counts?.issues}</div>
+          {scan.issues?.length ? <div className="space-y-1 max-h-72 overflow-auto">{scan.issues.map((i:any,idx:number)=>(
+            <div key={idx} className="text-[11px] rounded border border-border p-2 flex flex-wrap gap-x-3 gap-y-1">
+              <span className="font-semibold text-warning">{i.type}</span>
+              <span>{i.client_code || ''} {i.name || ''} {i.username ? `(${i.username})` : ''}</span>
+              {i.secretIp && <span>secret IP: <span className="font-mono">{i.secretIp}</span></span>}
+              {i.sessionIp && <span>session IP: <span className="font-mono">{i.sessionIp}</span></span>}
+              {i.subscriber_ip && <span>DB IP: <span className="font-mono">{i.subscriber_ip}</span></span>}
+              {i.ip && <span>IP: <span className="font-mono">{i.ip}</span></span>}
+            </div>
+          ))}</div> : <div className="text-sm text-success">No issues found.</div>}
+        </div>
+      )}
 
       <div className="card p-4 space-y-3">
         <h2 className="font-bold">Subnet / VLAN hierarchy</h2>
