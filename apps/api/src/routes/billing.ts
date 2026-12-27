@@ -39,6 +39,40 @@ function requireBillingRole(req: any, res: any) {
   return true;
 }
 
+function safeFileSlug(v: any, fallback: string) {
+  const cleaned = String(v || fallback)
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
+function trustedPublicBaseUrl(req: any, preferred?: string | null) {
+  const candidates = [
+    preferred,
+    process.env.PUBLIC_BASE_URL,
+    process.env.CAPTIVE_PORTAL_BASE_URL,
+    process.env.PORTAL_URL,
+    process.env.WALLED_GARDEN_PORTAL_URL,
+  ];
+  for (const c of candidates) {
+    const raw = String(c || '').trim();
+    if (!raw) continue;
+    try {
+      const u = new URL(raw);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        return u.origin.replace(/\/+$/, '');
+      }
+    } catch { /* try next candidate */ }
+  }
+  const proto = req.protocol === 'https' ? 'https' : 'http';
+  const host = String(req.get?.('host') || '').trim();
+  if (/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host)) {
+    return `${proto}://${host}`;
+  }
+  return 'http://localhost:3000';
+}
+
 router.get('/metrics', asyncHandler(async (req, res) => {
   const scope = await clientScope(req);
   const metrics = await getBillingMetrics(scope);
@@ -86,13 +120,20 @@ router.get('/invoices/:id', asyncHandler(async (req, res) => {
 router.post('/invoices/generate', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   const b = req.body || {};
-  const base = `${req.protocol}://${req.get('host')}`;
+  let parsedCycleDate: Date | undefined;
+  if (b.cycle_date !== undefined && b.cycle_date !== null && String(b.cycle_date).trim() !== '') {
+    parsedCycleDate = new Date(b.cycle_date);
+    if (Number.isNaN(parsedCycleDate.getTime())) {
+      return res.status(400).json({ message: 'cycle_date is invalid' });
+    }
+  }
+  const base = trustedPublicBaseUrl(req);
   const scope = await clientScope(req);
   if (b.subscriber_id) {
     if (!(await assertSubscriberOwnership(req, res, String(b.subscriber_id)))) return;
     const s = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [b.subscriber_id])).rows[0];
     if (!s) return res.status(404).json({ message: 'Subscriber not found' });
-    const result = await generateInvoiceForSubscriber(s, { cycleDate: b.cycle_date ? new Date(b.cycle_date) : undefined, force: !!b.force });
+    const result = await generateInvoiceForSubscriber(s, { cycleDate: parsedCycleDate, force: !!b.force });
     if (result?.ok && result.invoice?.id) {
       const pdfUrl = `${base}/api/billing/invoices/${result.invoice.id}/pdf?token=${encodeURIComponent(signInvoiceToken(result.invoice.id))}`;
       try { await trySendTemplateToSubscriber(s.id, 'invoice_delivery_whatsapp', { invoice_number: result.invoice.invoice_number, amount: result.invoice.total_amount, due: result.invoice.due_amount, pdf_url: pdfUrl }, { channel_type: 'WHATSAPP' }); } catch {}
@@ -111,9 +152,9 @@ router.post('/invoices/generate', asyncHandler(async (req, res) => {
     const requested: string[] = Array.isArray(b.subscriber_ids) ? b.subscriber_ids.map(String) : ids;
     const allowed = requested.filter((id) => ids.includes(id));
     if (!allowed.length) return res.json({ ok: true, generated: 0, skipped: 0, total: 0, scoped: true });
-    return res.json(await runBatchInvoicing({ subscriber_ids: allowed, cycleDate: b.cycle_date }));
+    return res.json(await runBatchInvoicing({ subscriber_ids: allowed, cycleDate: parsedCycleDate ? b.cycle_date : undefined }));
   }
-  const result = await runBatchInvoicing({ subscriber_ids: b.subscriber_ids, cycleDate: b.cycle_date });
+  const result = await runBatchInvoicing({ subscriber_ids: b.subscriber_ids, cycleDate: parsedCycleDate ? b.cycle_date : undefined });
   res.json(result);
 }));
 
@@ -160,12 +201,33 @@ router.get('/policies', asyncHandler(async (_req, res) => {
 router.post('/policies', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   const b = req.body || {};
-  if (!b.name) return res.status(400).json({ message: 'name is required' });
-  if (b.is_default) await pool.query('UPDATE billing_policies SET is_default=false');
-  const r = await pool.query(`INSERT INTO billing_policies(name, grace_days, warning_days, auto_suspend, isolate_on_suspend, enable_walled_garden, walled_garden_profile, late_fee_enabled, late_fee_amount, late_fee_percent, currency, is_default, config)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) RETURNING *`,
-    [b.name, Number(b.grace_days ?? 7), Number(b.warning_days ?? 3), b.auto_suspend !== false, b.isolate_on_suspend !== false, b.enable_walled_garden !== false, b.walled_garden_profile || null, !!b.late_fee_enabled, Number(b.late_fee_amount||0), Number(b.late_fee_percent||0), b.currency || 'BDT', !!b.is_default, JSON.stringify(b.config||{})]);
-  res.status(201).json({ ok: true, policy: r.rows[0] });
+  const name = String(b.name || '').trim();
+  if (!name) return res.status(400).json({ message: 'name is required' });
+  const graceDays = Number(b.grace_days ?? 7);
+  const warningDays = Number(b.warning_days ?? 3);
+  const lateFeeAmount = Number(b.late_fee_amount || 0);
+  const lateFeePercent = Number(b.late_fee_percent || 0);
+  if (!Number.isFinite(graceDays) || graceDays < 0 || !Number.isFinite(warningDays) || warningDays < 0) {
+    return res.status(400).json({ message: 'grace_days and warning_days must be non-negative numbers' });
+  }
+  if (!Number.isFinite(lateFeeAmount) || lateFeeAmount < 0 || !Number.isFinite(lateFeePercent) || lateFeePercent < 0 || lateFeePercent > 100) {
+    return res.status(400).json({ message: 'late_fee_amount must be >= 0 and late_fee_percent must be between 0 and 100' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (b.is_default) await client.query('UPDATE billing_policies SET is_default=false');
+    const r = await client.query(`INSERT INTO billing_policies(name, grace_days, warning_days, auto_suspend, isolate_on_suspend, enable_walled_garden, walled_garden_profile, late_fee_enabled, late_fee_amount, late_fee_percent, currency, is_default, config)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb) RETURNING *`,
+      [name, graceDays, warningDays, b.auto_suspend !== false, b.isolate_on_suspend !== false, b.enable_walled_garden !== false, b.walled_garden_profile || null, !!b.late_fee_enabled, lateFeeAmount, lateFeePercent, b.currency || 'BDT', !!b.is_default, JSON.stringify(b.config||{})]);
+    await client.query('COMMIT');
+    res.status(201).json({ ok: true, policy: r.rows[0] });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }));
 
 /* ------------------------------------------------------------------ */
@@ -186,12 +248,27 @@ router.post('/tax-profiles', asyncHandler(async (req, res) => {
   const rate = Number(b.rate);
   if (!name) return res.status(400).json({ message: 'name is required' });
   if (!Number.isFinite(rate) || rate < 0 || rate > 100) return res.status(400).json({ message: 'rate must be between 0 and 100' });
-  if (b.is_default) await pool.query('UPDATE tax_profiles SET is_default=false');
-  const r = await pool.query(`INSERT INTO tax_profiles(name, rate, description, is_default, is_active)
-    VALUES($1,$2,$3,$4,$5) ON CONFLICT (name) DO UPDATE SET rate=EXCLUDED.rate, description=EXCLUDED.description,
-      is_default=EXCLUDED.is_default, is_active=EXCLUDED.is_active, updated_at=now() RETURNING *`,
-    [name, +rate.toFixed(2), b.description || null, !!b.is_default, b.is_active !== false]);
-  res.status(201).json({ ok: true, profile: r.rows[0] });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT id FROM tax_profiles WHERE name=$1 LIMIT 1', [name]);
+    if (existing.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ message: `Tax profile "${name}" already exists. Edit it instead.` });
+    }
+    if (b.is_default) await client.query('UPDATE tax_profiles SET is_default=false');
+    const r = await client.query(`INSERT INTO tax_profiles(name, rate, description, is_default, is_active)
+      VALUES($1,$2,$3,$4,$5) RETURNING *`,
+      [name, +rate.toFixed(2), b.description || null, !!b.is_default, b.is_active !== false]);
+    await client.query('COMMIT');
+    res.status(201).json({ ok: true, profile: r.rows[0] });
+  } catch (e: any) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') return res.status(409).json({ message: `Tax profile "${name}" already exists. Edit it instead.` });
+    throw e;
+  } finally {
+    client.release();
+  }
 }));
 
 router.put('/tax-profiles/:id', asyncHandler(async (req, res) => {
@@ -201,18 +278,33 @@ router.put('/tax-profiles/:id', asyncHandler(async (req, res) => {
     const rate = Number(b.rate);
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) return res.status(400).json({ message: 'rate must be between 0 and 100' });
   }
-  if (b.is_default) await pool.query('UPDATE tax_profiles SET is_default=false WHERE id <> $1', [req.params.id]);
-  const r = await pool.query(`UPDATE tax_profiles SET
-      name=COALESCE($2,name), rate=COALESCE($3,rate), description=$4,
-      is_default=COALESCE($5,is_default), is_active=COALESCE($6,is_active), updated_at=now()
-    WHERE id=$1 RETURNING *`,
-    [req.params.id, b.name ? String(b.name).trim() : null,
-     b.rate === undefined ? null : +Number(b.rate).toFixed(2),
-     b.description === undefined ? null : (b.description || null),
-     b.is_default === undefined ? null : !!b.is_default,
-     b.is_active === undefined ? null : !!b.is_active]);
-  if (!r.rows[0]) return res.status(404).json({ message: 'Tax profile not found' });
-  res.json({ ok: true, profile: r.rows[0] });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const cur = (await client.query('SELECT id FROM tax_profiles WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+    if (!cur) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Tax profile not found' });
+    }
+    if (b.is_default) await client.query('UPDATE tax_profiles SET is_default=false WHERE id <> $1', [req.params.id]);
+    const r = await client.query(`UPDATE tax_profiles SET
+        name=COALESCE($2,name), rate=COALESCE($3,rate), description=$4,
+        is_default=COALESCE($5,is_default), is_active=COALESCE($6,is_active), updated_at=now()
+      WHERE id=$1 RETURNING *`,
+      [req.params.id, b.name ? String(b.name).trim() : null,
+       b.rate === undefined ? null : +Number(b.rate).toFixed(2),
+       b.description === undefined ? null : (b.description || null),
+       b.is_default === undefined ? null : !!b.is_default,
+       b.is_active === undefined ? null : !!b.is_active]);
+    await client.query('COMMIT');
+    res.json({ ok: true, profile: r.rows[0] });
+  } catch (e: any) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') return res.status(409).json({ message: 'A tax profile with that name already exists.' });
+    throw e;
+  } finally {
+    client.release();
+  }
 }));
 
 router.delete('/tax-profiles/:id', asyncHandler(async (req, res) => {
@@ -292,11 +384,18 @@ router.get('/fup/logs', asyncHandler(async (req, res) => {
 router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const sub = (await pool.query('SELECT id, status, suspension_source, deleted_at FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  if (!sub || sub.deleted_at) return res.status(404).json({ message: 'Subscriber not found' });
+  const curStatus = String(sub.status || '').toUpperCase();
+  if (['TERMINATED', 'LEFT'].includes(curStatus)) return res.status(400).json({ message: `Cannot suspend a ${curStatus} subscriber` });
+  const isCreation = String(sub.suspension_source || '').toUpperCase() === 'CREATION';
   const b = req.body || {};
   const walled = !!b.walled_garden;
   const stage = walled ? 'WALLED_GARDEN' : 'ISOLATED';
-  const status = walled ? 'ACTIVE' : 'SUSPENDED';
-  await pool.query(`UPDATE subscribers SET status=$2, suspension_stage=$3, walled_garden=$4, suspension_reason=$5, suspension_source='MANUAL', updated_at=now() WHERE id=$1`, [req.params.id, status, stage, walled, b.reason || 'Manual suspension']);
+  // Never flip a creation-gated subscriber to ACTIVE via walled-garden suspend.
+  const status = walled ? (isCreation ? curStatus : 'ACTIVE') : 'SUSPENDED';
+  const nextSource = isCreation ? 'CREATION' : 'MANUAL';
+  await pool.query(`UPDATE subscribers SET status=$2, suspension_stage=$3, walled_garden=$4, suspension_reason=$5, suspension_source=$6, updated_at=now() WHERE id=$1`, [req.params.id, status, stage, walled, b.reason || 'Manual suspension', nextSource]);
   const applied = await applyProvisioningState(req.params.id, { status, stage, walled_garden: walled, reason: b.reason || 'Manual suspension', sendCoa: true, coaAction: walled ? 'COA' : 'DISCONNECT', profileOverride: walled ? 'izn-walled-garden' : undefined, coaRateLimit: walled ? '2M/2M' : undefined, addressList: walled ? 'izn-walled-garden' : undefined });
   await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_SUSPEND',$2,$3,$4::jsonb,$5)`, [req.params.id, stage, b.reason || 'Manual suspension', JSON.stringify({ walled_garden: walled }), (req as any).user?.email || 'user']);
   await emitSubscriberEvent('SUBSCRIBER_SUSPENDED', req.params.id, { reason: b.reason || 'Manual suspension', stage, source: 'manual_suspension' }).catch(() => null);
@@ -311,14 +410,18 @@ router.post('/subscribers/:id/suspend', asyncHandler(async (req, res) => {
 router.post('/subscribers/:id/expire', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   if (!(await assertSubscriberOwnership(req, res, req.params.id))) return;
+  const sub = (await pool.query('SELECT id, status, suspension_source, deleted_at FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
+  if (!sub || sub.deleted_at) return res.status(404).json({ message: 'Subscriber not found' });
+  const curStatus = String(sub.status || '').toUpperCase();
+  if (['TERMINATED', 'LEFT'].includes(curStatus)) return res.status(400).json({ message: `Cannot expire a ${curStatus} subscriber` });
+  // Preserve CREATION gate so created-expired subscribers cannot later be reactivated without recharging.
+  const nextSource = String(sub.suspension_source || '').toUpperCase() === 'CREATION' ? 'CREATION' : 'POLICY';
   const b = req.body || {};
   const reason = b.reason || 'Manual expiry';
   const hard = b.hard === true || String(b.mode || '').toLowerCase() === 'purge';
 
   if (hard) {
-    // Hard purge / terminate: remove credentials from router. Source POLICY keeps
-    // reactivation possible on payment/renewal (secret re-synced).
-    await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='ISOLATED', walled_garden=false, suspension_reason=$2, suspension_source='POLICY', updated_at=now() WHERE id=$1`, [req.params.id, reason]);
+    await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='ISOLATED', walled_garden=false, suspension_reason=$2, suspension_source=$3, updated_at=now() WHERE id=$1`, [req.params.id, reason, nextSource]);
     const applied = await applyProvisioningState(req.params.id, { status: 'EXPIRED', stage: 'ISOLATED', walled_garden: false, reason, sendCoa: true, coaAction: 'DISCONNECT' });
     await pool.query(`INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by) VALUES($1,'MANUAL_EXPIRE','ISOLATED',$2,$3::jsonb,$4)`,
       [req.params.id, reason, JSON.stringify({ hard: true, applied: applied?.results || null }), (req as any).user?.email || 'user']);
@@ -327,7 +430,7 @@ router.post('/subscribers/:id/expire', asyncHandler(async (req, res) => {
   }
 
   // Portal mode (default): walled-garden expired captive — connectable, redirected to /expired.
-  await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='WALLED_GARDEN', walled_garden=true, suspension_reason=$2, suspension_source='POLICY', updated_at=now() WHERE id=$1`, [req.params.id, reason]);
+  await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage='WALLED_GARDEN', walled_garden=true, suspension_reason=$2, suspension_source=$3, updated_at=now() WHERE id=$1`, [req.params.id, reason, nextSource]);
   const applied = await applyProvisioningState(req.params.id, {
     status: 'EXPIRED', stage: 'WALLED_GARDEN', walled_garden: true, reason,
     sendCoa: true, coaAction: 'COA', profileOverride: 'izn-walled-garden', coaRateLimit: '2M/2M',
@@ -368,22 +471,31 @@ router.post('/payments/sms/ingest', asyncHandler(async (req, res) => {
 
 router.get('/payments/sms', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
-  const where: string[] = [];
-  const params: any[] = [];
-  const status = String(req.query.status || '').trim().toUpperCase();
-  if (status && status !== 'ALL') { params.push(status); where.push(`status=$${params.length}`); }
+  const scope = await clientScope(req);
+  if (scope.restricted && (scope.empty || !scope.scopeId)) {
+    return res.json({ ok: true, data: [], summary: [] });
+  }
+  const baseWhere: string[] = [];
+  const baseParams: any[] = [];
   const gateway = String(req.query.gateway || '').trim().toLowerCase();
-  if (gateway) { params.push(gateway); where.push(`gateway=$${params.length}`); }
+  if (gateway) { baseParams.push(gateway); baseWhere.push(`e.gateway=$${baseParams.length}`); }
   const q = String(req.query.q || '').trim();
   if (q) {
-    params.push(`%${q}%`);
-    where.push(`(trx_id ILIKE $${params.length} OR payer_number ILIKE $${params.length} OR sender ILIKE $${params.length} OR message ILIKE $${params.length})`);
+    baseParams.push(`%${q}%`);
+    baseWhere.push(`(e.trx_id ILIKE $${baseParams.length} OR e.payer_number ILIKE $${baseParams.length} OR e.sender ILIKE $${baseParams.length} OR e.message ILIKE $${baseParams.length})`);
   }
+  const scopePred = subscriberIdScope(scope, 'i.subscriber_id', baseParams);
+  if (scopePred) baseWhere.push(scopePred);
+  const baseSql = baseWhere.length ? `WHERE ${baseWhere.join(' AND ')}` : '';
+  const where = [...baseWhere];
+  const params = [...baseParams];
+  const status = String(req.query.status || '').trim().toUpperCase();
+  if (status && status !== 'ALL') { params.push(status); where.push(`e.status=$${params.length}`); }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const limit = Math.max(1, Math.min(500, parseInt(String(req.query.limit || '200'), 10) || 200));
   const [events, counts] = await Promise.all([
-    pool.query(`SELECT * FROM payment_sms_events ${whereSql} ORDER BY created_at DESC LIMIT ${limit}`, params),
-    pool.query(`SELECT status, COUNT(*)::int AS count, COALESCE(SUM(amount),0)::numeric(14,2) AS amount FROM payment_sms_events GROUP BY status`),
+    pool.query(`SELECT e.* FROM payment_sms_events e LEFT JOIN invoices i ON i.id=e.matched_invoice_id ${whereSql} ORDER BY e.created_at DESC LIMIT ${limit}`, params),
+    pool.query(`SELECT e.status, COUNT(*)::int AS count, COALESCE(SUM(e.amount),0)::numeric(14,2) AS amount FROM payment_sms_events e LEFT JOIN invoices i ON i.id=e.matched_invoice_id ${baseSql} GROUP BY e.status`, baseParams),
   ]);
   res.json({ ok: true, data: events.rows, summary: counts.rows });
 }));
@@ -485,11 +597,14 @@ router.post('/payments/sms/:id/match', asyncHandler(async (req, res) => {
 /** Ignore an SMS event (spam, personal transfer, duplicate, …). */
 router.post('/payments/sms/:id/ignore', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  const scope = await clientScope(req);
   const ev = (await pool.query('SELECT matched_invoice_id FROM payment_sms_events WHERE id=$1', [req.params.id])).rows[0];
   if (!ev) return res.status(404).json({ message: 'SMS event not found' });
   if (ev.matched_invoice_id) {
     const sub = (await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [ev.matched_invoice_id])).rows[0];
     if (sub && !(await assertSubscriberOwnership(req, res, String(sub.subscriber_id || '')))) return;
+  } else if (scope.restricted) {
+    return res.status(403).json({ message: 'Scoped staff cannot modify unmatched global MFS SMS events' });
   }
   const note = String(req.body?.note || '').trim() || 'Ignored during reconciliation';
   const r = await pool.query(
@@ -504,12 +619,15 @@ router.post('/payments/sms/:id/ignore', asyncHandler(async (req, res) => {
 /** Reopen an ignored/unmatched event, then retry automatic matching. */
 router.post('/payments/sms/:id/rematch', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  const scope = await clientScope(req);
   const ev = (await pool.query('SELECT * FROM payment_sms_events WHERE id=$1', [req.params.id])).rows[0];
   if (!ev) return res.status(404).json({ message: 'SMS event not found' });
   if (String(ev.status) === 'MATCHED') return res.status(409).json({ message: 'SMS event is already matched' });
   if (ev.matched_invoice_id) {
     const sub = (await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [ev.matched_invoice_id])).rows[0];
     if (sub && !(await assertSubscriberOwnership(req, res, String(sub.subscriber_id || '')))) return;
+  } else if (scope.restricted) {
+    return res.status(403).json({ message: 'Scoped staff cannot rematch unmatched global MFS SMS events' });
   }
   const result = await ingestMfsSmsEvent({
     gateway: ev.gateway,
@@ -594,16 +712,24 @@ router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
   if (Number.isNaN(dt.getTime())) return res.status(400).json({ message: 'expiry_at is invalid' });
   const reason = String(b.reason || 'Manual validity adjustment').slice(0, 200);
   const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
-  if (!sub) return res.status(404).json({ message: 'Subscriber not found' });
-  if (['TERMINATED', 'LEFT'].includes(String(sub.status || '').toUpperCase())) return res.status(400).json({ message: 'Cannot adjust expiry for a terminated subscriber' });
+  if (!sub || sub.deleted_at) return res.status(404).json({ message: 'Subscriber not found' });
+  const curStatus = String(sub.status || '').toUpperCase();
+  const curSource = String(sub.suspension_source || '').toUpperCase();
+  if (['TERMINATED', 'LEFT'].includes(curStatus)) return res.status(400).json({ message: `Cannot adjust expiry for a ${curStatus} subscriber` });
 
   const now = new Date();
   const expiryAt = dt.toISOString();
-  const expiryDate = expiryAt.slice(0, 10); // UTC date; also store exact timestamp in expiry_at
-  // Use local date from the parsed value for date column by formatting in server locale is unreliable; compute from provided string if looks like local datetime.
-  const localDateMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
-  const expiryDateLocal = localDateMatch ? localDateMatch[1] : expiryDate;
+  const hasExplicitOffset = /(Z|[+-]\d{2}:\d{2})$/i.test(raw);
+  const localDateMatch = !hasExplicitOffset ? raw.match(/^(\d{4}-\d{2}-\d{2})/) : null;
+  const expiryDateLocal = localDateMatch ? localDateMatch[1] : await getBusinessDateYmd(dt);
   const isFuture = dt.getTime() > now.getTime();
+  if (isFuture && curSource === 'CREATION') {
+    return res.status(400).json({ message: 'Created-expired subscriber must be activated by recharging via POST /api/subscribers/:id/renew' });
+  }
+  if (isFuture && curSource === 'MANUAL' && curStatus === 'SUSPENDED') {
+    return res.status(400).json({ message: 'Manually suspended subscriber cannot be reactivated by setting expiry; reactivate explicitly first' });
+  }
+  const pastSource = curSource === 'CREATION' ? 'CREATION' : 'MANUAL';
 
   const client = await pool.connect();
   try {
@@ -613,11 +739,11 @@ router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
          status=CASE WHEN $4::boolean THEN 'ACTIVE' ELSE 'EXPIRED' END,
          suspension_stage=CASE WHEN $4::boolean THEN 'NONE' ELSE 'WALLED_GARDEN' END,
          walled_garden=CASE WHEN $4::boolean THEN false ELSE true END,
-         suspension_source=CASE WHEN $4::boolean THEN 'NONE' ELSE 'MANUAL' END,
+         suspension_source=CASE WHEN $4::boolean THEN 'NONE' ELSE $6 END,
          suspension_reason=CASE WHEN $4::boolean THEN NULL ELSE $5 END,
          grace_until=NULL, updated_at=now()
        WHERE id=$1`,
-      [req.params.id, expiryDateLocal, expiryAt, isFuture, `${reason} (manual expiry set)`]
+      [req.params.id, expiryDateLocal, expiryAt, isFuture, `${reason} (manual expiry set)`, pastSource]
     );
     await client.query('COMMIT');
   } catch (e) {
@@ -643,7 +769,9 @@ router.get('/gateways', asyncHandler(async (_req, res) => {
 }));
 
 router.post('/gateways/:gateway', asyncHandler(async (req, res) => {
-  if (!requireBillingRole(req, res)) return;
+  if (String((req as any).user?.role || '') !== 'SUPER_ADMIN') {
+    return res.status(403).json({ message: 'Only SUPER_ADMIN can modify payment gateway configuration' });
+  }
   const b = req.body || {};
   const encCreds = b.credentials ? encryptCredentialsObject(b.credentials) : null;
   const encSecret = encryptSecretValue(b.webhook_secret);
@@ -692,7 +820,7 @@ async function bkashCreds(mode?: string) {
 }
 
 async function bkashJson(url: string, opts: any = {}) {
-  const res = await fetch(url, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers||{}) } });
+  const res = await fetch(url, { ...opts, signal: opts.signal || AbortSignal.timeout(20_000), headers: { 'Content-Type': 'application/json', ...(opts.headers||{}) } });
   const text = await res.text();
   let data: any; try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
   if (!res.ok) throw new Error(data?.statusMessage || data?.message || data?.errorMessage || `bKash HTTP ${res.status}`);
@@ -793,10 +921,10 @@ router.get('/payments/bkash/callback', asyncHandler(async (req, res) => {
       return res.redirect(appendQuery(dest, { bkash: 'failed', payment_ref: pr.payment_ref, message: exec.statusMessage || exec.message || 'bKash execute not completed' }));
     }
 
-    const amount = Number(exec.amount || pr.amount || 0);
+    const amount = Number(exec.amount);
     if (!webhookAmountMatchesPayment(pr, amount)) {
       await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`,
-        [pr.id, JSON.stringify({ paymentID, amount_mismatch: { provider_amount: amount, checkout_amount: pr.amount, at: new Date().toISOString() } })]);
+        [pr.id, JSON.stringify({ paymentID, amount_mismatch: { provider_amount: exec.amount ?? null, checkout_amount: pr.amount, at: new Date().toISOString() } })]);
       return res.redirect(appendQuery(dest, { bkash: 'error', payment_ref: pr.payment_ref, message: 'Paid amount does not match this checkout' }));
     }
 
@@ -867,7 +995,7 @@ router.post('/payments/bkash/execute', asyncHandler(async (req, res) => {
       await pool.query(`UPDATE payments SET gateway_response = COALESCE(gateway_response,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [pr.id, JSON.stringify({ paymentID, bkash_execute: exec })]);
       return res.status(400).json({ ok: false, executed: false, paymentID, exec, message: exec.statusMessage || exec.message || 'bKash execute not completed' });
     }
-    const amount = Number(exec.amount || pr.amount || 0);
+    const amount = Number(exec.amount);
     if (!webhookAmountMatchesPayment(pr, amount)) {
       return res.status(400).json({ ok: false, executed: false, paymentID, message: 'Paid amount does not match this checkout' });
     }
@@ -980,6 +1108,17 @@ router.post('/payments/:paymentRef/confirm', asyncHandler(async (req, res) => {
   const b = req.body || {};
   const pr = (await pool.query('SELECT * FROM payments WHERE payment_ref=$1', [req.params.paymentRef])).rows[0];
   if (!pr) return res.status(404).json({ message: 'Payment not found' });
+  const curStatus = String(pr.status || '').toUpperCase();
+  if (curStatus !== 'PENDING') {
+    return res.status(409).json({ message: `Payment cannot be manually confirmed in status ${curStatus}` });
+  }
+  const gw = String(pr.gateway || '').toLowerCase();
+  const cfg = await getGatewayConfig(gw);
+  const isManualGateway = ['manual', 'cash', 'bank', 'offline'].includes(gw);
+  const isSimulated = pr.gateway_response?.simulated === true;
+  if (String(cfg?.mode || 'SANDBOX').toUpperCase() === 'LIVE' && !isManualGateway && !isSimulated) {
+    return res.status(403).json({ message: 'Live gateway payments cannot be manually confirmed; await the verified provider webhook or execute endpoint.' });
+  }
   let confirmSubId = String(pr.subscriber_id || '');
   if (!confirmSubId && pr.invoice_id) {
     confirmSubId = String((await pool.query('SELECT subscriber_id FROM invoices WHERE id=$1', [pr.invoice_id])).rows[0]?.subscriber_id || '');
@@ -1048,8 +1187,8 @@ router.post('/webhooks/:gateway', asyncHandler(async (req, res) => {
 
   const sig = verifyWebhookSignature(gateway, req, cfg);
   if (!sig.ok) {
-    await pool.query(`INSERT INTO payment_webhook_events(gateway,event_id,payload,processed,processed_at,result) VALUES($1,$2,$3::jsonb,false,NULL,$4::jsonb)`,
-      [gateway, payload.event_id || payload.id || null, JSON.stringify(payload), JSON.stringify({ ok: false, verified: false, reason: 'signature_verification_failed', sig })]);
+    // Reject unauthenticated webhook traffic without inserting unbounded rows into payment_webhook_events.
+    console.warn(`[webhook] rejected invalid signature gateway=${gateway} reason=${sig.error || 'unknown'}`);
     return res.status(401).json({ ok: false, verified: false, message: sig.error || 'Invalid webhook signature' });
   }
 
@@ -1191,7 +1330,7 @@ router.post('/walled-garden/provision-router', asyncHandler(async (req, res) => 
     return res.status(400).json({ ok: false, message: 'Selected router/NAS is not directly manageable via API/REST. Configure walled-garden address-list and redirect/firewall/NAT/DNS rules on the NAS for address-list "izn-walled-garden" to your portal URL.', router: { id: router.id, name: router.name, host: router.host, integration_mode: router.integration_mode } });
   }
   const policy = (await pool.query('SELECT * FROM billing_policies ORDER BY is_default DESC, created_at ASC LIMIT 1')).rows[0] || {};
-  const portalUrl = b.portal_url || policy?.config?.portal_url || process.env.WALLED_GARDEN_PORTAL_URL || `${req.protocol}://${req.get('host')}/walled-garden`;
+  const portalUrl = b.portal_url || policy?.config?.portal_url || process.env.WALLED_GARDEN_PORTAL_URL || `${trustedPublicBaseUrl(req)}/walled-garden`;
   const result = await mikrotikProvisionWalledGardenRedirect(router, {
     addressList: b.address_list || policy?.config?.walled_garden_address_list || 'izn-walled-garden',
     portalUrl,
@@ -1220,7 +1359,7 @@ router.post('/captive/provision-router', asyncHandler(async (req, res) => {
     return res.status(400).json({ ok: false, message: 'Selected router/NAS is not directly manageable via API/REST. Configure address-list "izn-expired" and NAT dstnat tcp/80 → your portal /expired URL on the NAS manually.', router: { id: router.id, name: router.name, host: router.host, integration_mode: router.integration_mode } });
   }
   const policy = (await pool.query('SELECT * FROM billing_policies ORDER BY is_default DESC, created_at ASC LIMIT 1')).rows[0] || {};
-  const base = String(b.portal_base_url || policy?.config?.portal_base_url || process.env.CAPTIVE_PORTAL_BASE_URL || process.env.WALLED_GARDEN_PORTAL_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const base = trustedPublicBaseUrl(req, b.portal_base_url || policy?.config?.portal_base_url);
   const portalUrl = b.portal_url || `${base}/expired`;
   const addressList = b.address_list || 'izn-expired';
   const result = await mikrotikProvisionWalledGardenRedirect(router, {
@@ -1238,17 +1377,21 @@ router.post('/captive/provision-router', asyncHandler(async (req, res) => {
 
 router.get('/provision-logs', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
+  const scope = await clientScope(req);
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '20'), 10) || 20));
-  const r = await pool.query(`SELECT l.*, s.full_name, s.client_code FROM billing_suspension_logs l LEFT JOIN subscribers s ON s.id=l.subscriber_id ORDER BY l.created_at DESC LIMIT $1`, [limit]);
+  const params: any[] = [limit];
+  const scoped = subscriberIdScope(scope, 'l.subscriber_id', params);
+  const whereSql = scoped ? `WHERE ${scoped}` : '';
+  const r = await pool.query(`SELECT l.*, s.full_name, s.client_code FROM billing_suspension_logs l LEFT JOIN subscribers s ON s.id=l.subscriber_id ${whereSql} ORDER BY l.created_at DESC LIMIT $1`, params);
   res.json({ ok: true, data: r.rows });
 }));
 
 router.post('/walled-garden/provision-all', asyncHandler(async (req, res) => {
   if (!requireBillingRole(req, res)) return;
   const routers = (await pool.query("SELECT * FROM network_routers WHERE integration_mode IN ('API','REST') AND is_enabled=true ORDER BY name ASC")).rows;
+  const base = trustedPublicBaseUrl(req, (req.body || {}).portal_base_url);
   const out: any[] = [];
   for (const router of routers) {
-    const base = String((req.body || {}).portal_base_url || process.env.CAPTIVE_PORTAL_BASE_URL || process.env.WALLED_GARDEN_PORTAL_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
     const expired = await mikrotikProvisionWalledGardenRedirect(router, { addressList: 'izn-expired', portalUrl: `${base}/expired`, tag: 'IzanDesk-Expired' }).catch((e: any) => ({ ok: false, error: e.message }));
     const walled = await mikrotikProvisionWalledGardenRedirect(router, { addressList: 'izn-walled-garden', portalUrl: `${base}/walled-garden`, tag: 'IzanDesk-WalledGarden' }).catch((e: any) => ({ ok: false, error: e.message }));
     out.push({ router_id: router.id, name: router.name, host: router.host, expired, walled });
@@ -1262,8 +1405,10 @@ router.get('/invoices/:id/html', asyncHandler(async (req, res) => {
   if (!verifyInvoiceToken(req.params.id, String(req.query.token || ''))) return res.status(401).send('Invalid or expired invoice link');
   const inv = await getInvoiceWithItems(req.params.id);
   if (!inv) return res.status(404).send('Invoice not found');
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = trustedPublicBaseUrl(req);
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
   res.send(renderInvoiceHtml(inv, { baseUrl: base, paymentUrl: `${base}/billing?invoice=${encodeURIComponent(inv.id)}` }));
 }));
 
@@ -1272,8 +1417,10 @@ router.get('/invoices/:id/pdf', asyncHandler(async (req, res) => {
   const inv = await getInvoiceWithItems(req.params.id);
   if (!inv) return res.status(404).json({ message: 'Invoice not found' });
   const pdf = renderSimpleInvoicePdf(inv);
+  const slug = safeFileSlug(inv.invoice_number || inv.id, 'invoice');
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="invoice-${inv.invoice_number || inv.id}.pdf"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `inline; filename="invoice-${slug}.pdf"`);
   res.send(pdf);
 }));
 
@@ -1285,7 +1432,7 @@ router.get('/invoices/:id/share', asyncHandler(async (req, res) => {
   const inv = await getInvoiceWithItems(req.params.id);
   if (!inv) return res.status(404).json({ message: 'Invoice not found' });
   if ((req as any).user?.role && !(await assertSubscriberOwnership(req, res, String(inv.subscriber_id || '')))) return;
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = trustedPublicBaseUrl(req);
   const pdfUrl = `${base}/api/billing/invoices/${inv.id}/pdf?token=${encodeURIComponent(signInvoiceToken(inv.id))}`;
   const htmlUrl = `${base}/api/billing/invoices/${inv.id}/html?token=${encodeURIComponent(signInvoiceToken(inv.id))}`;
   const payUrl = `${base}/billing?invoice=${encodeURIComponent(inv.id)}`;
@@ -1299,7 +1446,8 @@ router.post('/invoices/:id/send-email', asyncHandler(async (req, res) => {
   if (!(await assertSubscriberOwnership(req, res, String(inv.subscriber_id || '')))) return;
   const to = String((req.body as any)?.to || inv.subscriber_email || inv.email || '').trim();
   if (!to) return res.status(400).json({ message: 'Recipient email address is required (subscriber has no email on file)' });
-  const base = `${req.protocol}://${req.get('host')}`;
+  const base = trustedPublicBaseUrl(req);
+  const slug = safeFileSlug(inv.invoice_number || inv.id, 'invoice');
   const html = renderInvoiceHtml(inv, { baseUrl: base, paymentUrl: `${base}/billing?invoice=${encodeURIComponent(inv.id)}` });
   const pdf = renderSimpleInvoicePdf(inv);
   const result = await sendEmail({
@@ -1307,7 +1455,7 @@ router.post('/invoices/:id/send-email', asyncHandler(async (req, res) => {
     subject: `Invoice ${inv.invoice_number || inv.id}`,
     text: `Invoice ${inv.invoice_number || inv.id} for ${inv.subscriber_name || 'Subscriber'}. Total: ${inv.total_amount ?? inv.amount}, Due: ${inv.due_amount}.`,
     html,
-    attachments: [{ filename: `invoice-${inv.invoice_number || inv.id}.pdf`, content: pdf, contentType: 'application/pdf' }],
+    attachments: [{ filename: `invoice-${slug}.pdf`, content: pdf, contentType: 'application/pdf' }],
   });
   await auditLog({ ...reqActor(req), action: 'invoice.send_email', entity_type: 'invoice', entity_id: String(inv.id), details: { to, status: result.status, mode: result.mode } });
   res.status(result.ok ? 200 : 502).json(result);

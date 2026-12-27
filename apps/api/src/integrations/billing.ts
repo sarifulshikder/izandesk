@@ -1685,7 +1685,13 @@ export async function listInvoices(query: any, scopePredicate?: (alias: string, 
 }
 
 export async function getInvoiceWithItems(id: string) {
-  const ir = await pool.query('SELECT * FROM invoices WHERE id=$1', [id]);
+  const ir = await pool.query(
+    `SELECT i.*, s.email AS subscriber_email, s.phone AS subscriber_phone
+     FROM invoices i
+     LEFT JOIN subscribers s ON s.id = i.subscriber_id
+     WHERE i.id = $1`,
+    [id],
+  );
   if (!ir.rows[0]) return null;
   const items = (await pool.query('SELECT * FROM invoice_items WHERE invoice_id=$1 ORDER BY id', [id])).rows;
   return { ...ir.rows[0], items };
