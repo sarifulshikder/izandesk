@@ -246,10 +246,11 @@ export default function DashboardPage() {
       )}
 
       {!d && !loadError && (
-        <div aria-hidden="true" className="space-y-4">
-          <div className="skeleton h-[150px] rounded-2xl" />
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {[0, 1, 2].map((i) => <div key={i} className="skeleton h-56 rounded-2xl" />)}
+        <div aria-hidden="true" className="space-y-3">
+          <div className="skeleton h-[138px] rounded-xl" />
+          <div className="skeleton h-[142px] rounded-xl" />
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            {[0, 1, 2].map((i) => <div key={i} className="skeleton h-52 rounded-xl" />)}
           </div>
         </div>
       )}

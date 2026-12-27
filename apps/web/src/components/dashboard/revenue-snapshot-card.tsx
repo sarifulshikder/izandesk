@@ -10,9 +10,9 @@ function money(v: any) {
 }
 
 const CHART_W = 300;
-const CHART_H = 126;
+const CHART_H = 120;
 const PAD_X = 6;
-const PAD_TOP = 6;
+const PAD_TOP = 8;
 const PAD_BOTTOM = 4;
 
 function plotPoints(values: number[], max: number) {
@@ -30,10 +30,6 @@ function linePath(points: { x: number; y: number }[]) {
   return points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 }
 
-/**
- * Revenue snapshot — collection progress, receivables and a compact dual-line
- * six-month trend, sized to sit beside Network Health and System Status.
- */
 export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; trend?: any[] }) {
   const t = useT();
   const b = billing || {};
@@ -55,8 +51,11 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
   const baseY = CHART_H - PAD_BOTTOM;
   const genLine = genPts.length ? linePath(genPts) : '';
   const colLine = colPts.length ? linePath(colPts) : '';
-  const areaPath = genPts.length > 1
-    ? `${linePath(genPts)} L${genPts[genPts.length - 1].x.toFixed(1)},${baseY} L${genPts[0].x.toFixed(1)},${baseY} Z`
+  const genArea = genPts.length > 1
+    ? `${genLine} L${genPts[genPts.length - 1].x.toFixed(1)},${baseY} L${genPts[0].x.toFixed(1)},${baseY} Z`
+    : '';
+  const colArea = colPts.length > 1
+    ? `${colLine} L${colPts[colPts.length - 1].x.toFixed(1)},${baseY} L${colPts[0].x.toFixed(1)},${baseY} Z`
     : '';
 
   return (
@@ -104,12 +103,22 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
               </span>
             </div>
             <svg
-              className="rev-chart"
+              className="rev-chart mt-1"
               viewBox={`0 0 ${CHART_W} ${CHART_H}`}
               preserveAspectRatio="none"
               role="img"
               aria-label={t('Six-month billed and collected revenue chart')}
             >
+              <defs>
+                <linearGradient id="revGenFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--info)" stopOpacity="0.16" />
+                  <stop offset="100%" stopColor="var(--info)" stopOpacity="0" />
+                </linearGradient>
+                <linearGradient id="revColFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--success)" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="var(--success)" stopOpacity="0" />
+                </linearGradient>
+              </defs>
               {[0.25, 0.5, 0.75, 1].map((f) => {
                 const y = baseY - f * (baseY - PAD_TOP);
                 return (
@@ -126,14 +135,15 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
                   />
                 );
               })}
-              {areaPath && <path d={areaPath} fill="var(--info)" opacity="0.10" />}
-              <path d={genLine} fill="none" stroke="var(--info)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-              <path d={colLine} fill="none" stroke="var(--success)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              {genArea && <path d={genArea} fill="url(#revGenFill)" />}
+              {colArea && <path d={colArea} fill="url(#revColFill)" />}
+              <path d={genLine} fill="none" stroke="var(--info)" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              <path d={colLine} fill="none" stroke="var(--success)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
               {genPts.map((p, i) => (
-                <circle key={`g${i}`} cx={p.x} cy={p.y} r="1.9" fill="var(--card)" stroke="var(--info)" strokeWidth="1.3" vectorEffect="non-scaling-stroke" />
+                <circle key={`g${i}`} cx={p.x} cy={p.y} r="2.2" fill="var(--card)" stroke="var(--info)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
               ))}
               {colPts.map((p, i) => (
-                <circle key={`c${i}`} cx={p.x} cy={p.y} r="1.9" fill="var(--card)" stroke="var(--success)" strokeWidth="1.3" vectorEffect="non-scaling-stroke" />
+                <circle key={`c${i}`} cx={p.x} cy={p.y} r="2.2" fill="var(--card)" stroke="var(--success)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
               ))}
             </svg>
             <div className="rev-months" aria-hidden="true">

@@ -69,9 +69,17 @@ export function NetworkHealthCard({ routers, olts, onus }: { routers: any[]; olt
                 </div>
                 <div className="net-metrics">
                   {r.cpu_load != null && (
-                    <span className={`net-metric ${cpuTone}`}>
-                      <Cpu aria-hidden="true" />{t('CPU')} <b>{Math.round(cpu)}%</b>
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`net-metric ${cpuTone}`}>
+                        <Cpu aria-hidden="true" />{t('CPU')} <b>{Math.round(cpu)}%</b>
+                      </span>
+                      <span className="hidden sm:block w-10 h-1 rounded-full bg-muted overflow-hidden" aria-hidden="true">
+                        <span
+                          className={`block h-full rounded-full ${cpu >= 85 ? 'bg-danger' : cpu >= 70 ? 'bg-warning' : 'bg-success'}`}
+                          style={{ width: `${Math.max(4, Math.min(100, cpu))}%` }}
+                        />
+                      </span>
+                    </div>
                   )}
                   {memPct != null && (
                     <span className="net-metric">
