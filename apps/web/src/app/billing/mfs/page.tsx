@@ -40,6 +40,7 @@ export default function MfsReconciliationPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [matching, setMatching] = useState<any | null>(null);
   const [candidateQ, setCandidateQ] = useState('');
   const [candidates, setCandidates] = useState<AnyObj[]>([]);
@@ -47,19 +48,31 @@ export default function MfsReconciliationPage() {
   const [selectedInvoice, setSelectedInvoice] = useState('');
   const [note, setNote] = useState('');
 
+  useEffect(() => {
+    const tmr = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(tmr);
+  }, [q]);
+
+  useEffect(() => {
+    if (!matching) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMatching(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [matching]);
+
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true); setError(null);
     try {
       const params = new URLSearchParams();
       if (status) params.set('status', status);
-      if (q) params.set('q', q);
+      if (debouncedQ) params.set('q', debouncedQ);
       const r = await apiFetch<any>(`/api/billing/payments/sms${params.toString() ? `?${params}` : ''}`, {}, token);
       setEvents(r.data || []);
       setSummary(r.summary || []);
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
-  }, [token, status, q]);
+  }, [token, status, debouncedQ]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -69,17 +82,13 @@ export default function MfsReconciliationPage() {
     return out;
   }, [summary]);
 
-  const openMatch = async (ev: AnyObj) => {
-    setMatching(ev); setSelectedInvoice(''); setNote(''); setCandidates([]); setCandidateQ('');
-    await searchCandidates(String(ev.amount || ''), '');
-  };
-
-  const searchCandidates = async (amount?: string, query?: string) => {
-    if (!token || !matching) return;
+  const searchCandidates = useCallback(async (amount?: string, query?: string, target?: AnyObj | null) => {
+    const active = target !== undefined ? target : matching;
+    if (!token || !active) return;
     setCandidateBusy(true); setError(null);
     try {
       const params = new URLSearchParams();
-      const a = amount !== undefined ? amount : String(matching.amount || '');
+      const a = amount !== undefined ? amount : String(active.amount || '');
       if (Number(a) > 0) params.set('amount', a);
       const qq = query !== undefined ? query : candidateQ;
       if (qq) params.set('q', qq);
@@ -87,6 +96,11 @@ export default function MfsReconciliationPage() {
       setCandidates(r.data || []);
     } catch (e: any) { setError(e.message); }
     finally { setCandidateBusy(false); }
+  }, [token, matching, candidateQ]);
+
+  const openMatch = async (ev: AnyObj) => {
+    setMatching(ev); setSelectedInvoice(''); setNote(''); setCandidates([]); setCandidateQ('');
+    await searchCandidates(String(ev.amount || ''), '', ev);
   };
 
   const confirmMatch = async () => {
@@ -180,13 +194,13 @@ export default function MfsReconciliationPage() {
                 </td>
                 <td className="whitespace-nowrap">
                   {['UNMATCHED', 'MATCH_FOUND', 'RECEIVED'].includes(String(ev.status)) && (
-                    <button onClick={() => openMatch(ev)} className="btn btn-primary btn-sm"><Link2 className="w-3.5 h-3.5" />{t('Match')}</button>
+                    <button onClick={() => openMatch(ev)} disabled={!!busy} className="btn btn-primary btn-sm"><Link2 className="w-3.5 h-3.5" />{t('Match')}</button>
                   )}
                   {['UNMATCHED', 'MATCH_FOUND', 'IGNORED', 'RECEIVED'].includes(String(ev.status)) && (
-                    <button onClick={() => rematch(ev)} disabled={busy === 'rematch-' + ev.id} className="btn btn-outline btn-sm ml-1">{busy === 'rematch-' + ev.id ? '…' : 'Auto'}</button>
+                    <button onClick={() => rematch(ev)} disabled={!!busy} className="btn btn-outline btn-sm ml-1">{busy === 'rematch-' + ev.id ? '…' : 'Auto'}</button>
                   )}
                   {String(ev.status) !== 'MATCHED' && String(ev.status) !== 'IGNORED' && (
-                    <button onClick={() => ignore(ev)} disabled={busy === 'ignore-' + ev.id} className="btn btn-ghost btn-sm ml-1 text-muted-foreground"><XCircle className="w-3.5 h-3.5" />Ignore</button>
+                    <button onClick={() => ignore(ev)} disabled={!!busy} className="btn btn-ghost btn-sm ml-1 text-muted-foreground"><XCircle className="w-3.5 h-3.5" />Ignore</button>
                   )}
                   {String(ev.status) === 'MATCHED' && <span className="text-success inline-flex items-center gap-1 text-xs"><CheckCircle2 className="w-3.5 h-3.5" />{t('Reconciled')}</span>}
                 </td>
@@ -209,7 +223,7 @@ export default function MfsReconciliationPage() {
           <div className="flex flex-wrap items-center gap-2">
             <input className="form-control max-w-[320px]" placeholder="Search subscriber name, code, phone, invoice…" value={candidateQ} onChange={e => setCandidateQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') searchCandidates(undefined, candidateQ); }} />
             <button onClick={() => searchCandidates(undefined, candidateQ)} disabled={candidateBusy} className="btn btn-outline"><Search className="w-4 h-4" />Search</button>
-            <span className="text-[11px] text-muted-foreground">Showing invoices with due ≤ SMS amount.</span>
+            <span className="text-[11px] text-muted-foreground">Showing open invoices sorted with exact amount matches first.</span>
           </div>
 
           <div className="table-wrap overflow-auto max-h-[340px]">

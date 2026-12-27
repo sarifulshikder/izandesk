@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { ErrorState, TableSkeleton } from '@/components/ui/state-panels';
+import { ErrorState } from '@/components/ui/state-panels';
 import { RefreshCw, FileText, Play, AlertTriangle, ShieldAlert, CheckCircle2, CreditCard, Wallet, Send, RotateCcw, Ban, Clock3, CalendarX } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
@@ -65,13 +65,12 @@ export default function BillingPage() {
     if (!token) return;
     setLoading(true); setError(null);
     try {
-      const [m, inv, pays, subs, gws, , lg] = await Promise.all([
+      const [m, inv, pays, subs, gws, lg] = await Promise.all([
         apiFetch<any>('/api/billing/metrics', {}, token),
         apiFetch<any>('/api/billing/invoices', {}, token),
         apiFetch<any>('/api/billing/payments', {}, token),
         apiFetch<any>('/api/subscribers?limit=200', {}, token),
         apiFetch<any>('/api/billing/gateways', {}, token),
-        apiFetch<any>('/api/billing/policies', {}, token),
         apiFetch<any>('/api/billing/suspension/logs', {}, token),
       ]);
       setMetrics(m.metrics || null);
@@ -81,12 +80,15 @@ export default function BillingPage() {
       setGateways(gws.data || []);
       setGatewayPlugins(gws.plugins || []);
       setLogs(lg.data || []);
-      if (!payForm.invoice_id && (inv.data || []).length) {
-        const first = (inv.data || []).find((i:any)=>Number(i.due_amount||0)>0) || inv.data[0];
-        if (first) setPayForm(f => ({ ...f, invoice_id: first.id, amount: String(first.due_amount || first.total_amount || '') }));
+      if ((inv.data || []).length) {
+        setPayForm(f => {
+          if (f.invoice_id) return f;
+          const first = (inv.data || []).find((i:any)=>Number(i.due_amount||0)>0) || inv.data[0];
+          return first ? { ...f, invoice_id: first.id, amount: String(first.due_amount || first.total_amount || '') } : f;
+        });
       }
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
-  }, [token, payForm.invoice_id]);
+  }, [token]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -128,13 +130,18 @@ export default function BillingPage() {
 
   const expireSubscriber = async (id: string) => {
     if (!token) return;
-    const reason = window.prompt('Reason for expiry:', 'Manual expiry') || 'Manual expiry';
-    if (!reason) return;
+    const answer = window.prompt('Reason for expiry (portal mode — customer stays connectable and sees expired/pay page):', 'Manual expiry');
+    if (answer === null) return;
+    const reason = answer.trim() || 'Manual expiry';
     setWorking('expire-'+id); setError(null); setMsg(null);
     try {
       const r = await apiFetch<any>(`/api/billing/subscribers/${id}/expire`, { method: 'POST', body: JSON.stringify({ reason }) }, token);
       const routerRes = r?.applied?.results?.router;
-      setMsg(`Subscriber expired. MikroTik purge: ${routerRes?.purged ? `removed from /ppp/secret (${routerRes.secret}) and killed ${routerRes.active_removed} active session(s)` : (routerRes?.error || routerRes?.reason || 'n/a')}; CoA/PoD ${r?.applied?.results?.coa?.ok ? 'sent ('+r.applied.results.coa.action+')' : 'skipped/failed'}.`);
+      const modeLabel = r?.mode === 'purge' ? 'purge mode (removed from router)' : 'portal mode (captive expired page)';
+      const routerNote = routerRes?.purged
+        ? `removed from /ppp/secret (${routerRes.secret}), killed ${routerRes.active_removed} session(s)`
+        : (routerRes?.action || routerRes?.mode || (routerRes?.ok ? 'ok' : (routerRes?.error || routerRes?.reason || 'n/a')));
+      setMsg(`Subscriber expired in ${modeLabel}. Router: ${routerNote}; CoA/PoD ${r?.applied?.results?.coa?.ok ? 'sent ('+r.applied.results.coa.action+')' : 'skipped/failed'}.`);
       await load();
     } catch (e:any) { setError(e.message); } finally { setWorking(null); }
   };
@@ -274,7 +281,7 @@ export default function BillingPage() {
                 <input className="form-control w-full" value={payForm.amount} onChange={e=>setPayForm({...payForm, amount:e.target.value})} placeholder={selectedInvoice ? String(selectedInvoice.due_amount) : '0.00'} />
               </label>
               <button onClick={createAndPay} disabled={!!working || !payForm.invoice_id} className="btn btn-primary w-full"><Send className="w-4 h-4"/>{working==='pay'?'Processing...':'Checkout & Confirm (Sandbox)'}</button>
-              <p className="text-[11px] text-muted-foreground">Creates a checkout session via the selected gateway plugin and simulates successful payment confirmation/webhook to record payment and trigger instant auto-reactivation (&lt;2s target) with PPP/RADIUS/CoA enforcement.</p>
+              <p className="text-[11px] text-muted-foreground">Sandbox / manual gateways only: creates a checkout session and confirms payment to trigger instant auto-reactivation (&lt;2s target). Live gateway checkouts can only be completed by verified provider webhooks.</p>
             </div>
           </div>
 
@@ -304,7 +311,7 @@ export default function BillingPage() {
                     <td className="px-3 py-1.5"><span className="badge badge-secondary">{s.status}</span></td>
                     <td className="px-3 py-1.5 text-right space-x-1 whitespace-nowrap">
                       <button onClick={()=>suspendSubscriber(s.id)} disabled={!!working} className="btn btn-danger btn-sm"><Ban className="w-3 h-3"/>Suspend</button>
-                      <button onClick={()=>expireSubscriber(s.id)} disabled={!!working} className="btn btn-warning btn-sm" title="Mark expired — removes PPP secret/active session from the router"><CalendarX className="w-3 h-3"/>Expire</button>
+                      <button onClick={()=>expireSubscriber(s.id)} disabled={!!working} className="btn btn-warning btn-sm" title="Mark expired (portal mode) — keeps connectable and redirects to expired/pay page"><CalendarX className="w-3 h-3"/>Expire</button>
                       <button onClick={()=>reactivateSubscriber(s.id)} disabled={!!working} className="btn btn-success btn-sm"><RotateCcw className="w-3 h-3"/>Reactivate</button>
                     </td>
                   </tr>
