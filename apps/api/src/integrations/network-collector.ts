@@ -214,7 +214,9 @@ export async function collectSessionsOnce(): Promise<{ ok: boolean; routers: num
           sample.rx_bps = snmp.rxBps;
           sample.tx_bps = snmp.txBps;
         }
-        console.log(`[SNMP] collected ${collected.size} subscriber(s) from ${snmpRouters.length} router(s)`);
+        if (process.env.SNMP_DEBUG === '1' || process.env.SNMP_DEBUG === 'true') {
+          console.log(`[SNMP] collected ${collected.size} subscriber(s) from ${snmpRouters.length} router(s)`);
+        }
       }
     } catch (e: any) {
       console.warn('[SNMP] traffic collection error:', e?.message || e);

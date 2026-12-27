@@ -989,7 +989,11 @@ export async function mikrotikEnsureWalledGarden(r: RouterRow, opts: { profileNa
     const existing: any[] = await restFetch(o, `/ppp/profile?name=${encodeURIComponent(profileName)}`).catch(async (e) => { if (o.scheme === 'https') return restFetchHttps(o, `/ppp/profile?name=${encodeURIComponent(profileName)}`); throw e; }) as any;
     const body: any = { name: profileName, 'rate-limit': rate, comment };
     if (Array.isArray(existing) && existing.length) {
-      const id = existing[0]['.id'] || existing[0].id;
+      const row = existing[0];
+      if (String(row['rate-limit'] || '') === rate && String(row.comment || '') === comment) {
+        return { ok: true, action: 'unchanged', profile: profileName, mode: 'REST' };
+      }
+      const id = row['.id'] || row.id;
       await restSend(o, 'PATCH', `/ppp/profile/${id}`, body).catch(async (e)=>{ if (o.scheme==='https') return restSendHttps(o,'PATCH',`/ppp/profile/${id}`,body); throw e; });
       return { ok: true, action: 'updated', profile: profileName, mode: 'REST' };
     }
@@ -1001,8 +1005,12 @@ export async function mikrotikEnsureWalledGarden(r: RouterRow, opts: { profileNa
   try {
     const all: any[] = await rosPrint(api, '/ppp/profile/print');
     const existing = (all || []).find((x:any)=>String(x.name)===profileName);
-    if (existing) await api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=rate-limit=${rate}`, `=comment=${comment}`]);
-    else await api.write('/ppp/profile/add', [`=name=${profileName}`, `=rate-limit=${rate}`, `=comment=${comment}`]);
+    if (existing) {
+      if (String(existing['rate-limit'] || '') === rate && String(existing.comment || '') === comment) {
+        return { ok: true, action: 'unchanged', profile: profileName, mode: 'API' };
+      }
+      await api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=rate-limit=${rate}`, `=comment=${comment}`]);
+    } else await api.write('/ppp/profile/add', [`=name=${profileName}`, `=rate-limit=${rate}`, `=comment=${comment}`]);
     return { ok: true, action: existing ? 'updated' : 'created', profile: profileName, mode: 'API' };
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
@@ -1025,7 +1033,11 @@ export async function mikrotikEnsureParentalProfile(r: RouterRow, opts: { profil
     const body: any = { name: profileName, comment };
     if (rate) body['rate-limit'] = rate;
     if (Array.isArray(existing) && existing.length) {
-      const id = existing[0]['.id'] || existing[0].id;
+      const row = existing[0];
+      if (String(row.comment || '') === comment && (!rate || String(row['rate-limit'] || '') === rate)) {
+        return { ok: true, action: 'unchanged', profile: profileName, mode: 'REST' };
+      }
+      const id = row['.id'] || row.id;
       await restSend(o, 'PATCH', `/ppp/profile/${id}`, body).catch(async (e) => { if (o.scheme === 'https') return restSendHttps(o, 'PATCH', `/ppp/profile/${id}`, body); throw e; });
       return { ok: true, action: 'updated', profile: profileName, mode: 'REST' };
     }
@@ -1038,8 +1050,12 @@ export async function mikrotikEnsureParentalProfile(r: RouterRow, opts: { profil
     const all: any[] = await rosPrint(api, '/ppp/profile/print');
     const existing = (all || []).find((x: any) => String(x.name) === profileName);
     const extra = rate ? [`=rate-limit=${rate}`] : [];
-    if (existing) await api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=comment=${comment}`, ...extra]);
-    else await api.write('/ppp/profile/add', [`=name=${profileName}`, `=comment=${comment}`, ...extra]);
+    if (existing) {
+      if (String(existing.comment || '') === comment && (!rate || String(existing['rate-limit'] || '') === rate)) {
+        return { ok: true, action: 'unchanged', profile: profileName, mode: 'API' };
+      }
+      await api.write('/ppp/profile/set', [`=.id=${existing['.id']}`, `=comment=${comment}`, ...extra]);
+    } else await api.write('/ppp/profile/add', [`=name=${profileName}`, `=comment=${comment}`, ...extra]);
     return { ok: true, action: existing ? 'updated' : 'created', profile: profileName, mode: 'API' };
   } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
 }
@@ -1073,6 +1089,26 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
 
   const portalIpValid = ipv4.test(portalIp);
   const results: any = { ok: true, mode, addressList: list, portalUrl, portalHost, portalIp, portalPort, steps: {} };
+  const natRedirectMatches = (ex: any) =>
+    Boolean(ex) &&
+    String(ex.chain || '') === 'dstnat' &&
+    String(ex['src-address-list'] || '') === list &&
+    String(ex.protocol || '') === 'tcp' &&
+    String(ex['dst-port'] || '') === '80' &&
+    String(ex.action || '') === 'dst-nat' &&
+    String(ex['to-addresses'] || '') === portalIp &&
+    String(ex['to-ports'] || '') === '80' &&
+    String(ex.comment || '') === commentTag + ':redirect-http' &&
+    String(ex.disabled || 'false') !== 'true';
+  const idOf = (x: any) => String(x?.['.id'] || x?.id || '');
+  const planFilterMove = (order: string[], id: string, destId: string): boolean => {
+    const from = order.indexOf(id);
+    const to = order.indexOf(destId);
+    if (from < 0 || to < 0 || from <= to) return false;
+    order.splice(from, 1);
+    order.splice(order.indexOf(destId), 0, id);
+    return true;
+  };
 
   const ensureRest = async (o:any) => {
     // 1) allow DNS for walled-garden users
@@ -1105,8 +1141,12 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
         const nat2: any[] = await restFetch(o, `/ip/firewall/nat?comment=${encodeURIComponent(commentTag + ':redirect-http')}`) as any;
         const body:any = { chain: 'dstnat', 'src-address-list': list, protocol: 'tcp', 'dst-port': '80', action: 'dst-nat', 'to-addresses': portalIp, 'to-ports': '80', comment: commentTag + ':redirect-http' };
         if (Array.isArray(nat2) && nat2.length) {
-          await restSend(o, 'PATCH', `/ip/firewall/nat/${nat2[0]['.id']||nat2[0].id}`, body);
-          results.steps.redirect = { ok: true, action: 'updated' };
+          if (natRedirectMatches(nat2[0])) {
+            results.steps.redirect = { ok: true, action: 'unchanged' };
+          } else {
+            await restSend(o, 'PATCH', `/ip/firewall/nat/${nat2[0]['.id']||nat2[0].id}`, body);
+            results.steps.redirect = { ok: true, action: 'updated' };
+          }
         } else {
           await restSend(o, 'PUT', '/ip/firewall/nat', body);
           results.steps.redirect = { ok: true, action: 'created' };
@@ -1145,16 +1185,20 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
       const fw: any[] = await restFetch(o, `/ip/firewall/filter`) as any;
       const list3 = (fw||[]).filter((x:any)=>String(x.comment||'').startsWith(commentTag + ':'));
       const drop = list3.find((x:any)=>String(x.comment)===commentTag+':drop-other');
-      const dropId = String(drop?.['.id']||'');
+      const dropId = idOf(drop);
+      let moved = 0;
       if (dropId) {
-        const pfw = list3.find((x:any)=>String(x.comment)===commentTag+':portal-fw');
-        const dnsR = list3.find((x:any)=>String(x.comment)===commentTag+':dns');
-        const rej = list3.find((x:any)=>String(x.comment)===commentTag+':reject-tcp-fast');
-        if (rej?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': rej['.id'], destination: dropId });
-        if (pfw?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': pfw['.id'], destination: rej?.['.id']||dropId });
-        if (dnsR?.['.id']) await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': dnsR['.id'], destination: pfw?.['.id']||rej?.['.id']||dropId });
+        const order = (fw || []).map(idOf);
+        const pfwId = idOf(list3.find((x:any)=>String(x.comment)===commentTag+':portal-fw'));
+        const dnsId = idOf(list3.find((x:any)=>String(x.comment)===commentTag+':dns'));
+        const rejId = idOf(list3.find((x:any)=>String(x.comment)===commentTag+':reject-tcp-fast'));
+        if (rejId && planFilterMove(order, rejId, dropId)) { await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': rejId, destination: dropId }); moved++; }
+        const pfwDest = rejId || dropId;
+        if (pfwId && planFilterMove(order, pfwId, pfwDest)) { await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': pfwId, destination: pfwDest }); moved++; }
+        const dnsDest = pfwId || rejId || dropId;
+        if (dnsId && planFilterMove(order, dnsId, dnsDest)) { await restSend(o, 'POST', `/ip/firewall/filter/move`, { '.id': dnsId, destination: dnsDest }); moved++; }
       }
-      results.steps.ordering = { ok: true };
+      results.steps.ordering = { ok: true, moved };
     } catch (e:any) { results.steps.ordering = { ok:false, error:e.message }; }
   };
 
@@ -1191,9 +1235,17 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
         try {
           const nat = await safe('/ip/firewall/nat/print') as any[]; const ex = (nat||[]).find((x:any)=>String(x.comment)===commentTag+':redirect-http');
           const params = [`=chain=dstnat`,`=src-address-list=${list}`,`=protocol=tcp`,`=dst-port=80`,`=action=dst-nat`,`=to-addresses=${portalIp}`,`=to-ports=80`,`=comment=${commentTag}:redirect-http`];
-          if (ex) await api.write('/ip/firewall/nat/set', [`=.id=${ex['.id']}`, ...params.slice(0)]);
-          else await api.write('/ip/firewall/nat/add', params);
-          results.steps.redirect = { ok:true, action: ex?'updated':'created' };
+          if (ex) {
+            if (natRedirectMatches(ex)) {
+              results.steps.redirect = { ok: true, action: 'unchanged' };
+            } else {
+              await api.write('/ip/firewall/nat/set', [`=.id=${ex['.id']}`, ...params.slice(0)]);
+              results.steps.redirect = { ok: true, action: 'updated' };
+            }
+          } else {
+            await api.write('/ip/firewall/nat/add', params);
+            results.steps.redirect = { ok: true, action: 'created' };
+          }
         } catch(e:any){ results.steps.redirect={ok:false,error:e.message}; }
       }
       // drop other
@@ -1225,16 +1277,20 @@ export async function mikrotikProvisionWalledGardenRedirect(r: RouterRow, opts: 
       try {
         const fw = await safe('/ip/firewall/filter/print') as any[];
         const drop = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':drop-other');
-        const dropId = String(drop?.['.id']||'');
+        const dropId = idOf(drop);
+        let moved = 0;
         if (dropId) {
-          const pfw = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':portal-fw');
-          const dnsR = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':dns');
-          const rej = (fw||[]).find((x:any)=>String(x.comment)===commentTag+':reject-tcp-fast');
-          if (rej?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${rej['.id']}`, `=destination=${dropId}`]);
-          if (pfw?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${pfw['.id']}`, `=destination=${rej?.['.id']||dropId}`]);
-          if (dnsR?.['.id']) await api.write('/ip/firewall/filter/move', [`=.id=${dnsR['.id']}`, `=destination=${pfw?.['.id']||rej?.['.id']||dropId}`]);
+          const order = (fw || []).map(idOf);
+          const pfwId = idOf((fw||[]).find((x:any)=>String(x.comment)===commentTag+':portal-fw'));
+          const dnsId = idOf((fw||[]).find((x:any)=>String(x.comment)===commentTag+':dns'));
+          const rejId = idOf((fw||[]).find((x:any)=>String(x.comment)===commentTag+':reject-tcp-fast'));
+          if (rejId && planFilterMove(order, rejId, dropId)) { await api.write('/ip/firewall/filter/move', [`=.id=${rejId}`, `=destination=${dropId}`]); moved++; }
+          const pfwDest = rejId || dropId;
+          if (pfwId && planFilterMove(order, pfwId, pfwDest)) { await api.write('/ip/firewall/filter/move', [`=.id=${pfwId}`, `=destination=${pfwDest}`]); moved++; }
+          const dnsDest = pfwId || rejId || dropId;
+          if (dnsId && planFilterMove(order, dnsId, dnsDest)) { await api.write('/ip/firewall/filter/move', [`=.id=${dnsId}`, `=destination=${dnsDest}`]); moved++; }
         }
-        results.steps.ordering = { ok:true };
+        results.steps.ordering = { ok: true, moved };
       } catch(e:any){ results.steps.ordering={ok:false,error:e.message}; }
     } catch (__e: any) { __ok = false; throw __e; } finally { await releaseMikrotikApi(r, api, __ok, 'API'); }
   };
