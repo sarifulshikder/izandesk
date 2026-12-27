@@ -8,6 +8,7 @@ import { encryptSecretValue } from '../security/secret-store';
 import { getOnuOpticalHistory, recordOnuOpticalSamples } from '../integrations/telemetry-history';
 import { provisionOnu, rebootOnu, deauthorizeOnu, parsePonPort, type ProvisionTransport } from '../integrations/olt-provisioning';
 import { OLT_VENDOR_PROFILES } from '../integrations/olt-vendors';
+import { auditLog, reqActor } from '../integrations/audit';
 
 const router: Router = Router();
 
@@ -43,8 +44,37 @@ router.get('/vendors', asyncHandler(async (_req, res) => {
 }));
 
 router.get('/olts', asyncHandler(async (_req, res) => {
-  const r = await pool.query(`SELECT o.*, p.name as wg_peer_name, p.tunnel_ip as wg_peer_tunnel_ip, p.site_name as wg_peer_site
-    FROM olts o LEFT JOIN wg_peers p ON p.id=o.wg_peer_id ORDER BY o.created_at DESC`);
+  const r = await pool.query(`
+    SELECT o.*,
+           p.name as wg_peer_name,
+           p.tunnel_ip as wg_peer_tunnel_ip,
+           p.site_name as wg_peer_site,
+           COALESCE(st.total_onus, 0)::int AS total_onus,
+           COALESCE(st.online_onus, 0)::int AS online_onus,
+           COALESCE(st.offline_onus, 0)::int AS offline_onus,
+           COALESCE(st.authorized_onus, 0)::int AS authorized_onus,
+           COALESCE(st.discovered_onus, 0)::int AS discovered_onus,
+           COALESCE(st.linked_onus, 0)::int AS linked_onus,
+           COALESCE(st.critical_onus, 0)::int AS critical_onus,
+           COALESCE(st.warning_onus, 0)::int AS warning_onus,
+           st.avg_rx_power_dbm::float AS avg_rx_power_dbm
+    FROM olts o
+    LEFT JOIN wg_peers p ON p.id=o.wg_peer_id
+    LEFT JOIN (
+      SELECT olt_id,
+             COUNT(*) AS total_onus,
+             COUNT(*) FILTER (WHERE status='ONLINE') AS online_onus,
+             COUNT(*) FILTER (WHERE status='OFFLINE') AS offline_onus,
+             COUNT(*) FILTER (WHERE status='AUTHORIZED') AS authorized_onus,
+             COUNT(*) FILTER (WHERE status='DISCOVERED') AS discovered_onus,
+             COUNT(*) FILTER (WHERE subscriber_id IS NOT NULL) AS linked_onus,
+             COUNT(*) FILTER (WHERE rx_power_dbm IS NOT NULL AND (rx_power_dbm >= -8 OR rx_power_dbm <= -27)) AS critical_onus,
+             COUNT(*) FILTER (WHERE rx_power_dbm IS NOT NULL AND rx_power_dbm > -27 AND rx_power_dbm <= -25) AS warning_onus,
+             AVG(rx_power_dbm) AS avg_rx_power_dbm
+      FROM onus
+      GROUP BY olt_id
+    ) st ON st.olt_id = o.id
+    ORDER BY o.created_at DESC`);
   res.json({ data: sanitizeOlts(r.rows) });
 }));
 
@@ -91,6 +121,7 @@ router.post('/olts', asyncHandler(async (req, res) => {
       }
     } catch {}
   }
+  await auditLog({ ...reqActor(req), action: 'OLT_CREATE', entity_type: 'olt', entity_id: String(row.id), details: { name: row.name, vendor: row.vendor, host: row.host } }).catch(() => {});
   res.status(201).json(sanitizeOlt(row));
 }));
 
@@ -119,11 +150,14 @@ router.put('/olts/:id', asyncHandler(async (req, res) => {
       }
     } catch {}
   }
+  await auditLog({ ...reqActor(req), action: 'OLT_UPDATE', entity_type: 'olt', entity_id: String(row.id), details: { name: row.name, vendor: row.vendor, host: row.host, is_enabled: row.is_enabled } }).catch(() => {});
   res.json(sanitizeOlt(row));
 }));
 
 router.delete('/olts/:id', asyncHandler(async (req, res) => {
-  await pool.query('DELETE FROM olts WHERE id=$1',[req.params.id]);
+  const del = await pool.query('DELETE FROM olts WHERE id=$1 RETURNING id, name, host', [req.params.id]);
+  if (!del.rows[0]) return res.status(404).json({ message: 'OLT not found' });
+  await auditLog({ ...reqActor(req), action: 'OLT_DELETE', entity_type: 'olt', entity_id: String(req.params.id), details: { name: del.rows[0].name, host: del.rows[0].host } }).catch(() => {});
   res.json({ ok: true });
 }));
 
@@ -357,6 +391,7 @@ router.post('/onus/refresh-telemetry', asyncHandler(async (req, res) => {
     groups.get(key)!.push(o);
   }
   const opticalSamples: any[] = [];
+  let updatedCount = 0;
   for (const [oltId, list] of groups) {
     const first = list[0];
     const resTel = await oltRefreshTelemetry({ host: first.host, snmp_port: first.snmp_port, snmp_community: first.snmp_community, vendor: first.vendor, model: first.model }, list);
@@ -376,6 +411,7 @@ router.post('/onus/refresh-telemetry', asyncHandler(async (req, res) => {
       const lastDown = t.last_down_cause ? String(t.last_down_cause) : null;
       const st = (o.status === 'AUTHORIZED') ? 'AUTHORIZED' : (t.status || o.status || 'DISCOVERED');
       await pool.query('UPDATE onus SET rx_power_dbm=COALESCE($1,rx_power_dbm), tx_power_dbm=COALESCE($2,tx_power_dbm), mac_address=COALESCE($5,mac_address), distance_m=COALESCE($6,distance_m), last_down_cause=COALESCE($7,last_down_cause), temperature_c=COALESCE($8,temperature_c), voltage_v=COALESCE($9,voltage_v), tx_bias_ma=COALESCE($10,tx_bias_ma), status=$4, last_seen_at=now(), updated_at=now() WHERE id=$3', [rx, tx, o.id, st, mac, dist, lastDown, temp, volt, bias]);
+      updatedCount++;
       opticalSamples.push({
         onu_id: o.id,
         olt_id: oltId,
@@ -392,10 +428,41 @@ router.post('/onus/refresh-telemetry', asyncHandler(async (req, res) => {
   const r = await pool.query(`SELECT o.*, ol.name as olt_name, ol.vendor as olt_vendor, s.full_name as subscriber_name, s.client_code as subscriber_code
     FROM onus o JOIN olts ol ON ol.id=o.olt_id LEFT JOIN subscribers s ON s.id=o.subscriber_id ${olt_id ? 'WHERE o.olt_id=$1':''} ORDER BY o.updated_at DESC`, params);
   const rows = r.rows.map((x:any)=>({ ...x, optical_status: opticalStatus(x.rx_power_dbm != null ? Number(x.rx_power_dbm) : null) }));
-  res.json({ ok: true, mode, updated: rows.length, data: rows, note: mode === 'snmp' ? 'Telemetry refreshed via SNMP (best-effort status; optical power may require vendor-specific OIDs).' : 'Real per-ONU optical telemetry requires SNMP tools/access and vendor/model ONU index mapping; simulated fallback used where unavailable.' });
+  res.json({ ok: true, mode, simulated: mode === 'simulated', updated: updatedCount, data: rows, note: mode === 'snmp' ? 'Telemetry refreshed via SNMP.' : 'SNMP telemetry unavailable; no readings were overwritten.' });
+}));
+
+/** Manually update ONU name and/or subscriber linkage. */
+router.put('/onus/:id', asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const existing = (await pool.query('SELECT * FROM onus WHERE id=$1', [req.params.id])).rows[0];
+  if (!existing) return res.status(404).json({ message: 'ONU not found' });
+  const hasSub = 'subscriber_id' in b;
+  let subId: string | null = existing.subscriber_id || null;
+  if (hasSub) {
+    if (b.subscriber_id) {
+      const sub = await pool.query('SELECT id FROM subscribers WHERE id=$1 AND deleted_at IS NULL', [b.subscriber_id]);
+      if (!sub.rows[0]) return res.status(404).json({ message: 'Subscriber not found' });
+      subId = String(b.subscriber_id);
+    } else {
+      subId = null;
+    }
+  }
+  const name = b.name !== undefined ? (String(b.name || '').trim() || existing.serial_number) : existing.name;
+  const r = await pool.query(
+    `UPDATE onus SET name=$2, subscriber_id=$3, updated_at=now() WHERE id=$1 RETURNING *`,
+    [req.params.id, name, subId],
+  );
+  let inventorySync: any = null;
+  if (hasSub && subId && b.sync_inventory !== false) {
+    try { inventorySync = await syncOnuToInventory(req.params.id); } catch {}
+  }
+  await auditLog({ ...reqActor(req), action: 'ONU_UPDATE', entity_type: 'onu', entity_id: String(req.params.id), details: { name, subscriber_id: subId, prev_subscriber_id: existing.subscriber_id || null } }).catch(() => {});
+  res.json({ ok: true, inventory_sync: inventorySync, onu: { ...r.rows[0], optical_status: opticalStatus(r.rows[0].rx_power_dbm != null ? Number(r.rows[0].rx_power_dbm) : null) } });
 }));
 
 router.get('/onus/:id/history', asyncHandler(async (req, res) => {
+  const exists = await pool.query('SELECT id FROM onus WHERE id=$1', [req.params.id]);
+  if (!exists.rows[0]) return res.status(404).json({ message: 'ONU not found' });
   const hours = Math.max(1, Math.min(24 * 90, Number(req.query.hours || 168) || 168));
   const data = await getOnuOpticalHistory(String(req.params.id), hours);
   res.json({ ok: true, hours, data });

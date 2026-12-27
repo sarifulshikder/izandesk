@@ -5,12 +5,26 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Package, Plus, RefreshCw, Pencil, Trash2, Play, Search, Radio, X, Wifi, ExternalLink, Server, Activity, AlertTriangle, RadioTower } from 'lucide-react';
+import {
+  Plus, RefreshCw, Pencil, Trash2, Play, Search, Radio, X, Wifi, ExternalLink,
+  Server, Activity, AlertTriangle, RadioTower, Download, CheckCircle2,
+} from 'lucide-react';
+import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/friendly';
 
+function csvCell(v: any) {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
 
+type PaneTab = 'PROBLEMS' | 'DISCOVERED' | 'UNLINKED' | 'LINKED' | 'ALL';
 
-function Stat({ label, value, sub, tone = 'primary', icon: Icon = Radio, href, onClick }: { label: string; value: React.ReactNode; sub?: string; tone?: string; icon?: any; href?: string; onClick?: () => void }) {
+function Stat({
+  label, value, sub, tone = 'primary', icon: Icon = Radio, active = false, onClick,
+}: {
+  label: string; value: React.ReactNode; sub?: string; tone?: string; icon?: any; active?: boolean; onClick?: () => void;
+}) {
   const body = (
     <>
       <span className="dash-stat-icon"><Icon /></span>
@@ -21,8 +35,8 @@ function Stat({ label, value, sub, tone = 'primary', icon: Icon = Radio, href, o
       </span>
     </>
   );
-  return href
-    ? <Link href={href} onClick={onClick} className={`dash-stat dash-stat-${tone}`} title={label}>{body}</Link>
+  return onClick
+    ? <button type="button" onClick={onClick} className={`dash-stat dash-stat-${tone} text-left ${active ? 'ring-2 ring-primary/40' : ''}`} title={label}>{body}</button>
     : <div className={`dash-stat dash-stat-${tone}`}>{body}</div>;
 }
 
@@ -31,24 +45,33 @@ export default function OltsPage() {
   const searchParams = useSearchParams();
   const [olts, setOlts] = useState<any[]>([]);
   const [onus, setOnus] = useState<any[]>([]);
+  const [vendors, setVendors] = useState<any[]>([]);
   const [wgPeers, setWgPeers] = useState<any[]>([]);
   const [selectedOlt, setSelectedOlt] = useState<string>('');
-  const [onuStatusFilter, setOnuStatusFilter] = useState<string>('');
-  const [linkedOnly, setLinkedOnly] = useState(false);
-  const [allOnly, setAllOnly] = useState(false);
+  const [paneTab, setPaneTab] = useState<PaneTab>('PROBLEMS');
+  const [onuQ, setOnuQ] = useState('');
+  const [ponFilter, setPonFilter] = useState('');
   const [oltStatusFilter, setOltStatusFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [modal, setModal] = useState<any>(null);
   const [form, setForm] = useState<any>({});
+  const [histOnu, setHistOnu] = useState<any>(null);
+  const [histHours, setHistHours] = useState(168);
+  const [histRows, setHistRows] = useState<any[]>([]);
+  const [histLoading, setHistLoading] = useState(false);
 
   const openNewOlt = useCallback(() => {
-    setForm({name:'',vendor:'HUAWEI',model:'',host:'',ssh_port:23,snmp_port:161,username:'admin',password:'',snmp_community:'public',site:'',wg_peer_id:'',is_enabled:true});
+    setForm({
+      name: '', vendor: 'VSOL', model: '', host: '', ssh_port: '23', snmp_port: '161',
+      username: 'admin', password: '', enable_password: '', snmp_community: 'public',
+      site: '', wg_peer_id: '', is_enabled: true,
+    });
     setModal('new');
   }, []);
 
-  // Quick-create shortcut from the header / command palette.
   useEffect(() => {
     if (searchParams?.get('new') === '1') {
       openNewOlt();
@@ -56,40 +79,60 @@ export default function OltsPage() {
     }
   }, [searchParams, openNewOlt]);
 
-  // Mirror the URL exactly: absent params clear their filters, so hopping
-  // between stat tiles (WARNING -> linked) never leaves a stale filter
-  // silently overriding the newly clicked one.
   useEffect(() => {
     const onuStatus = String(searchParams?.get('onu_status') || '').toUpperCase();
     const oltStatus = String(searchParams?.get('olt_status') || '').toUpperCase();
-    setOnuStatusFilter(onuStatus);
     setOltStatusFilter(oltStatus);
-    setLinkedOnly(!onuStatus && searchParams?.get('linked') === '1');
-    setAllOnly(!onuStatus && searchParams?.get('linked') !== '1' && searchParams?.get('all') === '1');
+    if (onuStatus === 'DISCOVERED') setPaneTab('DISCOVERED');
+    else if (onuStatus === 'CRITICAL_LOS' || onuStatus === 'CRITICAL' || onuStatus === 'WARNING' || onuStatus === 'LOS') setPaneTab('PROBLEMS');
+    else if (searchParams?.get('linked') === '1') setPaneTab('LINKED');
+    else if (searchParams?.get('unlinked') === '1') setPaneTab('UNLINKED');
+    else if (searchParams?.get('all') === '1') setPaneTab('ALL');
   }, [searchParams]);
+
+  // Escape closes modals
+  useEffect(() => {
+    if (!modal && !histOnu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setModal(null); setHistOnu(null); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modal, histOnu]);
 
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true); setError(null);
     try {
-      const onuUrl = selectedOlt ? `/api/olt/onus?olt_id=${encodeURIComponent(selectedOlt)}` : '/api/olt/onus';
-      const [o, n, w] = await Promise.all([
-        apiFetch<{data:any[]}>('/api/olt/olts', {}, token),
-        apiFetch<{data:any[]}>(onuUrl, {}, token),
-        apiFetch<any>('/api/wireguard/peers', {}, token).catch(()=>({data:[]})),
+      const [o, n, w, v] = await Promise.all([
+        apiFetch<{ data: any[] }>('/api/olt/olts', {}, token),
+        apiFetch<{ data: any[] }>('/api/olt/onus', {}, token),
+        apiFetch<any>('/api/wireguard/peers', {}, token).catch(() => ({ data: [] })),
+        apiFetch<{ data: any[] }>('/api/olt/vendors', {}, token).catch(() => ({ data: [] })),
       ]);
-      setOlts(o.data || []); setOnus(n.data || []); setWgPeers(w.data || []);
+      setOlts(o.data || []); setOnus(n.data || []); setWgPeers(w.data || []); setVendors(v.data || []);
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
-  }, [token, selectedOlt]);
+  }, [token]);
 
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 4000); return () => clearTimeout(t); } }, [msg]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 5000); return () => clearTimeout(t); } }, [msg]);
 
   const saveOlt = async () => {
-    if (!token) return; setError(null);
+    if (!token || busy) return;
+    if (!String(form.name || '').trim() || !String(form.host || '').trim()) {
+      setError('Cabinet name and IP/host are required.');
+      return;
+    }
+    setBusy('save'); setError(null);
     try {
-      const payload = { ...form };
-      // Saved secrets are never returned by the API; blank means keep current.
+      const payload: any = {
+        ...form,
+        name: String(form.name).trim(),
+        host: String(form.host).trim(),
+        ssh_port: Number(form.ssh_port) || 23,
+        snmp_port: Number(form.snmp_port) || 161,
+        is_enabled: form.is_enabled !== false,
+      };
       if (modal !== 'new') {
         if (!payload.password) delete payload.password;
         if (!payload.enable_password) delete payload.enable_password;
@@ -97,26 +140,90 @@ export default function OltsPage() {
       }
       if (modal === 'new') await apiFetch('/api/olt/olts', { method: 'POST', body: JSON.stringify(payload) }, token);
       else await apiFetch(`/api/olt/olts/${modal.id}`, { method: 'PUT', body: JSON.stringify(payload) }, token);
+      setMsg(modal === 'new' ? 'Fiber cabinet added.' : 'Fiber cabinet updated.');
       setModal(null); await load();
-    } catch (e: any) { setError(e.message); }
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
   };
-  const delOlt = async (id: string) => { if (!token || !confirm('Delete OLT?')) return; try { await apiFetch(`/api/olt/olts/${id}`, { method: 'DELETE' }, token); load(); } catch (e: any) { setError(e.message); } };
-  const testOlt = async (id: string) => { if (!token) return; try { const r = await apiFetch<any>(`/api/olt/olts/${id}/test`, { method: 'POST' }, token); setMsg(r.message); load(); } catch(e:any){ setError(e.message);} };
-  const discover = async (id: string) => { if (!token) return; try { const r = await apiFetch<any>(`/api/olt/olts/${id}/discover`, { method: 'POST' }, token); setMsg(`Discovered ${r.discovered} ONU(s).`); await load(); } catch(e:any){ setError(e.message);} };
-  const refreshTelemetry = async () => { if (!token) return; try { const r = await apiFetch<any>('/api/olt/onus/refresh-telemetry', { method: 'POST', body: JSON.stringify({ olt_id: selectedOlt || undefined }) }, token); setMsg(`Refreshed optical telemetry for ${r.updated} ONU(s).`); setOnus(r.data || []); } catch(e:any){ setError(e.message);} };
-  const autoLink = async () => { if (!token) return; try { const r = await apiFetch<any>('/api/olt/auto-link', { method: 'POST', body: JSON.stringify({ allowFdb: true, limit: 500 }) }, token); setMsg(`Auto-link checked ${r.checked || 0} subscriber(s), linked ${r.linked?.length || 0} ONU(s).`); await load(); } catch(e:any){ setError(e.message);} };
 
-  const discovered = onus.filter(o => o.status === 'DISCOVERED');
+  const delOlt = async (olt: any) => {
+    if (!token || busy || !window.confirm(`Delete fiber cabinet "${olt.name}" and its ONU records?`)) return;
+    setBusy('del-' + olt.id); setError(null);
+    try {
+      await apiFetch(`/api/olt/olts/${olt.id}`, { method: 'DELETE' }, token);
+      if (selectedOlt === olt.id) setSelectedOlt('');
+      setMsg(`Deleted ${olt.name}.`);
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const testOlt = async (id: string) => {
+    if (!token || busy) return;
+    setBusy('test-' + id); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/olt/olts/${id}/test`, { method: 'POST' }, token);
+      if (r.ok) setMsg(r.message);
+      else setError(r.message || 'SNMP test failed.');
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const discover = async (id: string) => {
+    if (!token || busy) return;
+    setBusy('disc-' + id); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/olt/olts/${id}/discover`, { method: 'POST' }, token);
+      if (!r.ok) setError(r.note || 'SNMP discovery unavailable — no devices were saved.');
+      else setMsg(`Discovered ${r.discovered} ONU(s)${r.auto_linked ? `, auto-linked ${r.auto_linked}` : ''}. ${r.note || ''}`.trim());
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const refreshTelemetry = async () => {
+    if (!token || busy) return;
+    setBusy('tel'); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>('/api/olt/onus/refresh-telemetry', { method: 'POST', body: JSON.stringify({ olt_id: selectedOlt || undefined }) }, token);
+      if (r.simulated) setError(r.note || 'SNMP telemetry unavailable; existing readings were kept.');
+      else setMsg(`Refreshed optical telemetry for ${r.updated} ONU(s) via SNMP.`);
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const autoLink = async () => {
+    if (!token || busy) return;
+    setBusy('link'); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>('/api/olt/auto-link', { method: 'POST', body: JSON.stringify({ allowFdb: true, limit: 500 }) }, token);
+      setMsg(`Auto-link checked ${r.checked || 0} subscriber(s), linked ${r.linked?.length || 0} ONU(s).`);
+      await load();
+    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const loadHistory = useCallback(async (onu: any, hours: number) => {
+    if (!token) return;
+    setHistOnu(onu); setHistHours(hours); setHistRows([]); setHistLoading(true);
+    try {
+      const r = await apiFetch<{ data: any[] }>(`/api/olt/onus/${onu.id}/history?hours=${hours}`, {}, token);
+      setHistRows(r.data || []);
+    } catch { setHistRows([]); } finally { setHistLoading(false); }
+  }, [token]);
+
+  const scopedOnus = useMemo(() => selectedOlt ? onus.filter(n => n.olt_id === selectedOlt) : onus, [onus, selectedOlt]);
+  const ponOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const o of scopedOnus) if (o.pon_port) set.add(String(o.pon_port));
+    return [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [scopedOnus]);
 
   const stats = useMemo(() => {
     const onlineOlts = olts.filter(o => o.status === 'ONLINE').length;
-    const critical = onus.filter(o => o.optical_status === 'CRITICAL').length;
-    const warning = onus.filter(o => o.optical_status === 'WARNING').length;
-    const linked = onus.filter(o => o.subscriber_id).length;
-    return { olts: olts.length, onlineOlts, onus: onus.length, discovered: discovered.length, critical, warning, linked };
-  }, [olts, onus, discovered.length]);
-
-  const selected = selectedOlt ? olts.find(o => o.id === selectedOlt) : null;
+    const discovered = scopedOnus.filter(o => o.status === 'DISCOVERED').length;
+    const critical = scopedOnus.filter(o => o.optical_status === 'CRITICAL' || String(o.status || '').toUpperCase() === 'LOS').length;
+    const warning = scopedOnus.filter(o => o.optical_status === 'WARNING').length;
+    const linked = scopedOnus.filter(o => o.subscriber_id).length;
+    const unlinked = scopedOnus.length - linked;
+    return { olts: olts.length, onlineOlts, onus: scopedOnus.length, discovered, critical, warning, linked, unlinked };
+  }, [olts, scopedOnus]);
 
   const filteredOlts = useMemo(() => {
     if (!oltStatusFilter) return olts;
@@ -124,178 +231,348 @@ export default function OltsPage() {
     return olts.filter(o => String(o.status || '').toUpperCase() === oltStatusFilter);
   }, [olts, oltStatusFilter]);
 
-  const filteredOnus = useMemo(() => {
-    if (allOnly && !onuStatusFilter && !linkedOnly) return onus;
-    if (linkedOnly && !onuStatusFilter) return onus.filter((o: any) => o.subscriber_id);
-    if (!onuStatusFilter) return [] as any[];
-    return onus.filter(o => {
+  const paneRows = useMemo(() => {
+    const q = onuQ.trim().toLowerCase();
+    return scopedOnus.filter(o => {
+      if (ponFilter && String(o.pon_port || '') !== ponFilter) return false;
       const st = String(o.status || '').toUpperCase();
       const opt = String(o.optical_status || '').toUpperCase();
-      if (onuStatusFilter === 'CRITICAL_LOS') return opt === 'CRITICAL' || st === 'LOS';
-      if (onuStatusFilter === 'CRITICAL') return opt === 'CRITICAL';
-      if (onuStatusFilter === 'LOS') return st === 'LOS';
-      if (onuStatusFilter === 'WARNING') return opt === 'WARNING';
-      return st === onuStatusFilter || opt === onuStatusFilter;
+      if (paneTab === 'PROBLEMS' && !(opt === 'CRITICAL' || opt === 'WARNING' || st === 'LOS')) return false;
+      if (paneTab === 'DISCOVERED' && st !== 'DISCOVERED') return false;
+      if (paneTab === 'UNLINKED' && o.subscriber_id) return false;
+      if (paneTab === 'LINKED' && !o.subscriber_id) return false;
+      if (!q) return true;
+      return [o.name, o.serial_number, o.pon_port, o.olt_name, o.subscriber_name, o.subscriber_code, o.mac_address]
+        .some(v => String(v || '').toLowerCase().includes(q));
+    }).sort((a, b) => {
+      const rank = (x: any) => {
+        const opt = String(x.optical_status || '').toUpperCase();
+        const st = String(x.status || '').toUpperCase();
+        if (opt === 'CRITICAL' || st === 'LOS') return 0;
+        if (opt === 'WARNING') return 1;
+        if (st === 'OFFLINE') return 2;
+        if (st === 'DISCOVERED') return 3;
+        return 4;
+      };
+      const dr = rank(a) - rank(b);
+      if (dr !== 0) return dr;
+      return (Number(a.rx_power_dbm ?? 0)) - (Number(b.rx_power_dbm ?? 0));
     });
-  }, [onus, onuStatusFilter, linkedOnly, allOnly]);
+  }, [scopedOnus, paneTab, ponFilter, onuQ]);
+
+  const exportCsv = () => {
+    const header = ['OLT', 'PON Port', 'ONU ID', 'Name', 'Serial', 'MAC', 'Status', 'Optical Status', 'Rx dBm', 'Tx dBm', 'Distance m', 'Temp C', 'Subscriber', 'Client Code'];
+    const lines = [header.map(csvCell).join(',')];
+    for (const o of paneRows) {
+      lines.push([o.olt_name, o.pon_port, o.onu_id, o.name, o.serial_number, o.mac_address, o.status, o.optical_status, o.rx_power_dbm, o.tx_power_dbm, o.distance_m, o.temperature_c, o.subscriber_name, o.subscriber_code].map(csvCell).join(','));
+    }
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = `olts-${paneTab.toLowerCase()}.csv`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMsg(`Exported ${paneRows.length} ONU row(s).`);
+  };
+
+  const selected = selectedOlt ? olts.find(o => o.id === selectedOlt) : null;
+  const vendorHint = useMemo(() => vendors.find(v => String(v.key || '').toUpperCase() === String(form.vendor || '').toUpperCase()), [vendors, form.vendor]);
 
   return (
     <div className="space-y-3">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Optical operations · Access network</span>
-          <h1 className="page-title"><span className="page-title-icon"><RadioTower /></span>Fiber cabinets (OLTs) &amp; home devices</h1>
-          <p className="page-subtitle">The cabinets that feed fiber to homes, and the home devices (ONUs) connected to them — check signal health and activate new devices here.</p>
+          <h1 className="page-title"><span className="page-title-icon"><RadioTower /></span>Fiber cabinets (OLTs) &amp; ONUs</h1>
+          <p className="page-subtitle">Monitor signal health, discover home devices, match them to subscribers, and inspect cabinet status in one workspace.</p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <button onClick={load} className="btn btn-outline inline-flex items-center gap-2"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`} />Refresh</button>
-          <button onClick={refreshTelemetry} className="btn btn-outline inline-flex items-center gap-2" title="Refresh Telemetry"><Radio className="w-4 h-4" />Refresh signal data</button>
-          <button onClick={autoLink} className="btn btn-outline inline-flex items-center gap-2" title="Auto-Link ONUs"><Wifi className="w-4 h-4" />Match devices to customers</button>
-          <button onClick={openNewOlt} className="btn btn-primary"><Plus className="w-4 h-4" />Add fiber cabinet</button>
+          <button onClick={() => void load()} disabled={loading} className="btn btn-outline btn-sm md:h-9"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+          <button onClick={() => void refreshTelemetry()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Radio className={`w-3.5 h-3.5 ${busy === 'tel' ? 'animate-pulse' : ''}`} />{busy === 'tel' ? 'Polling…' : 'Refresh signal'}</button>
+          <button onClick={() => void autoLink()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Wifi className="w-3.5 h-3.5" />{busy === 'link' ? 'Matching…' : 'Match customers'}</button>
+          <button onClick={openNewOlt} className="btn btn-primary btn-sm md:h-9"><Plus className="w-3.5 h-3.5" />Add cabinet</button>
         </div>
       </div>
+
       {error && <div className="alert alert-danger">{error}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {msg && <div className="alert alert-success flex items-center gap-2"><CheckCircle2 className="w-4 h-4 shrink-0" />{msg}</div>}
 
-      <div className="stat-grid-7">
-        <Stat label="Fiber cabinets (OLT)" value={stats.olts} sub={`${stats.onlineOlts} working`} tone="primary" icon={Server} href="/olts" />
-        <Stat label="Home devices (ONU)" value={stats.onus} sub={selected ? 'in selected cabinet' : 'all cabinets'} tone="teal" icon={Radio} href="/olts?all=1" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
-        <Stat label="New devices found" value={stats.discovered} sub="waiting to be activated" tone="warning" icon={Search} href="/olts?onu_status=DISCOVERED" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
-        <Stat label="Matched to customers" value={stats.linked} sub="have a customer account" tone="success" icon={Wifi} href="/olts?linked=1" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
-        <Stat label="Weak signal" value={stats.warning} sub="worth checking soon" tone="orange" icon={Activity} href="/olts?onu_status=WARNING" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
-        <Stat label="Signal problems" value={stats.critical} sub="needs a technician" tone="danger" icon={AlertTriangle} href="/olts?onu_status=CRITICAL_LOS" onClick={() => setTimeout(() => document.getElementById('attention-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)} />
-        <Stat label="View" value={selected ? <span className="text-base">{selected.name}</span> : 'All OLTs'} sub={selected ? 'filtered' : 'no filter'} tone="purple" icon={Package} />
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+        <Stat label="Cabinets online" value={`${stats.onlineOlts}/${stats.olts}`} sub={oltStatusFilter ? `filter: ${oltStatusFilter}` : 'total OLTs'} tone="primary" icon={Server} active={!!oltStatusFilter} onClick={() => setOltStatusFilter(f => f ? '' : 'OFFLINE')} />
+        <Stat label="Home devices (ONU)" value={stats.onus} sub={selected ? selected.name : 'all cabinets'} tone="teal" icon={Radio} active={paneTab === 'ALL'} onClick={() => setPaneTab('ALL')} />
+        <Stat label="New devices" value={stats.discovered} sub="ready to activate" tone="warning" icon={Search} active={paneTab === 'DISCOVERED'} onClick={() => setPaneTab('DISCOVERED')} />
+        <Stat label="Matched" value={stats.linked} sub={`${stats.unlinked} unmatched`} tone="success" icon={Wifi} active={paneTab === 'LINKED'} onClick={() => setPaneTab('LINKED')} />
+        <Stat label="Weak signal" value={stats.warning} sub="-27 to -25 dBm" tone="orange" icon={Activity} active={paneTab === 'PROBLEMS'} onClick={() => setPaneTab('PROBLEMS')} />
+        <Stat label="Signal problems" value={stats.critical} sub="≤ -27 or ≥ -8 dBm / LOS" tone="danger" icon={AlertTriangle} active={paneTab === 'PROBLEMS'} onClick={() => setPaneTab('PROBLEMS')} />
       </div>
 
-      {(onuStatusFilter || oltStatusFilter || linkedOnly || allOnly) && (
-        <div className="card p-4 scroll-mt-24" id="attention-card">
-          <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-            <div>
-              <h2 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning" />{allOnly && !onuStatusFilter && !linkedOnly ? 'All home devices' : 'Devices needing attention'}</h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {allOnly && !onuStatusFilter && !linkedOnly ? `Showing all ${filteredOnus.length} device(s) across all cabinets.` : onuStatusFilter === 'CRITICAL_LOS' ? `Showing ${filteredOnus.length} device(s) with signal problems or no signal.` : linkedOnly && !onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matched to a customer.` : onuStatusFilter ? `Showing ${filteredOnus.length} device(s) matching “${onuStatusFilter}”.` : ''}
-                {oltStatusFilter ? ` Showing ${filteredOlts.length} cabinet(s) matching “${oltStatusFilter}”.` : ''}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              {onuStatusFilter && <button onClick={()=>setOnuStatusFilter('')} className="btn btn-outline btn-sm">Clear device filter</button>}
-              {linkedOnly && <button onClick={()=>setLinkedOnly(false)} className="btn btn-outline btn-sm">Clear matched filter</button>}
-              {allOnly && !onuStatusFilter && !linkedOnly && <button onClick={()=>setAllOnly(false)} className="btn btn-outline btn-sm">Clear all-devices filter</button>}
-              {oltStatusFilter && <button onClick={()=>setOltStatusFilter('')} className="btn btn-outline btn-sm">Clear OLT filter</button>}
-            </div>
-          </div>
-          {(onuStatusFilter || linkedOnly || allOnly) && (
-            <div className="overflow-auto">
-              <table className="table table-hover text-[11px] w-full">
-                <thead><tr><th className="px-2 py-2 text-left">Device</th><th className="px-2 py-2 text-left">Fiber cabinet</th><th className="px-2 py-2 text-left">Port</th><th className="px-2 py-2 text-left">Status</th><th className="px-2 py-2 text-left">Signal</th><th className="px-2 py-2 text-left">Signal strength</th><th className="px-2 py-2 text-left">Customer</th><th className="px-2 py-2 text-right">Action</th></tr></thead>
-                <tbody>
-                  {filteredOnus.map((o:any) => {
-                    const st = String(o.status || '').toUpperCase();
-                    const opt = String(o.optical_status || '').toUpperCase();
-                    return (
-                      <tr key={o.id} className="border-t border-border/70">
-                        <td className="px-2 py-2"><div className="font-semibold">{o.name || o.serial_number || '-'}</div><div className="text-muted-foreground font-mono">{o.serial_number || ''}</div></td>
-                        <td className="px-2 py-2">{o.olt_name || '-'}</td>
-                        <td className="px-2 py-2 font-mono">{o.pon_port || '-'}</td>
-                        <td className="px-2 py-2"><OnuStatusBadge status={st} /></td>
-                        <td className="px-2 py-2"><OpticalBadge status={opt} /></td>
-                        <td className="px-2 py-2"><SignalMeter rx={o.rx_power_dbm} /></td>
-                        <td className="px-2 py-2">{o.subscriber_name || o.subscriber_code || '-'}</td>
-                        <td className="px-2 py-2 text-right">{o.olt_id ? <Link href={`/olts/${o.olt_id}`} className="btn btn-ghost btn-sm inline-flex items-center gap-1">Open OLT <ExternalLink className="w-3 h-3"/></Link> : '-'}</td>
-                      </tr>
-                    );
-                  })}
-                  {!filteredOnus.length && <tr><td colSpan={8} className="px-2 py-6 text-center text-muted-foreground">No devices match this filter — everything here looks fine.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         <div className="card p-3">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />OLTs</h2>
-            {selectedOlt && <button onClick={()=>setSelectedOlt('')} className="text-xs text-primary hover:underline">Clear filter</button>}
+          <div className="flex items-center justify-between mb-2.5">
+            <h2 className="font-bold text-sm flex items-center gap-2"><Server className="w-4 h-4 text-primary" />OLTs ({filteredOlts.length})</h2>
+            <div className="flex items-center gap-2">
+              {oltStatusFilter && <button onClick={() => setOltStatusFilter('')} className="text-[11px] text-primary hover:underline">All status</button>}
+              {selectedOlt && <button onClick={() => { setSelectedOlt(''); setPonFilter(''); }} className="text-[11px] text-primary hover:underline">All OLTs</button>}
+            </div>
           </div>
-          <div className="space-y-3 max-h-[700px] overflow-auto">
+          <div className="space-y-2.5 max-h-[680px] overflow-auto">
             {filteredOlts.map(o => {
-              const count = onus.filter(n => n.olt_id === o.id || n.olt_name === o.name).length;
-              const disc = onus.filter(n => (n.olt_id === o.id || n.olt_name === o.name) && n.status === 'DISCOVERED').length;
+              const total = Number(o.total_onus ?? 0);
+              const online = Number(o.online_onus ?? 0);
+              const offline = Number(o.offline_onus ?? 0);
+              const disc = Number(o.discovered_onus ?? 0);
+              const crit = Number(o.critical_onus ?? 0);
+              const warn = Number(o.warning_onus ?? 0);
+              const pct = total > 0 ? Math.round((online / total) * 100) : 0;
               return (
-                <div key={o.id} className={`p-3 rounded-xl border transition-colors ${selectedOlt===o.id?'border-primary bg-primary/5':'border-border bg-muted/20 hover:bg-muted/30'}`} onClick={()=>setSelectedOlt(selectedOlt===o.id?'':o.id)}>
+                <div
+                  key={o.id}
+                  onClick={() => { setSelectedOlt(selectedOlt === o.id ? '' : o.id); setPonFilter(''); }}
+                  className={`p-3 rounded-xl border transition-colors cursor-pointer ${selectedOlt === o.id ? 'border-primary bg-primary/5' : 'border-border bg-muted/20 hover:bg-muted/35'}`}
+                >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <Link href={`/olts/${o.id}`} className="font-semibold hover:text-primary inline-flex items-center gap-1.5 group" onClick={e=>e.stopPropagation()}>
-                          {o.name} <ExternalLink className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100" />
+                        <Link href={`/olts/${o.id}`} className="font-semibold text-sm hover:text-primary inline-flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                          {o.name} <ExternalLink className="w-3 h-3 opacity-60" />
                         </Link>
                         <OnuStatusBadge status={o.status} />
+                        {o.is_enabled === false && <span className="badge badge-secondary">Disabled</span>}
                       </div>
-                      <div className="text-xs text-muted-foreground mt-0.5">{o.vendor} {o.model||''} • <span className="font-mono">{o.host}</span></div>
-                      <div className="text-[11px] mt-1 text-muted-foreground">{o.site || 'No site'}{o.wg_peer_name ? <span className="text-teal"> • WG: {o.wg_peer_name}</span> : ''}</div>
-                      <div className="text-[11px] mt-1 flex gap-2 flex-wrap"><span className="px-1.5 py-0.5 rounded bg-muted border border-border">{selectedOlt===o.id ? onus.length : (count || 0)} ONUs{selectedOlt!==o.id?' (loaded)': ''}</span>{disc>0 && <span className="px-1.5 py-0.5 rounded bg-warning/10 text-warning border border-warning/20">{disc} new devices</span>}</div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5 truncate">{o.vendor} {o.model || ''} • <span className="font-mono">{o.host}</span></div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        {o.site || 'No site'}{o.wg_peer_name ? <span className="text-teal"> • WG: {o.wg_peer_name}</span> : ''}
+                        {o.last_seen_at ? ` • ${new Date(o.last_seen_at).toLocaleDateString()}` : ''}
+                      </div>
                     </div>
-                    <div className="flex flex-col gap-1 shrink-0" onClick={e=>e.stopPropagation()}>
-                      <button onClick={()=>testOlt(o.id)} className="p-1.5 rounded-lg hover:bg-muted" title="Check connection" aria-label="Check connection"><Play className="w-4 h-4" /></button>
-                      <button onClick={()=>{setForm({...o, password: '', enable_password: '', snmp_community: '', wg_peer_id:o.wg_peer_id||''}); setModal(o);}} className="p-1.5 rounded-lg hover:bg-muted" title="Edit" aria-label="Edit"><Pencil className="w-4 h-4" /></button>
-                      <button onClick={()=>delOlt(o.id)} className="p-1.5 rounded-lg hover:bg-danger/10 text-danger" title="Delete"><Trash2 className="w-4 h-4" /></button>
+                    <div className="flex items-center gap-0.5 shrink-0" onClick={e => e.stopPropagation()}>
+                      <button onClick={() => void testOlt(o.id)} disabled={!!busy} className="p-1.5 rounded-lg hover:bg-muted" title="Check connection" aria-label={`Test ${o.name}`}><Play className={`w-3.5 h-3.5 ${busy === 'test-' + o.id ? 'animate-pulse text-primary' : ''}`} /></button>
+                      <button onClick={() => { setForm({ ...o, ssh_port: String(o.ssh_port ?? 23), snmp_port: String(o.snmp_port ?? 161), password: '', enable_password: '', snmp_community: '', wg_peer_id: o.wg_peer_id || '' }); setModal(o); }} className="p-1.5 rounded-lg hover:bg-muted" title="Edit" aria-label={`Edit ${o.name}`}><Pencil className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => void delOlt(o)} disabled={!!busy} className="p-1.5 rounded-lg hover:bg-danger/10 text-danger" title="Delete" aria-label={`Delete ${o.name}`}><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </div>
-                  <div className="flex gap-2 mt-2" onClick={e=>e.stopPropagation()}>
-                    <button onClick={()=>discover(o.id)} className="flex-1 px-2 py-1.5 rounded-lg text-xs border border-border hover:bg-muted inline-flex items-center justify-center gap-1"><Search className="w-3.5 h-3.5" />Find new devices</button>
-                    <Link href={`/olts/${o.id}`} className="px-2 py-1.5 rounded-lg text-xs border border-border hover:bg-muted inline-flex items-center justify-center gap-1"><ExternalLink className="w-3.5 h-3.5" />Open</Link>
+                  <div className="mt-2 space-y-1.5">
+                    {total > 0 && (
+                      <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden" title={`${online} online / ${offline} offline`}>
+                        <div className="h-full bg-success transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-muted border border-border tabular-nums">{total} ONUs</span>
+                      {online > 0 && <span className="px-1.5 py-0.5 rounded bg-success/10 text-success border border-success/20 tabular-nums">{online} online</span>}
+                      {crit > 0 && <span className="px-1.5 py-0.5 rounded bg-danger/10 text-danger border border-danger/20 tabular-nums">{crit} problem</span>}
+                      {warn > 0 && <span className="px-1.5 py-0.5 rounded bg-warning/10 text-warning border border-warning/20 tabular-nums">{warn} weak</span>}
+                      {disc > 0 && <span className="px-1.5 py-0.5 rounded bg-warning/10 text-warning border border-warning/20 tabular-nums">{disc} new</span>}
+                      {o.avg_rx_power_dbm != null && <span className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono tabular-nums">avg {Number(o.avg_rx_power_dbm).toFixed(1)} dBm</span>}
+                    </div>
+                  </div>
+                  <div className="flex gap-2 mt-2.5" onClick={e => e.stopPropagation()}>
+                    <button onClick={() => void discover(o.id)} disabled={!!busy} className="btn btn-outline btn-sm flex-1">
+                      <Search className="w-3.5 h-3.5" />{busy === 'disc-' + o.id ? 'Scanning…' : 'Find new devices'}
+                    </button>
+                    <Link href={`/olts/${o.id}`} className="btn btn-outline btn-sm"><ExternalLink className="w-3.5 h-3.5" />Open</Link>
                   </div>
                 </div>
               );
             })}
-            {!olts.length && <div className="empty-state">No fiber cabinets yet.<div className="mt-3"><button onClick={openNewOlt} className="btn btn-primary btn-sm">Add fiber cabinet</button></div></div>}
+            {!filteredOlts.length && (
+              <div className="empty-state">No fiber cabinets match.<div className="mt-3"><button onClick={openNewOlt} className="btn btn-primary btn-sm">Add fiber cabinet</button></div></div>
+            )}
           </div>
         </div>
 
-        <div className="xl:col-span-2 space-y-3.5">
-          {selected && (
-            <div className="p-3 rounded-xl border border-primary/30 bg-primary/5 text-sm flex flex-wrap items-center justify-between gap-2">
-              <div><span className="text-muted-foreground">Filtered to:</span> <b>{selected.name}</b> <span className="text-muted-foreground">({selected.host})</span></div>
-              <Link href={`/olts/${selected.id}`} className="text-primary hover:underline inline-flex items-center gap-1">Open dedicated page <ExternalLink className="w-3.5 h-3.5" /></Link>
-            </div>
-          )}
-
-          <div className="card p-4 text-sm text-muted-foreground flex items-start gap-3">
-            <Activity className="w-4 h-4 mt-0.5 text-primary" />
-            <div>
-              <div className="font-medium text-foreground">What you can do here</div>
-              <div className="mt-0.5">
-                Open a cabinet’s page to see its <b className="text-foreground">{selected ? discovered.length : discovered.length}</b> new devices waiting to be activated, check every home device’s signal strength, and match devices to customers.
+        <div className="xl:col-span-2 card overflow-hidden flex flex-col">
+          <div className="p-3 border-b border-border space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-sm flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-primary" />
+                  ONU health &amp; triage {selected ? <span className="badge badge-info">{selected.name}</span> : null}
+                </h2>
+                <p className="text-[11px] text-muted-foreground">Sorted worst signal first so technicians see urgent drops immediately.</p>
               </div>
-              {selectedOlt && <Link href={`/olts/${selectedOlt}`} className="inline-flex items-center gap-1 text-primary hover:underline mt-2">Open selected OLT page <ExternalLink className="w-3.5 h-3.5" /></Link>}
+              <button onClick={exportCsv} disabled={!paneRows.length} className="btn btn-outline btn-sm">
+                <Download className="w-3.5 h-3.5" />Export CSV
+              </button>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                ['PROBLEMS', 'Problems & weak', stats.critical + stats.warning],
+                ['DISCOVERED', 'New devices', stats.discovered],
+                ['UNLINKED', 'Unmatched', stats.unlinked],
+                ['LINKED', 'Matched', stats.linked],
+                ['ALL', 'All ONUs', stats.onus],
+              ] as const).map(([k, label, n]) => (
+                <button key={k} type="button" onClick={() => setPaneTab(k)} className={`filter-chip ${paneTab === k ? 'active' : ''}`}>
+                  {label} <span className="tabular-nums opacity-70">{n}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <input className="form-control !h-8 !pl-8 w-full text-xs" placeholder="Search serial, MAC, name, customer…" value={onuQ} onChange={e => setOnuQ(e.target.value)} />
+              </div>
+              {ponOptions.length > 0 && (
+                <select className="form-select !h-8 !w-auto text-xs" value={ponFilter} onChange={e => setPonFilter(e.target.value)} aria-label="Filter by PON port">
+                  <option value="">All PON ports</option>
+                  {ponOptions.map(p => <option key={p} value={p}>{p}</option>)}
+                </select>
+              )}
+            </div>
+          </div>
+
+          <div className="table-wrap overflow-auto max-h-[580px] flex-1">
+            <table className="table table-hover text-[11px] w-full min-w-[740px]">
+              <thead className="sticky top-0 z-10">
+                <tr>
+                  <th className="px-2.5 py-2 text-left">Device</th>
+                  <th className="px-2.5 py-2 text-left">Cabinet / Port</th>
+                  <th className="px-2.5 py-2 text-left">Signal</th>
+                  <th className="px-2.5 py-2 text-left">Status</th>
+                  <th className="px-2.5 py-2 text-left">Customer</th>
+                  <th className="px-2.5 py-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paneRows.slice(0, 200).map((o: any) => (
+                  <tr key={o.id} className="border-t border-border/70">
+                    <td className="px-2.5 py-1.5">
+                      <div className="font-semibold truncate max-w-[180px]">{o.name || o.serial_number || '-'}</div>
+                      <div className="text-[10px] font-mono text-muted-foreground">{o.serial_number || ''}{o.mac_address ? ` · ${o.mac_address}` : ''}</div>
+                    </td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap">
+                      <div>{o.olt_name || '-'}</div>
+                      <div className="text-[10px] font-mono text-muted-foreground">PON {o.pon_port || '-'}{o.onu_id ? ` · #${o.onu_id}` : ''}</div>
+                    </td>
+                    <td className="px-2.5 py-1.5">
+                      <SignalMeter rx={o.rx_power_dbm} />
+                      <div className="mt-0.5"><OpticalBadge status={o.optical_status} /></div>
+                    </td>
+                    <td className="px-2.5 py-1.5">
+                      <OnuStatusBadge status={o.status} />
+                      {o.distance_m != null && <div className="text-[10px] text-muted-foreground mt-0.5 tabular-nums">{o.distance_m} m</div>}
+                    </td>
+                    <td className="px-2.5 py-1.5">
+                      {o.subscriber_id ? (
+                        <Link href={`/subscribers/${encodeURIComponent(o.subscriber_id)}`} className="hover:underline text-primary font-medium block truncate max-w-[150px]">
+                          {o.subscriber_name || o.subscriber_code || 'Customer'}
+                        </Link>
+                      ) : <span className="text-muted-foreground">Unmatched</span>}
+                    </td>
+                    <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                      <button type="button" onClick={() => void loadHistory(o, 168)} className="btn btn-ghost btn-sm">Trend</button>
+                      {o.olt_id && <Link href={`/olts/${o.olt_id}`} className="btn btn-ghost btn-sm inline-flex items-center gap-1">Open <ExternalLink className="w-3 h-3" /></Link>}
+                    </td>
+                  </tr>
+                ))}
+                {!paneRows.length && (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-10 text-center text-muted-foreground">
+                      {loading ? 'Loading devices…' : paneTab === 'PROBLEMS' ? 'No weak or critical optical signals right now.' : 'No devices match the current filters.'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            {paneRows.length > 200 && (
+              <div className="p-2 text-center text-[11px] text-muted-foreground border-t border-border">
+                Showing top 200 of {paneRows.length} devices — narrow with search/PON filter or export CSV.
+              </div>
+            )}
           </div>
         </div>
       </div>
 
       {modal && (
-        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-2xl card my-8">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold">{modal==='new'?'Add fiber cabinet (OLT)':'Edit fiber cabinet'}</h2><button onClick={()=>setModal(null)} className="p-2 rounded-lg hover:bg-muted" aria-label="Close"><X className="w-4 h-4" /></button></div>
-          <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-            <F label="Name"><input className="form-control" value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})} /></F>
-            <F label="Vendor"><select className="form-select" value={form.vendor||'HUAWEI'} onChange={e=>setForm({...form,vendor:e.target.value})}><option>HUAWEI</option><option>BDCOM</option><option>ZTE</option><option>VSOL</option><option>CDATA</option><option>HSGQ</option><option>FIBERHOME</option><option>RAISCOM</option><option>OTHER</option></select></F>
-            <F label="Model"><input className="form-control" value={form.model||''} onChange={e=>setForm({...form,model:e.target.value})} /></F>
-            <F label="Network address (IP)"><input className="form-control" value={form.host||''} onChange={e=>setForm({...form,host:e.target.value})} /></F>
-            <F label="SSH port (device login)"><input className="form-control" type="number" value={form.ssh_port||23} onChange={e=>setForm({...form,ssh_port:Number(e.target.value)})} /></F>
-            <F label="Monitoring port (SNMP)"><input className="form-control" type="number" value={form.snmp_port||161} onChange={e=>setForm({...form,snmp_port:Number(e.target.value)})} /></F>
-            <F label="Username"><input className="form-control" value={form.username||''} onChange={e=>setForm({...form,username:e.target.value})} /></F>
-            <F label="Password"><input className="form-control" type="password" value={form.password||''} onChange={e=>setForm({...form,password:e.target.value})} placeholder={modal!=='new' && (form as any).has_password ? 'Saved — leave blank to keep current' : ''} autoComplete="new-password"/></F>
-            <F label="Monitoring key (SNMP community)"><input className="form-control" value={form.snmp_community||''} onChange={e=>setForm({...form,snmp_community:e.target.value})} placeholder={modal!=='new' && (form as any).has_snmp_community ? 'Saved — leave blank to keep current' : 'public'} /></F>
-            <F label="Site"><input className="form-control" value={form.site||''} onChange={e=>setForm({...form,site:e.target.value})} /></F>
-            <F label="Private tunnel (WireGuard) — empty if directly reachable"><select className="form-select" value={form.wg_peer_id||''} onChange={e=>setForm({...form,wg_peer_id:e.target.value||''})}><option value="">None (direct/host-routed)</option>{wgPeers.map((p:any)=>(<option key={p.id} value={p.id}>{p.name} {p.site_name?`— ${p.site_name}`:''} ({p.tunnel_ip||'-'})</option>))}</select></F>
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto" onClick={() => setModal(null)}>
+          <div className="w-full max-w-2xl card my-8" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-border">
+              <h2 className="font-bold">{modal === 'new' ? 'Add fiber cabinet (OLT)' : 'Edit fiber cabinet'}</h2>
+              <button onClick={() => setModal(null)} className="p-2 rounded-lg hover:bg-muted" aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+              <F label="Name"><input className="form-control" value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></F>
+              <F label="Vendor">
+                <select className="form-select" value={form.vendor || 'VSOL'} onChange={e => setForm({ ...form, vendor: e.target.value })}>
+                  {['HUAWEI', 'BDCOM', 'ZTE', 'VSOL', 'CDATA', 'HSGQ', 'FIBERHOME', 'RAISCOM', 'OTHER'].map(v => <option key={v}>{v}</option>)}
+                </select>
+                {vendorHint?.note && <div className="text-[10px] text-muted-foreground mt-1">{vendorHint.ponType} · {vendorHint.note}</div>}
+              </F>
+              <F label="Model"><input className="form-control" value={form.model || ''} onChange={e => setForm({ ...form, model: e.target.value })} /></F>
+              <F label="Network address (IP)"><input className="form-control" value={form.host || ''} onChange={e => setForm({ ...form, host: e.target.value })} /></F>
+              <F label="SSH/Telnet port"><input className="form-control" type="number" value={form.ssh_port ?? ''} onChange={e => setForm({ ...form, ssh_port: e.target.value })} /></F>
+              <F label="SNMP port"><input className="form-control" type="number" value={form.snmp_port ?? ''} onChange={e => setForm({ ...form, snmp_port: e.target.value })} /></F>
+              <F label="Username"><input className="form-control" value={form.username || ''} onChange={e => setForm({ ...form, username: e.target.value })} /></F>
+              <F label="Password"><input className="form-control" type="password" value={form.password || ''} onChange={e => setForm({ ...form, password: e.target.value })} placeholder={modal !== 'new' && form.has_password ? 'Saved — leave blank to keep current' : ''} autoComplete="new-password" /></F>
+              <F label="Enable password (optional)"><input className="form-control" type="password" value={form.enable_password || ''} onChange={e => setForm({ ...form, enable_password: e.target.value })} placeholder={modal !== 'new' && form.has_enable_password ? 'Saved — leave blank to keep current' : 'For privileged CLI mode'} autoComplete="new-password" /></F>
+              <F label="SNMP community"><input className="form-control" value={form.snmp_community || ''} onChange={e => setForm({ ...form, snmp_community: e.target.value })} placeholder={modal !== 'new' && form.has_snmp_community ? 'Saved — leave blank to keep current' : 'public'} /></F>
+              <F label="Site"><input className="form-control" value={form.site || ''} onChange={e => setForm({ ...form, site: e.target.value })} /></F>
+              <F label="Private tunnel (WireGuard)">
+                <select className="form-select" value={form.wg_peer_id || ''} onChange={e => setForm({ ...form, wg_peer_id: e.target.value || '' })}>
+                  <option value="">None (direct/host-routed)</option>
+                  {wgPeers.map((p: any) => (<option key={p.id} value={p.id}>{p.name} {p.site_name ? `— ${p.site_name}` : ''} ({p.tunnel_ip || '-'})</option>))}
+                </select>
+              </F>
+              <label className="md:col-span-2 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={form.is_enabled !== false} onChange={e => setForm({ ...form, is_enabled: e.target.checked })} className="accent-primary" />
+                Enabled for polling and discovery
+              </label>
+            </div>
+            <div className="px-5 py-4 border-t border-border flex justify-end gap-2">
+              <button onClick={() => setModal(null)} className="btn btn-outline">Cancel</button>
+              <button onClick={() => void saveOlt()} disabled={busy === 'save'} className="btn btn-primary">{busy === 'save' ? 'Saving…' : 'Save'}</button>
+            </div>
           </div>
-          <div className="px-5 py-4 border-t border-border flex justify-end gap-2"><button onClick={()=>setModal(null)} className="px-4 py-2 rounded-xl border border-border">Cancel</button><button onClick={saveOlt} className="btn btn-primary">Save</button></div>
-        </div></div>
+        </div>
+      )}
+
+      {histOnu && (
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto" onClick={() => setHistOnu(null)}>
+          <div className="w-full max-w-2xl card my-8" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border flex-wrap">
+              <div>
+                <h2 className="font-bold">Signal history</h2>
+                <div className="text-xs text-muted-foreground font-mono">{histOnu.name || histOnu.serial_number} • PON {histOnu.pon_port}</div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {([[24, '24h'], [168, '7d'], [720, '30d'], [2160, '90d']] as const).map(([h, label]) => (
+                  <button key={h} onClick={() => void loadHistory(histOnu, h)} className={`filter-chip ${histHours === h ? 'active' : ''}`}>{label}</button>
+                ))}
+                <button onClick={() => setHistOnu(null)} className="btn btn-ghost btn-icon ml-1" aria-label="Close"><X className="w-4 h-4" /></button>
+              </div>
+            </div>
+            <div className="p-5 space-y-4">
+              {histLoading ? (
+                <div aria-hidden="true" className="space-y-3"><div className="skeleton h-44" /><div className="skeleton h-32" /></div>
+              ) : !histRows.length ? (
+                <div className="text-center text-sm text-muted-foreground py-8">No historical optical samples recorded for this window yet.</div>
+              ) : (
+                <>
+                  <TelemetryChart
+                    title="Signal strength (dBm)"
+                    subtitle={`Last ${histHours >= 48 ? `${Math.round(histHours / 24)} days` : `${histHours} hours`}`}
+                    labels={histRows.map((p: any) => new Date(p.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit' }))}
+                    series={[
+                      { label: 'Received signal', color: 'var(--glass-teal)', values: histRows.map((p: any) => p.rx_power_dbm != null ? Number(p.rx_power_dbm) : null) },
+                      { label: 'Sent signal', color: 'var(--glass-blue)', values: histRows.map((p: any) => p.tx_power_dbm != null ? Number(p.tx_power_dbm) : null) },
+                    ]}
+                    unit=" dBm"
+                  />
+                  <TelemetryChart
+                    title="ONU Temperature (°C)"
+                    labels={histRows.map((p: any) => new Date(p.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit' }))}
+                    series={[
+                      { label: 'Temp', color: 'var(--warning)', values: histRows.map((p: any) => p.temperature_c != null ? Number(p.temperature_c) : null) },
+                    ]}
+                    unit=" °C"
+                    height={140}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
 }
 
-function F({label,children}:any){ return <label className="block"><div className="text-xs font-semibold text-muted-foreground mb-1">{label}</div>{children}</label>; }
+function F({ label, children }: any) { return <label className="block"><div className="text-xs font-semibold text-muted-foreground mb-1">{label}</div>{children}</label>; }

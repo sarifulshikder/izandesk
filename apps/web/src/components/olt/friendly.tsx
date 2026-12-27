@@ -13,17 +13,17 @@ import React from 'react';
 export type SignalTone = 'good' | 'warn' | 'bad' | 'unknown';
 
 /** Map received optical power (dBm) to a 0-5 bar meter. Thresholds mirror
- *  the app's optical_status rules: NORMAL >= -27, WARNING < -27,
- *  CRITICAL <= -30 or >= -8 (too strong is also a fault). */
+ *  routes/olt.ts opticalStatus(): NORMAL > -25, WARNING -27..-25,
+ *  CRITICAL <= -27 or >= -8 (too strong is also a fault). */
 export function signalBars(rx: number | null | undefined): { bars: number; tone: SignalTone; label: string } {
   if (rx == null || !Number.isFinite(Number(rx))) return { bars: 0, tone: 'unknown', label: 'No signal data yet' };
   const v = Number(rx);
   if (v >= -8) return { bars: 1, tone: 'bad', label: 'Signal too strong' };
   if (v >= -20) return { bars: 5, tone: 'good', label: 'Excellent signal' };
-  if (v >= -24) return { bars: 4, tone: 'good', label: 'Good signal' };
-  if (v >= -27) return { bars: 3, tone: 'good', label: 'OK signal' };
-  if (v >= -30) return { bars: 2, tone: 'warn', label: 'Weak signal' };
-  return { bars: 1, tone: 'bad', label: 'Very weak signal' };
+  if (v >= -23) return { bars: 4, tone: 'good', label: 'Good signal' };
+  if (v > -25) return { bars: 3, tone: 'good', label: 'OK signal' };
+  if (v > -27) return { bars: 2, tone: 'warn', label: 'Weak signal' };
+  return { bars: 1, tone: 'bad', label: 'Signal problem' };
 }
 
 const TONE_COLOR: Record<SignalTone, string> = {
