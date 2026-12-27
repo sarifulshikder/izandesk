@@ -87,13 +87,10 @@ export default function AiSettingsPage() {
   return (
     <div className="space-y-3">
       <div className="page-header items-start">
-        <div className="flex items-center gap-3">
-          <div className="page-title-icon"><Sparkles className="w-6 h-6" /></div>
-          <div>
-            <span className="page-eyebrow">Intelligence · Copilot configuration</span>
-            <h1 className="page-title">AI Copilot Settings</h1>
-            <p className="page-subtitle">Choose the engine, add provider keys and control cost and privacy.</p>
-          </div>
+        <div>
+          <span className="page-eyebrow">Intelligence · Copilot configuration</span>
+          <h1 className="page-title"><span className="page-title-icon"><Sparkles /></span>AI Copilot Settings</h1>
+          <p className="page-subtitle">Choose the engine, add provider keys, and control cost and privacy.</p>
         </div>
         <div className="page-actions">
           <Link className="btn btn-outline inline-flex items-center gap-2" href="/ai-assistant"><Bot className="w-4 h-4" /> Open Copilot</Link>

@@ -177,32 +177,13 @@ export default function BillingPage() {
           <p className="page-subtitle">Invoicing, collections, due enforcement and gateway settlement in one workspace.</p>
         </div>
         <div className="page-actions">
-          <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
-          <button onClick={evaluate} disabled={!!working} className="btn btn-warning"><AlertTriangle className="w-4 h-4"/>{working==='eval'?'Evaluating…':'Run Due Policy'}</button>
-          <input type="date" className="form-control !w-[142px]" value={cycleDate} onChange={e=>setCycleDate(e.target.value)} title="Billing cycle date" />
-          <button onClick={runBatch} disabled={!!working} className="btn btn-primary"><Play className="w-4 h-4"/>{working==='batch'?'Generating…':'Generate Batch'}</button>
+          <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
+          <button onClick={evaluate} disabled={!!working} className="btn btn-warning"><AlertTriangle className="w-3.5 h-3.5"/>{working==='eval'?'Evaluating…':'Run Due Policy'}</button>
+          <input type="date" className="form-control !w-[138px]" value={cycleDate} onChange={e=>setCycleDate(e.target.value)} title="Billing cycle date" />
+          <button onClick={runBatch} disabled={!!working} className="btn btn-primary"><Play className="w-3.5 h-3.5"/>{working==='batch'?'Generating…':'Generate Batch'}</button>
         </div>
       </div>
 
-      <div className="page-tabbar">
-        <Link href="/billing" className="page-tab active">Overview</Link>
-        <Link href="/billing/all" className="page-tab">All Bills</Link>
-        <Link href="/billing/unpaid" className="page-tab">Unpaid</Link>
-        <Link href="/billing/paid" className="page-tab">Paid</Link>
-        <Link href="/billing/invoices" className="page-tab">Invoices</Link>
-        <Link href="/billing/monthly-generate" className="page-tab">Monthly Generate</Link>
-        <Link href="/billing/collections" className="page-tab">Collections</Link>
-        <Link href="/billing/payments" className="page-tab">Payments</Link>
-        <Link href="/billing/due-analytics" className="page-tab">Due Analytics</Link>
-        <Link href="/billing/adjust-bill" className="page-tab">Adjust Bill</Link>
-        <Link href="/billing/auto-suspend" className="page-tab">Auto Suspend</Link>
-        <Link href="/billing/waivers" className="page-tab">Waivers</Link>
-        <Link href="/billing/mfs" className="page-tab">MFS Reconciliation</Link>
-        <Link href="/billing/tax-profiles" className="page-tab">Tax Profiles</Link>
-        <Link href="/bw" className="page-tab">BW &amp; Upstream</Link>
-        <Link href="/subscribers" className="page-tab">Clients</Link>
-        <Link href="/plugins" className="page-tab">Gateways</Link>
-      </div>
       {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
@@ -361,7 +342,7 @@ export default function BillingPage() {
       </div>
 
       <details className="card p-3 text-xs text-muted-foreground">
-        <summary className="cursor-pointer font-medium text-foreground/80">Billing capabilities (Phase 4)</summary>
+        <summary className="cursor-pointer font-semibold text-foreground/85">Billing engine capabilities</summary>
         <ul className="list-disc pl-5 space-y-1 mt-2">
           <li>Automated batch monthly invoicing with mid-month proration and invoice records/items.</li>
           <li>Multi-stage due policy: pre-expiry warning, grace countdown, auto-suspension/router isolation and optional walled-garden.</li>

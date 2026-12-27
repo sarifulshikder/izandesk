@@ -52,15 +52,12 @@ export default function AddResellerPage() {
   }
 
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-3 max-w-3xl">
       <div className="page-header items-start">
-        <div className="flex items-start gap-3">
-          <Link href="/resellers" className="btn btn-outline btn-icon mt-0.5"><ArrowLeft className="w-4 h-4" /></Link>
-          <div>
-            <span className="page-eyebrow">Partner network · Onboarding</span>
-            <h1 className="page-title">Add Reseller</h1>
-            <p className="page-subtitle">Create a new reseller. You&apos;ll be taken to their workspace once created.</p>
-          </div>
+        <div>
+          <span className="page-eyebrow">Partner network · Onboarding</span>
+          <h1 className="page-title"><Link href="/resellers" className="btn btn-outline btn-icon btn-sm mr-1" aria-label="Back to resellers"><ArrowLeft className="w-3.5 h-3.5" /></Link>Add Reseller</h1>
+          <p className="page-subtitle">Create a new reseller. You&apos;ll be taken to their workspace once created.</p>
         </div>
       </div>
 

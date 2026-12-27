@@ -95,17 +95,22 @@ export default function SystemHealthPage() {
         <div className={`dash-stat ${ok(health?.checks?.disk) || health?.checks?.disk?.ok===null ?'dash-stat-secondary':'dash-stat-warning'}`}><span className="dash-stat-icon"><HardDrive className="w-3.5 h-3.5"/></span><span className="dash-stat-body"><span className="dash-stat-label">Disk</span><span className="dash-stat-value text-base tabular-nums">{health?.checks?.disk?.usedPercent!=null?`${health.checks.disk.usedPercent}% used`:'N/A'}</span></span></div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card p-3"><h2 className="font-bold mb-3 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Diagnostics</h2>
-          {!diag ? <div className="text-sm text-muted-foreground">Diagnostics require admin access.</div> : (
-            <div className="space-y-3 text-sm">
-              <div><b>Uptime:</b> {diag.uptime_sec}s • <b>Node:</b> {diag.env?.node} • <b>Platform:</b> {diag.env?.platform}</div>
-              <div><div className="font-semibold mb-1">Subscribers by status</div><div className="flex flex-wrap gap-2">{(diag.subscribers||[]).map((r:any)=>(<span key={r.status} className="badge badge-secondary">{r.status}: {r.count}</span>))}</div></div>
-              <div><div className="font-semibold mb-1">Invoices by status</div><div className="flex flex-wrap gap-2">{(diag.invoices||[]).map((r:any)=>(<span key={r.status} className="badge badge-secondary">{r.status}: {r.count} (due {Number(r.due||0).toFixed(2)})</span>))}</div></div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        <div className="card overflow-hidden">
+          <div className="card-header"><h2 className="card-title flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Diagnostics</h2></div>
+          <div className="card-body">
+          {!diag ? <div className="text-xs text-muted-foreground">Diagnostics require admin access.</div> : (
+            <div className="space-y-3 text-xs">
+              <div className="font-mono text-[11px] text-muted-foreground">Uptime <b className="text-foreground">{diag.uptime_sec}s</b> · Node <b className="text-foreground">{diag.env?.node}</b> · <b className="text-foreground">{diag.env?.platform}</b></div>
+              <div><div className="font-semibold mb-1.5">Subscribers by status</div><div className="flex flex-wrap gap-1.5">{(diag.subscribers||[]).map((r:any)=>(<span key={r.status} className="badge badge-secondary font-mono">{r.status}: {r.count}</span>))}</div></div>
+              <div><div className="font-semibold mb-1.5">Invoices by status</div><div className="flex flex-wrap gap-1.5">{(diag.invoices||[]).map((r:any)=>(<span key={r.status} className="badge badge-secondary font-mono">{r.status}: {r.count} (due {Number(r.due||0).toFixed(2)})</span>))}</div></div>
             </div>
           )}
+          </div>
         </div>
-        <div className="card p-3"><div className="flex items-center justify-between mb-3"><h2 className="font-bold flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Backups</h2><button onClick={runBackup} disabled={busy} className="btn btn-primary">{busy?'Running...':'Run Backup Now'}</button></div>
+        <div className="card overflow-hidden">
+          <div className="card-header"><h2 className="card-title flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Backups</h2><button onClick={runBackup} disabled={busy} className="btn btn-primary btn-sm">{busy?'Running…':'Run Backup'}</button></div>
+          <div className="card-body">
           {!backups ? <div className="text-sm text-muted-foreground">Backup management requires admin access. Backups require <code>pg_dump</code> availability and writable storage.</div> : (
             <div className="space-y-3">
               <div className="alert alert-primary text-xs space-y-1">
@@ -114,9 +119,10 @@ export default function SystemHealthPage() {
                 <div>Last run: {backups.last_run ? <span className={backups.last_run.ok ? 'badge badge-success' : 'badge badge-danger'}>{backups.last_run.ok ? 'OK' : 'FAILED'}</span> : <span className="badge badge-secondary">None</span>} {backups.last_run?.created_at ? ` • ${new Date(backups.last_run.created_at).toLocaleString()}` : ''}{backups.last_run?.message ? ` • ${backups.last_run.message}` : ''}</div>
                 <div className="text-muted-foreground">Configure via env: <code>BACKUP_SCHEDULE_ENABLED</code>, <code>BACKUP_SCHEDULE_HOURS</code>, <code>BACKUP_RETENTION_COUNT</code>, <code>BACKUP_RETENTION_DAYS</code>, <code>BACKUP_DIR</code>.</div>
               </div>
-              <div className="space-y-2">{(backups.files||[]).slice(0,10).map((f:any)=>(<div key={f.name} className="p-2.5 rounded-xl border border-border bg-muted/20 flex items-center justify-between text-sm"><div><div className="font-medium">{f.name}</div><div className="text-xs text-muted-foreground">{new Date(f.created_at).toLocaleString()}</div></div><div className="text-xs text-muted-foreground tabular-nums">{(Number(f.size||0)/1024/1024).toFixed(2)} MB</div></div>))}{!(backups.files||[]).length && <div className="empty-panel"><span className="empty-panel-icon"><Database className="w-5 h-5"/></span><div><div className="text-sm font-semibold">No backups yet</div><p className="text-[11px] text-muted-foreground mt-1">Run a backup to create the first snapshot.</p></div></div>}</div>
+              <div className="space-y-2">{(backups.files||[]).slice(0,10).map((f:any)=>(<div key={f.name} className="p-2.5 rounded-lg border border-border bg-card-cap/50 flex items-center justify-between text-xs"><div><div className="font-mono font-semibold">{f.name}</div><div className="text-[10.5px] text-muted-foreground">{new Date(f.created_at).toLocaleString()}</div></div><div className="text-[11px] font-mono text-muted-foreground tabular-nums">{(Number(f.size||0)/1024/1024).toFixed(2)} MB</div></div>))}{!(backups.files||[]).length && <div className="empty-panel"><span className="empty-panel-icon"><Database className="w-4 h-4"/></span><div><div className="text-[12.5px] font-bold">No backups yet</div><p className="text-[11px] text-muted-foreground mt-1">Run a backup to create the first snapshot.</p></div></div>}</div>
             </div>
           )}
+          </div>
         </div>
       </div>
 

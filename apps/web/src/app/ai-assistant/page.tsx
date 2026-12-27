@@ -106,14 +106,11 @@ export default function AiAssistantPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header">
-        <div className="flex items-center gap-3">
-          <div className="page-title-icon"><Sparkles className="w-6 h-6" /></div>
-          <div>
-            <span className="page-eyebrow">Intelligence · Workspace assistant</span>
-            <h1 className="page-title">AI Copilot</h1>
-            <p className="page-subtitle">Bilingual, role-scoped answers from your live ISP data — free local engine, optional AI providers.</p>
-          </div>
+      <div className="page-header items-start">
+        <div>
+          <span className="page-eyebrow">Intelligence · Workspace assistant</span>
+          <h1 className="page-title"><span className="page-title-icon"><Sparkles /></span>AI Copilot</h1>
+          <p className="page-subtitle">Bilingual, role-scoped answers from your live ISP data — free local engine, optional AI providers.</p>
         </div>
         <div className="page-actions">
           <button className="btn btn-outline inline-flex items-center gap-2" onClick={() => setVoice((v) => !v)} title="Read replies aloud">

@@ -39,55 +39,67 @@ export default function SystemUpdatePage() {
   };
 
   return (
-    <div className="p-4 max-w-3xl space-y-4 text-foreground">
-      <div>
-        <h1 className="text-xl font-semibold">System Update</h1>
-        <p className="text-sm text-muted-foreground">Router appliance self-update (app bundle). Image/base updates remain manual.</p>
+    <div className="space-y-3 max-w-3xl text-foreground">
+      <div className="page-header items-start">
+        <div>
+          <span className="page-eyebrow">Platform · Appliance lifecycle</span>
+          <h1 className="page-title">System Update</h1>
+          <p className="page-subtitle">Self-update the application bundle. Container base images remain manually controlled.</p>
+        </div>
+        <div className="page-actions">
+          <button className="btn btn-outline btn-sm" onClick={load} disabled={loading}>{loading ? 'Checking…' : 'Check again'}</button>
+        </div>
       </div>
 
-      {err && <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 text-sm">{err}</div>}
-      {msg && <div className="p-3 rounded-lg border border-green-200 bg-green-50 text-green-700 dark:border-green-900/50 dark:bg-green-950/30 dark:text-green-300 text-sm">{msg}</div>}
+      {err && <div className="alert alert-danger">{err}</div>}
+      {msg && <div className="alert alert-success">{msg}</div>}
 
-      <div className="card p-4 space-y-2">
-        <div className="flex items-center justify-between gap-3">
-          <div className="font-medium">Current version</div>
-          <button className="btn btn-outline" onClick={load} disabled={loading}>{loading ? 'Checking...' : 'Refresh'}</button>
+      <div className="card overflow-hidden">
+        <div className="card-header">
+          <div className="card-title">Current version</div>
+          {status?.update_state === 'latest' && <span className="badge badge-success">Up to date</span>}
+          {status?.update_state === 'update_available' && <span className="badge badge-warning">Update ready</span>}
+          {status?.update_state === 'bundle_building' && <span className="badge badge-info">Building bundle</span>}
         </div>
+        <div className="card-body">
         {status ? (
-          <div className="text-sm space-y-1">
-            <div><span className="text-muted-foreground">Status:</span> {status.update_state === 'latest' ? <span className="text-green-600 dark:text-green-400 font-medium">Latest version</span> : status.update_state === 'update_available' ? <span className="text-amber-600 dark:text-amber-400 font-medium">Update available (bundle ready)</span> : status.update_state === 'bundle_building' ? <span className="text-amber-600 dark:text-amber-400 font-medium">New commit pushed — bundle is building (~1-2 min)</span> : <span className="text-muted-foreground">Version unknown</span>}</div>
-            <div><span className="text-muted-foreground">Version:</span> {status.version || '-'}</div>
-            <div><span className="text-muted-foreground">Current commit:</span> <span className="font-mono text-xs break-all">{status.current_commit || '-'}</span></div>
-            <div><span className="text-muted-foreground">Repo:</span> {status.repo}</div>
-            <div><span className="text-muted-foreground">Self-update available:</span> {status.can_self_update ? 'Yes (router appliance)' : 'No (not appliance mode)'}</div>
-            <div className="pt-2">
-              <div className="text-muted-foreground">Latest GitHub commit ({status.latest?.sha ? 'master' : 'unknown'}):</div>
+          <div className="text-xs space-y-2">
+            <div className="flex justify-between gap-4 border-b border-border/60 pb-2"><span className="text-muted-foreground">Status</span><span className="font-semibold">{status.update_state === 'latest' ? <span className="text-success">Latest version</span> : status.update_state === 'update_available' ? <span className="text-warning">Update available (bundle ready)</span> : status.update_state === 'bundle_building' ? <span className="text-warning">New commit pushed — bundle building (~1–2 min)</span> : <span className="text-muted-foreground">Version unknown</span>}</span></div>
+            <div className="flex justify-between gap-4 border-b border-border/60 pb-2"><span className="text-muted-foreground">Version</span><span className="font-mono font-semibold">{status.version || '-'}</span></div>
+            <div className="flex justify-between gap-4 border-b border-border/60 pb-2"><span className="text-muted-foreground">Current commit</span><span className="font-mono break-all text-right">{status.current_commit || '-'}</span></div>
+            <div className="flex justify-between gap-4 border-b border-border/60 pb-2"><span className="text-muted-foreground">Repository</span><span className="font-mono">{status.repo}</span></div>
+            <div className="flex justify-between gap-4 border-b border-border/60 pb-2"><span className="text-muted-foreground">Self-update</span><span className="font-semibold">{status.can_self_update ? 'Enabled (appliance mode)' : 'Disabled'}</span></div>
+            <div className="pt-1">
+              <div className="text-muted-foreground mb-1">Latest GitHub commit ({status.latest?.sha ? 'master' : 'unknown'})</div>
               {status.latest ? (
-                <div className="font-mono text-xs break-all text-foreground/90">{status.latest.sha} — {status.latest.message} ({status.latest.date || ''})</div>
+                <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-[11px] break-all">{status.latest.sha} — {status.latest.message} ({status.latest.date || ''})</div>
               ) : (
-                <div className="text-xs text-amber-600 dark:text-amber-400">{status.latest_error || 'Not available'}</div>
+                <div className="text-[11px] text-warning">{status.latest_error || 'Not available'}</div>
               )}
             </div>
-            <div className="pt-2">
-              <div className="text-muted-foreground">Latest built bundle:</div>
+            <div className="pt-1">
+              <div className="text-muted-foreground mb-1">Latest built bundle</div>
               {status.bundle_release?.bundle_commit ? (
-                <div className="font-mono text-xs break-all text-foreground/90">
-                  {status.bundle_release.bundle_commit} {status.bundle_matches_latest ? <span className="text-green-600 dark:text-green-400">(matches latest commit)</span> : <span className="text-amber-600 dark:text-amber-400">(building / not ready yet)</span>}
+                <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-[11px] break-all">
+                  {status.bundle_release.bundle_commit} {status.bundle_matches_latest ? <span className="text-success">(matches latest)</span> : <span className="text-warning">(building / pending)</span>}
                   {status.bundle_release.published_at ? <span className="text-muted-foreground"> — {status.bundle_release.published_at}</span> : null}
                 </div>
               ) : (
-                <div className="text-xs text-amber-600 dark:text-amber-400">{status.bundle_release_error || 'Not available'}</div>
+                <div className="text-[11px] text-warning">{status.bundle_release_error || 'Not available'}</div>
               )}
             </div>
           </div>
-        ) : <div className="text-sm text-muted-foreground">Loading...</div>}
+        ) : <div className="text-xs text-muted-foreground">Loading…</div>}
+        </div>
       </div>
 
-      <div className="card p-4 space-y-3">
-        <div className="font-medium">Apply update bundle</div>
-        <p className="text-sm text-muted-foreground">Paste a prebuilt app bundle <code className="px-1 py-0.5 rounded bg-muted text-foreground">.tar.gz</code> URL (contains the IzanDesk app tree). The bundle is extracted over <code className="px-1 py-0.5 rounded bg-muted text-foreground">/app</code> (node_modules preserved), then <code className="px-1 py-0.5 rounded bg-muted text-foreground">api/web/caddy</code> restart.</p>
-        <input className="form-control w-full" placeholder="https://.../izandesk-app-bundle.tar.gz" value={url} onChange={e => setUrl(e.target.value)} />
-        <button className="btn btn-primary" onClick={apply} disabled={applying || !url.trim()}>{applying ? 'Applying...' : 'Apply Update'}</button>
+      <div className="card overflow-hidden">
+        <div className="card-header"><div className="card-title">Apply update bundle</div></div>
+        <div className="card-body space-y-3">
+          <p className="text-xs text-muted-foreground leading-relaxed">Paste a prebuilt app bundle <code className="px-1 py-0.5 rounded bg-muted font-mono text-[11px] text-foreground">.tar.gz</code> URL. Files are extracted over <code className="px-1 py-0.5 rounded bg-muted font-mono text-[11px] text-foreground">/app</code> with dependencies preserved, then <code className="px-1 py-0.5 rounded bg-muted font-mono text-[11px] text-foreground">api/web/caddy</code> restart.</p>
+          <input className="form-control w-full" placeholder="https://.../izandesk-app-bundle.tar.gz" value={url} onChange={e => setUrl(e.target.value)} />
+          <button className="btn btn-primary" onClick={apply} disabled={applying || !url.trim()}>{applying ? 'Applying…' : 'Apply Update'}</button>
+        </div>
       </div>
     </div>
   );

@@ -39,16 +39,16 @@ export function SignalMeter({ rx, showValue = true }: { rx: number | null | unde
   return (
     <span className="inline-flex items-center gap-1.5" title={`${label}${rx != null ? ` (${rx} dBm)` : ''}`}>
       <span className="inline-flex items-end gap-[2px]" aria-hidden="true">
-        {[6, 9, 12, 15, 18].map((h, i) => (
+        {[5, 8, 11, 14, 17].map((h, i) => (
           <span
             key={i}
-            style={{ height: h, backgroundColor: i < bars ? color : 'color-mix(in srgb, var(--muted-foreground) 25%, transparent)' }}
-            className="w-[4px] rounded-[2px] inline-block"
+            style={{ height: h, backgroundColor: i < bars ? color : 'color-mix(in srgb, var(--muted-foreground) 22%, transparent)' }}
+            className="w-[3.5px] rounded-[1.5px] inline-block transition-colors"
           />
         ))}
       </span>
-      <span className="text-[11px] font-medium" style={{ color }}>{label}</span>
-      {showValue && rx != null && <span className="text-[10px] text-muted-foreground tabular-nums">{rx} dBm</span>}
+      <span className="text-[11px] font-semibold" style={{ color }}>{label}</span>
+      {showValue && rx != null && <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{rx} dBm</span>}
     </span>
   );
 }

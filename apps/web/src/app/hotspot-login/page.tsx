@@ -336,35 +336,33 @@ export default function HotspotLoginPage() {
     }
   };
 
-  const primary = brand?.primary_color || '#6366f1';
+  const primary = brand?.primary_color || '#067a57';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
-      <div className="card w-full max-w-md overflow-hidden">
-        {/* Brand header */}
-        <div className="px-6 pt-6 sm:px-8 sm:pt-8 text-center" style={{ background: `linear-gradient(135deg, ${primary}22, transparent)` }}>
+      <div className="card w-full max-w-md overflow-hidden shadow-lg">
+        <div className="px-6 pt-6 pb-5 sm:px-7 text-center border-b border-border/70" style={{ background: `radial-gradient(420px 180px at 50% -20%, ${primary}22, transparent 70%)` }}>
           {brand?.logo_url
-            ? <img src={brand.logo_url} alt={brandName} className="h-12 mx-auto mb-2 object-contain" />
-            : <div className="mx-auto mb-2 w-12 h-12 rounded-2xl flex items-center justify-center" style={{ background: primary }}><Wifi className="w-6 h-6 text-white" /></div>}
-          <span className="page-eyebrow">{brandName} · Wi-Fi</span>
-          <h1 className="text-xl font-bold mt-1">Connect to {brandName}</h1>
-          <p className="text-sm text-muted-foreground mt-1">Sign in with a voucher, buy a pass, or use your mobile number &amp; PIN.</p>
+            ? <img src={brand.logo_url} alt={brandName} className="h-11 mx-auto mb-2.5 object-contain" />
+            : <div className="mx-auto mb-2.5 w-11 h-11 rounded-xl flex items-center justify-center shadow-sm" style={{ background: primary }}><Wifi className="w-5 h-5 text-white" /></div>}
+          <span className="page-eyebrow justify-center">{brandName} · Wi-Fi</span>
+          <h1 className="text-lg font-extrabold tracking-tight mt-0.5">Connect to {brandName}</h1>
+          <p className="text-xs text-muted-foreground mt-1">Sign in with a voucher, buy a pass, or use your mobile number &amp; PIN.</p>
         </div>
 
-        <div className="p-6 sm:p-8 pt-5 space-y-4">
-          {/* Mode tabs */}
-          <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-muted/40">
+        <div className="p-5 sm:p-6 space-y-4">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-muted border border-border">
             <button type="button" onClick={() => { setMode('voucher'); setError(null); }}
-              className={`btn btn-sm ${mode === 'voucher' ? 'btn-primary' : 'btn-outline'}`}>
-              <Ticket className="w-4 h-4" /> Voucher
+              className={`h-8 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${mode === 'voucher' ? 'bg-card text-primary shadow-xs border border-primary/20' : 'text-muted-foreground hover:text-foreground'}`}>
+              <Ticket className="w-3.5 h-3.5" /> Voucher
             </button>
             <button type="button" onClick={() => { setMode('buy'); setError(null); }}
-              className={`btn btn-sm ${mode === 'buy' ? 'btn-primary' : 'btn-outline'}`}>
-              <CreditCard className="w-4 h-4" /> Buy
+              className={`h-8 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${mode === 'buy' ? 'bg-card text-primary shadow-xs border border-primary/20' : 'text-muted-foreground hover:text-foreground'}`}>
+              <CreditCard className="w-3.5 h-3.5" /> Buy
             </button>
             <button type="button" onClick={() => { setMode('mobile'); setError(null); }}
-              className={`btn btn-sm ${mode === 'mobile' ? 'btn-primary' : 'btn-outline'}`}>
-              <Smartphone className="w-4 h-4" /> Mobile
+              className={`h-8 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${mode === 'mobile' ? 'bg-card text-primary shadow-xs border border-primary/20' : 'text-muted-foreground hover:text-foreground'}`}>
+              <Smartphone className="w-3.5 h-3.5" /> Mobile
             </button>
           </div>
 

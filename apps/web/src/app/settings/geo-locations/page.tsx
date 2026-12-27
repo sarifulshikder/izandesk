@@ -119,14 +119,15 @@ export default function GeoLocationsPage() {
   };
 
   return (
-    <div className="p-4 space-y-4">
-      <div className="page-header">
+    <div className="space-y-3">
+      <div className="page-header items-start">
         <div>
-          <Link href="/settings" className="btn btn-ghost btn-sm mb-1"><ArrowLeft className="w-3.5 h-3.5" />Settings</Link>
+          <span className="page-eyebrow">Platform · Master data</span>
           <h1 className="page-title"><span className="page-title-icon"><MapPin /></span>Geo Locations</h1>
-          <p className="page-subtitle">DB-backed administrative location master data used by subscriber wizard cascading dropdowns. API: <code>/api/geo/*</code>.</p>
+          <p className="page-subtitle">Manage District, Upazila, Thana, Ward, and Village hierarchies used in onboarding forms.</p>
         </div>
         <div className="page-actions">
+          <Link href="/settings" className="btn btn-ghost btn-sm"><ArrowLeft className="w-3.5 h-3.5" />Settings</Link>
           <button onClick={exportJson} disabled={busy} className="btn btn-outline btn-sm"><Download className="w-3.5 h-3.5" />Export</button>
           {canWrite && <label className="btn btn-outline btn-sm cursor-pointer"><Upload className="w-3.5 h-3.5" />Import<input type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importJson(f); e.currentTarget.value = ''; }} /></label>}
           <button onClick={() => { loadDistricts(); loadUpazilas(); loadThanas(); loadWards(); loadVillages(); }} className="btn btn-outline btn-sm"><RefreshCw className="w-3.5 h-3.5" />Refresh</button>

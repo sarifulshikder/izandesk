@@ -208,14 +208,14 @@ export default function SettingsPage() {
 
       {tab === 'appearance' && (
         <div className="card overflow-hidden">
-          <div className="flex items-start justify-between gap-3 px-2 py-1.5 border-b border-border bg-card-cap/60">
+          <div className="card-header">
             <div>
-              <h2 className="text-[13px] font-bold text-foreground">Appearance &amp; Theme</h2>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Make the workspace comfortable for your eyes and screen. Preferences are saved on this device.</p>
+              <h2 className="card-title">Appearance &amp; Theme</h2>
+              <p className="card-subtitle">Personalize contrast, palette, and UI density. Saved on this device.</p>
             </div>
             <span className="badge badge-secondary whitespace-nowrap">Personal</span>
           </div>
-          <div className="p-4 max-w-xl">
+          <div className="card-body max-w-xl">
             <AppearanceControls showSidebarOption />
           </div>
         </div>
@@ -223,25 +223,25 @@ export default function SettingsPage() {
 
       {schema && tab !== 'staff' && tab !== 'appearance' && (
         <div className="card overflow-hidden">
-          <div className="flex items-start justify-between gap-3 px-2 py-1.5 border-b border-border bg-card-cap/60">
+          <div className="card-header">
             <div>
-              <h2 className="text-[13px] font-bold text-foreground">{schema.categories[tab]?.label}</h2>
-              <p className="text-[11px] text-muted-foreground mt-0.5">{schema.categories[tab]?.description}</p>
+              <h2 className="card-title">{schema.categories[tab]?.label}</h2>
+              <p className="card-subtitle">{schema.categories[tab]?.description}</p>
             </div>
-            <span className="badge badge-secondary whitespace-nowrap">{fields.length} keys</span>
+            <span className="badge badge-secondary font-mono whitespace-nowrap">{fields.length} keys</span>
           </div>
-          <div className="p-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="card-body">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {fields.map((f) => (
                 <label key={f.key} className={`block ${f.type === 'text' ? 'md:col-span-2' : ''}`}>
                   <div className="form-label">{f.label}</div>
                   {renderField(f)}
-                  {f.description && <div className="text-[11px] text-muted-foreground mt-1">{f.description}</div>}
+                  {f.description && <div className="form-hint">{f.description}</div>}
                 </label>
               ))}
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap px-3 py-2 border-t border-border bg-card-cap/50">
+          <div className="card-footer flex items-center gap-2 flex-wrap">
             {isAdmin ? (
               <>
                 <button onClick={save} disabled={busy} className="btn btn-primary"><Save className="w-4 h-4"/>{busy ? 'Saving…' : 'Save changes'}</button>

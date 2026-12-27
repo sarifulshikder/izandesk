@@ -313,20 +313,24 @@ export default function ExpiredNoticePage() {
 
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-sky-50 via-background to-background dark:from-slate-950 dark:via-background text-foreground p-4 sm:p-6">
+    <div className="min-h-screen bg-background text-foreground p-4 sm:p-6">
       <div className="mx-auto w-full max-w-2xl space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="text-sm font-bold text-primary">{brand?.company_name || 'ISP'}</div>
-            <div className="text-xs text-muted-foreground">Customer Portal</div>
+          <div className="flex items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/izan-logo.svg" alt={brand?.company_name || 'IzanDesk'} className="w-8 h-8 rounded-lg" />
+            <div className="leading-tight">
+              <div className="text-sm font-extrabold tracking-tight text-foreground">{brand?.company_name || 'ISP'}</div>
+              <div className="text-[10.5px] font-mono text-muted-foreground">Customer Self-Care</div>
+            </div>
           </div>
           <LanguageToggle />
         </div>
 
-        <div className="card overflow-hidden shadow-sm">
-          <div className="px-5 py-5 bg-amber-50/80 dark:bg-amber-950/20 border-b border-amber-200/60 dark:border-amber-900/30">
+        <div className="card overflow-hidden shadow-md">
+          <div className="px-5 py-4.5 bg-warning/10 border-b border-warning/20">
             <div className="flex items-start gap-3">
-              <div className="mt-0.5 h-11 w-11 rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 flex items-center justify-center shrink-0">
+              <div className="mt-0.5 h-10 w-10 rounded-xl bg-warning/15 text-warning border border-warning/25 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div>

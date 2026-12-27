@@ -104,25 +104,25 @@ export default function BandwidthPage() {
       {error && <div className="alert alert-danger">{error}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
           <div className="table-wrap overflow-auto">
-            <table className="table table-hover text-[11px]">
-              <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5">Package</th><th className="px-2 py-1.5">Speed</th><th className="px-2 py-1.5">Burst / Queue</th><th className="px-2 py-1.5">Validity</th><th className="px-2 py-1.5">Cap / FUP</th><th className="px-2 py-1.5">Price</th><th className="px-2 py-1.5">Actions</th></tr></thead>
+            <table className="table table-hover min-w-[740px]">
+              <thead><tr><th>Package</th><th>Speed</th><th>Burst / Queue</th><th>Validity</th><th>Cap / FUP</th><th className="num">Price</th><th className="num">Actions</th></tr></thead>
               <tbody>
                 {packages.map(p => {
                   const vu = String(p.validity_unit || 'CALENDAR_MONTH').toUpperCase();
                   const vv = Number(p.validity_value || 1);
                   const validityLabel = vu === 'CALENDAR_MONTH' ? '1 Calendar Month' : vu === 'MONTHS' ? `${vv} Month${vv===1?'':'s'}` : vu === 'DAYS' ? `${vv} Day${vv===1?'':'s'}` : (p.validity_unit ? `${vv} ${p.validity_unit}` : '-');
                   return (
-                  <tr key={p.id} className="border-t border-border/70">
-                    <td className="px-2 py-1.5"><div className="font-semibold">{p.name}</div><div className="text-xs text-muted-foreground font-mono">{p.profile_name || '-'}</div><div className="text-xs text-muted-foreground">{p.description || ''}</div></td>
-                    <td className="px-2 py-1.5"><div className="font-medium text-info tabular-nums">{p.download_mbps != null || p.upload_mbps != null ? `${p.download_mbps ?? '-'} / ${p.upload_mbps ?? '-'} Mbps` : '-'}</div><div className="text-xs text-muted-foreground">Down / Up</div></td>
-                    <td className="px-2 py-1.5 text-xs"><div>{p.queue_type || 'Auto'} • Priority {p.priority}</div><div className="text-muted-foreground tabular-nums">{p.burst_download_mbps ? `Burst ${p.burst_download_mbps}/${p.burst_upload_mbps}M, Thr ${p.burst_threshold_download_mbps||'-'}/${p.burst_threshold_upload_mbps||'-'}M, ${p.burst_time_sec||'-'}s` : 'No burst'}</div></td>
-                    <td className="px-2 py-1.5 text-xs"><div>{validityLabel}</div><div className="text-muted-foreground">{vu === 'CALENDAR_MONTH' ? 'From activation' : ''}</div></td>
-                    <td className="px-2 py-1.5 text-xs"><div>{p.data_cap_gb ? `${Number(p.data_cap_gb)} GB/mo` : 'Unlimited'}</div><div className="text-muted-foreground">{p.fup_speed_mbps ? `FUP ${p.fup_speed_mbps} Mbps` : (p.data_cap_gb ? 'No FUP speed set' : '')}</div></td>
-                    <td className="px-2 py-1.5 text-xs tabular-nums">{p.price ? `৳${p.price}` : '-'} {p.is_active ? <span className="badge badge-success">Active</span> : <span className="badge badge-secondary">Inactive</span>}</td>
-                    <td className="px-2 py-1.5 text-right"><button onClick={()=>{setForm({...p, validity_unit: p.validity_unit || 'CALENDAR_MONTH', validity_value: p.validity_value ?? 1}); setModal(p);}} className="btn btn-ghost btn-icon btn-sm"><Pencil className="w-4 h-4"/></button><button onClick={()=>del(p.id)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button></td>
+                  <tr key={p.id}>
+                    <td><div className="font-semibold">{p.name}</div><div className="text-[11px] text-muted-foreground font-mono">{p.profile_name || '-'}</div>{p.description && <div className="text-[11px] text-muted-foreground">{p.description}</div>}</td>
+                    <td><div className="font-semibold text-info font-mono tabular-nums">{p.download_mbps != null || p.upload_mbps != null ? `${p.download_mbps ?? '-'} / ${p.upload_mbps ?? '-'} Mbps` : '-'}</div><div className="text-[10.5px] text-muted-foreground">Down / Up</div></td>
+                    <td className="text-[11.5px]"><div>{p.queue_type || 'Auto'} · P{p.priority}</div><div className="text-muted-foreground tabular-nums text-[10.5px]">{p.burst_download_mbps ? `Burst ${p.burst_download_mbps}/${p.burst_upload_mbps}M · ${p.burst_time_sec||'-'}s` : 'No burst'}</div></td>
+                    <td className="text-[11.5px]"><div>{validityLabel}</div><div className="text-[10.5px] text-muted-foreground">{vu === 'CALENDAR_MONTH' ? 'From activation' : ''}</div></td>
+                    <td className="text-[11.5px]"><div>{p.data_cap_gb ? `${Number(p.data_cap_gb)} GB/mo` : 'Unlimited'}</div><div className="text-[10.5px] text-muted-foreground">{p.fup_speed_mbps ? `FUP ${p.fup_speed_mbps} Mbps` : (p.data_cap_gb ? 'No FUP speed set' : '')}</div></td>
+                    <td className="num text-[12px] font-mono tabular-nums"><div className="font-bold">{p.price ? `৳${p.price}` : '-'}</div><div className="mt-0.5">{p.is_active ? <span className="badge badge-success">Active</span> : <span className="badge badge-secondary">Inactive</span>}</div></td>
+                    <td className="num whitespace-nowrap"><button onClick={()=>{setForm({...p, validity_unit: p.validity_unit || 'CALENDAR_MONTH', validity_value: p.validity_value ?? 1}); setModal(p);}} className="btn btn-ghost btn-icon btn-sm" aria-label="Edit package"><Pencil className="w-3.5 h-3.5"/></button><button onClick={()=>del(p.id)} className="btn btn-ghost btn-icon btn-sm text-danger" aria-label="Delete package"><Trash2 className="w-3.5 h-3.5"/></button></td>
                   </tr>
                 );})}
                 {!packages.length && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">No bandwidth packages.</td></tr>}
@@ -131,9 +131,12 @@ export default function BandwidthPage() {
           </div>
         </div>
 
-        <div className="card p-3">
-          <h2 className="font-bold mb-3 flex items-center gap-2"><Zap className="w-4 h-4 text-primary"/>Router Sync Status</h2>
-          <div className="text-xs text-muted-foreground mb-2 tabular-nums">{routers.length} routers • {packages.length} packages</div>
+        <div className="card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title flex items-center gap-2"><Zap className="w-4 h-4 text-primary"/>Router Sync Status</h2>
+            <span className="badge badge-secondary font-mono">{routers.length}R · {packages.length}P</span>
+          </div>
+          <div className="card-body">
           <div className="space-y-2 max-h-[520px] overflow-auto">
             {syncStatus.map((s:any)=>(
               <div key={s.id} className="p-3 rounded-xl border border-border bg-muted/20 text-xs">
@@ -142,7 +145,8 @@ export default function BandwidthPage() {
                 <div className="text-muted-foreground">{s.remote_ref || ''} {s.last_synced_at ? `• ${new Date(s.last_synced_at).toLocaleString()}` : ''}</div>
               </div>
             ))}
-            {!syncStatus.length && <div className="empty-panel"><span className="empty-panel-icon"><Router className="w-5 h-5"/></span><div><div className="text-sm font-semibold">Not synced yet</div><p className="text-[11px] text-muted-foreground mt-1">Click "Sync to Routers" to push packages as Simple Queues/Queue Trees.</p></div></div>}
+            {!syncStatus.length && <div className="empty-panel"><span className="empty-panel-icon"><Router className="w-4 h-4"/></span><div><div className="text-[12.5px] font-bold">Not synced yet</div><p className="text-[11px] text-muted-foreground mt-1">Click &ldquo;Send to routers&rdquo; to push packages as Simple Queues / Queue Trees.</p></div></div>}
+          </div>
           </div>
         </div>
       </div>

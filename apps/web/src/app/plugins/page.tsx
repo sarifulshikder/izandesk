@@ -96,8 +96,8 @@ export default function PluginsPage() {
       <div className="card overflow-hidden">
         <div className="card-header">
           <div>
-            <div className="font-semibold flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Payment Gateways <span className="text-xs text-muted-foreground font-normal">(PLUGIN CATEGORY: PAYMENT_GATEWAY)</span></div>
-            <div className="text-xs text-muted-foreground">Select a gateway to open its configuration page (credentials, mode, webhook, enable/disable).</div>
+            <div className="card-title flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Payment Gateways</div>
+            <div className="card-subtitle">Open any gateway to manage credentials, live/sandbox mode, and webhook secrets.</div>
           </div>
         </div>
         <div className="card-body grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

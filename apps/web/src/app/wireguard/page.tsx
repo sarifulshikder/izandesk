@@ -105,9 +105,13 @@ export default function WireGuardPage() {
         <Stat label="Public address" value={hub?.endpoint_host ? `${hub.endpoint_host}:${hub.endpoint_port||hub?.listen_port||51820}` : 'Not set'} icon={Globe} tone="purple" />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-1 card p-4 space-y-3">
-          <div className="flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>Tunnel hub settings</h2><button onClick={()=>{ setHubForm({ ...(hub||{}), endpoint_host: hub?.endpoint_host||'', endpoint_port: hub?.endpoint_port||51820, hub_address: hub?.hub_address||'10.77.0.1/16', overlay_cidr: hub?.overlay_cidr||'10.77.0.0/16', enabled: hub?.enabled ?? true }); setHubModal(true); }} className="btn btn-ghost btn-icon"><Pencil className="w-4 h-4"/></button></div>
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
+        <div className="xl:col-span-1 card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>Tunnel hub settings</h2>
+            <button onClick={()=>{ setHubForm({ ...(hub||{}), endpoint_host: hub?.endpoint_host||'', endpoint_port: hub?.endpoint_port||51820, hub_address: hub?.hub_address||'10.77.0.1/16', overlay_cidr: hub?.overlay_cidr||'10.77.0.0/16', enabled: hub?.enabled ?? true }); setHubModal(true); }} className="btn btn-ghost btn-icon btn-sm" aria-label="Edit hub settings"><Pencil className="w-3.5 h-3.5"/></button>
+          </div>
+          <div className="card-body space-y-3">
           <div className="text-xs space-y-2 text-muted-foreground">
             <Row k="Public endpoint" v={hub?.endpoint_host ? `${hub.endpoint_host}:${hub.endpoint_port||hub?.listen_port||51820}` : <span className="badge badge-warning">Set public DNS/IP (reachable by routers)</span>} />
             <Row k="Hub tunnel address" v={hub?.hub_address || '-'} />
@@ -117,17 +121,22 @@ export default function WireGuardPage() {
             <Row k="Runtime" v={runtime?.ok ? <span className="badge badge-success">OK ({runtime.source||'wg'})</span> : <span className="badge badge-warning">Unavailable (config/provisioning still works)</span>} />
           </div>
           <div className="toolbar-strip pt-1">
-            <button onClick={initHub} className="btn btn-outline"><KeyRound className="w-4 h-4"/>Create tunnel keys</button>
+            <button onClick={initHub} className="btn btn-outline btn-sm"><KeyRound className="w-3.5 h-3.5"/>Create tunnel keys</button>
           </div>
-          <div className="alert alert-primary text-[11px] space-y-1">
-            <div className="font-semibold text-foreground">Plug-and-play flow</div>
+          <div className="alert alert-primary text-[11px] flex-col gap-1">
+            <div className="font-bold text-foreground">Plug-and-play flow</div>
             <div>1) Set hub public endpoint &amp; init keys. 2) Add peer/site + OLT mgmt subnets. 3) If router not reachable remotely, run <b>Bootstrap script</b> once on MikroTik (it dials out behind NAT/CGNAT). 4) If reachable, use <b>Provision</b>. 5) Ensure UDP {hub?.listen_port||51820} is open on server and routes exist to OLT subnets.</div>
+          </div>
           </div>
         </div>
 
-        <div className="xl:col-span-2 card p-4">
-          <h2 className="font-bold mb-3 flex items-center gap-2"><Network className="w-4 h-4 text-primary"/>Sites / Peers (MikroTik spokes, OLTs behind routers)</h2>
-          <div className="space-y-3">
+        <div className="xl:col-span-2 card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title flex items-center gap-2"><Network className="w-4 h-4 text-primary"/>Sites / Peers</h2>
+            <span className="badge badge-secondary font-mono">{peers.length} peer{peers.length === 1 ? '' : 's'}</span>
+          </div>
+          <div className="card-body">
+          <div className="space-y-2.5">
             {peers.map(p => (
               <div key={p.id} className="p-4 rounded-xl border border-border bg-muted/20">
                 <div className="flex items-start justify-between gap-3">
@@ -156,7 +165,8 @@ export default function WireGuardPage() {
                 </div>
               </div>
             ))}
-            {!peers.length && <div className="empty-panel"><span className="empty-panel-icon"><Globe className="w-5 h-5"/></span><div><div className="text-sm font-semibold">No WireGuard peers yet</div><p className="text-[11px] text-muted-foreground mt-1">Add a site/peer and bootstrap or provision a MikroTik (behind NAT/CGNAT) to reach routers and OLTs over the tunnel.</p></div></div>}
+            {!peers.length && <div className="empty-panel"><span className="empty-panel-icon"><Globe className="w-4 h-4"/></span><div><div className="text-[12.5px] font-bold">No WireGuard peers yet</div><p className="text-[11px] text-muted-foreground mt-1">Add a site/peer and bootstrap or provision a MikroTik (behind NAT/CGNAT) to reach routers and OLTs over the tunnel.</p></div></div>}
+          </div>
           </div>
         </div>
       </div>

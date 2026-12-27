@@ -68,32 +68,23 @@ export default function AdjustBillPage() {
   };
 
   return (
-    <div className="space-y-5 max-w-4xl">
+    <div className="space-y-3 max-w-5xl">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Revenue operations · Bill adjustments</span>
           <h1 className="page-title"><span className="page-title-icon"><SlidersHorizontal /></span>Adjust Bill</h1>
-          <p className="page-subtitle">Record bill adjustments/corrections against invoices (posted as finance adjustment transactions).</p>
+          <p className="page-subtitle">Record corrections or adjustments against invoices as audited finance transactions.</p>
         </div>
         <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button>
+          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-3.5 h-3.5 ${loading?'animate-spin':''}`}/>Refresh</button>
           <Link href="/billing?view=invoices" className="btn btn-outline">Back to Billing</Link>
         </div>
-      </div>
-
-      <div className="page-tabbar">
-        <Link href="/billing" className="page-tab">Overview</Link>
-        <Link href="/billing/invoices" className="page-tab">Invoices</Link>
-        <Link href="/billing/collections" className="page-tab">Collections</Link>
-        <Link href="/billing/adjust-bill" className="page-tab active">Adjust Bill</Link>
-        <Link href="/billing/waivers" className="page-tab">Waivers</Link>
-        <Link href="/finance" className="page-tab">Finance</Link>
       </div>
 
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         <div className="card p-4 space-y-3">
           <h2 className="card-title">Create Adjustment</h2>
           <div className="space-y-2 text-sm">

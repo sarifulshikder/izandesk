@@ -68,15 +68,15 @@ export default function ReportsPage() {
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Business intelligence · Reporting</span>
-          <h1 className="page-title"><span className="page-title-icon"><BarChart3 /></span><BarChart3 className="w-6 h-6 text-primary"/>Reports &amp; Analytics</h1>
-          <p className="page-subtitle">Operational and financial reports, exports and scheduled delivery.</p>
+          <h1 className="page-title"><span className="page-title-icon"><BarChart3 /></span>Reports &amp; Analytics</h1>
+          <p className="page-subtitle">Financial summaries, aging buckets, CSV exports, and scheduled delivery.</p>
         </div>
         <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button>
-          <button onClick={()=>dlCsv('/api/reports/collections','collections.csv')} className="btn btn-outline"><Download className="w-4 h-4"/>Collections</button>
-          <button onClick={()=>dlCsv('/api/reports/dues-aging','dues-aging.csv')} className="btn btn-outline"><Download className="w-4 h-4"/>Aging</button>
-          <button onClick={()=>dlCsv('/api/reports/profit-loss','profit-loss.csv')} className="btn btn-outline"><Download className="w-4 h-4"/>P&amp;L</button>
-          <button onClick={()=>exportJson('reports-overview', overview)} className="btn btn-outline btn-icon" title="Export overview as JSON"><Download className="w-4 h-4"/></button>
+          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-3.5 h-3.5 ${loading?'animate-spin':''}`}/>Refresh</button>
+          <button onClick={()=>dlCsv('/api/reports/collections','collections.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Collections</button>
+          <button onClick={()=>dlCsv('/api/reports/dues-aging','dues-aging.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Aging</button>
+          <button onClick={()=>dlCsv('/api/reports/profit-loss','profit-loss.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>P&amp;L</button>
+          <button onClick={()=>exportJson('reports-overview', overview)} className="btn btn-outline btn-icon" title="Export overview as JSON"><Download className="w-3.5 h-3.5"/></button>
         </div>
       </div>
       {err && <div className="alert alert-danger">{err}</div>}
@@ -89,12 +89,12 @@ export default function ReportsPage() {
         <Kpi label="Resellers" value={ov.resellers?.total||0} sub={`Wallet ${money(ov.resellers?.wallet_total||0)}`} tone="purple" icon={Store} />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <Panel title={`Profit & Loss (Net ${money(pnl?.net||0)})`}>
-          <div className="grid grid-cols-3 gap-2.5 mb-3">
-            <div className="px-2 py-1.5 rounded-lg bg-success/10 border border-success/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-success">Income</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.income||0)}</div></div>
-            <div className="px-2 py-1.5 rounded-lg bg-danger/10 border border-danger/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-danger">Expense</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.expense||0)}</div></div>
-            <div className="px-2 py-1.5 rounded-lg bg-primary/10 border border-primary/15"><div className="text-[9px] font-bold uppercase tracking-[0.1em] text-primary">Net</div><div className="font-bold text-[13px] tabular-nums mt-1">{money(pnl?.net||0)}</div></div>
+          <div className="grid grid-cols-3 gap-2 mb-3">
+            <div className="px-3 py-2 rounded-lg bg-success/10 border border-success/20"><div className="font-mono text-[9.5px] font-bold uppercase tracking-[0.07em] text-success">Income</div><div className="font-bold text-[14px] tabular-nums mt-0.5">{money(pnl?.income||0)}</div></div>
+            <div className="px-3 py-2 rounded-lg bg-danger/10 border border-danger/20"><div className="font-mono text-[9.5px] font-bold uppercase tracking-[0.07em] text-danger">Expense</div><div className="font-bold text-[14px] tabular-nums mt-0.5">{money(pnl?.expense||0)}</div></div>
+            <div className="px-3 py-2 rounded-lg bg-primary-soft border border-primary/20"><div className="font-mono text-[9.5px] font-bold uppercase tracking-[0.07em] text-primary">Net</div><div className="font-bold text-[14px] tabular-nums mt-0.5">{money(pnl?.net||0)}</div></div>
           </div>
           <Table cols={['Type','Method','Count','Total']} rows={(pnl?.breakdown||[]).map((r:any)=>[r.txn_type,r.method,r.count,money(r.total)])} empty="No finance data." />
         </Panel>
@@ -150,6 +150,6 @@ export default function ReportsPage() {
 }
 
 function Kpi({label,value,sub,tone='primary',icon:Icon}:any){ return <div className={`dash-stat dash-stat-${tone}`}><span className="dash-stat-icon"><Icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span>{sub && <span className="dash-stat-hint">{sub}</span>}</span></div>; }
-function Bucket({label,count,amount}:any){ return <div className="card card-body-sm"><div className="text-xs text-muted-foreground">{label}</div><div className="text-lg font-bold">{count}</div><div className="text-xs text-muted-foreground">{money(amount)}</div></div>; }
-function Panel({title,children,id}:any){ return <div id={id} className="card p-4 scroll-mt-24"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[300px]">{children}</div></div>; }
-function Table({cols,rows,empty}:any){ return <table className="table table-hover"><thead className="text-muted-foreground uppercase sticky top-0 bg-card"><tr className="border-b border-border">{cols.map((c:string)=><th key={c} className="text-left py-2 px-2">{c}</th>)}</tr></thead><tbody>{(rows||[]).map((r:any,i:number)=>(<tr key={i} className="border-b border-border/50">{r.map((c:any,j:number)=><td key={j} className="py-2 px-2">{c}</td>)}</tr>))}{!(rows||[]).length && <tr><td colSpan={cols.length} className="py-6 text-center text-muted-foreground">{empty||'No data.'}</td></tr>}</tbody></table>; }
+function Bucket({label,count,amount}:any){ return <div className="rounded-lg border border-border bg-card-cap/60 p-3"><div className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">{label}</div><div className="text-lg font-extrabold tabular-nums mt-0.5">{count}</div><div className="text-[11px] font-mono text-muted-foreground tabular-nums">{money(amount)}</div></div>; }
+function Panel({title,children,id}:any){ return <div id={id} className="card overflow-hidden scroll-mt-24"><div className="card-header"><h2 className="card-title">{title}</h2></div><div className="card-body"><div className="table-wrap overflow-auto max-h-[300px]">{children}</div></div></div>; }
+function Table({cols,rows,empty}:any){ return <table className="table table-hover"><thead><tr>{cols.map((c:string)=><th key={c}>{c}</th>)}</tr></thead><tbody>{(rows||[]).map((r:any,i:number)=>(<tr key={i}>{r.map((c:any,j:number)=><td key={j}>{c}</td>)}</tr>))}{!(rows||[]).length && <tr><td colSpan={cols.length} className="py-6 text-center text-muted-foreground">{empty||'No data.'}</td></tr>}</tbody></table>; }
