@@ -431,7 +431,16 @@ This account was found automatically on a router (it is not billed yet). Confirm
       }, token);
       const prov = r.reactivation?.results || r.results || null;
       const provBits = prov ? [prov.router_disconnect?.ok ? 'session disconnected' : (prov.router_disconnect ? 'session disconnect failed' : ''), prov.router?.ok ? 'router synced' : '', prov.radius_sync?.ok ? 'radius synced' : '', prov.coa?.ok ? 'CoA sent' : ''].filter(Boolean).join(', ') : '';
-      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${displayDate(r.old_expiry_date)} → ${displayDate(r.expiry_date)} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.${provBits ? ` Provisioning: ${provBits}.` : ''}`);
+      let routerBits = '';
+      try {
+        const rs = await apiFetch<any>(`/api/subscribers/${renewTarget.id}/router-state`, {}, token);
+        const st = rs?.state || {};
+        const prof = String(st?.secret?.profile || st?.active?.profile || '-');
+        const q = st?.queue?.['max-limit'] || st?.queue?.max_limit || '-';
+        const active = st?.active?.name ? `online (${st?.active?.address || '-'})` : 'offline';
+        if (rs?.ok) routerBits = ` Router check: profile ${prof}, queue ${q}, session ${active}.`;
+      } catch {}
+      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${displayDate(r.old_expiry_date)} → ${displayDate(r.expiry_date)} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.${provBits ? ` Provisioning: ${provBits}.` : ''}${routerBits}`);
       setRenewTarget(null);
       await load();
       if (detail?.id === renewTarget.id) await openDetail(detail.id);

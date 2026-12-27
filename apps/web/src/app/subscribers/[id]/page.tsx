@@ -108,13 +108,16 @@ export default function Subscriber360Page() {
   }, [d?.id, d?.connection_type, d?.router_id, d?.username]);
 
   const loadRouterState = async () => {
-    if (!token || !id) return;
+    if (!token || !id) return null;
     setRouterStateBusy(true);
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/router-state`, {}, token);
       setRouterState(r);
+      return r;
     } catch (e: any) {
-      setRouterState({ ok: false, error: e?.message || String(e) });
+      const errRes = { ok: false, error: e?.message || String(e) };
+      setRouterState(errRes);
+      return errRes;
     } finally {
       setRouterStateBusy(false);
     }
@@ -128,9 +131,14 @@ export default function Subscriber360Page() {
       const r = await apiFetch<any>(`/api/subscribers/${id}/fix-drift`, { method: 'POST', body: JSON.stringify({}) }, token);
       const prov = r?.result?.results || {};
       const bits = [prov.router?.ok ? 'router synced' : '', prov.router_disconnect?.ok ? 'session disconnected' : '', prov.radius_sync?.ok ? 'radius synced' : '', prov.coa?.ok ? 'CoA sent' : ''].filter(Boolean).join(', ');
-      setRechargeMsg(`Drift fix applied.${bits ? ` ${bits}.` : ''}`);
+      setRechargeMsg(`Drift fix applied.${bits ? ` ${bits}.` : ''} Verifying router state...`);
       await load();
-      await loadRouterState();
+      const rs = await loadRouterState();
+      const st = rs?.state || {};
+      const prof = String(st?.secret?.profile || st?.active?.profile || '-');
+      const q = st?.queue?.['max-limit'] || st?.queue?.max_limit || '-';
+      const active = st?.active?.name ? `online (${st?.active?.address || '-'})` : 'offline';
+      if (rs?.ok) setRechargeMsg(`Drift fix applied.${bits ? ` ${bits}.` : ''} Router check: profile ${prof}, queue ${q}, session ${active}.`);
     } catch (e: any) {
       setErr(e?.message || 'Failed to fix drift');
     } finally {
@@ -143,8 +151,19 @@ export default function Subscriber360Page() {
     setRechargeBusy(true); setRechargeMsg(null); setErr(null);
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/renew`, { method: 'POST', body: JSON.stringify({ method: rechargeMethod }) }, token);
-      setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Payment recorded.`);
+      setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Payment recorded. Verifying router state...`);
       await load();
+      try {
+        const rs = await apiFetch<any>(`/api/subscribers/${id}/router-state`, {}, token);
+        setRouterState(rs);
+        const st = rs?.state || {};
+        const prof = String(st?.secret?.profile || st?.active?.profile || '-');
+        const q = st?.queue?.['max-limit'] || st?.queue?.max_limit || '-';
+        const active = st?.active?.name ? `online (${st?.active?.address || '-'})` : 'offline';
+        setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Router check: profile ${prof}, queue ${q}, session ${active}.`);
+      } catch {
+        setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Router check unavailable.`);
+      }
     } catch (e: any) { setErr(e.message || 'Recharge failed'); }
     finally { setRechargeBusy(false); }
   };
