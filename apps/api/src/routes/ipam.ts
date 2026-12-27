@@ -3,7 +3,7 @@ import net = require('net');
 import { pool } from '../db';
 import { asyncHandler, hasNetworkRead, hasNetworkWrite } from './helpers';
 import { auditLog, reqActor } from '../integrations/audit';
-import { mikrotikSyncPppSecret, mikrotikListIpPools, mikrotikListPppProfiles, mikrotikActiveSessions } from '../integrations/mikrotik';
+import { mikrotikSyncPppSecret, mikrotikListIpPools, mikrotikListPppProfiles, mikrotikActiveSessions, mikrotikListPppSecrets } from '../integrations/mikrotik';
 import { getCached, invalidateCache } from '../integrations/settings';
 
 /**
@@ -16,10 +16,62 @@ import { getCached, invalidateCache } from '../integrations/settings';
  */
 const router: Router = Router();
 
+let _ipamSchemaOk = false;
+async function ensureIpamSchema() {
+  if (_ipamSchemaOk) return;
+  await pool.query(`
+    ALTER TABLE ip_pools ADD COLUMN IF NOT EXISTS mikrotik_pool_name text;
+    ALTER TABLE ip_pools ADD COLUMN IF NOT EXISTS pool_type text NOT NULL DEFAULT 'GENERIC';
+    ALTER TABLE ip_pools ADD COLUMN IF NOT EXISTS meta jsonb NOT NULL DEFAULT '{}'::jsonb;
+    ALTER TABLE ip_addresses ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'MANUAL';
+    ALTER TABLE ip_addresses ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+    ALTER TABLE ip_addresses ADD COLUMN IF NOT EXISTS last_seen_source text;
+    ALTER TABLE ip_addresses ADD COLUMN IF NOT EXISTS hostname text;
+    CREATE TABLE IF NOT EXISTS ipam_events (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      pool_id uuid REFERENCES ip_pools(id) ON DELETE SET NULL,
+      address_id uuid REFERENCES ip_addresses(id) ON DELETE SET NULL,
+      ip text,
+      action text NOT NULL,
+      actor_id uuid,
+      actor_name text,
+      details jsonb NOT NULL DEFAULT '{}'::jsonb,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_ipam_events_created_at ON ipam_events(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ipam_events_ip ON ipam_events(ip);
+    CREATE INDEX IF NOT EXISTS idx_ip_addresses_status ON ip_addresses(status);
+    CREATE INDEX IF NOT EXISTS idx_ip_addresses_last_seen ON ip_addresses(last_seen_at DESC);
+  `).catch(() => {});
+  _ipamSchemaOk = true;
+}
+router.use((_req, _res, next) => { ensureIpamSchema().then(() => next()).catch(next); });
+
 /** After an IP allocation change, push the new remote-address to the
  *  subscriber's directly-managed MikroTik (API/REST mode) so the next PPP
  *  login uses it. Best-effort: the DB state is already committed and the
  *  next provisioning sync (edit/renew/audit-fix) will retry. */
+async function getAllIpv4Pools() {
+  return (await pool.query(`SELECT * FROM ip_pools WHERE family='IPv4' ORDER BY created_at ASC`)).rows;
+}
+function izPoolsForMikrotikName(izPools: any[], mtPool: any) {
+  const mtName = String(mtPool?.name || '').toLowerCase();
+  return izPools.filter((p) => {
+    const izName = String(p.name || '').toLowerCase();
+    const mk = String(p.mikrotik_pool_name || '').toLowerCase();
+    if (mk && mtName && mk === mtName) return true;
+    if (mtName && izName === mtName) return true;
+    if (mtName && new RegExp(`^${mtName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-\\d+$`).test(izName)) return true;
+    return false;
+  });
+}
+
+async function ipamEvent(evt: { pool_id?: string|null; address_id?: string|null; ip?: string|null; action: string; req?: any; details?: any }) {
+  await ensureIpamSchema();
+  await pool.query(`INSERT INTO ipam_events(pool_id,address_id,ip,action,actor_id,actor_name,details) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+    [evt.pool_id || null, evt.address_id || null, evt.ip || null, evt.action, evt.req?.user?.id || null, evt.req?.user?.name || evt.req?.user?.email || null, JSON.stringify(evt.details || {})]).catch(() => {});
+}
+
 async function resyncSubscriberIp(subscriberId: string) {
   try {
     const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
@@ -309,7 +361,9 @@ router.get('/pools', asyncHandler(async (req, res) => {
       COUNT(a.id)::int AS address_total,
       COUNT(a.id) FILTER (WHERE a.status='ALLOCATED')::int AS address_allocated,
       COUNT(a.id) FILTER (WHERE a.status='FREE')::int AS address_free,
-      COUNT(a.id) FILTER (WHERE a.status='RESERVED')::int AS address_reserved
+      COUNT(a.id) FILTER (WHERE a.status='RESERVED')::int AS address_reserved,
+      COUNT(a.id) FILTER (WHERE a.status='IN_USE_DYNAMIC')::int AS address_in_use,
+      COUNT(a.id) FILTER (WHERE a.status='BLOCKED')::int AS address_blocked
     FROM ip_pools p
     LEFT JOIN network_routers nr ON nr.id=p.router_id
     LEFT JOIN ip_addresses a ON a.pool_id=p.id
@@ -489,19 +543,23 @@ router.get('/addresses', asyncHandler(async (req, res) => {
   const where: string[] = [];
   if (req.query.pool_id) { params.push(req.query.pool_id); where.push(`a.pool_id=$${params.length}`); }
   if (req.query.status) { params.push(String(req.query.status).toUpperCase()); where.push(`a.status=$${params.length}`); }
+  if (req.query.source) { params.push(String(req.query.source).toUpperCase()); where.push(`a.source=$${params.length}`); }
   if (req.query.q) {
     params.push(`%${String(req.query.q).toLowerCase()}%`);
     where.push(`(a.ip LIKE $${params.length} OR lower(COALESCE(s.full_name,'')) LIKE $${params.length} OR lower(COALESCE(s.client_code,'')) LIKE $${params.length} OR lower(COALESCE(s.username,'')) LIKE $${params.length})`);
   }
   const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit || '100'), 10) || 100));
+  const offset = Math.max(0, parseInt(String(req.query.offset || '0'), 10) || 0);
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const countR = await pool.query(`SELECT COUNT(*)::int AS total FROM ip_addresses a LEFT JOIN subscribers s ON s.id=a.subscriber_id ${whereSql}`, params);
   const r = await pool.query(`
-    SELECT a.*, p.name AS pool_name, p.cidr, s.full_name AS subscriber_name, s.client_code, s.username
+    SELECT a.*, p.name AS pool_name, p.cidr, p.mikrotik_pool_name, p.pool_type, s.full_name AS subscriber_name, s.client_code, s.username
     FROM ip_addresses a
     JOIN ip_pools p ON p.id=a.pool_id
     LEFT JOIN subscribers s ON s.id=a.subscriber_id
-    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY a.ip ASC LIMIT ${limit}`, params);
-  res.json({ ok: true, data: r.rows });
+    ${whereSql}
+    ORDER BY inet(a.ip) ASC NULLS LAST, a.ip ASC LIMIT ${limit} OFFSET ${offset}`, params);
+  res.json({ ok: true, data: r.rows, total: countR.rows[0]?.total || 0, limit, offset });
 }));
 
 /**
@@ -623,10 +681,42 @@ router.post('/addresses/:id/release', asyncHandler(async (req, res) => {
 
 router.post('/addresses/:id/reserve', asyncHandler(async (req, res) => {
   if (!guardWrite(req, res)) return;
-  const r = await pool.query(`UPDATE ip_addresses SET status='RESERVED', subscriber_id=NULL, note=$2, updated_at=now()
+  const r = await pool.query(`UPDATE ip_addresses SET status='RESERVED', subscriber_id=NULL, note=COALESCE($2,note), source='MANUAL', updated_at=now()
     WHERE id=$1 AND status <> 'ALLOCATED' RETURNING *`, [req.params.id, req.body?.note || null]);
   if (!r.rows[0]) return res.status(409).json({ message: 'Address is allocated or does not exist; release it first' });
+  await ipamEvent({ pool_id: r.rows[0].pool_id, address_id: r.rows[0].id, ip: r.rows[0].ip, action: 'RESERVE', req, details: { note: req.body?.note || null } });
   res.json({ ok: true, address: r.rows[0] });
+}));
+
+router.post('/addresses/:id/block', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const r = await pool.query(`UPDATE ip_addresses SET status='BLOCKED', subscriber_id=NULL, note=COALESCE($2,note), source='MANUAL', updated_at=now()
+    WHERE id=$1 AND status <> 'ALLOCATED' RETURNING *`, [req.params.id, req.body?.note || null]);
+  if (!r.rows[0]) return res.status(409).json({ message: 'Address is allocated or does not exist; release it first' });
+  await ipamEvent({ pool_id: r.rows[0].pool_id, address_id: r.rows[0].id, ip: r.rows[0].ip, action: 'BLOCK', req, details: { note: req.body?.note || null } });
+  res.json({ ok: true, address: r.rows[0] });
+}));
+
+router.post('/addresses/:id/unblock', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const r = await pool.query(`UPDATE ip_addresses SET status='FREE', subscriber_id=NULL, released_at=now(), updated_at=now()
+    WHERE id=$1 AND status IN ('BLOCKED','RESERVED','IN_USE_DYNAMIC') RETURNING *`, [req.params.id]);
+  if (!r.rows[0]) return res.status(409).json({ message: 'Address not found or cannot be freed in current state' });
+  await ipamEvent({ pool_id: r.rows[0].pool_id, address_id: r.rows[0].id, ip: r.rows[0].ip, action: 'FREE', req, details: {} });
+  res.json({ ok: true, address: r.rows[0] });
+}));
+
+router.get('/addresses/:id/history', asyncHandler(async (req, res) => {
+  if (!guardRead(req, res)) return;
+  const r = await pool.query(`SELECT * FROM ipam_events WHERE address_id=$1 OR ($2::text IS NOT NULL AND ip=$2) ORDER BY created_at DESC LIMIT 100`, [req.params.id, req.query.ip || null]);
+  res.json({ ok: true, data: r.rows });
+}));
+
+router.get('/events', asyncHandler(async (req, res) => {
+  if (!guardRead(req, res)) return;
+  const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
+  const r = await pool.query(`SELECT e.*, p.name AS pool_name FROM ipam_events e LEFT JOIN ip_pools p ON p.id=e.pool_id ORDER BY e.created_at DESC LIMIT $1`, [limit]).catch(()=>({rows:[]}));
+  res.json({ ok: true, data: r.rows });
 }));
 
 /* ------------------------------------------------------------------ */
@@ -724,7 +814,7 @@ export async function importMikrotikPoolsForRouter(router: any, poolNames: strin
       const exists = (await pool.query('SELECT id FROM ip_pools WHERE cidr=$1', [parsed.canonical])).rows[0];
       if (exists) { skipped.push(`${poolName} (range already in IzanDesk)`); continue; }
       const gwN = gatewayHint ? ipv4ToInt(gatewayHint) : null;
-      const gw = gwN !== null && gwN >= parsed.lo && gwN <= parsed.hi ? gatewayHint : null;
+      const gw = (gwN !== null && gwN >= parsed.lo && gwN <= parsed.hi) ? gatewayHint : null;
       const ins = await pool.query(
         `INSERT INTO ip_pools(name, cidr, gateway, router_id, description, is_active, family)
          VALUES($1,$2,$3,$4,$5,$6,'IPv4') ON CONFLICT (name) DO NOTHING RETURNING *`,
@@ -749,6 +839,124 @@ export async function importMikrotikPoolsForRouter(router: any, poolNames: strin
   }
   return { created, skipped, generated, notFound: false };
 }
+
+router.post('/sync-mikrotik', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const b = req.body || {};
+  const routerRow = await loadDirectRouter(String(b.router_id || ''));
+  if (!routerRow) return res.status(400).json({ message: 'router_id of a direct API/REST MikroTik router is required' });
+  const dryRun = !!b.dry_run;
+  const [{ pools, used }, secrets, sessionsRaw, profiles] = await Promise.all([
+    mikrotikListIpPools(routerRow),
+    mikrotikListPppSecrets(routerRow).catch(() => [] as any[]),
+    mikrotikActiveSessions(routerRow).catch(() => [] as any[]),
+    mikrotikListPppProfiles(routerRow).catch(() => [] as any[]),
+  ]);
+  const sessions: any[] = Array.isArray(sessionsRaw) ? sessionsRaw : ((sessionsRaw as any)?.sessions || []);
+  const report: any = { router: { id: routerRow.id, name: routerRow.name }, dry_run: dryRun, pools_created: [], pools_existing: [], addresses_marked_used: 0, addresses_marked_static: 0, conflicts: [], unmanaged_static_ips: [], totals: { mikrotik_pools: pools.length, mikrotik_used: used.length, secrets: secrets.length, active_sessions: sessions.length } };
+
+  for (const p of pools) {
+    const prof = (profiles as any[]).find((x: any) => x.remote_address === p.name);
+    const gatewayHint = prof?.local_address || null;
+    const poolType = /hotspot|hs/i.test(String(p.name)) ? 'HOTSPOT' : (/pppoe|pool-v/i.test(String(p.name)) ? 'PPP_DYNAMIC' : (/dhcp|lan/i.test(String(p.name)) ? 'DHCP' : 'GENERIC'));
+    for (let i = 0; i < p.ranges.length; i++) {
+      const parsed = parsePoolRange(p.ranges[i]);
+      if (!parsed) continue;
+      const canonical = parsed.canonical;
+      const existing = (await pool.query('SELECT * FROM ip_pools WHERE cidr=$1 LIMIT 1', [canonical])).rows[0];
+      const gwN = gatewayHint ? ipv4ToInt(gatewayHint) : null;
+      const gw = (gwN !== null && gwN >= parsed.lo && gwN <= parsed.hi) ? gatewayHint : null;
+      if (existing) {
+        report.pools_existing.push({ name: p.name, cidr: canonical, pool_id: existing.id });
+        if (!dryRun) {
+          await pool.query(`UPDATE ip_pools SET router_id=COALESCE(router_id,$2), mikrotik_pool_name=COALESCE(mikrotik_pool_name,$3), pool_type=CASE WHEN pool_type='GENERIC' THEN $4 ELSE pool_type END, gateway=COALESCE(gateway,$5), updated_at=now() WHERE id=$1`,
+            [existing.id, routerRow.id, p.name, poolType, gw]).catch(()=>{});
+        }
+        continue;
+      }
+      const name = p.ranges.length > 1 ? `${p.name}-${i + 1}` : p.name;
+      report.pools_created.push({ name, cidr: canonical, mikrotik_pool_name: p.name });
+      if (dryRun) continue;
+      const ins = await pool.query(
+        `INSERT INTO ip_pools(name,cidr,gateway,router_id,description,is_active,family,mikrotik_pool_name,pool_type)
+         VALUES($1,$2,$3,$4,$5,$6,'IPv4',$7,$8) ON CONFLICT (name) DO NOTHING RETURNING *`,
+        [name, canonical, gw, routerRow.id, `Synced from MikroTik pool ${p.name} on ${routerRow.name}`, !p.disabled, p.name, poolType]);
+      let row = ins.rows[0];
+      if (!row) row = (await pool.query('SELECT * FROM ip_pools WHERE name=$1', [name])).rows[0];
+      if (row && parsed.size <= 65536) {
+        const ips: string[] = [];
+        for (let n = parsed.first; n <= parsed.last; n++) { const ip = intToIpv4(n); if (gw && ip === gw) continue; ips.push(ip); }
+        for (let j = 0; j < ips.length; j += 500) {
+          const chunk = ips.slice(j, j + 500);
+          const vals = chunk.map((_, k) => `($1,$${k + 2},'FREE','MIKROTIK_SYNC')`).join(',');
+          await pool.query(`INSERT INTO ip_addresses(pool_id,ip,status,source) VALUES ${vals} ON CONFLICT (pool_id, ip) DO NOTHING`, [row.id, ...chunk]);
+        }
+      }
+    }
+  }
+
+  const allPools = await getAllIpv4Pools();
+  const activeByIp = new Map<string, any>();
+  for (const s of sessions) { const ip = String(s.address || '').trim(); if (ip) activeByIp.set(ip, s); }
+
+  // mark used dynamic addresses
+  for (const u of used) {
+    const ip = String(u.address || '').trim();
+    const n = ipv4ToInt(ip);
+    if (n === null) continue;
+    const mtPool = pools.find((p: any) => p.name === String((u as any).pool || ''));
+    const candidates = izPoolsForMikrotikName(allPools, mtPool || { name: String((u as any).pool || ''), ranges: [] });
+    let targetPool: any = null;
+    for (const c of candidates) { const r = parsePoolRange(c.cidr); if (r && n >= r.lo && n <= r.hi) { targetPool = c; break; } }
+    if (!targetPool) {
+      // try any matching pool by range
+      for (const c of allPools) { const r = parsePoolRange(c.cidr); if (r && n >= r.lo && n <= r.hi) { targetPool = c; break; } }
+    }
+    if (!targetPool) continue;
+    const existing = (await pool.query('SELECT * FROM ip_addresses WHERE pool_id=$1 AND ip=$2', [targetPool.id, ip])).rows[0];
+    const sess = activeByIp.get(ip);
+    const owner = String(u.owner || '');
+    if (existing) {
+      if (['ALLOCATED', 'RESERVED', 'BLOCKED'].includes(String(existing.status))) {
+        if (!dryRun) await pool.query(`UPDATE ip_addresses SET last_seen_at=now(), last_seen_source=$2, hostname=COALESCE($3,hostname), updated_at=now() WHERE id=$1`, [existing.id, sess ? 'ACTIVE_SESSION' : 'POOL_USED', owner || null]).catch(()=>{});
+        continue;
+      }
+      if (!dryRun) await pool.query(`UPDATE ip_addresses SET status='IN_USE_DYNAMIC', source='MIKROTIK_SYNC', last_seen_at=now(), last_seen_source=$2, hostname=COALESCE($3,hostname), note=COALESCE(note,$4), updated_at=now() WHERE id=$1`,
+        [existing.id, sess ? 'ACTIVE_SESSION' : 'POOL_USED', owner || null, owner ? `Used by ${owner}` : null]).catch(()=>{});
+      report.addresses_marked_used++;
+    } else {
+      if (!dryRun) await pool.query(`INSERT INTO ip_addresses(pool_id,ip,status,source,last_seen_at,last_seen_source,hostname,note) VALUES($1,$2,'IN_USE_DYNAMIC','MIKROTIK_SYNC',now(),$3,$4,$5) ON CONFLICT (pool_id,ip) DO NOTHING`,
+        [targetPool.id, ip, sess ? 'ACTIVE_SESSION' : 'POOL_USED', owner || null, owner ? `Used by ${owner}` : null]).catch(()=>{});
+      report.addresses_marked_used++;
+    }
+  }
+
+  // static secrets
+  for (const sec of secrets as any[]) {
+    const ip = String(sec['remote-address'] || sec.remote_address || '').trim();
+    const username = String(sec.name || '').trim();
+    if (!ip || !net.isIPv4(ip) || !username) continue;
+    const sub = (await pool.query('SELECT id, ip_address, username FROM subscribers WHERE username=$1 LIMIT 1', [username])).rows[0];
+    const n = ipv4ToInt(ip); if (n === null) continue;
+    let targetPool: any = null;
+    for (const c of allPools) { const r = parsePoolRange(c.cidr); if (r && n >= r.lo && n <= r.hi) { targetPool = c; break; } }
+    if (!targetPool) { report.unmanaged_static_ips.push({ username, ip, reason: 'No matching IPAM pool' }); continue; }
+    const existing = (await pool.query('SELECT * FROM ip_addresses WHERE pool_id=$1 AND ip=$2', [targetPool.id, ip])).rows[0];
+    if (existing && existing.status === 'ALLOCATED' && sub && String(existing.subscriber_id) === String(sub.id)) { report.addresses_marked_static++; continue; }
+    if (existing && existing.status === 'ALLOCATED' && existing.subscriber_id && (!sub || String(existing.subscriber_id) !== String(sub.id))) { report.conflicts.push({ ip, username, reason: 'IP already allocated to different subscriber in IPAM' }); continue; }
+    if (existing && existing.status === 'RESERVED') { report.conflicts.push({ ip, username, reason: 'IP reserved in IPAM' }); continue; }
+    if (!dryRun) {
+      if (existing) await pool.query(`UPDATE ip_addresses SET status='ALLOCATED', subscriber_id=$2, assigned_at=now(), released_at=NULL, source='MIKROTIK_SECRET', last_seen_at=now(), last_seen_source='PPP_SECRET', updated_at=now() WHERE id=$1`, [existing.id, sub?.id || null]);
+      else await pool.query(`INSERT INTO ip_addresses(pool_id,ip,status,subscriber_id,assigned_at,source,last_seen_at,last_seen_source) VALUES($1,$2,'ALLOCATED',$3,now(),'MIKROTIK_SECRET',now(),'PPP_SECRET') ON CONFLICT (pool_id,ip) DO NOTHING`, [targetPool.id, ip, sub?.id || null]);
+      if (sub && !sub.ip_address) await pool.query(`UPDATE subscribers SET ip_address=$2, updated_at=now() WHERE id=$1 AND (ip_address IS NULL OR ip_address='')`, [sub.id, ip]);
+      await ipamEvent({ pool_id: targetPool.id, ip, action: 'SYNC_STATIC_SECRET', req, details: { username, subscriber_id: sub?.id || null } });
+    }
+    report.addresses_marked_static++;
+  }
+
+  await auditLog({ ...reqActor(req), action: 'IPAM_MIKROTIK_SYNC', entity_type: 'network_router', entity_id: String(routerRow.id), details: { dry_run: dryRun, totals: report.totals, pools_created: report.pools_created.length, used: report.addresses_marked_used, static: report.addresses_marked_static, conflicts: report.conflicts.length } });
+  res.json({ ok: true, report });
+}));
 
 router.post('/mikrotik-pools/import', asyncHandler(async (req, res) => {
   if (!guardWrite(req, res)) return;

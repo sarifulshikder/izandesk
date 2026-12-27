@@ -468,7 +468,7 @@ export async function mikrotikListPppProfiles(r: RouterRow) {
 }
 
 export interface MikrotikIpPool { name: string; ranges: string[]; comment: string; disabled: boolean }
-export interface MikrotikIpPoolUsed { address: string; owner: string }
+export interface MikrotikIpPoolUsed { address: string; owner: string; pool?: string }
 
 /** List /ip/pool ranges (start-end pairs as configured on the device) plus
  *  currently used addresses. Used to match IzanDesk IPAM pools with the
@@ -484,6 +484,7 @@ export async function mikrotikListIpPools(r: RouterRow): Promise<{ pools: Mikrot
   const mapUsed = (x: any): MikrotikIpPoolUsed => ({
     address: String(x.address || ''),
     owner: String(x.owner || x['owner-name'] || ''),
+    pool: String(x.pool || ''),
   });
   if (mode === 'REST') {
     const o = rosOpts(r, 'REST') as any;

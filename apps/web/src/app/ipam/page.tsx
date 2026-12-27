@@ -31,6 +31,9 @@ export default function IpamPage() {
   const [filter, setFilter] = useState({ pool_id: '', status: '', q: '' });
   const [qInput, setQInput] = useState('');
   const [alloc, setAlloc] = useState({ pool_id: '', subscriber_id: '', ip: '' });
+  const [addrTotal, setAddrTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const pageSize = 100;
   const [mtRouterId, setMtRouterId] = useState('');
   const [mtPools, setMtPools] = useState<AnyObj[]>([]);
   const [mtSelected, setMtSelected] = useState<string[]>([]);
@@ -45,6 +48,17 @@ export default function IpamPage() {
       setMtPools(list);
       setMtSelected(list.filter((p: AnyObj) => !p.matched_pool).map((p: AnyObj) => p.name));
     } catch (e: any) { setError(e.message); } finally { setMtBusy(null); }
+  };
+
+  const syncMikrotik = async (dryRun=false) => {
+    if (!token || !mtRouterId) return;
+    setMtBusy(dryRun ? 'dry' : 'sync'); setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>('/api/ipam/sync-mikrotik', { method: 'POST', body: JSON.stringify({ router_id: mtRouterId, dry_run: dryRun }) }, token);
+      const rep = r.report || {};
+      setMsg(`${dryRun ? 'Dry-run' : 'Sync'} complete: pools created ${rep.pools_created?.length||0}, existing ${rep.pools_existing?.length||0}, dynamic used marked ${rep.addresses_marked_used||0}, static marked ${rep.addresses_marked_static||0}, conflicts ${rep.conflicts?.length||0}, unmanaged static ${rep.unmanaged_static_ips?.length||0}.`);
+      if (!dryRun) { await load(); await fetchMtPools(); }
+    } catch (e:any) { setError(e.message); } finally { setMtBusy(null); }
   };
 
   const importMtPools = async () => {
@@ -65,7 +79,7 @@ export default function IpamPage() {
   };
 
   useEffect(() => {
-    const t = setTimeout(() => setFilter(f => (f.q === qInput ? f : { ...f, q: qInput })), 300);
+    const t = setTimeout(() => { setPage(0); setFilter(f => (f.q === qInput ? f : { ...f, q: qInput })); }, 300);
     return () => clearTimeout(t);
   }, [qInput]);
 
@@ -75,18 +89,19 @@ export default function IpamPage() {
     try {
       const [p, a, s, r, c] = await Promise.all([
         apiFetch<any>('/api/ipam/pools', {}, token),
-        apiFetch<any>(`/api/ipam/addresses?${qs({ ...filter, limit: 300 })}`, {}, token),
+        apiFetch<any>(`/api/ipam/addresses?${qs({ ...filter, limit: pageSize, offset: page * pageSize })}`, {}, token),
         apiFetch<any>('/api/subscribers?limit=200', {}, token),
         apiFetch<any>('/api/network/routers', {}, token).catch(() => ({ data: [] })),
         apiFetch<any>('/api/ipam/conflicts', {}, token).catch(() => null),
       ]);
       setPools(p.data || []);
       setAddresses(a.data || []);
+      setAddrTotal(Number(a.total || (a.data||[]).length || 0));
       setSubscribers(s.data || []);
       setRouters(r.data || []);
       setConflicts(c);
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
-  }, [token, filter]);
+  }, [token, filter, page]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -152,11 +167,24 @@ export default function IpamPage() {
     } catch (e: any) { setError(e.message); } finally { setBusy(null); }
   };
 
+  const setAddrState = async (a: AnyObj, action: 'reserve'|'block'|'unblock') => {
+    if (!token) return;
+    setBusy(action + '-' + a.id); setError(null); setMsg(null);
+    try {
+      await apiFetch<any>(`/api/ipam/addresses/${a.id}/${action}`, { method: 'POST', body: JSON.stringify({}) }, token);
+      setMsg(`${action} ${a.ip}.`);
+      await load();
+    } catch (e:any) { setError(e.message); } finally { setBusy(null); }
+  };
+
   const totals = pools.reduce((acc, p) => ({
     total: acc.total + Number(p.address_total || 0),
     allocated: acc.allocated + Number(p.address_allocated || 0),
     free: acc.free + Number(p.address_free || 0),
-  }), { total: 0, allocated: 0, free: 0 });
+    inUse: acc.inUse + Number(p.address_in_use || 0),
+    reserved: acc.reserved + Number(p.address_reserved || 0),
+    blocked: acc.blocked + Number(p.address_blocked || 0),
+  }), { total: 0, allocated: 0, free: 0, inUse: 0, reserved: 0, blocked: 0 });
   const conflictCount = Number(conflicts?.summary?.duplicate_subscriber_ips || 0) + Number(conflicts?.summary?.duplicate_allocations || 0) + Number(conflicts?.summary?.unmanaged_subscriber_ips || 0);
 
   return (
@@ -175,11 +203,13 @@ export default function IpamPage() {
       {error && <div className="alert alert-danger">{error}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-body"><span className="dash-stat-label">Pools</span><span className="dash-stat-value">{pools.length}</span><span className="dash-stat-hint">IPv4 ranges</span></span></div>
-        <div className="dash-stat dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Addresses</span><span className="dash-stat-value">{totals.total}</span><span className="dash-stat-hint">generated rows</span></span></div>
-        <div className="dash-stat dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Allocated</span><span className="dash-stat-value">{totals.allocated}</span><span className="dash-stat-hint">assigned to subscribers</span></span></div>
-        <div className={`dash-stat ${conflictCount ? 'dash-stat-warning' : 'dash-stat-secondary'}`}><span className="dash-stat-body"><span className="dash-stat-label">Conflicts</span><span className="dash-stat-value">{conflictCount}</span><span className="dash-stat-hint">duplicate / unmanaged IPs</span></span></div>
+        <div className="dash-stat dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Addresses</span><span className="dash-stat-value">{totals.total}</span><span className="dash-stat-hint">rows</span></span></div>
+        <div className="dash-stat dash-stat-success"><span className="dash-stat-body"><span className="dash-stat-label">Static allocated</span><span className="dash-stat-value">{totals.allocated}</span><span className="dash-stat-hint">subscriber-owned</span></span></div>
+        <div className="dash-stat dash-stat-warning"><span className="dash-stat-body"><span className="dash-stat-label">In use (dynamic)</span><span className="dash-stat-value">{totals.inUse}</span><span className="dash-stat-hint">seen from MikroTik</span></span></div>
+        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-body"><span className="dash-stat-label">Free</span><span className="dash-stat-value">{totals.free}</span><span className="dash-stat-hint">available</span></span></div>
+        <div className={`dash-stat ${conflictCount ? 'dash-stat-warning' : 'dash-stat-success'}`}><span className="dash-stat-body"><span className="dash-stat-label">Conflicts</span><span className="dash-stat-value">{conflictCount}</span><span className="dash-stat-hint">duplicate/unmanaged</span></span></div>
       </div>
 
       <div className="card p-4 space-y-3">
@@ -214,12 +244,12 @@ export default function IpamPage() {
             <tbody>
               {pools.map(p => (
                 <tr key={p.id}>
-                  <td className="font-medium">{p.name}<div className="text-[11px] text-muted-foreground">{p.description || ''}</div></td>
+                  <td className="font-medium">{p.name}<div className="text-[11px] text-muted-foreground">{p.mikrotik_pool_name ? `MikroTik: ${p.mikrotik_pool_name}` : ''}{p.pool_type && p.pool_type !== 'GENERIC' ? ` · ${p.pool_type}` : ''}{p.description ? ` · ${p.description}` : ''}</div></td>
                   <td className="font-mono text-xs">{p.cidr}</td>
                   <td className="font-mono text-xs">{p.gateway || '-'}</td>
                   <td>{p.vlan ?? '-'}</td>
                   <td>{p.router_name || '-'}</td>
-                  <td className="tabular-nums">{p.address_allocated || 0} / {p.address_total || 0} <span className="text-muted-foreground">({p.address_free || 0} free)</span></td>
+                  <td className="tabular-nums">{p.address_allocated || 0} static / {p.address_in_use || 0} dynamic / {p.address_total || 0} total <span className="text-muted-foreground">({p.address_free || 0} free)</span></td>
                   <td>
                     <div className="flex flex-wrap gap-1.5">
                       <button onClick={() => generate(p)} disabled={busy === 'gen-' + p.id} className="btn btn-outline btn-sm" title="Generate">Create addresses</button>
@@ -252,6 +282,8 @@ export default function IpamPage() {
           </div>
           <button onClick={fetchMtPools} disabled={!mtRouterId || mtBusy === 'fetch'} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${mtBusy === 'fetch' ? 'animate-spin' : ''}`} />{mtBusy === 'fetch' ? 'Fetching…' : 'Fetch MikroTik pools'}</button>
           <button onClick={importMtPools} disabled={!mtPools.length || !mtSelected.length || mtBusy === 'import'} className="btn btn-primary"><Plus className="w-4 h-4" />{mtBusy === 'import' ? 'Importing…' : `Import selected (${mtSelected.length})`}</button>
+          <button onClick={() => syncMikrotik(true)} disabled={!mtRouterId || !!mtBusy} className="btn btn-outline">Dry-run sync</button>
+          <button onClick={() => syncMikrotik(false)} disabled={!mtRouterId || !!mtBusy} className="btn btn-primary">{mtBusy === 'sync' ? 'Syncing…' : 'Sync pools + usage'}</button>
           <button onClick={async () => {
             if (!token || !mtRouterId) return;
             setMtBusy('reconcile'); setError(null);
@@ -313,8 +345,8 @@ export default function IpamPage() {
             <option value="">All pools</option>
             {pools.map((p: AnyObj) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          <select className="form-control max-w-[180px]" value={filter.status} onChange={e => setFilter(f => ({ ...f, status: e.target.value }))}>
-            <option value="">All statuses</option><option value="FREE">Free</option><option value="ALLOCATED">Allocated</option><option value="RESERVED">Reserved</option>
+          <select className="form-control max-w-[180px]" value={filter.status} onChange={e => { setPage(0); setFilter(f => ({ ...f, status: e.target.value })); }}>
+            <option value="">All statuses</option><option value="FREE">Free</option><option value="ALLOCATED">Allocated</option><option value="IN_USE_DYNAMIC">In use (dynamic)</option><option value="RESERVED">Reserved</option><option value="BLOCKED">Blocked</option>
           </select>
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -322,26 +354,43 @@ export default function IpamPage() {
           </div>
         </div>
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover text-sm w-full min-w-[820px]">
-            <thead><tr><th>IP</th><th>Pool</th><th>Status</th><th>Subscriber</th><th>Assigned</th><th>Actions</th></tr></thead>
+          <table className="table table-hover text-sm w-full min-w-[980px]">
+            <thead><tr><th>IP</th><th>Pool</th><th>Status</th><th>Subscriber</th><th>Source / Last seen</th><th>Actions</th></tr></thead>
             <tbody>
               {addresses.map(a => (
                 <tr key={a.id}>
                   <td className="font-mono text-xs">{a.ip}</td>
-                  <td>{a.pool_name}</td>
+                  <td>{a.pool_name}<div className="text-[10px] text-muted-foreground">{a.mikrotik_pool_name || a.pool_type || ''}</div></td>
                   <td>
-                    {a.status === 'ALLOCATED' ? <span className="badge badge-success"><CheckCircle2 className="w-3 h-3 inline" /> Allocated</span>
+                    {a.status === 'ALLOCATED' ? <span className="badge badge-success">Allocated</span>
+                      : a.status === 'IN_USE_DYNAMIC' ? <span className="badge badge-info">In use (dynamic)</span>
                       : a.status === 'RESERVED' ? <span className="badge badge-warning">Reserved</span>
+                      : a.status === 'BLOCKED' ? <span className="badge badge-danger">Blocked</span>
                       : <span className="badge badge-secondary">Free</span>}
                   </td>
-                  <td>{a.subscriber_name ? `${a.client_code || ''} · ${a.subscriber_name}` : '-'}</td>
-                  <td className="text-xs text-muted-foreground">{a.assigned_at ? new Date(a.assigned_at).toLocaleString() : '-'}</td>
-                  <td>{a.status !== 'FREE' && <button onClick={() => release(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-sm" title="Release"><XCircle className="w-3.5 h-3.5" />Free address</button>}</td>
+                  <td>{a.subscriber_name ? `${a.client_code || ''} · ${a.subscriber_name}` : (a.hostname || '-')}</td>
+                  <td className="text-xs text-muted-foreground">{a.source || '-'}{a.last_seen_at ? <div>{new Date(a.last_seen_at).toLocaleString()}</div> : null}</td>
+                  <td>
+                    <div className="flex flex-wrap gap-1">
+                      {a.status !== 'FREE' && <button onClick={() => release(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-xs">Free</button>}
+                      {a.status === 'FREE' && <button onClick={() => setAddrState(a,'reserve')} disabled={busy === 'reserve-' + a.id} className="btn btn-outline btn-xs">Reserve</button>}
+                      {a.status === 'FREE' && <button onClick={() => setAddrState(a,'block')} disabled={busy === 'block-' + a.id} className="btn btn-outline btn-xs">Block</button>}
+                      {(a.status === 'BLOCKED' || a.status === 'RESERVED' || a.status === 'IN_USE_DYNAMIC') && <button onClick={() => setAddrState(a,'unblock')} disabled={busy === 'unblock-' + a.id} className="btn btn-outline btn-xs">Unblock/Free</button>}
+                    </div>
+                  </td>
                 </tr>
               ))}
-              {!addresses.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-10">{loading ? 'Loading addresses…' : 'No addresses. Generate a pool to populate its range.'}</td></tr>}
+              {!addresses.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-10">{loading ? 'Loading addresses…' : 'No addresses. Generate/sync a pool to populate its range.'}</td></tr>}
             </tbody>
           </table>
+        </div>
+        <div className="p-3 border-t border-border flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>Showing {addresses.length} of {addrTotal} address(es)</span>
+          <div className="flex items-center gap-2">
+            <button className="btn btn-outline btn-xs" disabled={page===0} onClick={()=>setPage(p=>Math.max(0,p-1))}>Prev</button>
+            <span>Page {page+1}</span>
+            <button className="btn btn-outline btn-xs" disabled={(page+1)*pageSize >= addrTotal} onClick={()=>setPage(p=>p+1)}>Next</button>
+          </div>
         </div>
       </div>
 
