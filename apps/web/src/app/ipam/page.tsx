@@ -29,6 +29,7 @@ export default function IpamPage() {
   const [poolDraft, setPoolDraft] = useState<any>(emptyPool);
   const [editingPool, setEditingPool] = useState<string | null>(null);
   const [filter, setFilter] = useState({ pool_id: '', status: '', q: '' });
+  const [qInput, setQInput] = useState('');
   const [alloc, setAlloc] = useState({ pool_id: '', subscriber_id: '', ip: '' });
   const [mtRouterId, setMtRouterId] = useState('');
   const [mtPools, setMtPools] = useState<AnyObj[]>([]);
@@ -62,6 +63,11 @@ export default function IpamPage() {
     for (const [k, v] of Object.entries(o)) if (v !== '' && v != null) p.set(k, String(v));
     return p.toString();
   };
+
+  useEffect(() => {
+    const t = setTimeout(() => setFilter(f => (f.q === qInput ? f : { ...f, q: qInput })), 300);
+    return () => clearTimeout(t);
+  }, [qInput]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -312,7 +318,7 @@ export default function IpamPage() {
           </select>
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input className="form-control !pl-8 max-w-[240px]" placeholder="IP, name, code…" value={filter.q} onChange={e => setFilter(f => ({ ...f, q: e.target.value }))} />
+            <input className="form-control !pl-8 max-w-[240px]" placeholder="IP, name, code…" value={qInput} onChange={e => setQInput(e.target.value)} />
           </div>
         </div>
         <div className="table-wrap overflow-auto">
