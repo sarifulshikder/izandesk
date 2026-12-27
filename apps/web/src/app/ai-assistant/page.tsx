@@ -128,7 +128,7 @@ export default function AiAssistantPage() {
       {err && <div className="alert alert-danger">{err}</div>}
       {status?.available === false && <div className="alert alert-warning">The AI Copilot is disabled by an administrator.</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         {/* Chat */}
         <div className="card xl:col-span-2 overflow-hidden min-w-0">
           <div className="card-header flex items-center justify-between gap-2">

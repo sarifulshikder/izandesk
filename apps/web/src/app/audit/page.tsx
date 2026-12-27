@@ -83,8 +83,8 @@ export default function AuditPage() {
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2 space-y-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
+        <div className="xl:col-span-2 space-y-3.5">
           <div className="card p-3">
             <h2 className="card-title mb-3 flex items-center gap-2"><MapPin className="w-4 h-4 text-primary"/>Field / Agent Activities</h2>
             <div className="table-wrap overflow-auto max-h-[360px]">

@@ -196,7 +196,7 @@ export default function RouterDetailPage() {
         <Stat label="Customers assigned" value={st.assigned_subscribers ?? 0} sub="Set up on this router" tone="primary" />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-1 space-y-4">
           <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Activity className="w-4 h-4 text-primary" />Identity &amp; Integration</h2>

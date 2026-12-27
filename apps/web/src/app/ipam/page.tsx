@@ -495,7 +495,7 @@ export default function IpamPage() {
       </div>
 
       {historyFor && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={()=>setHistoryFor(null)}>
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" onClick={()=>setHistoryFor(null)}>
           <div className="card w-full max-w-2xl p-4 max-h-[80vh] overflow-auto" onClick={e=>e.stopPropagation()}>
             <div className="flex items-center justify-between gap-2 mb-3">
               <div><h3 className="font-semibold">IP History</h3><div className="text-xs text-muted-foreground font-mono">{historyFor.ip} · {historyFor.pool_name}</div></div>

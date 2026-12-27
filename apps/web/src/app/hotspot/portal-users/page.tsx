@@ -216,7 +216,7 @@ export default function HotspotPortalUsers() {
                   <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
                     {canEdit && <button type="button" onClick={() => openRenew(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Renew portal user ${u.phone}`} title="Renew"><RotateCw className="w-3.5 h-3.5" /></button>}
                     {canEdit && <button type="button" onClick={() => openEdit(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Edit portal user ${u.phone}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}
-                    {canManage && <button type="button" onClick={() => setRemoving(u)} className="btn btn-outline btn-sm text-red-500" aria-label={`Delete portal user ${u.phone}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>}
+                    {canManage && <button type="button" onClick={() => setRemoving(u)} className="btn btn-outline btn-sm text-danger" aria-label={`Delete portal user ${u.phone}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>}
                   </td>
                 </tr>
               ))}
@@ -228,7 +228,7 @@ export default function HotspotPortalUsers() {
 
       {form && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!saving) setForm(null); }} />
+          <div className="absolute inset-0 modal-backdrop" aria-hidden="true" onClick={() => { if (!saving) setForm(null); }} />
           <div role="dialog" aria-modal="true" aria-label={form.id ? 'Edit portal user' : 'New portal user'} className="relative w-full max-w-2xl card p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -310,7 +310,7 @@ export default function HotspotPortalUsers() {
 
       {renewing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!renewBusy) setRenewing(null); }} />
+          <div className="absolute inset-0 modal-backdrop" aria-hidden="true" onClick={() => { if (!renewBusy) setRenewing(null); }} />
           <div role="dialog" aria-modal="true" aria-label="Renew portal user" className="relative w-full max-w-lg card p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>

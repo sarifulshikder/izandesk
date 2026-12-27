@@ -234,7 +234,7 @@ export default function OltDetailPage() {
         <Stat label="Average signal" value={s.avg_rx_power_dbm != null ? <SignalMeter rx={Number(s.avg_rx_power_dbm)} showValue={false} /> : '—'} sub={s.avg_rx_power_dbm != null ? `Received ${Number(s.avg_rx_power_dbm).toFixed(1)} dBm on average` : 'No readings yet'} tone="warning" />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-1 space-y-4">
           <div className="card p-3">
             <h2 className="font-bold flex items-center gap-2 mb-2"><Activity className="w-4 h-4 text-primary" />Device information</h2>

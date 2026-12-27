@@ -203,7 +203,7 @@ export default function WireGuardPage() {
       )}
 
       {scriptModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto" onClick={()=>setScriptModal(null)}>
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto" onClick={()=>setScriptModal(null)}>
           <div className="w-full max-w-3xl card my-8" onClick={e=>e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold flex items-center gap-2"><Copy className="w-4 h-4"/> {scriptModal.title}</h2><div className="toolbar-strip"><button onClick={()=>copy(scriptModal.script)} className="btn btn-outline btn-sm">Copy</button><button onClick={()=>setScriptModal(null)} className="btn btn-ghost btn-icon"><X className="w-4 h-4"/></button></div></div>
             <div className="p-4"><pre className="mono text-xs whitespace-pre-wrap bg-muted/40 border border-border rounded-xl p-4 overflow-auto max-h-[70vh]">{scriptModal.script}</pre>

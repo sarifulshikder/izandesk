@@ -289,7 +289,7 @@ export default function BwPage() {
             <Stat label="Collected" value={money(summary?.collected)} hint="all time" icon={CreditCard} tone="teal" />
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
             <div className="card overflow-hidden">
               <div className="card-header"><div className="card-title"><Building2 className="w-4 h-4 text-primary" />Top BW clients</div></div>
               <div className="table-wrap overflow-auto max-h-[340px]">

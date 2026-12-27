@@ -297,7 +297,7 @@ export default function AcsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-1 card overflow-hidden">
           <div className="p-3 border-b border-border">
             <div className="input-icon"><Search className="w-4 h-4"/><input className="form-control" placeholder="Search device, serial, model, subscriber..." value={q} onChange={e=>setQ(e.target.value)} /></div>

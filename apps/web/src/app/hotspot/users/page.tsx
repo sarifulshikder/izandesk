@@ -232,7 +232,7 @@ export default function HotspotUsers() {
                     {u.izan_session ? <span className="badge badge-info ml-1">izan:{u.izan_session.status === 'ASSIGNED' ? 'paid' : 'sess'}</span> : null}</td>
                   <td className="px-2.5 py-1.5">
                     {u.expires_at ? (
-                      <span className={u.expired ? 'text-red-500 font-semibold' : ''}>
+                      <span className={u.expired ? 'text-danger font-semibold' : ''}>
                         {new Date(u.expires_at).toLocaleDateString()}
                         <span className="text-muted-foreground"> ({u.days_left}d)</span>
                       </span>
@@ -246,7 +246,7 @@ export default function HotspotUsers() {
                       {u.online && <button type="button" disabled={!!busy} onClick={() => disconnect(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Disconnect ${u.name}`} title="Disconnect"><Unplug className="w-3.5 h-3.5" /></button>}
                       <button type="button" disabled={!!busy} onClick={() => toggleDisable(u)} className="btn btn-outline btn-sm mr-1" aria-label={u.disabled ? `Enable ${u.name}` : `Disable ${u.name}`} title={u.disabled ? 'Enable' : 'Disable'}>{u.disabled ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Ban className="w-3.5 h-3.5" />}</button>
                       <button type="button" disabled={!!busy} onClick={() => { setCreating(false); setEditing({ ...u, origName: u.name, password: '' }); }} className="btn btn-outline btn-sm mr-1" aria-label={`Edit ${u.name}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>
-                      <button type="button" disabled={!!busy} onClick={() => remove(u)} className="btn btn-outline btn-sm text-red-500" aria-label={`Delete ${u.name}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button type="button" disabled={!!busy} onClick={() => remove(u)} className="btn btn-outline btn-sm text-danger" aria-label={`Delete ${u.name}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>
                     </>}
                   </td>
                 </tr>
@@ -259,7 +259,7 @@ export default function HotspotUsers() {
 
       {editing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!saving) { setEditing(null); setCreating(false); } }} />
+          <div className="absolute inset-0 modal-backdrop" aria-hidden="true" onClick={() => { if (!saving) { setEditing(null); setCreating(false); } }} />
           <div role="dialog" aria-modal="true" aria-label={creating ? 'New router user' : 'Edit router user'} className="relative w-full max-w-2xl card p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>

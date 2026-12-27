@@ -238,7 +238,7 @@ export default function ExpiredNoticePage() {
   const isPppoe = connectionType === 'PPPOE' || (!connectionType && String(sub?.username || '').includes('@'));
   const isHotspot = connectionType === 'HOTSPOT';
   const headline = expired ? t('portal.captive.titleExpired') : t('portal.captive.titleWalledGarden');
-  const statusTone = expired ? 'text-red-600 bg-red-50 border-red-200 dark:bg-red-950/30 dark:border-red-900/40 dark:text-red-300' : 'text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-950/30 dark:border-amber-900/40 dark:text-amber-300';
+  const statusTone = expired ? 'text-danger bg-danger/10 border-danger/25' : 'text-warning bg-warning/10 border-warning/25';
   const visiblePackages = packages.filter((p: any) => {
     const pProfile = String(p.profile_name || '').toLowerCase();
     const hs = String(hotspotProfile || 'hs888').toLowerCase();
@@ -346,7 +346,7 @@ export default function ExpiredNoticePage() {
             </div>
           </div>
 
-          <div className="p-5 space-y-5">
+          <div className="p-5 space-y-3.5">
             {!view && (
               <div className="rounded-2xl border border-border p-4 space-y-3">
                 <div className="text-sm font-semibold">{language === 'bn' ? 'আপনার অ্যাকাউন্ট খুঁজুন' : t('portal.captive.signInTitle')}</div>
@@ -380,11 +380,11 @@ export default function ExpiredNoticePage() {
                   </div>
                   <div className="rounded-xl bg-background border border-border/60 p-3">
                     <div className="text-[11px] text-muted-foreground">{language === 'bn' ? 'মেয়াদ শেষ' : t('portal.captive.expiryLabel')}</div>
-                    <div className={`font-medium mt-0.5 ${expired ? 'text-red-600' : ''}`}>{fmtDate(sub.expiry_date)}</div>
+                    <div className={`font-semibold font-mono tabular-nums mt-0.5 ${expired ? 'text-danger' : ''}`}>{fmtDate(sub.expiry_date)}</div>
                   </div>
                   <div className="rounded-xl bg-background border border-border/60 p-3">
                     <div className="text-[11px] text-muted-foreground">{language === 'bn' ? 'বকেয়া' : t('portal.captive.balanceDueLabel')}</div>
-                    <div className={`font-medium mt-0.5 ${due > 0 ? 'text-red-600' : ''}`}>{due > 0 ? fmtMoney(due, sym) : '৳0.00'}</div>
+                    <div className={`font-semibold font-mono tabular-nums mt-0.5 ${due > 0 ? 'text-danger' : ''}`}>{due > 0 ? fmtMoney(due, sym) : '৳0.00'}</div>
                   </div>
                   <div className="rounded-xl bg-background border border-border/60 p-3">
                     <div className="text-[11px] text-muted-foreground">{language === 'bn' ? 'প্যাকেজ মূল্য' : 'Bill'}</div>

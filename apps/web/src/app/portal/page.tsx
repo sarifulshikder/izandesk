@@ -1722,7 +1722,7 @@ export default function CustomerPortalPage() {
         </div>
       </div>}
 
-      {focusOpen && <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={t('portal.live.open')}>
+      {focusOpen && <div className="fixed inset-0 z-[80] modal-backdrop flex items-center justify-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={t('portal.live.open')}>
         <div className="w-full max-w-3xl max-h-[92vh] overflow-auto rounded-2xl bg-card border border-border shadow-2xl p-4 sm:p-5 space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div>

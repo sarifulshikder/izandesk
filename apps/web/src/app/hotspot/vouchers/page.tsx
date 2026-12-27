@@ -166,7 +166,7 @@ export default function HotspotVouchers() {
 
       {showGen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/45" aria-hidden="true" onClick={() => { if (!genBusy) setShowGen(false); }} />
+          <div className="absolute inset-0 modal-backdrop" aria-hidden="true" onClick={() => { if (!genBusy) setShowGen(false); }} />
           <div role="dialog" aria-modal="true" aria-label="Generate vouchers" className="relative w-full max-w-xl card p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>

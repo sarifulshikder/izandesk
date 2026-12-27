@@ -255,7 +255,7 @@ export default function LeadsPage() {
         </select>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
           <div className="table-wrap overflow-auto">
             <table className="table table-hover min-w-[720px]">
@@ -380,7 +380,7 @@ export default function LeadsPage() {
       </div>
 
       {showForm && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-3 sm:p-4 overflow-auto">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-3 sm:p-4 overflow-auto">
           <div className="card w-full max-w-3xl my-4 sm:my-6">
             <div className="card-header px-4 sm:px-5">
               <div>

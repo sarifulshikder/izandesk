@@ -51,8 +51,8 @@ export default function ProcurementPage() {
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2 space-y-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
+        <div className="xl:col-span-2 space-y-3.5">
           <Panel title="Purchases / GRN">
             <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">No</th><th className="px-2 py-1.5">Vendor</th><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Total</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Action</th></tr></thead>
               <tbody>{purchases.map(p=>(<tr key={p.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-mono">{p.purchase_no}</td><td className="px-2 py-1.5 text-[11px]">{p.vendor_name||'-'}</td><td className="px-2 py-1.5 text-[11px]">{String(p.purchase_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(p.total)}</td><td className="px-2 py-1.5 text-[11px]">{p.status}</td><td className="px-2 py-1.5 text-[11px]">{canManage && p.status!=='RECEIVED' && <button onClick={()=>receive(p.id)} className="btn btn-primary btn-sm">Receive (GRN)</button>}</td></tr>))}{!purchases.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No purchases.</td></tr>}</tbody>

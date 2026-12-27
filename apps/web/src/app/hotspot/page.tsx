@@ -153,21 +153,19 @@ export default function HotspotOverview() {
             <p className="text-[11px] text-muted-foreground mt-0.5">Clear separation: router users vs legacy imports vs portal accounts vs vouchers/sales.</p>
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
           {tiles.map((t) => (
-            <Link key={t.href} href={t.href} className="rounded-xl border border-border p-3 hover:border-primary/40 hover:bg-muted/20 transition-colors group">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 group-hover:bg-primary group-hover:text-white transition-colors">
-                  <t.icon className="w-4 h-4" />
+            <Link key={t.href} href={t.href} className="quick-action-tile group !items-start">
+              <div className="quick-action-icon group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
+                <t.icon className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="quick-action-label">{t.title}</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0 transition-colors" />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="font-semibold text-sm">{t.title}</div>
-                    <ArrowRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary shrink-0" />
-                  </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">{t.desc}</div>
-                  <div className="text-[10px] font-medium text-foreground/80 mt-2">{t.meta}</div>
-                </div>
+                <span className="quick-action-desc">{t.desc}</span>
+                <div className="text-[10.5px] font-mono font-semibold text-foreground/80 mt-1.5">{t.meta}</div>
               </div>
             </Link>
           ))}
@@ -191,12 +189,12 @@ function Stat({ label, value, tone = 'primary', sub, loading, href }: { label: s
 }
 
 function MiniMetric({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint: string; tone: StatTone }) {
-  const toneClass = tone === 'success' ? 'text-success' : tone === 'purple' ? 'text-purple-500' : tone === 'teal' ? 'text-teal-500' : 'text-primary';
+  const toneClass = tone === 'success' ? 'text-success' : tone === 'purple' ? 'text-purple' : tone === 'teal' ? 'text-teal' : 'text-primary';
   return (
-    <div className="rounded-xl border border-border bg-muted/10 p-3">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className={`text-lg font-bold mt-1 ${toneClass}`}>{value}</div>
-      <div className="text-[10px] text-muted-foreground mt-1">{hint}</div>
+    <div className="rounded-lg border border-border bg-card-cap/60 p-3">
+      <div className="text-[11px] text-muted-foreground font-medium">{label}</div>
+      <div className={`text-lg font-extrabold font-mono tabular-nums mt-0.5 ${toneClass}`}>{value}</div>
+      <div className="text-[10.5px] text-muted-foreground mt-0.5">{hint}</div>
     </div>
   );
 }

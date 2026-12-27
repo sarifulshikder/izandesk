@@ -92,7 +92,7 @@ export default function HotspotPortal() {
       )}
       {!canManage && <div className="text-xs text-muted-foreground">Template syncing changes the router; it requires a Super Admin or Network Engineer account.</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <div className="card p-4 space-y-2">
           <h2 className="font-bold flex items-center gap-2"><Globe2 className="w-4 h-4 text-primary" /> Portal endpoints</h2>
           {infoErr && <div className="alert alert-danger text-xs" role="alert">{infoErr}</div>}
@@ -124,7 +124,7 @@ export default function HotspotPortal() {
           {tplErr && <div className="alert alert-danger text-xs" role="alert">{tplErr}</div>}
           <div className="text-xs text-muted-foreground">
             Router dir: <span className="font-mono">{tpl?.router_dir || '—'}</span> · server: <span className="font-mono">{tpl?.server || '—'}</span>
-            {tpl?.router_error ? <span className="text-red-500"> · router read error: {tpl.router_error}</span> : null}
+            {tpl?.router_error ? <span className="text-danger"> · router read error: {tpl.router_error}</span> : null}
           </div>
           <div className="table-wrap overflow-auto max-h-[420px]">
             <table className="table table-hover text-[11px]">

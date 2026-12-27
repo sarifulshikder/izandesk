@@ -105,7 +105,7 @@ export default function AiSettingsPage() {
       {loading && <div className="card p-6 text-center text-sm text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin inline mr-2" /> Loading settings…</div>}
 
       {!loading && (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
           <div className="space-y-3">
             {/* Engine */}
             <section className="card p-4 space-y-4">

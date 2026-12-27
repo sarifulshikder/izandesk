@@ -117,15 +117,15 @@ export default function HrPage() {
       )}
       {meLinked === false && <div className="text-[11px] text-muted-foreground">My HR self-service: no employee record is linked to this login email yet — ask an admin to set your employee email to match your staff login.</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2 space-y-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
+        <div className="xl:col-span-2 space-y-3.5">
           <Panel title="Employees">
             <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Code</th><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Designation</th><th className="px-2 py-1.5">Dept</th><th className="px-2 py-1.5">Salary</th><th className="px-2 py-1.5">Comm%</th><th className="px-2 py-1.5">Status</th></tr></thead>
               <tbody>{employees.map(e=>(<tr key={e.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-mono">{e.employee_code}</td><td className="px-2 py-1.5 text-[11px] font-medium">{e.full_name}<div className="text-muted-foreground">{e.phone||e.email||''}</div></td><td className="px-2 py-1.5 text-[11px]">{e.designation||'-'}</td><td className="px-2 py-1.5 text-[11px]">{e.department||'-'}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{money(e.base_salary)}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{Number(e.commission_percent||0)}%</td><td className="px-2 py-1.5 text-[11px]">{e.status}</td></tr>))}{!employees.length && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No employees.</td></tr>}</tbody>
             </table>
           </Panel>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
             <Panel title="Attendance (recent)">
               <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Employee</th><th className="px-2 py-1.5">Status</th></tr></thead>
                 <tbody>{attendance.slice(0,50).map(a=>(<tr key={a.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px]">{String(a.att_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px]">{a.full_name}</td><td className="px-2 py-1.5 text-[11px]">{a.status}</td></tr>))}{!attendance.length && <tr><td colSpan={3} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No attendance records.</td></tr>}</tbody>

@@ -213,7 +213,7 @@ export default function OltsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="card p-3">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />OLTs</h2>
@@ -254,7 +254,7 @@ export default function OltsPage() {
           </div>
         </div>
 
-        <div className="xl:col-span-2 space-y-5">
+        <div className="xl:col-span-2 space-y-3.5">
           {selected && (
             <div className="p-3 rounded-xl border border-primary/30 bg-primary/5 text-sm flex flex-wrap items-center justify-between gap-2">
               <div><span className="text-muted-foreground">Filtered to:</span> <b>{selected.name}</b> <span className="text-muted-foreground">({selected.host})</span></div>

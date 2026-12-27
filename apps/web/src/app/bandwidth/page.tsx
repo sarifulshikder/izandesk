@@ -152,7 +152,7 @@ export default function BandwidthPage() {
       </div>
 
       {showImport && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-4xl card my-8">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-4xl card my-8">
           <div className="flex items-center justify-between px-5 py-4 border-b border-border">
             <div>
               <h2 className="font-bold">Import Packages/Profiles from Router</h2>
@@ -221,7 +221,7 @@ export default function BandwidthPage() {
       )}
 
       {modal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-3xl card my-8">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className="w-full max-w-3xl card my-8">
           <div className="flex items-center justify-between px-5 py-4 border-b border-border"><h2 className="font-bold">{modal==='new'?'Add Package':'Edit Package'}</h2><button onClick={()=>setModal(null)} className="btn btn-ghost btn-icon"><X className="w-4 h-4"/></button></div>
           <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-3">
             <F label="Name"><input className="form-control" value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></F>

@@ -159,7 +159,7 @@ export default function HotspotSubscriptions() {
                     <td className="px-3 py-2">{r.full_name || '—'}</td>
                     <td className="px-3 py-2">{r.plan_name || '—'}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{r.price != null ? formatMoney(r.price, currency) : '—'}</td>
-                    <td className={`px-3 py-2 ${expired ? 'text-red-500' : ''}`}>{r.expires_at ? new Date(r.expires_at).toLocaleDateString() : '—'}{r.expires_at ? <span className="text-muted-foreground"> {new Date(r.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}</td>
+                    <td className={`px-3 py-2 ${expired ? 'text-danger' : ''}`}>{r.expires_at ? new Date(r.expires_at).toLocaleDateString() : '—'}{r.expires_at ? <span className="text-muted-foreground"> {new Date(r.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}</td>
                     <td className="px-3 py-2"><span className={`badge ${r.account_status === 'Active' ? 'badge-success' : 'badge-secondary'}`}>{r.account_status || '?'}</span></td>
                     <td className="px-3 py-2">{r.on_router ? <span className="badge badge-info">yes</span> : <span className="text-muted-foreground">no</span>}</td>
                     <td className="px-3 py-2 text-right">{canManage && <button type="button" onClick={() => openEdit(r)} className="btn btn-outline btn-sm" aria-label={`Edit ${r.username}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}</td>

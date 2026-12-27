@@ -133,7 +133,7 @@ export default function HotspotPackages() {
                   <td className="px-3 py-2 text-right whitespace-nowrap">
                     {canManage && <>
                       <button type="button" onClick={() => setForm({ ...p })} className="btn btn-outline btn-sm mr-1" aria-label={`Edit ${p.name}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => setRemoving(p)} className="btn btn-outline btn-sm text-red-500" aria-label={`Delete ${p.name}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button type="button" onClick={() => setRemoving(p)} className="btn btn-outline btn-sm text-danger" aria-label={`Delete ${p.name}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>
                     </>}
                   </td>
                 </tr>

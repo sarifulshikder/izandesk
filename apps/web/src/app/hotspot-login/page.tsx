@@ -455,7 +455,7 @@ export default function HotspotLoginPage() {
 
           <div className="text-[11px] text-muted-foreground space-y-1 pt-1">
             {mac ? <div>Device detected: <span className="font-mono">{mac}</span></div>
-                 : <div className="text-amber-600">Open this page from the Wi-Fi login popup to connect automatically.</div>}
+                 : <div className="text-warning">Open this page from the Wi-Fi login popup to connect automatically.</div>}
             {supportPhone && <div>Need help? Call <a href={`tel:${supportPhone}`} className="text-primary hover:underline">{supportPhone}</a></div>}
           </div>
         </div>

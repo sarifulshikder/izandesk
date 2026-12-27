@@ -1130,7 +1130,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
       {/* Import Modal */}
       {showImport && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-4xl card max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <div>
@@ -1298,7 +1298,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
       {/* Renew ("recharge") Modal */}
       {driftRows && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setDriftRows(null)}>
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" onClick={() => setDriftRows(null)}>
           <div className="card w-full max-w-3xl p-4 max-h-[85vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between gap-2 mb-3">
               <div>
@@ -1331,7 +1331,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
         </div>
       )}
       {renewTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-lg card">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <div>
@@ -1390,7 +1390,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
       {/* Equipment Modal */}
       {showEquipModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
           <div className="w-full max-w-md card">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <div>

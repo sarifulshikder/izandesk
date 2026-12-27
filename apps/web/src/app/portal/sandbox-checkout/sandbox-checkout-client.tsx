@@ -97,7 +97,7 @@ export default function SandboxCheckoutClient({ paymentRef, amount, gateway, ret
           </div>
         </div>
 
-        <div className="p-6 space-y-5">
+        <div className="p-6 space-y-3.5">
           <div className="alert alert-warning" role="status">
             {t('portal.sandbox.warning')}
           </div>

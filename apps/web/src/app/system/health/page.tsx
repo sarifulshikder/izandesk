@@ -171,39 +171,49 @@ export default function SystemHealthPage() {
         </div>
       </div>
 
-      <div className="card p-3">
-        <div className="flex items-center justify-between mb-3"><h2 className="font-bold flex items-center gap-2"><Clock className="w-4 h-4 text-primary"/>Scheduler Status</h2><span className="text-xs text-muted-foreground">{(schedulers?.jobs||[]).length} jobs</span></div>
-        <div className="overflow-auto">
-          <table className="w-full text-xs"><thead><tr className="text-left text-muted-foreground border-b border-border"><th className="py-1.5 pr-2">Job</th><th className="py-1.5 pr-2">Last Status</th><th className="py-1.5 pr-2">Last Run</th><th className="py-1.5 pr-2">Duration</th><th className="py-1.5">24h Err</th></tr></thead>
+      <div className="card overflow-hidden">
+        <div className="card-header">
+          <h2 className="card-title flex items-center gap-2"><Clock className="w-4 h-4 text-primary"/>Scheduler Status</h2>
+          <span className="badge badge-secondary font-mono">{(schedulers?.jobs||[]).length} jobs</span>
+        </div>
+        <div className="table-wrap">
+          <table className="table table-hover">
+            <thead><tr><th>Job</th><th>Last Status</th><th>Last Run</th><th className="num">Duration</th><th className="num">24h Err</th></tr></thead>
             <tbody>{(schedulers?.metrics||[]).map((j:any)=>(
-              <tr key={j.job_name} className="border-b border-border/40"><td className="py-1.5 pr-2 font-mono">{j.job_name}</td><td className="py-1.5 pr-2"><span className={`badge ${j.last_status==='OK'?'badge-success':j.last_status==='ERROR'?'badge-danger':'badge-secondary'}`}>{j.last_status || '—'}</span></td><td className="py-1.5 pr-2">{j.last_run_at ? new Date(j.last_run_at).toLocaleString() : '—'}</td><td className="py-1.5 pr-2">{j.avg_duration_ms_24h != null ? `${j.avg_duration_ms_24h}ms` : '—'}</td><td className="py-1.5">{j.errors_24h ?? 0}</td></tr>
+              <tr key={j.job_name}>
+                <td className="font-mono text-[11.5px]">{j.job_name}</td>
+                <td><span className={`badge ${j.last_status==='OK'?'badge-success':j.last_status==='ERROR'?'badge-danger':'badge-secondary'}`}>{j.last_status || '—'}</span></td>
+                <td className="font-mono text-[11px] text-muted-foreground">{j.last_run_at ? new Date(j.last_run_at).toLocaleString() : '—'}</td>
+                <td className="num font-mono text-[11px]">{j.avg_duration_ms_24h != null ? `${j.avg_duration_ms_24h}ms` : '—'}</td>
+                <td className="num font-mono text-[11px]">{Number(j.errors_24h ?? 0) > 0 ? <span className="text-danger font-bold">{j.errors_24h}</span> : (j.errors_24h ?? 0)}</td>
+              </tr>
             ))}</tbody>
           </table>
-          {!((schedulers?.metrics||[]).length) && <div className="text-xs text-muted-foreground mt-2">No scheduler runs recorded yet.</div>}
+          {!((schedulers?.metrics||[]).length) && <div className="text-xs text-muted-foreground p-4 text-center">No scheduler runs recorded yet.</div>}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="card p-3">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>BullMQ Job Queues</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        <div className="card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>BullMQ Job Queues</h2>
             <span className={`badge ${queues?.active ? 'badge-success' : 'badge-secondary'}`}>{queues?.active ? 'Active (Redis)' : 'Fallback / Lite'}</span>
           </div>
           {!queues?.active ? (
-            <div className="text-xs text-muted-foreground">BullMQ queues are inactive (Redis disabled or LITE_MODE). Jobs run via DB-locked in-process schedulers.</div>
+            <div className="card-body text-xs text-muted-foreground">BullMQ queues are inactive (Redis disabled or LITE_MODE). Jobs run via DB-locked in-process schedulers.</div>
           ) : (
-            <div className="overflow-auto">
-              <table className="w-full text-xs">
-                <thead><tr className="text-left text-muted-foreground border-b border-border"><th className="py-1.5 pr-2">Queue</th><th className="py-1.5 pr-2">Wait</th><th className="py-1.5 pr-2">Active</th><th className="py-1.5 pr-2">Done</th><th className="py-1.5 pr-2">Failed</th><th className="py-1.5"></th></tr></thead>
+            <div className="table-wrap">
+              <table className="table table-hover">
+                <thead><tr><th>Queue</th><th className="num">Wait</th><th className="num">Active</th><th className="num">Done</th><th className="num">Failed</th><th></th></tr></thead>
                 <tbody>
                   {(queues.queues || []).map((q: any) => (
-                    <tr key={q.name} className="border-b border-border/40">
-                      <td className="py-1.5 pr-2 font-mono">{q.name}</td>
-                      <td className="py-1.5 pr-2 tabular-nums">{q.counts?.waiting ?? 0}</td>
-                      <td className="py-1.5 pr-2 tabular-nums">{q.counts?.active ?? 0}</td>
-                      <td className="py-1.5 pr-2 tabular-nums">{q.counts?.completed ?? 0}</td>
-                      <td className="py-1.5 pr-2 tabular-nums"><span className={Number(q.counts?.failed || 0) > 0 ? 'text-danger font-bold' : ''}>{q.counts?.failed ?? 0}</span></td>
-                      <td className="py-1.5 text-right">{Number(q.counts?.failed || 0) > 0 && <button onClick={() => retryQueue(q.name)} className="btn btn-outline btn-sm">Retry</button>}</td>
+                    <tr key={q.name}>
+                      <td className="font-mono text-[11.5px]">{q.name}</td>
+                      <td className="num font-mono">{q.counts?.waiting ?? 0}</td>
+                      <td className="num font-mono">{q.counts?.active ?? 0}</td>
+                      <td className="num font-mono">{q.counts?.completed ?? 0}</td>
+                      <td className="num font-mono"><span className={Number(q.counts?.failed || 0) > 0 ? 'text-danger font-bold' : ''}>{q.counts?.failed ?? 0}</span></td>
+                      <td className="num">{Number(q.counts?.failed || 0) > 0 && <button onClick={() => retryQueue(q.name)} className="btn btn-outline btn-sm">Retry</button>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -212,31 +222,36 @@ export default function SystemHealthPage() {
           )}
         </div>
 
-        <div className="card p-3">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Migrations</h2>
-            <span className="text-xs text-muted-foreground">{migrations.filter((m) => m.applied).length}/{migrations.length} applied</span>
+        <div className="card overflow-hidden">
+          <div className="card-header">
+            <h2 className="card-title flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Migrations</h2>
+            <span className="badge badge-secondary font-mono">{migrations.filter((m) => m.applied).length}/{migrations.length} applied</span>
           </div>
-          <div className="overflow-auto max-h-[220px]">
-            <table className="w-full text-xs">
-              <thead><tr className="text-left text-muted-foreground border-b border-border"><th className="py-1.5 pr-2">Version</th><th className="py-1.5 pr-2">File</th><th className="py-1.5 pr-2">Status</th><th className="py-1.5">Applied</th></tr></thead>
+          <div className="table-wrap max-h-[240px]">
+            <table className="table table-hover">
+              <thead><tr><th>Version</th><th>File</th><th>Status</th><th>Applied</th></tr></thead>
               <tbody>
                 {migrations.map((m: any) => (
-                  <tr key={m.version} className="border-b border-border/40">
-                    <td className="py-1.5 pr-2 font-mono">{m.version}</td>
-                    <td className="py-1.5 pr-2 font-mono truncate max-w-[200px]">{m.file}</td>
-                    <td className="py-1.5 pr-2"><span className={`badge ${m.applied ? 'badge-success' : 'badge-warning'}`}>{m.applied ? 'Applied' : 'Pending'}</span></td>
-                    <td className="py-1.5 text-muted-foreground">{m.applied_at ? new Date(m.applied_at).toLocaleString() : '—'}</td>
+                  <tr key={m.version}>
+                    <td className="font-mono text-[11.5px]">{m.version}</td>
+                    <td className="font-mono text-[11px] truncate max-w-[200px]">{m.file}</td>
+                    <td><span className={`badge ${m.applied ? 'badge-success' : 'badge-warning'}`}>{m.applied ? 'Applied' : 'Pending'}</span></td>
+                    <td className="font-mono text-[11px] text-muted-foreground">{m.applied_at ? new Date(m.applied_at).toLocaleString() : '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {!migrations.length && <div className="text-xs text-muted-foreground">No migration files found.</div>}
+            {!migrations.length && <div className="text-xs text-muted-foreground p-4 text-center">No migration files found.</div>}
           </div>
         </div>
       </div>
 
-      <div className="card p-3"><h2 className="font-bold mb-2">Raw Health Payload</h2><pre className="mono text-xs overflow-auto max-h-[280px] p-3 rounded-xl bg-muted/30 border border-border">{JSON.stringify(health, null, 2)}</pre></div>
+      <details className="card overflow-hidden">
+        <summary className="card-header cursor-pointer font-bold text-[13px]">Raw Health Payload</summary>
+        <div className="card-body">
+          <pre className="mono text-[11px] overflow-auto max-h-[280px] p-3 rounded-lg bg-muted/40 border border-border">{JSON.stringify(health, null, 2)}</pre>
+        </div>
+      </details>
     </div>
   );
 }

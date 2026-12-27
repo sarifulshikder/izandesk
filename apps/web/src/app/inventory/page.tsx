@@ -160,7 +160,7 @@ export default function InventoryPage() {
       )}
 
       {modal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto">
           <div className="w-full max-w-xl card my-8">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <h2 className="font-bold capitalize">{modal.type.replace('-', ' ')}</h2>

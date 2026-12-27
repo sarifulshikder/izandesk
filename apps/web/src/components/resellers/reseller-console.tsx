@@ -113,7 +113,7 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
     : 'Renew subscribers using reseller wallet credit with wholesale margin auto-deduction.';
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       <div className="page-header items-start">
         <div>
           <span className="page-eyebrow">Partner network · {mode === 'wallet' ? 'Wallet operations' : 'Renewals'}</span>
@@ -128,7 +128,7 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
       {msg && <div className="alert alert-success">{msg}</div>}
       {renewMsg && <div className="alert alert-primary">{renewMsg}</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="space-y-4">
           {!isReseller && <div className="card p-4">
             <h2 className="font-bold mb-3 flex items-center gap-2"><Building2 className="w-4 h-4 text-primary"/>Resellers</h2>

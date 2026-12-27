@@ -83,7 +83,7 @@ export default function HotspotServers() {
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {!canManage && <div className="text-xs text-muted-foreground">Profile edits require a Super Admin or Network Engineer account.</div>}
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <div className="card p-3">
           <h2 className="font-bold mb-3 flex items-center gap-2"><Server className="w-4 h-4 text-primary" /> Hotspot servers</h2>
           {loading && !data ? (

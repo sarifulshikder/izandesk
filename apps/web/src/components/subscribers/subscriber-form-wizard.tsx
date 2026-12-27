@@ -901,7 +901,7 @@ export function SubscriberFormWizard({
   if (results) {
     const okCount = results.filter(r => r.ok).length;
     return (
-      <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-2 sm:p-4 overflow-auto" role="dialog" aria-modal="true">
+      <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-2 sm:p-4 overflow-auto" role="dialog" aria-modal="true">
         <div className="w-full max-w-3xl card my-4 sm:my-8">
           <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-border">
             <div>
@@ -952,7 +952,7 @@ export function SubscriberFormWizard({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-0 sm:p-4 overflow-auto" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
+    <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-0 sm:p-4 overflow-auto" role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
       <div ref={modalRef} className="subscriber-wizard w-full max-w-5xl card my-0 sm:my-4 md:my-6 min-h-[100dvh] sm:min-h-0 flex flex-col sm:max-h-[92vh]">
         <div className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 border-b border-border gap-2">
           <div className="min-w-0">

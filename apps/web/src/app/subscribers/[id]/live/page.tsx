@@ -336,7 +336,7 @@ export default function SubscriberLivePage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <div className="card p-4 space-y-3">
           <h2 className="font-bold flex items-center gap-2"><KeyRound className="w-4 h-4 text-primary"/>Account & Connection</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">

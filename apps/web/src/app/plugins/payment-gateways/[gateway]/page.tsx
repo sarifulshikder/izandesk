@@ -129,7 +129,7 @@ export default function GatewayConfigPage() {
   };
 
   return (
-    <div className="space-y-5 max-w-4xl">
+    <div className="space-y-3.5 max-w-4xl">
       <div className="page-header items-start">
         <div>
           <Link href="/plugins" className="text-[11px] text-muted-foreground hover:text-primary inline-flex items-center gap-1 mb-1"><ArrowLeft className="w-3 h-3"/>Back to Plugins</Link>

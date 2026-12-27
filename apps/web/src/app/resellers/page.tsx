@@ -151,7 +151,7 @@ export default function ResellersOverviewPage() {
       </div>}
 
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setEditing(null)}>
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" onClick={() => setEditing(null)}>
           <div className="w-full max-w-2xl card p-4 space-y-3 max-h-[90vh] overflow-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h2 className="card-title"><Pencil className="w-4 h-4 text-primary" />Edit Reseller — {editing.name}</h2>

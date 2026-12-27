@@ -89,8 +89,8 @@ export default function FinancePage() {
         <Card label="Outstanding Dues" value={money(summary?.dues?.outstanding)} sub={`${summary?.dues?.due_invoices||0} due invoices`} tone="warning" icon={Landmark} />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2 space-y-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
+        <div className="xl:col-span-2 space-y-3.5">
           <Panel title="Transactions">
             <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Account</th><th className="px-2 py-1.5">Method</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Description</th></tr></thead>
               <tbody>{txns.map(t=>(<tr key={t.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] whitespace-nowrap">{String(t.txn_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px]"><span className={`badge ${['INCOME','COLLECTION'].includes(t.txn_type)?'badge-success':'badge-danger'}`}>{t.txn_type}</span></td><td className="px-2 py-1.5 text-[11px]">{t.account_name||'-'}</td><td className="px-2 py-1.5 text-[11px]">{t.method||'-'}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(t.amount)}</td><td className="px-2 py-1.5 text-[11px] text-muted-foreground truncate max-w-[260px]" title={t.description||''}>{t.description||t.reference_id||'-'}</td></tr>))}{!txns.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No transactions yet.</td></tr>}</tbody>

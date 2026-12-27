@@ -183,7 +183,7 @@ export default function TicketsPage() {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
           <div className="table-wrap overflow-auto max-h-[620px]">
             <table className="table table-hover min-w-[720px]">
@@ -271,7 +271,7 @@ export default function TicketsPage() {
       </div>
 
       {showNew && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-4 overflow-auto"><div className="card w-full max-w-2xl my-8">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-4 overflow-auto"><div className="card w-full max-w-2xl my-8">
           <div className="card-header"><h2 className="card-title">Create Ticket</h2><button onClick={()=>setShowNew(false)} className="btn btn-ghost btn-icon">✕</button></div>
           <div className="card-body grid grid-cols-1 md:grid-cols-2 gap-3">
             <label className="md:col-span-2"><div className="form-label">Subject</div><input className="form-control" value={form.subject} onChange={e=>setForm({...form,subject:e.target.value})} /></label>

@@ -196,7 +196,7 @@ export default function InstallationOrdersPage() {
         <input type="date" value={to} onChange={e=>setTo(e.target.value)} className="form-control w-auto" />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
           <div className="table-wrap overflow-auto">
             <table className="table table-hover min-w-[720px]">
@@ -317,7 +317,7 @@ export default function InstallationOrdersPage() {
       </div>
 
       {showForm && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center p-3 sm:p-4 overflow-auto">
+        <div className="fixed inset-0 z-50 modal-backdrop flex items-start justify-center p-3 sm:p-4 overflow-auto">
           <div className="w-full max-w-3xl card my-4 sm:my-6 max-h-[90vh] overflow-auto">
             <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-border sticky top-0 bg-card z-10">
               <div>
