@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
         with:
@@ -42,35 +44,73 @@ jobs:
           cp -R apps/web/.next/static/. apps/web/.next/standalone/apps/web/.next/static/
           cp -R apps/web/public/. apps/web/.next/standalone/apps/web/public/
 
-      - name: Create bundle
+      - name: Compute SemVer & create bundle
+        id: bundle
         run: |
           set -euo pipefail
           export SHA="$(git rev-parse HEAD)"
           export SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          BUILD_DATE="$(date -u +%Y.%m.%d)"
           export BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           export BASE_VERSION="$(node -p "require('./package.json').version || '1.0.0'")"
-          export GIT_TAG="$(git describe --tags --exact-match 2>/dev/null || true)"
-          if [ -n "$GIT_TAG" ]; then
-            export DISPLAY_VERSION="${GIT_TAG#v}"
-          else
-            export DISPLAY_VERSION="${BASE_VERSION}+${BUILD_DATE}.${SHORT_SHA}"
-          fi
-          echo "$SHA" > .git-commit
           node -e "
+            const { execFileSync } = require('child_process');
             const fs = require('fs');
-            fs.writeFileSync('.build-info.json', JSON.stringify({
-              version: process.env.DISPLAY_VERSION,
+            const git = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+            const semverRe = /^v?(\d+)\.(\d+)\.(\d+)$/;
+
+            // Find latest plain vX.Y.Z tag reachable from HEAD (ignore router-v*, *-multiarch, app-latest).
+            let baseTag = null;
+            let major = 1, minor = 0, patch = 0;
+            const bm = String(process.env.BASE_VERSION || '1.0.0').match(semverRe);
+            if (bm) { major = +bm[1]; minor = +bm[2]; patch = +bm[3]; }
+            const tags = git(['tag', '--merged', 'HEAD', '--sort=-creatordate']).split('\n').filter(Boolean);
+            for (const t of tags) {
+              const m = t.match(semverRe);
+              if (m) {
+                baseTag = t;
+                major = +m[1]; minor = +m[2]; patch = +m[3];
+                break;
+              }
+            }
+
+            // Walk commits oldest -> newest since baseTag using Conventional Commits.
+            let commitsWalked = 0;
+            const range = baseTag ? (baseTag + '..HEAD') : 'HEAD';
+            const raw = git(['log', '--reverse', '--format=%s%x1f%b%x1e', range]);
+            const entries = raw.split('\x1e').map((s) => s.trim()).filter(Boolean);
+            for (const entry of entries) {
+              const [subject = '', body = ''] = entry.split('\x1f');
+              commitsWalked++;
+              if (/BREAKING CHANGE/i.test(subject) || /BREAKING CHANGE/i.test(body) || /^[a-z]+(?:\([^)]+\))?!:/i.test(subject)) {
+                major++; minor = 0; patch = 0;
+              } else if (/^feat(?:\([^)]+\))?:/i.test(subject)) {
+                minor++; patch = 0;
+              } else {
+                patch++;
+              }
+            }
+
+            const version = major + '.' + minor + '.' + patch;
+            const info = {
+              version,
               base_version: process.env.BASE_VERSION,
+              base_tag: baseTag,
+              commits_since_tag: commitsWalked,
               commit: process.env.SHA,
               short_sha: process.env.SHORT_SHA,
               built_at: process.env.BUILT_AT,
-              tag: process.env.GIT_TAG || null,
+              tag: commitsWalked === 0 && baseTag ? baseTag : null,
               run_id: process.env.GITHUB_RUN_ID || null,
               run_url: process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
                 ? process.env.GITHUB_SERVER_URL + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID
                 : null
-            }, null, 2) + '\n');
+            };
+            fs.writeFileSync('.build-info.json', JSON.stringify(info, null, 2) + '\n');
+            fs.writeFileSync('.git-commit', process.env.SHA + '\n');
+            if (process.env.GITHUB_OUTPUT) {
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + version + '\n');
+            }
+            console.log('Computed version:', version, '(base tag:', baseTag || 'none', ', commits:', commitsWalked + ')');
           "
           mkdir -p out
           tar -czf out/izandesk-app-bundle.tar.gz \
@@ -104,6 +144,7 @@ jobs:
           generate_release_notes: false
           body: |
             Automated app bundle for IzanDesk admin-panel self-update.
+            Version: ${{ steps.bundle.outputs.version }}
             Built from master commit ${{ github.sha }}.
           files: |
             out/izandesk-app-bundle.tar.gz
