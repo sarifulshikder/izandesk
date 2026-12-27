@@ -397,15 +397,17 @@ router.post('/pools', asyncHandler(async (req, res) => {
   }
   const gw = b.gateway ? String(b.gateway).trim() : null;
   if (gw && !(family === 'IPv6' ? net.isIPv6(gw) : ipv4ToInt(gw) !== null)) return res.status(400).json({ message: `gateway must be a valid ${family} address` });
-  const r = await pool.query(`INSERT INTO ip_pools(name, cidr, gateway, dns1, dns2, vlan, router_id, description, is_active, family, delegated_prefix_length)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (name) DO UPDATE SET cidr=EXCLUDED.cidr,
+  const poolType = String(b.pool_type || 'GENERIC').toUpperCase();
+  const mkPoolName = b.mikrotik_pool_name || null;
+  const r = await pool.query(`INSERT INTO ip_pools(name, cidr, gateway, dns1, dns2, vlan, router_id, description, is_active, family, delegated_prefix_length, pool_type, mikrotik_pool_name)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (name) DO UPDATE SET cidr=EXCLUDED.cidr,
       gateway=EXCLUDED.gateway, dns1=EXCLUDED.dns1, dns2=EXCLUDED.dns2, vlan=EXCLUDED.vlan,
       router_id=EXCLUDED.router_id, description=EXCLUDED.description, is_active=EXCLUDED.is_active,
-      family=EXCLUDED.family, delegated_prefix_length=EXCLUDED.delegated_prefix_length, updated_at=now()
+      family=EXCLUDED.family, delegated_prefix_length=EXCLUDED.delegated_prefix_length, pool_type=EXCLUDED.pool_type, mikrotik_pool_name=EXCLUDED.mikrotik_pool_name, updated_at=now()
     RETURNING *`,
     [name, canonicalCidr, gw, b.dns1 || null, b.dns2 || null,
      b.vlan === '' || b.vlan == null ? null : Number(b.vlan), b.router_id || null, b.description || null, b.is_active !== false,
-     family, delegatedPrefixLength]);
+     family, delegatedPrefixLength, poolType, mkPoolName]);
   await auditLog({ ...reqActor(req), action: 'IPAM_POOL_SAVE', entity_type: 'ip_pool', entity_id: r.rows[0].id, details: { name, cidr: r.rows[0].cidr } });
   res.status(201).json({ ok: true, pool: r.rows[0] });
 }));
@@ -437,12 +439,14 @@ router.put('/pools/:id', asyncHandler(async (req, res) => {
     cidr = canonical;
   }
   const r = await pool.query(`UPDATE ip_pools SET name=COALESCE($2,name), cidr=$3, gateway=$4, dns1=$5, dns2=$6,
-      vlan=$7, router_id=$8, description=$9, is_active=COALESCE($10,is_active), updated_at=now()
+      vlan=$7, router_id=$8, description=$9, is_active=COALESCE($10,is_active), pool_type=COALESCE($11,pool_type), mikrotik_pool_name=COALESCE($12,mikrotik_pool_name), updated_at=now()
     WHERE id=$1 RETURNING *`,
     [req.params.id, b.name ? String(b.name).trim() : null, cidr, b.gateway || null, b.dns1 || null, b.dns2 || null,
      b.vlan === '' || b.vlan == null ? null : Number(b.vlan), b.router_id || null,
      b.description === undefined ? cur.description : (b.description || null),
-     b.is_active === undefined ? null : !!b.is_active]);
+     b.is_active === undefined ? null : !!b.is_active,
+     b.pool_type ? String(b.pool_type).toUpperCase() : null,
+     b.mikrotik_pool_name === undefined ? null : (b.mikrotik_pool_name || null)]);
   await auditLog({ ...reqActor(req), action: 'IPAM_POOL_UPDATE', entity_type: 'ip_pool', entity_id: req.params.id, details: { name: r.rows[0].name } });
   res.json({ ok: true, pool: r.rows[0] });
 }));
@@ -712,6 +716,48 @@ router.get('/addresses/:id/history', asyncHandler(async (req, res) => {
   if (!guardRead(req, res)) return;
   const r = await pool.query(`SELECT * FROM ipam_events WHERE address_id=$1 OR ($2::text IS NOT NULL AND ip=$2) ORDER BY created_at DESC LIMIT 100`, [req.params.id, req.query.ip || null]);
   res.json({ ok: true, data: r.rows });
+}));
+
+router.get('/export.csv', asyncHandler(async (req, res) => {
+  if (!guardRead(req, res)) return;
+  const r = await pool.query(`
+    SELECT a.ip, a.status, a.source, a.last_seen_at, a.hostname, p.name AS pool_name, p.cidr, p.pool_type, p.mikrotik_pool_name,
+           s.client_code, s.full_name AS subscriber_name, s.username
+    FROM ip_addresses a
+    JOIN ip_pools p ON p.id=a.pool_id
+    LEFT JOIN subscribers s ON s.id=a.subscriber_id
+    ORDER BY p.name ASC, inet(a.ip) ASC NULLS LAST, a.ip ASC LIMIT 20000`);
+  const cols = ['ip','status','source','last_seen_at','hostname','pool_name','cidr','pool_type','mikrotik_pool_name','client_code','subscriber_name','username'];
+  const esc = (v:any) => '"' + String(v ?? '').replace(/"/g,'""') + '"';
+  const lines = [cols.join(',')].concat(r.rows.map((row:any)=>cols.map(c=>esc(row[c])).join(',')));
+  res.setHeader('Content-Type','text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition','attachment; filename="ipam-export.csv"');
+  res.send(lines.join('\n'));
+}));
+
+router.post('/addresses/bulk', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const b = req.body || {};
+  const action = String(b.action || '').toUpperCase();
+  const ids = Array.isArray(b.ids) ? b.ids.map((x:any)=>String(x)).filter(Boolean).slice(0,500) : [];
+  if (!ids.length) return res.status(400).json({ message: 'ids required' });
+  let updated = 0;
+  for (const id of ids) {
+    if (action === 'RESERVE') {
+      const r = await pool.query(`UPDATE ip_addresses SET status='RESERVED', subscriber_id=NULL, source='MANUAL', updated_at=now() WHERE id=$1 AND status <> 'ALLOCATED' RETURNING id,ip,pool_id`, [id]);
+      if (r.rows[0]) { updated++; await ipamEvent({ pool_id:r.rows[0].pool_id, address_id:r.rows[0].id, ip:r.rows[0].ip, action:'RESERVE', req, details:{bulk:true} }); }
+    } else if (action === 'BLOCK') {
+      const r = await pool.query(`UPDATE ip_addresses SET status='BLOCKED', subscriber_id=NULL, source='MANUAL', updated_at=now() WHERE id=$1 AND status <> 'ALLOCATED' RETURNING id,ip,pool_id`, [id]);
+      if (r.rows[0]) { updated++; await ipamEvent({ pool_id:r.rows[0].pool_id, address_id:r.rows[0].id, ip:r.rows[0].ip, action:'BLOCK', req, details:{bulk:true} }); }
+    } else if (action === 'FREE') {
+      const r = await pool.query(`UPDATE ip_addresses SET status='FREE', subscriber_id=NULL, released_at=now(), updated_at=now() WHERE id=$1 AND status IN ('BLOCKED','RESERVED','IN_USE_DYNAMIC') RETURNING id,ip,pool_id`, [id]);
+      if (r.rows[0]) { updated++; await ipamEvent({ pool_id:r.rows[0].pool_id, address_id:r.rows[0].id, ip:r.rows[0].ip, action:'FREE', req, details:{bulk:true} }); }
+    } else {
+      return res.status(400).json({ message: 'action must be RESERVE, BLOCK, or FREE' });
+    }
+  }
+  await auditLog({ ...reqActor(req), action: 'IPAM_BULK_ACTION', entity_type: 'ip_address', entity_id: null, details: { action, requested: ids.length, updated } });
+  res.json({ ok: true, action, requested: ids.length, updated });
 }));
 
 router.get('/events', asyncHandler(async (req, res) => {

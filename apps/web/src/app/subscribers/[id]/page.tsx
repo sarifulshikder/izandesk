@@ -39,6 +39,9 @@ export default function Subscriber360Page() {
   const [routerState, setRouterState] = useState<any>(null);
   const [routerStateBusy, setRouterStateBusy] = useState(false);
   const [fixBusy, setFixBusy] = useState(false);
+  const [ipamPools, setIpamPools] = useState<any[]>([]);
+  const [ipamBusy, setIpamBusy] = useState(false);
+  const [ipamAssign, setIpamAssign] = useState({ pool_id: '', ip: '' });
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   // recharge & activate (created-EXPIRED / expired)
@@ -99,6 +102,7 @@ export default function Subscriber360Page() {
     finally { setLoading(false); }
   }, [token, id]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void loadIpamPools(); }, [token]);
   useEffect(() => {
     if (!d?.id) return;
     if (String(d.connection_type || '').toUpperCase() !== 'PPPOE') return;
@@ -106,6 +110,24 @@ export default function Subscriber360Page() {
     void loadRouterState();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d?.id, d?.connection_type, d?.router_id, d?.username]);
+
+  const loadIpamPools = async () => {
+    if (!token) return;
+    try { const r = await apiFetch<any>('/api/ipam/pools', {}, token); setIpamPools(r.data || []); } catch {}
+  };
+
+  const allocateIpamIp = async () => {
+    if (!token || !id) return;
+    setIpamBusy(true); setErr(null); setRechargeMsg(null);
+    try {
+      const r = await apiFetch<any>('/api/ipam/addresses/allocate', { method:'POST', body: JSON.stringify({ subscriber_id: id, pool_id: ipamAssign.pool_id || undefined, ip: ipamAssign.ip || undefined }) }, token);
+      setRechargeMsg(`IP ${r?.address?.ip || ipamAssign.ip || ''} allocated to subscriber and synced.`);
+      setIpamAssign({ pool_id:'', ip:'' });
+      await load();
+      await loadRouterState();
+    } catch(e:any){ setErr(e?.message || 'IP allocation failed'); }
+    finally { setIpamBusy(false); }
+  };
 
   const loadRouterState = async () => {
     if (!token || !id) return null;
@@ -304,6 +326,21 @@ export default function Subscriber360Page() {
           <KV k="Tax profile" v={d.billing_settings?.tax_profile_name ? `${d.billing_settings.tax_profile_name} (${d.billing_settings.tax_profile_rate}%)` : '-'} />
           <KV k="Per-subscriber tax" v={d.tax_percent != null ? `${Number(d.tax_percent)}%` : '-'} />
           <KV k="Auto renew" v={d.billing_settings?.auto_renew ? 'Yes' : 'No'} />
+        </div>
+        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Wifi className="w-4 h-4 text-primary"/>IPAM / Static IP</h2>
+          <KV k="Current IP" v={<span className="font-mono text-xs">{d.ip_address || liveIp || '-'}</span>} />
+          <div className="mt-2 space-y-2">
+            <select className="form-control text-xs" value={ipamAssign.pool_id} onChange={e=>setIpamAssign(s=>({...s,pool_id:e.target.value}))}>
+              <option value="">Auto pool</option>
+              {ipamPools.map((p:any)=><option key={p.id} value={p.id}>{p.name} ({p.cidr})</option>)}
+            </select>
+            <input className="form-control font-mono text-xs" placeholder="Specific IP (optional)" value={ipamAssign.ip} onChange={e=>setIpamAssign(s=>({...s,ip:e.target.value}))} />
+            <div className="flex gap-2">
+              <button onClick={allocateIpamIp} disabled={ipamBusy || !canRechargeAdmin} className="btn btn-outline btn-sm">{ipamBusy ? 'Assigning...' : 'Assign IP'}</button>
+              <Link href="/ipam" className="btn btn-ghost btn-sm">Open IPAM</Link>
+            </div>
+            <div className="text-[10px] text-muted-foreground">Assign writes subscriber IP + IPAM allocation and syncs MikroTik PPP secret (ROUTER mode).</div>
+          </div>
         </div>
         <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Package className="w-4 h-4 text-primary"/>Equipment ({equipment.length})</h2>
           <div className="space-y-1.5 max-h-[220px] overflow-auto">{equipment.map((e:any)=><div key={e.id} className="p-2 rounded-md border border-border bg-muted/20 text-[11px] leading-5"><div className="font-medium">{e.equipment_type || 'Equipment'} {e.serial_number ? `• ${e.serial_number}` : ''}</div><div className="text-muted-foreground">{e.mac_address || '-'} {e.status ? `• ${e.status}` : ''}{e.onu_id ? ` • ONU linked` : ''}</div></div>)}{!equipment.length && <div className="text-xs text-muted-foreground">No equipment.</div>}</div>

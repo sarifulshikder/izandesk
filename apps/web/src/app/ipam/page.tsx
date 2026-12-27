@@ -34,6 +34,9 @@ export default function IpamPage() {
   const [addrTotal, setAddrTotal] = useState(0);
   const [page, setPage] = useState(0);
   const pageSize = 100;
+  const [selected, setSelected] = useState<string[]>([]);
+  const [historyFor, setHistoryFor] = useState<any>(null);
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [mtRouterId, setMtRouterId] = useState('');
   const [mtPools, setMtPools] = useState<AnyObj[]>([]);
   const [mtSelected, setMtSelected] = useState<string[]>([]);
@@ -165,6 +168,30 @@ export default function IpamPage() {
       setMsg(`Released ${a.ip}.`);
       await load();
     } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+  };
+
+  const exportCsv = async () => {
+    if (!token) return;
+    const res = await fetch('/api/ipam/export.csv', { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { setError('Export failed'); return; }
+    const blob = await res.blob(); const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'ipam-export.csv'; a.click(); URL.revokeObjectURL(url);
+  };
+
+  const bulkAction = async (action: 'RESERVE'|'BLOCK'|'FREE') => {
+    if (!token || !selected.length) return;
+    setBusy('bulk'); setError(null);
+    try {
+      const r = await apiFetch<any>('/api/ipam/addresses/bulk', { method:'POST', body: JSON.stringify({ action, ids: selected }) }, token);
+      setMsg(`Bulk ${action}: ${r.updated}/${r.requested} updated.`);
+      setSelected([]); await load();
+    } catch(e:any){ setError(e.message); } finally { setBusy(null); }
+  };
+
+  const openHistory = async (a: AnyObj) => {
+    if (!token) return;
+    setHistoryFor(a); setHistoryRows([]);
+    try { const r = await apiFetch<any>(`/api/ipam/addresses/${a.id}/history?ip=${encodeURIComponent(a.ip)}`, {}, token); setHistoryRows(r.data||[]); } catch { setHistoryRows([]); }
   };
 
   const setAddrState = async (a: AnyObj, action: 'reserve'|'block'|'unblock') => {
@@ -341,6 +368,13 @@ export default function IpamPage() {
       <div className="card overflow-hidden">
         <div className="p-4 flex flex-wrap items-center gap-2">
           <h2 className="font-bold flex items-center gap-2 mr-2"><Network className="w-4 h-4 text-primary" />Addresses</h2>
+          <button onClick={exportCsv} className="btn btn-outline btn-sm">Export CSV</button>
+          {selected.length > 0 && <>
+            <span className="text-xs text-muted-foreground">{selected.length} selected</span>
+            <button onClick={()=>bulkAction('RESERVE')} className="btn btn-outline btn-sm">Reserve</button>
+            <button onClick={()=>bulkAction('BLOCK')} className="btn btn-outline btn-sm">Block</button>
+            <button onClick={()=>bulkAction('FREE')} className="btn btn-outline btn-sm">Free</button>
+          </>}
           <select className="form-control max-w-[220px]" value={filter.pool_id} onChange={e => setFilter(f => ({ ...f, pool_id: e.target.value }))}>
             <option value="">All pools</option>
             {pools.map((p: AnyObj) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -355,10 +389,11 @@ export default function IpamPage() {
         </div>
         <div className="table-wrap overflow-auto">
           <table className="table table-hover text-sm w-full min-w-[980px]">
-            <thead><tr><th>IP</th><th>Pool</th><th>Status</th><th>Subscriber</th><th>Source / Last seen</th><th>Actions</th></tr></thead>
+            <thead><tr><th className="w-8"><input type="checkbox" checked={addresses.length>0 && selected.length===addresses.length} onChange={e=>setSelected(e.target.checked?addresses.map(a=>a.id):[])} /></th><th>IP</th><th>Pool</th><th>Status</th><th>Subscriber</th><th>Source / Last seen</th><th>Actions</th></tr></thead>
             <tbody>
               {addresses.map(a => (
                 <tr key={a.id}>
+                  <td><input type="checkbox" checked={selected.includes(a.id)} onChange={e=>setSelected(s=>e.target.checked?[...s,a.id]:s.filter(x=>x!==a.id))} /></td>
                   <td className="font-mono text-xs">{a.ip}</td>
                   <td>{a.pool_name}<div className="text-[10px] text-muted-foreground">{a.mikrotik_pool_name || a.pool_type || ''}</div></td>
                   <td>
@@ -372,6 +407,7 @@ export default function IpamPage() {
                   <td className="text-xs text-muted-foreground">{a.source || '-'}{a.last_seen_at ? <div>{new Date(a.last_seen_at).toLocaleString()}</div> : null}</td>
                   <td>
                     <div className="flex flex-wrap gap-1">
+                      <button onClick={() => openHistory(a)} className="btn btn-outline btn-xs">History</button>
                       {a.status !== 'FREE' && <button onClick={() => release(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-xs">Free</button>}
                       {a.status === 'FREE' && <button onClick={() => setAddrState(a,'reserve')} disabled={busy === 'reserve-' + a.id} className="btn btn-outline btn-xs">Reserve</button>}
                       {a.status === 'FREE' && <button onClick={() => setAddrState(a,'block')} disabled={busy === 'block-' + a.id} className="btn btn-outline btn-xs">Block</button>}
@@ -380,7 +416,7 @@ export default function IpamPage() {
                   </td>
                 </tr>
               ))}
-              {!addresses.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-10">{loading ? 'Loading addresses…' : 'No addresses. Generate/sync a pool to populate its range.'}</td></tr>}
+              {!addresses.length && <tr><td colSpan={7} className="text-center text-muted-foreground py-10">{loading ? 'Loading addresses…' : 'No addresses. Generate/sync a pool to populate its range.'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -391,6 +427,26 @@ export default function IpamPage() {
             <span>Page {page+1}</span>
             <button className="btn btn-outline btn-xs" disabled={(page+1)*pageSize >= addrTotal} onClick={()=>setPage(p=>p+1)}>Next</button>
           </div>
+        </div>
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <h2 className="font-bold">Subnet / VLAN hierarchy</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {Object.entries(pools.reduce((acc:any,p:any)=>{ const k = `${p.router_name||'Unassigned router'} · ${p.pool_type||'GENERIC'}`; (acc[k]=acc[k]||[]).push(p); return acc; }, {})).map(([k, list]: any) => (
+            <div key={k} className="rounded-lg border border-border p-3">
+              <div className="text-xs font-semibold mb-2">{k}</div>
+              <div className="space-y-1">
+                {list.map((p:any)=>(
+                  <div key={p.id} className="text-[11px] flex justify-between gap-2">
+                    <span className="font-mono">{p.cidr}</span>
+                    <span className="text-muted-foreground">{p.name}{p.vlan ? ` (VLAN ${p.vlan})` : ''}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          {!pools.length && <div className="text-xs text-muted-foreground">No pools.</div>}
         </div>
       </div>
 
@@ -406,6 +462,27 @@ export default function IpamPage() {
           </div>
         )}
       </div>
+
+      {historyFor && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={()=>setHistoryFor(null)}>
+          <div className="card w-full max-w-2xl p-4 max-h-[80vh] overflow-auto" onClick={e=>e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div><h3 className="font-semibold">IP History</h3><div className="text-xs text-muted-foreground font-mono">{historyFor.ip} · {historyFor.pool_name}</div></div>
+              <button className="btn btn-ghost btn-sm" onClick={()=>setHistoryFor(null)}>Close</button>
+            </div>
+            {!historyRows.length ? <div className="text-sm text-muted-foreground">No history events recorded yet.</div> : (
+              <div className="space-y-2">
+                {historyRows.map((h:any)=>(
+                  <div key={h.id} className="rounded border border-border p-2 text-xs">
+                    <div className="flex justify-between gap-2"><span className="font-medium">{h.action}</span><span className="text-muted-foreground">{h.created_at ? new Date(h.created_at).toLocaleString() : ''}</span></div>
+                    <div className="text-muted-foreground">{h.actor_name || 'system'} {h.details ? `· ${JSON.stringify(h.details)}` : ''}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
