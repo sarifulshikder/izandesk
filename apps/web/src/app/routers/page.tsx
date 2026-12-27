@@ -27,6 +27,9 @@ export default function RoutersPage() {
   const [importType, setImportType] = useState<string>('ppp-secrets');
   const [provLogs, setProvLogs] = useState<any[]>([]);
   const [provLogsBusy, setProvLogsBusy] = useState(false);
+  const [sysNotifs, setSysNotifs] = useState<any[]>([]);
+  const [driftRows, setDriftRows] = useState<any[]>([]);
+  const [driftBusy, setDriftBusy] = useState(false);
   const [importItems, setImportItems] = useState<any[]>([]);
   const [importSelected, setImportSelected] = useState<Record<string, boolean>>({});
   const [importLoading, setImportLoading] = useState(false);
@@ -114,12 +117,26 @@ export default function RoutersPage() {
     } catch (e:any) { setError(e.message || 'Failed to provision routers'); }
   };
 
+  const loadDrift = async () => {
+    if (!token) return;
+    setDriftBusy(true);
+    try {
+      const r = await apiFetch<any>('/api/reports/pppoe-drift', {}, token);
+      setDriftRows(Array.isArray(r?.data) ? r.data : []);
+    } catch (e:any) { setError(e?.message || 'Failed to load drift report'); }
+    finally { setDriftBusy(false); }
+  };
+
   const loadProvLogs = async () => {
     if (!token) return;
     setProvLogsBusy(true);
     try {
-      const r = await apiFetch<any>('/api/billing/provision-logs?limit=12', {}, token);
+      const [r, n] = await Promise.all([
+        apiFetch<any>('/api/billing/provision-logs?limit=12', {}, token).catch(()=>({data:[]})),
+        apiFetch<any>('/api/system/notifications?limit=10', {}, token).catch(()=>({data:[]})),
+      ]);
       setProvLogs(Array.isArray(r?.data) ? r.data : []);
+      setSysNotifs(Array.isArray(n?.data) ? n.data : []);
     } catch { /* ignore */ }
     finally { setProvLogsBusy(false); }
   };
@@ -205,22 +222,60 @@ export default function RoutersPage() {
         <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
           <h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary"/>All routers <span className="text-xs font-normal text-muted-foreground">({routers.length})</span></h2>
           <div className="flex items-center gap-2">
+            <button onClick={loadDrift} className="btn btn-outline btn-sm">{driftBusy ? 'Loading...' : 'PPPoE Drift Audit'}</button>
             <button onClick={loadProvLogs} className="btn btn-outline btn-sm">{provLogsBusy ? 'Loading...' : 'Provision Logs'}</button>
             <button onClick={provisionAllWalledGarden} className="btn btn-outline btn-sm"><ShieldCheck className="w-3.5 h-3.5"/>Provision Walled/Expired (All)</button>
           </div>
         </div>
-        {provLogs.length > 0 && (
+        {driftRows.length > 0 && (
           <div className="mb-3 rounded-lg border border-border bg-muted/10 p-2">
-            <div className="text-xs font-semibold mb-1">Recent provisioning/enforcement logs</div>
-            <div className="space-y-1 max-h-40 overflow-auto">
-              {provLogs.map((l:any) => (
-                <div key={l.id} className="text-[10px] text-muted-foreground flex gap-2">
-                  <span className="whitespace-nowrap">{new Date(l.created_at).toLocaleString()}</span>
-                  <span className="font-medium text-foreground">{l.action}</span>
-                  <span className="truncate">{l.reason || ''}</span>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="text-xs font-semibold">PPPoE drift audit ({driftRows.length})</div>
+              <button className="btn btn-ghost btn-xs" onClick={()=>setDriftRows([])}>Hide</button>
+            </div>
+            <div className="space-y-1 max-h-52 overflow-auto">
+              {driftRows.map((r:any) => (
+                <div key={r.id} className="text-[10px] flex items-center justify-between gap-2 border-b border-border/40 py-1 last:border-0">
+                  <div className="min-w-0">
+                    <span className={`font-semibold mr-2 ${r.drift_state==='EXPIRED_ONLINE_UNRESTRICTED'?'text-danger':r.drift_state==='ACTIVE_ONLINE_WALLED'?'text-warning':'text-muted-foreground'}`}>{r.drift_state}</span>
+                    <span className="text-foreground">{r.full_name}</span> <span className="text-muted-foreground font-mono">{r.username}</span>
+                    <span className="text-muted-foreground"> · {r.router_name || '-'} · {r.session_ip || '-'} · {r.suspension_stage || r.status}</span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <a className="btn btn-outline btn-xs" href={`/subscribers/${r.id}`}>Open</a>
+                    <button className="btn btn-outline btn-xs" onClick={async()=>{ try { await apiFetch(`/api/subscribers/${r.id}/fix-drift`, {method:'POST', body: JSON.stringify({})}, token!); await loadDrift(); } catch(e:any){ setError(String(e?.message||e)); } }}>Fix</button>
+                  </div>
                 </div>
               ))}
             </div>
+          </div>
+        )}
+        {(provLogs.length > 0 || sysNotifs.length > 0) && (
+          <div className="mb-3 grid grid-cols-1 xl:grid-cols-2 gap-2">
+            {provLogs.length > 0 && <div className="rounded-lg border border-border bg-muted/10 p-2">
+              <div className="text-xs font-semibold mb-1">Recent provisioning/enforcement logs</div>
+              <div className="space-y-1 max-h-40 overflow-auto">
+                {provLogs.map((l:any) => (
+                  <div key={l.id} className="text-[10px] text-muted-foreground flex gap-2">
+                    <span className="whitespace-nowrap">{new Date(l.created_at).toLocaleString()}</span>
+                    <span className="font-medium text-foreground">{l.action}</span>
+                    <span className="truncate">{l.reason || ''}</span>
+                  </div>
+                ))}
+              </div>
+            </div>}
+            {sysNotifs.length > 0 && <div className="rounded-lg border border-border bg-muted/10 p-2">
+              <div className="text-xs font-semibold mb-1">System notifications (drift/leak)</div>
+              <div className="space-y-1 max-h-40 overflow-auto">
+                {sysNotifs.map((n:any) => (
+                  <div key={n.id} className="text-[10px] text-muted-foreground flex gap-2">
+                    <span className="whitespace-nowrap">{new Date(n.created_at).toLocaleString()}</span>
+                    <span className={`font-medium ${String(n.severity)==='warning'?'text-warning':'text-foreground'}`}>{n.type}</span>
+                    <span className="truncate">{n.title || n.message || ''}</span>
+                  </div>
+                ))}
+              </div>
+            </div>}
           </div>
         )}
         <div className="space-y-3 max-h-[760px] overflow-auto">

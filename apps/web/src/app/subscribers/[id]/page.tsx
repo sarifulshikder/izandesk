@@ -99,6 +99,13 @@ export default function Subscriber360Page() {
     finally { setLoading(false); }
   }, [token, id]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!d?.id) return;
+    if (String(d.connection_type || '').toUpperCase() !== 'PPPOE') return;
+    if (!d.router_id || !d.username) return;
+    void loadRouterState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d?.id, d?.connection_type, d?.router_id, d?.username]);
 
   const loadRouterState = async () => {
     if (!token || !id) return;

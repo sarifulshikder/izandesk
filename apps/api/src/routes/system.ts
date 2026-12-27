@@ -491,6 +491,21 @@ router.post('/alerts/:id/ack', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: r.rows[0] });
 }));
 
+router.get('/notifications', asyncHandler(async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit || 50)));
+  const r = await pool.query('SELECT * FROM system_notifications ORDER BY created_at DESC LIMIT $1', [limit]).catch(() => ({ rows: [] }));
+  const unread = await pool.query("SELECT COUNT(*)::int AS c FROM system_notifications WHERE read_at IS NULL").catch(() => ({ rows: [{ c: 0 }] }));
+  res.json({ ok: true, data: r.rows, unread: unread.rows[0]?.c || 0 });
+}));
+
+router.post('/notifications/:id/read', asyncHandler(async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const r = await pool.query(`UPDATE system_notifications SET read_at=COALESCE(read_at, now()) WHERE id=$1 RETURNING *`, [req.params.id]).catch(() => ({ rows: [] }));
+  if (!r.rows[0]) return res.status(404).json({ ok: false, message: 'Notification not found' });
+  res.json({ ok: true, data: r.rows[0] });
+}));
+
 router.get('/billing-health', asyncHandler(async (req, res) => {
   if (!requireAdmin(req, res)) return;
   res.json(await getBillingHealth());

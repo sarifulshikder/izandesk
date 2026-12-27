@@ -117,6 +117,8 @@ export default function SubscribersPage() {
   const [, setEquipLoading] = useState(false);
   const [showEquipModal, setShowEquipModal] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [driftRows, setDriftRows] = useState<any[] | null>(null);
+  const [driftBusy, setDriftBusy] = useState(false);
   // One-click renew ("recharge") modal state
   const [renewTarget, setRenewTarget] = useState<any | null>(null);
   const [renewDetail, setRenewDetail] = useState<any | null>(null);
@@ -670,8 +672,8 @@ This account was found automatically on a router (it is not billed yet). Confirm
             <Clock3 className="w-3 h-3" /> Expiring in {expiringDays} days <X className="w-3 h-3" />
           </button>
         )}
-        <button onClick={async()=>{ try{ const r=await apiFetch<any>('/api/reports/expired-online-pppoe',{},token!); const rows=r.data||[]; alert(rows.length? ('Expired PPPoE currently online:\n\n'+rows.map((x:any)=>`${x.full_name} (${x.username}) - ${x.suspension_stage||'EXPIRED'} @ ${x.session_ip||'-'} ${x.router_name||''}`).join('\n')) : 'No expired PPPoE users currently online.'); }catch(e:any){ setError(String((e as any)?.message||e));} }} className="filter-chip inline-flex items-center gap-1" title="Audit: expired PPPoE users currently online">
-          <Clock3 className="w-3 h-3" /> Expired Online
+        <button onClick={async()=>{ try{ setDriftBusy(true); const r=await apiFetch<any>('/api/reports/expired-online-pppoe',{},token!); setDriftRows(Array.isArray(r.data)?r.data:[]); }catch(e:any){ setError(String((e as any)?.message||e)); } finally { setDriftBusy(false);} }} className="filter-chip inline-flex items-center gap-1" title="Audit: expired PPPoE users currently online">
+          <Clock3 className="w-3 h-3" /> {driftBusy ? 'Checking...' : 'Expired Online'}
         </button>
         {selectedIds.length > 0 && (
           <>
@@ -1291,6 +1293,39 @@ This account was found automatically on a router (it is not billed yet). Confirm
       )}
 
       {/* Renew ("recharge") Modal */}
+      {driftRows && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setDriftRows(null)}>
+          <div className="card w-full max-w-3xl p-4 max-h-[85vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="font-semibold">Expired PPPoE users currently online</h3>
+                <p className="text-xs text-muted-foreground">Walled-garden users are expected (restricted). “Leak” means unrestricted.</p>
+              </div>
+              <button className="btn btn-ghost btn-sm" onClick={() => setDriftRows(null)}><X className="w-4 h-4" /></button>
+            </div>
+            {!driftRows.length ? <div className="text-sm text-muted-foreground">No expired PPPoE users currently online.</div> : (
+              <div className="space-y-2">
+                {driftRows.map((r: any) => {
+                  const leak = !r.walled_garden && String(r.suspension_stage || '').toUpperCase() !== 'WALLED_GARDEN';
+                  return (
+                    <div key={r.id} className="rounded-lg border border-border p-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-medium text-sm">{r.full_name} <span className="text-muted-foreground font-mono text-xs">{r.username}</span></div>
+                        <div className="text-[11px] text-muted-foreground">{r.client_code} · {r.router_name || '-'} · {r.session_ip || '-'} · {r.suspension_stage || 'EXPIRED'}</div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`badge ${leak ? 'badge-danger' : 'badge-warning'}`}>{leak ? 'Leak' : 'Walled'}</span>
+                        <Link href={`/subscribers/${r.id}`} className="btn btn-outline btn-sm">Open</Link>
+                        {canRenew && <button className="btn btn-outline btn-sm" onClick={async()=>{ try { await apiFetch(`/api/subscribers/${r.id}/fix-drift`, {method:'POST', body: JSON.stringify({})}, token!); const rr=await apiFetch<any>('/api/reports/expired-online-pppoe',{},token!); setDriftRows(Array.isArray(rr.data)?rr.data:[]); await load(); } catch(e:any){ setError(String(e?.message||e)); } }}>Fix</button>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {renewTarget && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-lg card">

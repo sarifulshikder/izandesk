@@ -158,7 +158,7 @@ router.get('/expired-online-pppoe', asyncHandler(async (req,res)=>{
   if(!guard(req,res)) return;
   const r = await pool.query(`
     SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.expiry_date, s.router_id, s.provisioning_mode,
-           s.suspension_stage, nr.name as router_name,
+           s.suspension_stage, s.walled_garden, nr.name as router_name,
            ss.status as session_status, ss.ip_address as session_ip, ss.mac_address as session_mac, ss.uptime_sec, ss.updated_at as session_updated_at
     FROM subscribers s
     LEFT JOIN network_routers nr ON nr.id=s.router_id
@@ -171,6 +171,38 @@ router.get('/expired-online-pppoe', asyncHandler(async (req,res)=>{
       AND s.status='EXPIRED'
       AND UPPER(COALESCE(ss.status,''))='ONLINE'
     ORDER BY ss.updated_at DESC NULLS LAST, s.full_name ASC
+  `);
+  res.json({ok:true,data:r.rows,count:r.rows.length});
+}));
+
+// DB-based PPPoE drift view (no live MikroTik calls). Uses last known session + subscriber state.
+router.get('/pppoe-drift', asyncHandler(async (req,res)=>{
+  if(!guard(req,res)) return;
+  const r = await pool.query(`
+    WITH base AS (
+      SELECT s.id, s.client_code, s.full_name, s.username, s.status, s.expiry_date, s.router_id, s.provisioning_mode,
+             s.suspension_stage, s.walled_garden, nr.name as router_name,
+             ss.status as session_status, ss.ip_address as session_ip, ss.uptime_sec, ss.updated_at as session_updated_at,
+             CASE
+               WHEN s.status='EXPIRED' AND UPPER(COALESCE(ss.status,''))='ONLINE' AND COALESCE(s.walled_garden,false)=false AND COALESCE(s.suspension_stage,'') <> 'WALLED_GARDEN' THEN 'EXPIRED_ONLINE_UNRESTRICTED'
+               WHEN s.status='EXPIRED' AND UPPER(COALESCE(ss.status,''))='ONLINE' THEN 'EXPIRED_ONLINE_WALLED'
+               WHEN s.status='ACTIVE' AND UPPER(COALESCE(ss.status,''))='ONLINE' AND COALESCE(s.walled_garden,false)=true THEN 'ACTIVE_ONLINE_WALLED'
+               WHEN s.status='EXPIRED' AND COALESCE(s.walled_garden,false)=false AND s.suspension_stage NOT IN ('WALLED_GARDEN','ISOLATED','SUSPENDED') THEN 'EXPIRED_NOT_WALLED'
+               ELSE NULL
+             END AS drift_state
+      FROM subscribers s
+      LEFT JOIN network_routers nr ON nr.id=s.router_id
+      LEFT JOIN LATERAL (
+        SELECT status, ip_address, uptime_sec, updated_at
+        FROM subscriber_sessions x WHERE x.subscriber_id=s.id ORDER BY x.updated_at DESC LIMIT 1
+      ) ss ON true
+      WHERE s.deleted_at IS NULL
+        AND UPPER(COALESCE(s.connection_type,''))='PPPOE'
+        AND s.status IN ('EXPIRED','ACTIVE')
+    )
+    SELECT * FROM base WHERE drift_state IS NOT NULL
+    ORDER BY (CASE WHEN drift_state='EXPIRED_ONLINE_UNRESTRICTED' THEN 0 WHEN drift_state='ACTIVE_ONLINE_WALLED' THEN 1 ELSE 2 END), session_updated_at DESC NULLS LAST
+    LIMIT 500
   `);
   res.json({ok:true,data:r.rows,count:r.rows.length});
 }));
