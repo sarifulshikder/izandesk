@@ -9,46 +9,58 @@ import { LanguageToggle } from '@/components/layout/language-toggle';
 import { AppearanceControls } from '@/components/settings/appearance-controls';
 import { UserRole } from '@izandesk/shared-types';
 import {
-  Search, Bell, Command, ChevronDown, Menu,
-  LogOut, User, ShieldCheck, Plus, Ticket, Network, RadioTower, Receipt, Palette, CreditCard,
+  Search, Bell, Command, ChevronDown, Menu, Sun, Moon,
+  LogOut, User, ShieldCheck, Plus, Ticket, Network, RadioTower, Receipt, Palette, CreditCard, Settings,
 } from 'lucide-react';
 
 const PAGE_LABELS: Record<string, string> = {
-  '': 'Command Center',
+  '': 'Overview',
   subscribers: 'Subscribers',
   leads: 'Leads Pipeline',
   'installation-orders': 'Installation Orders',
-  billing: 'Billing & Invoices',
+  'kyc-review': 'KYC Review',
+  billing: 'Billing & Dues',
   collections: 'Collections',
   payments: 'Payments',
   'due-report': 'Due Report',
+  mfs: 'MFS Reconciliation',
+  'tax-profiles': 'Tax Profiles',
+  'adjust-bill': 'Adjust Bill',
+  waivers: 'Waivers',
+  bw: 'BW & Upstream',
+  ipam: 'IPAM',
   resellers: 'Resellers',
-  routers: 'Network & Routers',
+  routers: 'Routers & Edge',
   bandwidth: 'Bandwidth & QoS',
   radius: 'RADIUS & AAA',
-  wireguard: 'WireGuard Overlay',
+  wireguard: 'WireGuard',
   acs: 'ACS / TR-069',
   olts: 'FTTH & OLTs',
   gis: 'Fiber GIS',
-  inventory: 'Inventory & Serials',
-  tickets: 'CRM & Tickets',
-  messaging: 'Omnichannel Messaging',
-  finance: 'Finance & Accounts',
-  reports: 'Reports & Analytics',
+  inventory: 'Inventory',
+  tickets: 'Tickets & CRM',
+  messaging: 'Messaging',
+  finance: 'Finance',
+  reports: 'Reports',
   hr: 'HR & Payroll',
-  procurement: 'Procurement & Assets',
-  hotspot: 'Hotspot Vouchers',
-  audit: 'Audit & Field Ops',
-  plugins: 'Plugin Manager',
-  settings: 'Settings & Security',
-  system: 'System Health',
+  procurement: 'Procurement',
+  hotspot: 'Hotspot',
+  audit: 'Audit Log',
+  migration: 'Migration',
+  plugins: 'Plugins',
+  'payment-gateways': 'Gateways',
+  settings: 'Settings',
+  update: 'System Update',
+  'geo-locations': 'Geo Locations',
+  system: 'System',
+  health: 'Health & Backup',
   'ai-assistant': 'AI Copilot',
-  'ai-settings': 'AI Copilot Settings',
+  'ai-settings': 'AI Settings',
   portal: 'Customer Portal',
   'walled-garden': 'Walled Garden',
-  'client-locations': 'Client Locations',
+  'client-locations': 'Locations',
   accounts: 'Accounts',
-  'all-info': 'All Client Info',
+  'all-info': 'All Info',
 };
 
 function titleCase(s: string) {
@@ -56,7 +68,10 @@ function titleCase(s: string) {
 }
 
 export function Header() {
-  const { user, token, activeRole, switchRole, setCommandPaletteOpen, isMobileMenuOpen, toggleMobileMenu, logout } = useAuth();
+  const {
+    user, token, activeRole, switchRole, theme, toggleTheme,
+    setCommandPaletteOpen, isMobileMenuOpen, toggleMobileMenu, logout,
+  } = useAuth();
   const t = useT();
   const [roleOpen, setRoleOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -95,9 +110,17 @@ export function Header() {
   useEffect(() => {
     if (!isReseller || !token) return;
     let alive = true;
-    const load = async () => { try { const r = await apiFetch<any>('/api/resellers/me/notification-log?unread=1', {}, token).catch(()=>null); if (alive && r) { setNotifications(r.data || []); setUnread(r.unread || 0); } } catch {} };
-    load(); const t = setInterval(load, 60000); return () => { alive = false; clearInterval(t); };
+    const load = async () => {
+      try {
+        const r = await apiFetch<any>('/api/resellers/me/notification-log?unread=1', {}, token).catch(() => null);
+        if (alive && r) { setNotifications(r.data || []); setUnread(r.unread || 0); }
+      } catch {}
+    };
+    void load();
+    const timer = setInterval(load, 60000);
+    return () => { alive = false; clearInterval(timer); };
   }, [isReseller, token]);
+
   if (!user || !activeRole) return null;
 
   const roles: { role: UserRole; label: string; desc: string }[] = [
@@ -122,31 +145,45 @@ export function Header() {
       ];
 
   const seg = (pathname || '/').split('/').filter(Boolean);
-  const pageTitle = t(PAGE_LABELS[seg[0] || ''] || (seg[0] ? titleCase(seg[0]) : 'Command Center'));
-  const crumbTail = seg.length > 1 ? t(PAGE_LABELS[seg[1]] || titleCase(seg[1])) : null;
+  const pageTitle = t(PAGE_LABELS[seg[0] || ''] || (seg[0] ? titleCase(seg[0]) : 'Overview'));
+  const crumbTail = seg.length > 1 ? t(PAGE_LABELS[seg[1]] || (seg[1].length > 18 ? 'Details' : titleCase(seg[1]))) : null;
 
   return (
     <header className="topbar">
-      <button onClick={toggleMobileMenu} className="topbar-icon-btn lg:hidden shrink-0" aria-label={isMobileMenuOpen ? t('Close menu') : t('Open menu')} aria-expanded={isMobileMenuOpen}><Menu className="w-4 h-4" /></button>
-
-      <div className="topbar-crumb hidden md:block shrink-0 max-w-[220px]">
-        <div className="topbar-crumb-label">{t('IzanDesk · Operations')}</div>
-        <div className="topbar-crumb-title">{pageTitle}{crumbTail ? <span className="text-muted-foreground font-medium"> / {crumbTail}</span> : null}</div>
-      </div>
-
       <button
-        onClick={() => setCommandPaletteOpen(true)}
-        className="topbar-search flex-1 md:flex-none md:w-auto min-w-0"
-        title={t('Search (Ctrl/⌘ + K)')}
+        onClick={toggleMobileMenu}
+        className="topbar-icon-btn lg:hidden shrink-0"
+        aria-label={isMobileMenuOpen ? t('Close menu') : t('Open menu')}
+        aria-expanded={isMobileMenuOpen}
       >
-        <Search className="w-4 h-4 shrink-0" />
-        <span className="flex-1 truncate">{t('Search subscribers, routers, invoices…')}</span>
-        <span className="kbd hidden sm:inline-flex"><Command className="w-2.5 h-2.5" /> K</span>
+        <Menu className="w-4 h-4" />
       </button>
+
+      <div className="topbar-crumb hidden md:flex shrink-0 max-w-[260px]">
+        <span className="topbar-crumb-label">IzanDesk</span>
+        <span className="topbar-crumb-sep" aria-hidden="true">/</span>
+        <span className="topbar-crumb-title">{pageTitle}</span>
+        {crumbTail ? (
+          <>
+            <span className="topbar-crumb-sep" aria-hidden="true">/</span>
+            <span className="topbar-crumb-label truncate">{crumbTail}</span>
+          </>
+        ) : null}
+      </div>
 
       <div className="flex-1 hidden md:block" />
 
-      {/* Quick create — one-click paths to the most common creates */}
+      <button
+        onClick={() => setCommandPaletteOpen(true)}
+        className="topbar-search flex-1 md:flex-none md:w-[270px] lg:w-[310px] min-w-0"
+        title={t('Search (Ctrl/⌘ + K)')}
+      >
+        <Search className="w-3.5 h-3.5 shrink-0" />
+        <span className="flex-1 truncate text-left">{t('Search pages, clients, routers…')}</span>
+        <span className="kbd hidden sm:inline-flex"><Command className="w-2.5 h-2.5" />K</span>
+      </button>
+
+      {/* Quick create */}
       <div className="relative shrink-0" data-topbar-menu>
         <button
           type="button"
@@ -157,26 +194,25 @@ export function Header() {
           aria-expanded={quickOpen}
           aria-haspopup="menu"
         >
-          <Plus className="w-4 h-4" />
-          <span className="hidden lg:inline">{t('Quick create')}</span>
+          <Plus className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">{t('Create')}</span>
           <ChevronDown className="w-3 h-3 hidden sm:block opacity-80" />
         </button>
         {quickOpen && (
-          <div className="dropdown-menu right-0 w-60" role="menu">
-            <div className="px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground border-b border-border mb-1.5">{t('Quick create')}</div>
+          <div className="dropdown-menu right-0 w-56" role="menu">
+            <div className="px-2 py-1 text-[9.5px] font-mono font-bold uppercase tracking-[0.09em] text-muted-foreground border-b border-border mb-1">{t('Quick create')}</div>
             {quickActions.map((action, i) => {
               const Icon = action.icon;
               return (
                 <React.Fragment key={action.href}>
-                  {isReseller && i === 2 && <div className="divider my-1" />}
-                  {!isReseller && i === 3 && <div className="divider my-1" />}
+                  {((isReseller && i === 2) || (!isReseller && i === 3)) && <div className="divider my-1" />}
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => { closeAll(); router.push(action.href); }}
                     className="dropdown-item"
                   >
-                    <Icon className="w-4 h-4 text-primary" />
+                    <Icon className="w-3.5 h-3.5 text-primary" />
                     <span className="flex-1">{action.label}</span>
                   </button>
                 </React.Fragment>
@@ -186,36 +222,51 @@ export function Header() {
         )}
       </div>
 
-      {/* Role switcher (RBAC preview) — SUPER_ADMIN only. It changes only the
-          cosmetic preview role; it never grants the switched-to role's API
-          permissions, and other staff must not be led to think it does. */}
-      {user?.role === 'SUPER_ADMIN' && <div className="relative shrink-0" data-topbar-menu>
-        <button onClick={() => { setRoleOpen(!roleOpen); setNotifOpen(false); setUserOpen(false); setAppearanceOpen(false); setQuickOpen(false); }} className="topbar-chip" title={t('Switch user role (RBAC)')}>
-          <ShieldCheck className="w-3.5 h-3.5 text-primary" />
-          <span className="hidden sm:inline">{roles.find((r) => r.role === activeRole)?.label}</span>
-          <ChevronDown className="w-3 h-3 text-muted-foreground" />
-        </button>
-        {roleOpen && (
-          <div className="dropdown-menu right-0 w-64">
-            <div className="px-2 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground border-b border-border mb-1.5">{t('Preview perspective only — permissions unchanged')}</div>
-            {roles.map((r) => (
-              <button
-                key={r.role}
-                onClick={() => { switchRole(r.role); setRoleOpen(false); }}
-                className={`dropdown-item flex-col items-start gap-0 ${activeRole === r.role ? 'active' : ''}`}
-              >
-                <span className="font-semibold">{r.label}</span>
-                <span className="text-[10px] text-muted-foreground font-normal">{r.desc}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>}
+      {/* Role switcher (RBAC preview) — SUPER_ADMIN only */}
+      {user?.role === 'SUPER_ADMIN' && (
+        <div className="relative shrink-0" data-topbar-menu>
+          <button
+            onClick={() => { setRoleOpen(!roleOpen); setNotifOpen(false); setUserOpen(false); setAppearanceOpen(false); setQuickOpen(false); }}
+            className="topbar-chip"
+            title={t('Switch user role (RBAC)')}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-primary" />
+            <span className="hidden xl:inline">{roles.find((r) => r.role === activeRole)?.label}</span>
+            <ChevronDown className="w-3 h-3 text-muted-foreground" />
+          </button>
+          {roleOpen && (
+            <div className="dropdown-menu right-0 w-64">
+              <div className="px-2 py-1 text-[9.5px] font-mono font-bold uppercase tracking-[0.08em] text-muted-foreground border-b border-border mb-1">{t('Preview perspective only — permissions unchanged')}</div>
+              {roles.map((r) => (
+                <button
+                  key={r.role}
+                  onClick={() => { switchRole(r.role); setRoleOpen(false); }}
+                  className={`dropdown-item flex-col items-start gap-0 ${activeRole === r.role ? 'active' : ''}`}
+                >
+                  <span className="font-semibold text-[12px]">{r.label}</span>
+                  <span className="text-[10.5px] text-muted-foreground font-normal">{r.desc}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <LanguageToggle />
 
+      {/* Direct light/dark toggle for fast comfort switching */}
+      <button
+        type="button"
+        onClick={toggleTheme}
+        className="topbar-icon-btn shrink-0"
+        title={theme === 'dark' ? t('Switch to light mode') : t('Switch to dark mode')}
+        aria-label={theme === 'dark' ? t('Switch to light mode') : t('Switch to dark mode')}
+      >
+        {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-warning" /> : <Moon className="w-3.5 h-3.5" />}
+      </button>
+
       {/* Appearance & theme popover */}
-      <div className="relative shrink-0" data-topbar-menu>
+      <div className="relative shrink-0 hidden sm:block" data-topbar-menu>
         <button
           type="button"
           onClick={() => { setAppearanceOpen((v) => !v); setRoleOpen(false); setNotifOpen(false); setUserOpen(false); setQuickOpen(false); }}
@@ -225,15 +276,15 @@ export function Header() {
           aria-expanded={appearanceOpen}
           aria-haspopup="dialog"
         >
-          <Palette className="w-4 h-4" />
+          <Palette className="w-3.5 h-3.5" />
         </button>
         {appearanceOpen && (
-          <div className="dropdown-menu right-0 w-[288px] p-3.5" role="dialog" aria-label={t('Appearance & Theme')}>
-            <div className="flex items-center gap-2.5 pb-2.5 mb-3 border-b border-border">
-              <span className="icon-tile w-8 h-8 rounded-lg"><Palette className="w-3.5 h-3.5" /></span>
+          <div className="dropdown-menu right-0 w-[276px] p-3" role="dialog" aria-label={t('Appearance & Theme')}>
+            <div className="flex items-center gap-2 pb-2 mb-2.5 border-b border-border">
+              <span className="icon-tile w-7 h-7 rounded-lg"><Palette className="w-3.5 h-3.5" /></span>
               <div className="min-w-0">
                 <div className="text-xs font-bold leading-tight">{t('Appearance & Theme')}</div>
-                <div className="text-[10px] text-muted-foreground truncate">{t('Appearance controls are saved on this device.')}</div>
+                <div className="text-[10px] text-muted-foreground truncate">{t('Saved on this device')}</div>
               </div>
             </div>
             <AppearanceControls showSidebarOption />
@@ -242,53 +293,72 @@ export function Header() {
       </div>
 
       <div className="relative shrink-0" data-topbar-menu>
-        <button onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); setAppearanceOpen(false); setQuickOpen(false); }} className="topbar-icon-btn relative" title={t('Notifications')} aria-label={t('Notifications')} aria-expanded={notifOpen}>
-          <Bell className="w-4 h-4" />
-          {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 rounded-full bg-danger text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[var(--card)]">{unread}</span>}
+        <button
+          onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); setAppearanceOpen(false); setQuickOpen(false); }}
+          className="topbar-icon-btn relative"
+          title={t('Notifications')}
+          aria-label={t('Notifications')}
+          aria-expanded={notifOpen}
+        >
+          <Bell className="w-3.5 h-3.5" />
+          {unread > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 rounded-full bg-danger text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[var(--card)]">
+              {unread}
+            </span>
+          )}
         </button>
         {notifOpen && (
-          <div className="dropdown-menu right-0 w-80 p-2">
-            <div className="px-1.5 pb-2 mb-1.5 border-b border-border text-xs font-semibold flex items-center justify-between">{t('Notifications')} {isReseller && <button onClick={()=>{ setNotifOpen(false); router.push('/resellers?tab=notifications'); }} className="text-primary text-[11px]">{t('View log →')}</button>}</div>
-            {isReseller && notifications.length ? notifications.slice(0,6).map(n => (
-              <div key={n.id} className={`px-2 py-1.5 rounded-lg mb-1 ${n.is_read ? '' : 'bg-primary/5'}`}>
+          <div className="dropdown-menu right-0 w-72 p-2">
+            <div className="px-1.5 pb-1.5 mb-1.5 border-b border-border text-xs font-bold flex items-center justify-between">
+              {t('Notifications')}
+              {isReseller && (
+                <button onClick={() => { setNotifOpen(false); router.push('/resellers?tab=notifications'); }} className="text-primary text-[11px] font-semibold">
+                  {t('View log →')}
+                </button>
+              )}
+            </div>
+            {isReseller && notifications.length ? notifications.slice(0, 6).map((n) => (
+              <div key={n.id} className={`px-2 py-1.5 rounded-lg mb-1 ${n.is_read ? '' : 'bg-primary-soft'}`}>
                 <div className="text-xs font-semibold truncate">{n.title}</div>
                 <div className="text-[11px] text-muted-foreground truncate">{n.message}</div>
               </div>
-            )) : <div className="text-xs text-muted-foreground p-3 rounded-lg bg-muted/50 border border-border leading-relaxed">{t('No new alerts. Live operational alerts appear here as they are generated.')}</div>}
+            )) : (
+              <div className="text-[11.5px] text-muted-foreground p-2.5 rounded-lg bg-muted/60 border border-border leading-relaxed">
+                {t('No new alerts. Live operational alerts appear here as they are generated.')}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      <div className="relative pl-2.5 border-l border-border shrink-0" data-topbar-menu>
-        <button onClick={() => { setUserOpen(!userOpen); setRoleOpen(false); setNotifOpen(false); setAppearanceOpen(false); setQuickOpen(false); }} className="flex items-center gap-2.5 group">
+      <div className="relative pl-2 border-l border-border shrink-0" data-topbar-menu>
+        <button
+          onClick={() => { setUserOpen(!userOpen); setRoleOpen(false); setNotifOpen(false); setAppearanceOpen(false); setQuickOpen(false); }}
+          className="flex items-center gap-2 group"
+          aria-label={t('Account menu')}
+        >
           <span className="avatar avatar-primary avatar-sm">{(user.name || user.email || '?').charAt(0).toUpperCase()}</span>
-          <span className="hidden xl:flex flex-col text-left leading-tight">
-            <span className="text-[11.5px] font-bold">{user.name}</span>
-            <span className="text-[9.5px] text-muted-foreground">{user.email}</span>
-          </span>
           <ChevronDown className="w-3 h-3 text-muted-foreground hidden sm:block group-hover:text-foreground transition-colors" />
         </button>
         {userOpen && (
           <div className="dropdown-menu right-0 w-56">
-            <div className="px-2 py-1.5 border-b border-border mb-1.5">
-              <div className="text-xs font-semibold truncate">{user.name}</div>
-              <div className="text-[10px] text-muted-foreground truncate">{user.email}</div>
+            <div className="px-2 py-1.5 border-b border-border mb-1">
+              <div className="text-xs font-bold truncate">{user.name}</div>
+              <div className="text-[10.5px] text-muted-foreground truncate">{user.email}</div>
             </div>
-            <button onClick={()=>{ setUserOpen(false); router.push(isReseller ? '/resellers?tab=dashboard' : '/settings'); }} className="dropdown-item"><User className="w-4 h-4 text-muted-foreground" />{t('My profile')}</button>
-            <button onClick={()=>{ setUserOpen(false); router.push(isReseller ? '/resellers?tab=notifications' : '/settings'); }} className="dropdown-item"><SettingsIcon />{t('Settings')}</button>
+            <button onClick={() => { setUserOpen(false); router.push(isReseller ? '/resellers?tab=dashboard' : '/settings'); }} className="dropdown-item">
+              <User className="w-3.5 h-3.5 text-muted-foreground" />{t('My profile')}
+            </button>
+            <button onClick={() => { setUserOpen(false); router.push(isReseller ? '/resellers?tab=notifications' : '/settings'); }} className="dropdown-item">
+              <Settings className="w-3.5 h-3.5 text-muted-foreground" />{t('Settings')}
+            </button>
             <div className="divider my-1" />
-            <button onClick={logout} className="dropdown-item text-danger"><LogOut className="w-4 h-4" />{t('Logout')}</button>
+            <button onClick={logout} className="dropdown-item text-danger">
+              <LogOut className="w-3.5 h-3.5" />{t('Logout')}
+            </button>
           </div>
         )}
       </div>
     </header>
-  );
-}
-
-function SettingsIcon() {
-  return (
-    <svg className="w-4 h-4 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 0 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 0 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 0 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 0 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15z" />
-    </svg>
   );
 }

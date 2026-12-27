@@ -6,10 +6,10 @@ import { useT } from '@/lib/use-translation';
 import { Sun, Moon, Check, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 
 const PALETTES: { id: ThemePalette; label: string; swatch: string }[] = [
-  { id: 'emerald', label: 'Emerald', swatch: 'linear-gradient(135deg,#34d399,#059669)' },
-  { id: 'ocean', label: 'Ocean', swatch: 'linear-gradient(135deg,#60a5fa,#2563eb)' },
-  { id: 'indigo', label: 'Indigo', swatch: 'linear-gradient(135deg,#a5b4fc,#4f46e5)' },
-  { id: 'sand', label: 'Sand', swatch: 'linear-gradient(135deg,#0f766e 0 48%,#e7dcc8 48% 100%)' },
+  { id: 'emerald', label: 'Pine', swatch: 'linear-gradient(135deg,#2dd4bf,#067a57)' },
+  { id: 'ocean', label: 'Cobalt', swatch: 'linear-gradient(135deg,#60a5fa,#1d5bd6)' },
+  { id: 'indigo', label: 'Iris', swatch: 'linear-gradient(135deg,#a5b4fc,#4640cf)' },
+  { id: 'sand', label: 'Stone', swatch: 'linear-gradient(135deg,#0f766e 0 48%,#dfd8c8 48% 100%)' },
 ];
 
 export function AppearanceControls({ showSidebarOption = true }: { showSidebarOption?: boolean }) {
@@ -41,8 +41,8 @@ export function AppearanceControls({ showSidebarOption = true }: { showSidebarOp
       </div>
 
       <div className="appearance-row">
-        <div className="appearance-label">{t('Color theme')}</div>
-        <div className="appearance-palette-grid" role="group" aria-label={t('Color theme')}>
+        <div className="appearance-label">{t('Accent palette')}</div>
+        <div className="appearance-palette-grid" role="group" aria-label={t('Accent palette')}>
           {PALETTES.map((p) => (
             <button
               key={p.id}
@@ -87,7 +87,7 @@ export function AppearanceControls({ showSidebarOption = true }: { showSidebarOp
         <div className="appearance-row">
           <div className="appearance-label">{t('Sidebar')}</div>
           <button type="button" onClick={toggleSidebarCollapsed} className="btn btn-outline btn-sm w-full justify-start">
-            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4 text-primary" /> : <PanelLeftClose className="w-4 h-4 text-primary" />}
+            {sidebarCollapsed ? <PanelLeftOpen className="w-3.5 h-3.5 text-primary" /> : <PanelLeftClose className="w-3.5 h-3.5 text-primary" />}
             {sidebarCollapsed ? t('Expand sidebar') : t('Collapse sidebar')}
           </button>
         </div>

@@ -42,7 +42,6 @@ export function MobileBottomNav() {
   const compact = navs.length >= 6;
 
   const isActive = (item: NavItem) => {
-    // Portal tab items live on the same path; the ?tab query decides which is active.
     if (item.tab) return pathname === '/resellers' && activeTab === item.tab;
     return item.href === '/' ? pathname === '/' : pathname === item.href || pathname.startsWith(item.href + '/');
   };
@@ -50,22 +49,21 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-hidden={isMobileMenuOpen}
-      className={`lg:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 ${
+      className={`lg:hidden fixed bottom-0 left-0 right-0 z-40 px-2.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] pt-1 ${
         isMobileMenuOpen ? 'hidden' : ''
       }`}
     >
-      <div className="mx-auto max-w-md rounded-2xl border border-border bg-[color-mix(in_srgb,var(--card)_90%,transparent)] backdrop-blur-xl shadow-lg px-1.5 py-1.5 flex items-center justify-around">
+      <div className="mx-auto max-w-md rounded-2xl border border-border bg-[color-mix(in_srgb,var(--card)_88%,transparent)] backdrop-blur-xl shadow-lg px-1 py-1 flex items-center justify-around">
         {navs.map((item) => {
           const active = isActive(item);
           const Icon = item.icon;
-
           return (
             <Link
               key={item.name}
               href={item.href}
               className={`mobile-nav-item ${active ? 'active' : ''} ${compact ? 'px-1.5' : 'px-3'}`}
             >
-              <Icon className={`${compact ? 'w-[18px] h-[18px]' : 'w-5 h-5'} shrink-0`} />
+              <Icon className={`${compact ? 'w-[17px] h-[17px]' : 'w-[18px] h-[18px]'} shrink-0`} />
               <span className="tracking-tight leading-none whitespace-nowrap">{t(item.name)}</span>
             </Link>
           );

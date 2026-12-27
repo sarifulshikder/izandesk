@@ -1,30 +1,46 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { apiFetch, getApiBaseUrl } from '@/lib/api';
+import { getApiBaseUrl } from '@/lib/api';
 import { useT } from '@/lib/use-translation';
 import {
-  LayoutDashboard, MapPin, Boxes, Users, UserPlus, Activity, UsersRound, Truck,
-  Clock3, UserX, UserMinus, CreditCard, Receipt, Wallet, Landmark, BarChart3,
+  LayoutDashboard, MapPin, Boxes, Users, Activity,
+  CreditCard, Wallet, Landmark, BarChart3,
   ScrollText, Briefcase, Radio, Network, Shield, ShieldCheck, Wifi, Package,
-  LifeBuoy, MessageSquare, Puzzle, Smartphone, ShoppingCart, Settings, Server,
+  LifeBuoy, MessageSquare, Puzzle, Settings, Server,
   X, ChevronDown, ChevronRight, BellRing, Building2, AlertCircle, Ban, Sparkles,
-  ClipboardCheck, Globe2, Percent, Database, PanelLeftClose, PanelLeftOpen, Ticket,
-  RefreshCw,
+  Globe2, Database, PanelLeftClose, PanelLeftOpen, RefreshCw, Gauge,
 } from 'lucide-react';
 
-interface NavGroup {
-  label: string;
-  items: any[];
+interface NavLinkItem {
+  name: string;
   href: string;
   icon: any;
+  badge?: string;
+  match?: string[];
+  exact?: boolean;
 }
 
-function isItemActive(pathname: string, searchParams: URLSearchParams | null, href?: string) {
+interface NavCluster {
+  label: string;
+  items: NavLinkItem[];
+}
+
+interface ResellerGroup {
+  label: string;
+  href: string;
+  icon: any;
+  items: any[];
+}
+
+function isItemActive(pathname: string, searchParams: URLSearchParams | null, href?: string, match?: string[], exact?: boolean) {
   if (!href) return false;
+  if (match?.length) {
+    return match.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  }
   if (href.includes('?')) {
     const [p, q] = href.split('?');
     if (pathname !== p) return false;
@@ -34,32 +50,21 @@ function isItemActive(pathname: string, searchParams: URLSearchParams | null, hr
     }
     return true;
   }
-  if (href === '/subscribers' && pathname === '/subscribers') {
-    if (searchParams?.get('new') === '1' || searchParams?.get('action') === 'new' || searchParams?.get('add') === '1') return false;
-    return true;
-  }
-  // Reseller "My Portal" is only active when no portal tab is selected.
+  if (href === '/') return pathname === '/';
   if (href === '/resellers') return pathname === '/resellers' && !searchParams?.get('tab');
-  // System Update is a dedicated page under /settings; don't double-highlight Settings.
   if (href === '/settings' && pathname.startsWith('/settings/')) return false;
-  if (['/resellers', '/olts', '/routers'].includes(href) && pathname !== href) return false;
-  return pathname === href || (href !== '/' && pathname.startsWith(href + '/'));
+  if (exact) return pathname === href;
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
 
 export function Sidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { token, activeRole, user, isMobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, toggleSidebarCollapsed } = useAuth();
+  const { activeRole, user, isMobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, toggleSidebarCollapsed } = useAuth();
   const t = useT();
   const [isDesktop, setIsDesktop] = useState(false);
   const collapsed = sidebarCollapsed && isDesktop;
-  const [resellers, setResellers] = useState<any[]>([]);
-  const [olts, setOlts] = useState<any[]>([]);
-  const [routers, setRouters] = useState<any[]>([]);
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Dashboard: true });
-  const [openSub, setOpenSub] = useState<Record<string, boolean>>({
-    'Payment Gateways': true, 'All Resellers': true, 'FTTH & OLTs': true, 'Network & Routers': true,
-  });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ 'Reseller Portal': true });
   const isReseller = user?.role === 'RESELLER';
   const [apiStatus, setApiStatus] = useState<'checking' | 'ok' | 'down'>('checking');
 
@@ -81,80 +86,24 @@ export function Sidebar() {
       } catch { if (alive) setApiStatus('down'); }
     };
     void probe();
-    const t = setInterval(probe, 30000);
-    return () => { alive = false; clearInterval(t); };
+    const timer = setInterval(probe, 30000);
+    return () => { alive = false; clearInterval(timer); };
   }, []);
 
-  const loadResellers = useCallback(async () => {
-    if (!token) return;
-    try { setResellers((await apiFetch<any>('/api/resellers', {}, token)).data || []); } catch { setResellers([]); }
-  }, [token]);
-  const loadOlts = useCallback(async () => {
-    if (!token) return;
-    try { setOlts((await apiFetch<any>('/api/olt/olts', {}, token)).data || []); } catch { setOlts([]); }
-  }, [token]);
-  const loadRouters = useCallback(async () => {
-    if (!token) return;
-    try { setRouters((await apiFetch<any>('/api/network/routers', {}, token)).data || []); } catch { setRouters([]); }
-  }, [token]);
-
-  // Admin-only lookups — resellers have no use for (or access to) the router/OLT lists.
-  useEffect(() => { if (!isReseller) { loadResellers(); loadOlts(); loadRouters(); } }, [loadResellers, loadOlts, loadRouters, pathname, isReseller]);
-
   useEffect(() => {
+    if (!isReseller) return;
     const resellerTab = searchParams?.get('tab') || '';
-    let activeGroup = 'Dashboard';
-
-    if (isReseller) {
-      if (pathname.startsWith('/tickets')) activeGroup = 'Support & AI';
-      else if (pathname.startsWith('/ai-')) activeGroup = 'AI Copilot';
-      else if (pathname.startsWith('/resellers/wallet') || ['balance', 'sharing', 'billing', 'invoice-payments', 'online-payments'].includes(resellerTab)) activeGroup = 'Partner Finance';
-      else if (pathname.startsWith('/resellers/renew') || ['branches', 'radius-log', 'login-log', 'complaints', 'parental'].includes(resellerTab)) activeGroup = 'Partner Operations';
-      else activeGroup = 'Reseller Portal';
-    } else if (
-      pathname.startsWith('/subscribers') || pathname.startsWith('/clients') ||
-      pathname.startsWith('/kyc-review') || pathname.startsWith('/leads') ||
-      pathname.startsWith('/installation-orders')
-    ) activeGroup = 'Clients';
-    else if (
-      pathname.startsWith('/billing') || pathname.startsWith('/payments') ||
-      pathname.startsWith('/collections') || pathname.startsWith('/due-report')
-    ) activeGroup = 'Billing';
-    else if (pathname.startsWith('/resellers')) activeGroup = 'Resellers';
-    else if (
-      pathname.startsWith('/routers') || pathname.startsWith('/olts') ||
-      pathname.startsWith('/bandwidth') || pathname.startsWith('/radius') ||
-      pathname.startsWith('/wireguard') || pathname.startsWith('/acs') ||
-      pathname.startsWith('/ipam') || pathname.startsWith('/walled-garden') ||
-      pathname.startsWith('/bw')
-    ) activeGroup = 'Network';
-    else if (pathname.startsWith('/hotspot')) activeGroup = 'Hotspot';
-    else if (
-      pathname.startsWith('/tickets') || pathname.startsWith('/messaging') ||
-      pathname.startsWith('/portal') || pathname.startsWith('/ai-')
-    ) activeGroup = 'Support & AI';
-    else if (
-      pathname.startsWith('/finance') || pathname.startsWith('/hr') ||
-      pathname.startsWith('/procurement') || pathname.startsWith('/reports') ||
-      pathname.startsWith('/audit') || pathname.startsWith('/gis') ||
-      pathname.startsWith('/inventory') || pathname.startsWith('/accounts') ||
-      pathname.startsWith('/client-locations')
-    ) activeGroup = 'Finance & Ops';
-    else if (
-      pathname.startsWith('/plugins') || pathname.startsWith('/settings') ||
-      pathname.startsWith('/system') || pathname.startsWith('/migration')
-    ) activeGroup = 'Administration';
+    let activeGroup = 'Reseller Portal';
+    if (pathname.startsWith('/tickets')) activeGroup = 'Support';
+    else if (pathname.startsWith('/ai-')) activeGroup = 'AI Copilot';
+    else if (pathname.startsWith('/resellers/wallet') || ['balance', 'sharing', 'billing', 'invoice-payments', 'online-payments'].includes(resellerTab)) activeGroup = 'Partner Finance';
+    else if (pathname.startsWith('/resellers/renew') || ['branches', 'radius-log', 'login-log', 'complaints', 'parental'].includes(resellerTab)) activeGroup = 'Partner Operations';
 
     setOpenGroups((current) => {
       const next = Object.fromEntries(Object.keys(current).map((label) => [label, false]));
       next[activeGroup] = true;
       return next;
     });
-
-    if (pathname.startsWith('/resellers') && !isReseller) setOpenSub((current) => ({ ...current, 'All Resellers': true }));
-    if (pathname.startsWith('/routers')) setOpenSub((current) => ({ ...current, 'Network & Routers': true }));
-    if (pathname.startsWith('/olts')) setOpenSub((current) => ({ ...current, 'FTTH & OLTs': true }));
-    if (pathname.startsWith('/plugins')) setOpenSub((current) => ({ ...current, 'Payment Gateways': true }));
   }, [pathname, searchParams, isReseller]);
 
   if (!user || !activeRole) return null;
@@ -164,10 +113,73 @@ export function Sidebar() {
     next[label] = !current[label];
     return next;
   });
-  const toggleSub = (label: string) => setOpenSub(s => ({ ...s, [label]: !s[label] }));
 
-  // Resellers only see their own portal, wallet/renew actions and their tickets.
-  const resellerGroups: NavGroup[] = [
+  const hotspotAllowed = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role || ''));
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+
+  const staffClusters: NavCluster[] = [
+    {
+      label: 'Command',
+      items: [
+        { name: 'Overview', href: '/', icon: LayoutDashboard, exact: true },
+        { name: 'AI Copilot', href: '/ai-assistant', icon: Sparkles, badge: 'AI', match: ['/ai-assistant', '/ai-settings'] },
+      ],
+    },
+    {
+      label: 'Commercial',
+      items: [
+        {
+          name: 'Subscribers',
+          href: '/subscribers',
+          icon: Users,
+          match: ['/subscribers', '/clients', '/kyc-review', '/leads', '/installation-orders'],
+        },
+        {
+          name: 'Billing & Dues',
+          href: '/billing',
+          icon: CreditCard,
+          match: ['/billing', '/payments', '/collections', '/due-report'],
+        },
+        { name: 'Resellers', href: '/resellers', icon: Briefcase, match: ['/resellers'] },
+      ],
+    },
+    {
+      label: 'Infrastructure',
+      items: [
+        { name: 'Routers & Edge', href: '/routers', icon: Network, match: ['/routers', '/walled-garden'] },
+        { name: 'FTTH & OLTs', href: '/olts', icon: Package, match: ['/olts'] },
+        { name: 'Bandwidth & QoS', href: '/bandwidth', icon: Gauge, match: ['/bandwidth', '/bw'] },
+        { name: 'IPAM', href: '/ipam', icon: Globe2 },
+        { name: 'RADIUS & AAA', href: '/radius', icon: ShieldCheck },
+        { name: 'WireGuard', href: '/wireguard', icon: Shield, badge: 'WG' },
+        { name: 'ACS / TR-069', href: '/acs', icon: Wifi },
+        ...(hotspotAllowed ? [{ name: 'Hotspot', href: '/hotspot', icon: Radio, match: ['/hotspot'] }] : []),
+      ],
+    },
+    {
+      label: 'Operations',
+      items: [
+        { name: 'Tickets & CRM', href: '/tickets', icon: LifeBuoy },
+        { name: 'Messaging', href: '/messaging', icon: MessageSquare },
+        { name: 'Fiber GIS', href: '/gis', icon: MapPin, badge: 'GIS' },
+        { name: 'Inventory', href: '/inventory', icon: Boxes },
+        { name: 'Finance', href: '/finance', icon: Landmark, match: ['/finance', '/accounts', '/procurement'] },
+        { name: 'Reports', href: '/reports', icon: BarChart3, match: ['/reports', '/hr', '/audit'] },
+      ],
+    },
+    {
+      label: 'Platform',
+      items: [
+        { name: 'Plugins', href: '/plugins', icon: Puzzle, match: ['/plugins'] },
+        { name: 'Migration', href: '/migration', icon: Database },
+        { name: 'System Health', href: '/system/health', icon: Server, match: ['/system'] },
+        ...(isSuperAdmin ? [{ name: 'Updates', href: '/settings/update', icon: RefreshCw }] : []),
+        { name: 'Settings', href: '/settings', icon: Settings, exact: true },
+      ],
+    },
+  ];
+
+  const resellerGroups: ResellerGroup[] = [
     {
       label: 'Reseller Portal',
       href: '/resellers',
@@ -208,186 +220,18 @@ export function Sidebar() {
       ],
     },
     {
-      label: 'Support & AI',
+      label: 'Support',
       href: '/tickets',
       icon: LifeBuoy,
-      items: [
-        { name: 'My Tickets', href: '/tickets', icon: LifeBuoy },
-      ],
+      items: [{ name: 'My Tickets', href: '/tickets', icon: LifeBuoy }],
     },
     {
       label: 'AI Copilot',
       href: '/ai-assistant',
       icon: Sparkles,
-      items: [
-        { name: 'AI Copilot', href: '/ai-assistant', icon: Sparkles, badge: 'AI' },
-      ],
+      items: [{ name: 'AI Copilot', href: '/ai-assistant', icon: Sparkles, badge: 'AI' }],
     },
   ];
-
-  const sidebarGroups: NavGroup[] = [
-    {
-      label: 'Dashboard',
-      href: '/',
-      icon: LayoutDashboard,
-      items: [
-        { name: 'Overview', href: '/', icon: LayoutDashboard },
-      ],
-    },
-    {
-      label: 'Clients',
-      href: '/subscribers',
-      icon: Users,
-      items: [
-        { name: 'All Subscribers', href: '/subscribers', icon: Users, badge: 'All' },
-        { name: 'KYC Review Queue', href: '/kyc-review', icon: ClipboardCheck, badge: 'KYC' },
-        { name: 'Add Subscriber', href: '/subscribers?new=1', icon: UserPlus },
-        { name: 'Live Sessions', href: '/subscribers/live', icon: Activity, badge: 'Live' },
-        { name: 'Zone Health', href: '/subscribers/zones', icon: MapPin, badge: 'Zones' },
-        { name: 'Leads Pipeline', href: '/leads', icon: UsersRound },
-        { name: 'Installation Orders', href: '/installation-orders', icon: Truck },
-        { name: 'Expired Validity', href: '/subscribers?validity_expired=1', icon: Clock3 },
-        { name: 'Suspended', href: '/subscribers?status=SUSPENDED', icon: UserX },
-        { name: 'Pending / Inactive', href: '/subscribers?status=PENDING', icon: UserMinus },
-        { name: 'Clients', href: '/clients', icon: UsersRound },
-      ],
-    },
-    {
-      label: 'Billing',
-      href: '/billing',
-      icon: CreditCard,
-      items: [
-        { name: 'Billing & Invoices', href: '/billing', icon: CreditCard },
-        { name: 'All Bills', href: '/billing/all', icon: Receipt },
-        { name: 'Invoices', href: '/billing/invoices', icon: Receipt },
-        { name: 'Payments', href: '/billing/payments', icon: Wallet },
-        { name: 'Collections', href: '/collections', icon: Landmark },
-        { name: 'Due Report', href: '/due-report', icon: BarChart3 },
-        { name: 'Monthly Generate', href: '/billing/monthly-generate', icon: Receipt },
-        { name: 'Adjust Bill', href: '/billing/adjust-bill', icon: CreditCard },
-        { name: 'Auto Suspend', href: '/billing/auto-suspend', icon: UserX },
-        { name: 'MFS Reconciliation', href: '/billing/mfs', icon: Smartphone, badge: 'MFS' },
-        { name: 'Tax & VAT Profiles', href: '/billing/tax-profiles', icon: Percent },
-      ],
-    },
-    {
-      label: 'Resellers',
-      href: '/resellers',
-      icon: Briefcase,
-      items: [
-        {
-          name: 'All Resellers', icon: Briefcase,
-          children: [
-            { name: 'Overview', href: '/resellers' },
-            ...resellers.map((r: any) => ({ name: r.name, href: `/resellers/${r.id}` })),
-          ],
-        },
-        { name: 'Add Reseller', href: '/resellers/add', icon: UserPlus },
-        { name: 'Wallet & Recharge', href: '/resellers/wallet', icon: Wallet },
-        { name: 'Renew Subscriber', href: '/resellers/renew', icon: CreditCard },
-      ],
-    },
-    {
-      label: 'Network',
-      href: '/routers',
-      icon: Network,
-      items: [
-        { name: 'Bandwidth & QoS', href: '/bandwidth', icon: Radio },
-        { name: 'BW & Upstream', href: '/bw', icon: Globe2, badge: 'BW' },
-        { name: 'IP Address Management', href: '/ipam', icon: Globe2, badge: 'IPAM' },
-        { name: 'RADIUS & AAA', href: '/radius', icon: ShieldCheck },
-        { name: 'WireGuard Overlay', href: '/wireguard', icon: Shield, badge: 'WG' },
-        { name: 'ACS / TR-069', href: '/acs', icon: Wifi, badge: 'CWMP' },
-        {
-          name: 'FTTH & OLTs', icon: Package,
-          children: [
-            { name: 'Overview', href: '/olts' },
-            ...olts.map((o: any) => ({ name: o.name || o.host || 'OLT', href: `/olts/${o.id}` })),
-          ],
-        },
-        { name: 'Walled Garden', href: '/walled-garden', icon: Shield },
-        {
-          name: 'Network & Routers', icon: Network,
-          children: [
-            { name: 'Overview', href: '/routers' },
-            ...routers.map((r: any) => ({ name: r.name || r.host || 'Router', href: `/routers/${r.id}` })),
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Hotspot',
-      href: '/hotspot',
-      icon: Radio,
-      items: [
-        { name: 'Overview', href: '/hotspot', icon: LayoutDashboard },
-        { name: 'Live Sessions', href: '/hotspot/live', icon: Activity },
-        { name: 'Subscriptions (Legacy)', href: '/hotspot/subscriptions', icon: Database },
-        { name: 'Vouchers', href: '/hotspot/vouchers', icon: Ticket },
-        { name: 'Online Purchases', href: '/hotspot/purchases', icon: CreditCard },
-        { name: 'Portal Users', href: '/hotspot/portal-users', icon: Smartphone },
-        { name: 'Packages', href: '/hotspot/packages', icon: Package },
-        { name: 'Servers & Profiles', href: '/hotspot/servers', icon: Server },
-        { name: 'Portal & Template', href: '/hotspot/portal', icon: Settings },
-      ],
-    },
-    {
-      label: 'Support',
-      href: '/tickets',
-      icon: LifeBuoy,
-      items: [
-        { name: 'CRM & Tickets', href: '/tickets', icon: LifeBuoy },
-        { name: 'Omnichannel SMS', href: '/messaging', icon: MessageSquare },
-        { name: 'Customer Portal', href: '/portal', icon: Users, badge: 'PWA' },
-        { name: 'AI Copilot', href: '/ai-assistant', icon: Sparkles, badge: 'AI' },
-        { name: 'AI Copilot Settings', href: '/ai-settings', icon: Settings },
-      ],
-    },
-    {
-      label: 'Finance & Ops',
-      href: '/finance',
-      icon: Landmark,
-      items: [
-        { name: 'Finance & Accounts', href: '/finance', icon: Landmark },
-        { name: 'Reports & Analytics', href: '/reports', icon: BarChart3 },
-        { name: 'HR & Payroll', href: '/hr', icon: UsersRound },
-        { name: 'Procurement & Assets', href: '/procurement', icon: ShoppingCart },
-        { name: 'Audit & Field Ops', href: '/audit', icon: ScrollText },
-        { name: 'Fiber GIS Map', href: '/gis', icon: MapPin, badge: 'GIS' },
-        { name: 'Inventory & Serials', href: '/inventory', icon: Boxes },
-        { name: 'Accounts', href: '/accounts', icon: Wallet },
-      ],
-    },
-    {
-      label: 'Administration',
-      href: '/system/health',
-      icon: Settings,
-      items: [
-        { name: 'System Health & Backup', href: '/system/health', icon: Server },
-        ...(user?.role === 'SUPER_ADMIN'
-          ? [{ name: 'System Update', href: '/settings/update', icon: RefreshCw }]
-          : []),
-        { name: 'Settings & Security', href: '/settings', icon: Settings },
-        { name: 'Data Migration', href: '/migration', icon: Database },
-        { name: 'Plugin Manager', href: '/plugins', icon: Puzzle },
-        {
-          name: 'Payment Gateways', icon: Wallet,
-          children: [
-            { name: 'bKash', href: '/plugins/payment-gateways/bkash' },
-            { name: 'Nagad', href: '/plugins/payment-gateways/nagad' },
-            { name: 'Rocket', href: '/plugins/payment-gateways/rocket' },
-            { name: 'Stripe', href: '/plugins/payment-gateways/stripe' },
-            { name: 'PayPal', href: '/plugins/payment-gateways/paypal' },
-          ],
-        },
-        { name: 'SMS Gateways', href: '/plugins?category=SMS_GATEWAY', icon: Smartphone },
-      ],
-    },
-  ];
-
-  // Hotspot management is staff-only (matches API ADMIN_ROLES).
-  const hotspotAllowed = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(String(user?.role || ''));
-  const groups = (isReseller ? resellerGroups : sidebarGroups).filter((g) => g.label !== 'Hotspot' || hotspotAllowed);
 
   return (
     <>
@@ -406,112 +250,122 @@ export function Sidebar() {
             <img src="/izan-logo.svg" alt="Izan" className="brand-mark" />
             <span className="brand-text leading-none min-w-0">
               <span className="brand-name">Izan<em>Desk</em></span>
-              <span className="brand-sub">{t('ISP Operations Suite')}</span>
+              <span className="brand-sub">{t('ISP Control Plane')}</span>
             </span>
           </Link>
-          <button onClick={() => setMobileMenuOpen(false)} className="w-8 h-8 rounded-lg text-[var(--rail-muted)] hover:text-[var(--rail-hover-text)] hover:bg-[var(--rail-hover)] lg:hidden flex items-center justify-center" aria-label="Close menu"><X className="w-4 h-4" /></button>
+          <button
+            onClick={() => setMobileMenuOpen(false)}
+            className="w-7 h-7 rounded-md text-[var(--rail-muted)] hover:text-[var(--rail-hover-text)] hover:bg-[var(--rail-hover)] lg:hidden flex items-center justify-center"
+            aria-label="Close menu"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        <div className="sidebar-scroll">
-          {groups.map((group) => {
-            const GroupIcon = group.icon;
-            const groupActive = group.items.some((item: any) => item.children?.length
-              ? item.children.some((child: any) => isItemActive(pathname, searchParams, child.href))
-              : isItemActive(pathname, searchParams, item.href));
-            return (
-              <div key={group.label} className="sidebar-section">
-                {collapsed ? (
-                  <Link
-                    href={group.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`sidebar-link ${groupActive ? 'active' : ''}`}
-                    title={t(group.label)}
-                    aria-label={t(group.label)}
-                  >
-                    <span><GroupIcon className="w-4 h-4" /></span>
-                  </Link>
-                ) : !isReseller ? (
-                  <Link
-                    href={group.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`sidebar-section-title ${groupActive ? 'active' : ''}`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <GroupIcon className="w-3.5 h-3.5" />
-                      {t(group.label)}
-                    </span>
-                  </Link>
-                ) : (
-                  <>
-                    <button onClick={() => toggleGroup(group.label)} className="sidebar-section-title">
-                      <span>{t(group.label)}</span>
-                      {openGroups[group.label] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                    </button>
-                    {openGroups[group.label] && (
-                      <div>
-                        {group.items.map((item: any) => {
-                          if (item.children?.length) {
-                            const subActive = item.children.some((c: any) => isItemActive(pathname, searchParams, c.href));
-                            const isOpen = !!openSub[item.name];
-                            return (
-                              <div key={item.name}>
-                                <button onClick={() => toggleSub(item.name)} className={`sidebar-link ${subActive && !isOpen ? 'active' : ''}`}>
-                                  <span>{item.icon && <item.icon className="w-4 h-4" />}{t(item.name)}</span>
-                                  {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                                </button>
-                                {isOpen && (
-                                  <div className="border-l border-border ml-4">
-                                    {item.children.map((c: any) => {
-                                      const active = isItemActive(pathname, searchParams, c.href);
-                                      return (
-                                        <Link key={`${item.name}-${c.href}-${c.name}`} href={c.href} onClick={() => setMobileMenuOpen(false)} className={`sidebar-sublink ${active ? 'active' : ''}`}>
-                                          <span className="truncate">{t(c.name)}</span>
-                                        </Link>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          }
-                          const active = isItemActive(pathname, searchParams, item.href);
-                          const Icon = item.icon;
-                          return (
-                            <Link
-                              key={item.name}
-                              href={item.href!}
-                              onClick={() => setMobileMenuOpen(false)}
-                              className={`sidebar-link ${active ? 'active' : ''}`}
-                            >
-                              <span>{Icon && <Icon className="w-4 h-4" />}<span className="truncate sidebar-label">{t(item.name)}</span></span>
-                              {item.badge && <span className="sidebar-badge">{item.badge}</span>}
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </>
-                )}
+        <nav className="sidebar-scroll" aria-label={t('Primary navigation')}>
+          {!isReseller ? (
+            staffClusters.map((cluster) => (
+              <div key={cluster.label} className="sidebar-cluster">
+                <div className="sidebar-cluster-label">{t(cluster.label)}</div>
+                <div className="space-y-px">
+                  {cluster.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = isItemActive(pathname, searchParams, item.href, item.match, item.exact);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={`sidebar-link ${active ? 'active' : ''}`}
+                        title={collapsed ? t(item.name) : undefined}
+                        aria-label={collapsed ? t(item.name) : undefined}
+                        aria-current={active ? 'page' : undefined}
+                      >
+                        <span className="truncate">
+                          <Icon />
+                          <span className="truncate sidebar-label">{t(item.name)}</span>
+                        </span>
+                        {item.badge && <span className="sidebar-badge">{item.badge}</span>}
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
-            );
-          })}
-        </div>
+            ))
+          ) : (
+            resellerGroups.map((group) => {
+              const GroupIcon = group.icon;
+              const groupActive = group.items.some((item: any) => isItemActive(pathname, searchParams, item.href));
+              return (
+                <div key={group.label} className="sidebar-cluster">
+                  {collapsed ? (
+                    <Link
+                      href={group.href}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`sidebar-link ${groupActive ? 'active' : ''}`}
+                      title={t(group.label)}
+                      aria-label={t(group.label)}
+                    >
+                      <span><GroupIcon /></span>
+                    </Link>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup(group.label)}
+                        className={`sidebar-section-title ${groupActive && !openGroups[group.label] ? 'active' : ''}`}
+                      >
+                        <span className="flex items-center gap-2"><GroupIcon className="w-3.5 h-3.5" />{t(group.label)}</span>
+                        {openGroups[group.label] ? <ChevronDown className="w-3 h-3 sidebar-caret" /> : <ChevronRight className="w-3 h-3 sidebar-caret" />}
+                      </button>
+                      {openGroups[group.label] && (
+                        <div className="sidebar-sub-tree !ml-2 !pl-2 mt-1">
+                          {group.items.map((item: any) => {
+                            const active = isItemActive(pathname, searchParams, item.href);
+                            const Icon = item.icon;
+                            return (
+                              <Link
+                                key={item.name}
+                                href={item.href}
+                                onClick={() => setMobileMenuOpen(false)}
+                                className={`sidebar-link ${active ? 'active' : ''}`}
+                              >
+                                <span className="truncate">
+                                  {Icon && <Icon />}
+                                  <span className="truncate sidebar-label">{t(item.name)}</span>
+                                </span>
+                                {item.badge && <span className="sidebar-badge">{item.badge}</span>}
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </nav>
 
         <div className="sidebar-footer">
           <div className="sidebar-meta">
             <div className="rail-status">
               <span className="flex items-center gap-1.5 text-[var(--rail-muted)]">
-                <span className={`status-dot ${apiStatus === 'ok' ? 'online' : apiStatus === 'down' ? 'danger' : ''}`} /> {t('System status')}
+                <span className={`status-dot ${apiStatus === 'ok' ? 'online' : apiStatus === 'down' ? 'danger' : ''}`} />
+                {t('API')}
               </span>
-              <span className="font-semibold text-[var(--rail-active-text)]">{apiStatus === 'ok' ? t('Operational') : apiStatus === 'down' ? t('API unreachable') : t('Checking…')}</span>
+              <span className={`font-mono text-[10px] font-bold ${apiStatus === 'ok' ? 'text-[var(--rail-active-text)]' : apiStatus === 'down' ? 'text-danger' : 'text-[var(--rail-muted)]'}`}>
+                {apiStatus === 'ok' ? t('ONLINE') : apiStatus === 'down' ? t('OFFLINE') : '…'}
+              </span>
             </div>
-            <div className="flex items-center gap-2 mt-2.5 px-0.5">
-              <span className="w-6 h-6 rounded-full bg-[var(--rail-chip-bg)] border border-[var(--rail-chip-border)] text-[var(--rail-text)] text-[10px] font-bold flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2 mt-2 px-0.5">
+              <span className="avatar avatar-sm avatar-primary shrink-0">
                 {(user.name || user.email || '?').charAt(0).toUpperCase()}
               </span>
               <div className="min-w-0 leading-tight">
-                <div className="text-[10px] text-[var(--rail-muted)]">{t('Signed in as')}</div>
-                <div className="text-[11px] font-semibold text-[var(--rail-text-strong)] truncate">{user.name}</div>
+                <div className="text-[11.5px] font-bold text-[var(--rail-text-strong)] truncate">{user.name}</div>
+                <div className="text-[9.5px] font-mono text-[var(--rail-muted)] truncate uppercase">{String(activeRole).replace(/_/g, ' ')}</div>
               </div>
             </div>
           </div>
@@ -524,12 +378,18 @@ export function Sidebar() {
             aria-expanded={!sidebarCollapsed}
           >
             {sidebarCollapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
-            <span className="sidebar-collapse-label">{sidebarCollapsed ? t('Expand sidebar') : t('Collapse sidebar')}</span>
+            <span className="sidebar-collapse-label">{sidebarCollapsed ? t('Expand') : t('Collapse')}</span>
           </button>
         </div>
       </aside>
 
-      {isMobileMenuOpen && <div className="fixed inset-0 z-30 bg-[var(--overlay)] lg:hidden" onClick={() => setMobileMenuOpen(false)} aria-hidden="true" />}
+      {isMobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-[var(--overlay)] backdrop-blur-[2px] lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
     </>
   );
 }
