@@ -722,6 +722,27 @@ router.get('/addresses/:id/history', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: r.rows });
 }));
 
+router.get('/subscriber/:id', asyncHandler(async (req, res) => {
+  if (!guardRead(req, res)) return;
+  const r = await pool.query(`SELECT a.*, p.name as pool_name, p.cidr, p.pool_type FROM ip_addresses a JOIN ip_pools p ON p.id=a.pool_id WHERE a.subscriber_id=$1 ORDER BY a.updated_at DESC LIMIT 20`, [req.params.id]);
+  res.json({ ok: true, data: r.rows });
+}));
+
+router.post('/subscriber/:id/release', asyncHandler(async (req, res) => {
+  if (!guardWrite(req, res)) return;
+  const rows = (await pool.query(`SELECT * FROM ip_addresses WHERE subscriber_id=$1 AND status='ALLOCATED'`, [req.params.id])).rows;
+  let released = 0;
+  for (const addr of rows) {
+    await pool.query(`UPDATE ip_addresses SET status='FREE', subscriber_id=NULL, released_at=now(), updated_at=now() WHERE id=$1`, [addr.id]);
+    if (net.isIPv6(addr.ip)) await pool.query(`UPDATE subscribers SET ipv6_address=NULL, updated_at=now() WHERE id=$1 AND ipv6_address=$2`, [req.params.id, addr.ip]);
+    else await pool.query(`UPDATE subscribers SET ip_address=NULL, updated_at=now() WHERE id=$1 AND ip_address=$2`, [req.params.id, addr.ip]);
+    await ipamEvent({ pool_id: addr.pool_id, address_id: addr.id, ip: addr.ip, action: 'RELEASE', req, details: { subscriber_id: req.params.id } });
+    released++;
+  }
+  if (released) await resyncSubscriberIp(String(req.params.id));
+  res.json({ ok: true, released });
+}));
+
 router.get('/export.csv', asyncHandler(async (req, res) => {
   if (!guardRead(req, res)) return;
   const r = await pool.query(`
@@ -953,6 +974,7 @@ router.post('/sync-mikrotik', asyncHandler(async (req, res) => {
   const activeByIp = new Map<string, any>();
   for (const s of sessions) { const ip = String(s.address || '').trim(); if (ip) activeByIp.set(ip, s); }
 
+  const seenUsedKeys = new Set<string>(); // pool_id|ip
   // mark used dynamic addresses
   for (const u of used) {
     const ip = String(u.address || '').trim();
@@ -969,7 +991,8 @@ router.post('/sync-mikrotik', asyncHandler(async (req, res) => {
     if (!targetPool) continue;
     const existing = (await pool.query('SELECT * FROM ip_addresses WHERE pool_id=$1 AND ip=$2', [targetPool.id, ip])).rows[0];
     const sess = activeByIp.get(ip);
-    const owner = String(u.owner || '');
+    const owner = String((u as any).owner || '');
+    seenUsedKeys.add(`${targetPool.id}|${ip}`);
     if (existing) {
       if (['ALLOCATED', 'RESERVED', 'BLOCKED'].includes(String(existing.status))) {
         if (!dryRun) await pool.query(`UPDATE ip_addresses SET last_seen_at=now(), last_seen_source=$2, hostname=COALESCE($3,hostname), updated_at=now() WHERE id=$1`, [existing.id, sess ? 'ACTIVE_SESSION' : 'POOL_USED', owner || null]).catch(()=>{});
@@ -982,6 +1005,20 @@ router.post('/sync-mikrotik', asyncHandler(async (req, res) => {
       if (!dryRun) await pool.query(`INSERT INTO ip_addresses(pool_id,ip,status,source,last_seen_at,last_seen_source,hostname,note) VALUES($1,$2,'IN_USE_DYNAMIC','MIKROTIK_SYNC',now(),$3,$4,$5) ON CONFLICT (pool_id,ip) DO NOTHING`,
         [targetPool.id, ip, sess ? 'ACTIVE_SESSION' : 'POOL_USED', owner || null, owner ? `Used by ${owner}` : null]).catch(()=>{});
       report.addresses_marked_used++;
+    }
+  }
+
+  if (!dryRun) {
+    const routerPoolIds = allPools.filter((p:any)=>String(p.router_id)===String(routerRow.id)).map((p:any)=>p.id);
+    if (routerPoolIds.length) {
+      const stale = (await pool.query(`SELECT id,pool_id,ip FROM ip_addresses WHERE pool_id = ANY($1::uuid[]) AND status='IN_USE_DYNAMIC'`, [routerPoolIds])).rows;
+      let cleared=0;
+      for (const row of stale) {
+        if (seenUsedKeys.has(`${row.pool_id}|${row.ip}`)) continue;
+        await pool.query(`UPDATE ip_addresses SET status='FREE', last_seen_source='SYNC_CLEARED', updated_at=now() WHERE id=$1 AND status='IN_USE_DYNAMIC'`, [row.id]).catch(()=>{});
+        cleared++;
+      }
+      report.stale_dynamic_cleared = cleared;
     }
   }
 

@@ -40,6 +40,7 @@ export default function Subscriber360Page() {
   const [routerStateBusy, setRouterStateBusy] = useState(false);
   const [fixBusy, setFixBusy] = useState(false);
   const [ipamPools, setIpamPools] = useState<any[]>([]);
+  const [ipamRows, setIpamRows] = useState<any[]>([]);
   const [ipamBusy, setIpamBusy] = useState(false);
   const [ipamAssign, setIpamAssign] = useState({ pool_id: '', ip: '' });
   const [loading, setLoading] = useState(true);
@@ -102,7 +103,7 @@ export default function Subscriber360Page() {
     finally { setLoading(false); }
   }, [token, id]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void loadIpamPools(); }, [token]);
+  useEffect(() => { void loadIpamPools(); }, [token, id]);
   useEffect(() => {
     if (!d?.id) return;
     if (String(d.connection_type || '').toUpperCase() !== 'PPPOE') return;
@@ -114,6 +115,19 @@ export default function Subscriber360Page() {
   const loadIpamPools = async () => {
     if (!token) return;
     try { const r = await apiFetch<any>('/api/ipam/pools', {}, token); setIpamPools(r.data || []); } catch {}
+    if (id) { try { const r = await apiFetch<any>(`/api/ipam/subscriber/${id}`, {}, token); setIpamRows(r.data || []); } catch {} }
+  };
+
+  const releaseIpamIp = async () => {
+    if (!token || !id) return;
+    if (!confirm('Release allocated IPAM/static IP for this subscriber?')) return;
+    setIpamBusy(true); setErr(null); setRechargeMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/ipam/subscriber/${id}/release`, { method:'POST', body: JSON.stringify({}) }, token);
+      setRechargeMsg(`Released ${r?.released || 0} IPAM allocation(s).`);
+      await load(); await loadIpamPools(); await loadRouterState();
+    } catch(e:any){ setErr(e?.message || 'Release failed'); }
+    finally { setIpamBusy(false); }
   };
 
   const allocateIpamIp = async () => {
@@ -329,17 +343,19 @@ export default function Subscriber360Page() {
         </div>
         <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Wifi className="w-4 h-4 text-primary"/>IPAM / Static IP</h2>
           <KV k="Current IP" v={<span className="font-mono text-xs">{d.ip_address || liveIp || '-'}</span>} />
+          {ipamRows.length > 0 && <div className="mt-2 space-y-1">{ipamRows.slice(0,3).map((r:any)=><div key={r.id} className="text-[11px] flex justify-between gap-2"><span className="font-mono">{r.ip}</span><span className="text-muted-foreground">{r.status} · {r.pool_name}</span></div>)}</div>}
           <div className="mt-2 space-y-2">
             <select className="form-control text-xs" value={ipamAssign.pool_id} onChange={e=>setIpamAssign(s=>({...s,pool_id:e.target.value}))}>
               <option value="">Auto pool</option>
               {ipamPools.map((p:any)=><option key={p.id} value={p.id}>{p.name} ({p.cidr})</option>)}
             </select>
             <input className="form-control font-mono text-xs" placeholder="Specific IP (optional)" value={ipamAssign.ip} onChange={e=>setIpamAssign(s=>({...s,ip:e.target.value}))} />
-            <div className="flex gap-2">
+            <div className="flex gap-2 flex-wrap">
               <button onClick={allocateIpamIp} disabled={ipamBusy || !canRechargeAdmin} className="btn btn-outline btn-sm">{ipamBusy ? 'Assigning...' : 'Assign IP'}</button>
+              <button onClick={releaseIpamIp} disabled={ipamBusy || !canRechargeAdmin} className="btn btn-outline btn-sm">Release IP</button>
               <Link href="/ipam" className="btn btn-ghost btn-sm">Open IPAM</Link>
             </div>
-            <div className="text-[10px] text-muted-foreground">Assign writes subscriber IP + IPAM allocation and syncs MikroTik PPP secret (ROUTER mode).</div>
+            <div className="text-[10px] text-muted-foreground">Assign/release updates subscriber IP + IPAM allocation and syncs MikroTik PPP secret (ROUTER mode).</div>
           </div>
         </div>
         <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Package className="w-4 h-4 text-primary"/>Equipment ({equipment.length})</h2>
