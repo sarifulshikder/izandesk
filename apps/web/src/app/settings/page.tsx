@@ -8,9 +8,11 @@ import { SecurityAdmin } from '@/components/settings/security-admin';
 import { StaffAdmin } from '@/components/settings/staff-admin';
 import { AppearanceControls } from '@/components/settings/appearance-controls';
 import { CardSkeleton } from '@/components/ui/state-panels';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { useToast } from '@/components/ui/toast';
 import {
   Settings as SettingsIcon, Shield, Bell, Palette, Receipt, Network as NetworkIcon,
-  Save, RotateCcw, KeyRound, Send, AlertTriangle, CheckCircle2, Building2, Bot, ClipboardCheck, Users,
+  Save, RotateCcw, KeyRound, Send, AlertTriangle, CheckCircle2, Building2, Bot, ClipboardCheck, Users, Search,
 } from 'lucide-react';
 
 type Field = {
@@ -39,6 +41,9 @@ export default function SettingsPage() {
   const [pwErr, setPwErr] = useState<string | null>(null);
   const [smtpMsg, setSmtpMsg] = useState<string | null>(null);
   const [smtpTestTo, setSmtpTestTo] = useState('');
+  const [search, setSearch] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const toast = useToast();
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -57,7 +62,12 @@ export default function SettingsPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const fields = useMemo(() => (schema?.fields || []).filter((f) => f.category === tab), [schema, tab]);
+  const allCategoryFields = useMemo(() => (schema?.fields || []).filter((f) => f.category === tab), [schema, tab]);
+  const fields = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return allCategoryFields;
+    return allCategoryFields.filter((f) => [f.label, f.field, f.key, f.description || '', f.type].join(' ').toLowerCase().includes(q));
+  }, [allCategoryFields, search]);
 
   // when switching tab, load current values into the form
   useEffect(() => {
@@ -72,6 +82,17 @@ export default function SettingsPage() {
   }, [tab, schema]);
 
   const setF = (field: string, val: any) => setForm((f) => ({ ...f, [field]: val }));
+
+  const dirty = useMemo(() => {
+    const v = values[tab] || {};
+    for (const field of allCategoryFields) {
+      const cur = v[field.field];
+      const base = field.secret ? '' : (Array.isArray(cur) ? cur.join(', ') : (cur?.masked !== undefined ? '' : cur ?? ''));
+      const now = form[field.field] ?? '';
+      if (String(now) !== String(base ?? '')) return true;
+    }
+    return false;
+  }, [allCategoryFields, form, tab, values]);
 
   const save = async () => {
     if (!token) return;
@@ -92,11 +113,12 @@ export default function SettingsPage() {
   };
 
   const reset = async () => {
-    if (!token || !confirm(`Reset ${tab} settings to defaults?`)) return;
+    if (!token) return;
     setBusy(true); setMsg(null); setErr(null);
     try {
       const r = await apiFetch<any>(`/api/settings/reset/${tab}`, { method: 'POST' }, token);
       setMsg(`Reset ${r.reset?.length || 0} keys in ${tab} to defaults.`);
+      toast.push({ tone: 'success', message: `Reset ${tab} settings to defaults.` });
       await load();
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -188,23 +210,32 @@ export default function SettingsPage() {
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success"><CheckCircle2 className="w-4 h-4"/>{msg}</div>}
 
-      <div className="page-tabbar">
-        {Object.entries(schema?.categories || {}).map(([k, meta]) => {
-          const Icon = TAB_ICONS[k] || SettingsIcon;
-          return (
-            <button key={k} onClick={() => setTab(k)} className={`page-tab ${tab === k ? 'active' : ''}`}>
-              <Icon className="w-3.5 h-3.5"/>{meta.label}
-            </button>
-          );
-        })}
-        <button onClick={() => setTab('appearance')} className={`page-tab ${tab === 'appearance' ? 'active' : ''}`}>
-          <Palette className="w-3.5 h-3.5"/>Appearance
-        </button>
-        {isAdmin && (
-          <button onClick={() => setTab('staff')} className={`page-tab ${tab === 'staff' ? 'active' : ''}`}>
-            <Users className="w-3.5 h-3.5"/>Staff &amp; Access
+      <div className="flex flex-col gap-2">
+        <div className="relative max-w-md">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input className="form-control pl-9" placeholder="Search settings (name, key, description)..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <div className="page-tabbar">
+          {Object.entries(schema?.categories || {}).map(([k, meta]) => {
+            const Icon = TAB_ICONS[k] || SettingsIcon;
+            const catValues = values[k] || {};
+            const configured = Object.values(catValues).some((v: any) => v !== null && v !== undefined && v !== '' && !(typeof v === 'object' && v?.masked) ? true : (typeof v === 'object' && v?.has_value));
+            return (
+              <button key={k} onClick={() => setTab(k)} className={`page-tab ${tab === k ? 'active' : ''}`}>
+                <Icon className="w-3.5 h-3.5"/>{meta.label}
+                {configured && <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-success" title="Configured" />}
+              </button>
+            );
+          })}
+          <button onClick={() => setTab('appearance')} className={`page-tab ${tab === 'appearance' ? 'active' : ''}`}>
+            <Palette className="w-3.5 h-3.5"/>Appearance
           </button>
-        )}
+          {isAdmin && (
+            <button onClick={() => setTab('staff')} className={`page-tab ${tab === 'staff' ? 'active' : ''}`}>
+              <Users className="w-3.5 h-3.5"/>Staff &amp; Access
+            </button>
+          )}
+        </div>
       </div>
 
       {tab === 'appearance' && (
@@ -252,7 +283,7 @@ export default function SettingsPage() {
             {isAdmin ? (
               <>
                 <button onClick={save} disabled={busy} className="btn btn-primary"><Save className="w-4 h-4"/>{busy ? 'Saving…' : 'Save changes'}</button>
-                <button onClick={reset} disabled={busy} className="btn btn-outline"><RotateCcw className="w-4 h-4"/>Reset to defaults</button>
+                <button onClick={() => setConfirmReset(true)} disabled={busy} className="btn btn-outline"><RotateCcw className="w-4 h-4"/>Reset to defaults</button>
               </>
             ) : (
               <span className="text-[11px] text-muted-foreground">Viewing in read-only mode.</span>
@@ -297,6 +328,29 @@ export default function SettingsPage() {
 
       {tab === 'security' && <SecurityAdmin token={token} isSuperAdmin={isAdmin} />}
 
+      {dirty && isAdmin && tab !== 'staff' && tab !== 'appearance' && tab !== 'mcp' && (
+        <div className="sticky bottom-3 z-20">
+          <div className="card border-primary/30 shadow-lg">
+            <div className="card-body flex items-center justify-between gap-3 flex-wrap">
+              <div className="text-sm"><span className="font-semibold">Unsaved changes</span> <span className="text-muted-foreground">in {schema?.categories?.[tab]?.label || tab}. Save before leaving this tab.</span></div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => { const v = values[tab] || {}; const f: Record<string, any> = {}; for (const field of allCategoryFields) { const cur = v[field.field]; f[field.field] = field.secret ? '' : (Array.isArray(cur) ? cur.join(', ') : (cur?.masked !== undefined ? '' : cur ?? '')); } setForm(f); }} className="btn btn-outline btn-sm">Discard</button>
+                <button onClick={save} disabled={busy} className="btn btn-primary btn-sm"><Save className="w-4 h-4"/>{busy ? 'Saving…' : 'Save changes'}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmReset}
+        title="Reset settings to defaults?"
+        message={`This will reset ${schema?.categories?.[tab]?.label || tab} settings to defaults.`}
+        confirmLabel="Reset"
+        tone="danger"
+        onConfirm={() => { setConfirmReset(false); void reset(); }}
+        onCancel={() => setConfirmReset(false)}
+      />
     </div>
   );
 }

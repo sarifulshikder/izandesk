@@ -207,6 +207,16 @@ export default function SystemUpdatePage() {
   const isLatest = status?.update_state === 'latest';
   const canApply = status?.can_self_update !== false && !status?.update_in_progress && !applying && !waitingRestart && !!url.trim() && (!isBuilding || allowStaleBundle);
   const bundleSize = fmtSize(status?.bundle_release?.size_bytes);
+  const releaseNotes = String(status?.bundle_release?.notes || status?.release_notes || status?.latest_release_notes || '').trim();
+  const currentNotes = String(status?.current_release_notes || '').trim();
+  const preflight = [
+    { label: 'API / update status reachable', ok: !!status, detail: status ? 'Status loaded' : 'No status' },
+    { label: 'Self-update enabled in this environment', ok: status?.can_self_update !== false, detail: status?.can_self_update === false ? 'Disabled' : 'Enabled' },
+    { label: 'No update already in progress', ok: !status?.update_in_progress && !waitingRestart, detail: status?.update_in_progress ? 'Update in progress' : 'Idle' },
+    { label: 'Bundle URL configured', ok: !!url.trim(), detail: url.trim() ? 'Ready' : 'Missing URL' },
+    { label: 'Checksum/signature metadata available', ok: !!(status?.bundle_release?.sha256 || status?.bundle_release?.checksum || status?.checksum), detail: (status?.bundle_release?.sha256 || status?.bundle_release?.checksum || status?.checksum) ? 'Present' : 'Not exposed (server may still verify)' },
+    { label: 'Rollback snapshot support', ok: status?.can_rollback !== false, detail: status?.can_rollback === false ? 'No snapshot detected' : 'Available / supported' },
+  ];
 
   return (
     <div className="space-y-3 max-w-3xl text-foreground">
@@ -256,6 +266,40 @@ export default function SystemUpdatePage() {
           </div>
         </form>
       )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="card overflow-hidden">
+          <div className="card-header"><div className="card-title">Preflight Checklist</div><span className={`badge ${preflight.every(p=>p.ok)?'badge-success':'badge-warning'}`}>{preflight.filter(p=>p.ok).length}/{preflight.length} ready</span></div>
+          <div className="card-body space-y-2">
+            {preflight.map((p) => (
+              <div key={p.label} className="flex items-start justify-between gap-3 text-xs border-b border-border/50 pb-2 last:border-0 last:pb-0">
+                <div><div className="font-medium">{p.label}</div><div className="text-muted-foreground">{p.detail}</div></div>
+                <span className={`badge ${p.ok ? 'badge-success' : 'badge-warning'}`}>{p.ok ? 'OK' : 'Check'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="card overflow-hidden">
+          <div className="card-header"><div className="card-title">Release Notes / Diff</div><span className="badge badge-secondary">Current vs latest</span></div>
+          <div className="card-body space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-2 rounded-lg bg-muted/30 border border-border"><div className="text-muted-foreground mb-1">Current</div><div className="font-mono font-semibold break-all">{status?.current_commit?.slice(0, 12) || status?.version || '-'}</div></div>
+              <div className="p-2 rounded-lg bg-primary/5 border border-primary/20"><div className="text-muted-foreground mb-1">Latest bundle</div><div className="font-mono font-semibold break-all">{status?.bundle_release?.bundle_commit?.slice(0, 12) || status?.latest?.sha?.slice(0, 12) || '-'}</div></div>
+            </div>
+            <div>
+              <div className="font-semibold mb-1">Latest change</div>
+              <div className="p-2 rounded-lg border border-border bg-muted/20 whitespace-pre-wrap">{status?.latest?.message || releaseNotes || 'No release notes exposed by the update API.'}</div>
+            </div>
+            {releaseNotes && releaseNotes !== status?.latest?.message && (
+              <div>
+                <div className="font-semibold mb-1">Bundle release notes</div>
+                <div className="p-2 rounded-lg border border-border bg-muted/20 whitespace-pre-wrap max-h-40 overflow-auto">{releaseNotes}</div>
+              </div>
+            )}
+            {currentNotes && <div><div className="font-semibold mb-1">Current build notes</div><div className="p-2 rounded-lg border border-border bg-muted/20 whitespace-pre-wrap max-h-32 overflow-auto">{currentNotes}</div></div>}
+          </div>
+        </div>
+      </div>
 
       <div className="card overflow-hidden">
         <div className="card-header">

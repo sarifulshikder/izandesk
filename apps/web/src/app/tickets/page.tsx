@@ -5,7 +5,9 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-panels';
-import { RefreshCw, Plus, Ticket, UserCog, Navigation, Clock, MessageSquare, CheckCircle2, AlertTriangle, Inbox } from 'lucide-react';
+import { RefreshCw, Plus, Ticket, UserCog, Navigation, Clock, MessageSquare, CheckCircle2, AlertTriangle, Inbox, Send, Lock } from 'lucide-react';
+import { PromptDialog } from '@/components/ui/prompt-dialog';
+import { useToast } from '@/components/ui/toast';
 
 type AnyObj = Record<string, any>;
 
@@ -35,6 +37,17 @@ export default function TicketsPage() {
   const [comment, setComment] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [queuedCount, setQueuedCount] = useState(0);
+  const [assignName, setAssignName] = useState('');
+  const [assignPhone, setAssignPhone] = useState('');
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [internalNote, setInternalNote] = useState(false);
+  const toast = useToast();
+  const cannedReplies = [
+    'Technician assigned and dispatched. We will update you shortly.',
+    'Issue identified. A fix is in progress and we will confirm once service is stable.',
+    'Your connection has been restored. Please confirm if everything is working now.',
+    'We need a quick check at your site. Please share a convenient time window.',
+  ];
 
   // Quick-create shortcut from the header / command palette.
   useEffect(() => {
@@ -117,17 +130,23 @@ export default function TicketsPage() {
 
   const assign = async () => {
     if (!token || !selected) return;
-    const name = prompt('Technician name', selected.assigned_technician_name || '');
-    if (name == null) return;
-    const phone = prompt('Technician phone (optional)', selected.assigned_technician_phone || '') || '';
-    await update(selected.id, { assigned_technician_name: name, assigned_technician_phone: phone, dispatch_status: 'DISPATCHED', status: selected.status === 'OPEN' ? 'IN_PROGRESS' : selected.status });
+    setAssignName(selected.assigned_technician_name || '');
+    setAssignPhone(selected.assigned_technician_phone || '');
+    setAssignOpen(true);
+  };
+  const submitAssign = async () => {
+    if (!token || !selected) return;
+    await update(selected.id, { assigned_technician_name: assignName, assigned_technician_phone: assignPhone, dispatch_status: 'DISPATCHED', status: selected.status === 'OPEN' ? 'IN_PROGRESS' : selected.status });
+    setAssignOpen(false);
+    toast.push({ tone: 'success', message: 'Technician assigned/dispatched.' });
   };
 
   const addComment = async () => {
     if (!token || !selected || !comment.trim()) return;
     try {
-      await apiFetch(`/api/tickets/${selected.id}/comments`, { method:'POST', body: JSON.stringify({ body: comment }) }, token);
-      setComment(''); await openDetail(selected.id);
+      const body = internalNote ? `[Internal note] ${comment}` : comment;
+      await apiFetch(`/api/tickets/${selected.id}/comments`, { method:'POST', body: JSON.stringify({ body }) }, token);
+      setComment(''); setInternalNote(false); await openDetail(selected.id);
     } catch(e:any){ setErr(e.message); }
   };
 
@@ -144,6 +163,16 @@ export default function TicketsPage() {
     if (v==='IN_PROGRESS'||v==='DISPATCHED') return 'badge badge-info';
     if (v==='OPEN') return 'badge badge-warning';
     return 'badge badge-secondary';
+  };
+
+  const slaPill = (t: AnyObj) => {
+    if (!t?.sla_due_at || ['RESOLVED','CLOSED'].includes(String(t.status||'').toUpperCase())) return null;
+    const ms = new Date(t.sla_due_at).getTime() - Date.now();
+    const breached = ms <= 0 || !!t.sla_breached;
+    const abs = Math.abs(ms);
+    const mins = Math.floor(abs / 60000);
+    const label = mins >= 60 ? `${Math.floor(mins/60)}h ${mins%60}m` : `${mins}m`;
+    return <span className={`badge ${breached ? 'badge-danger' : ms < 3600000 ? 'badge-warning' : 'badge-secondary'}`}>{breached ? `SLA breached ${label} ago` : `SLA ${label} left`}</span>;
   };
   const priorityBadge = (p:string) => {
     const v = String(p||'').toUpperCase();
@@ -201,7 +230,7 @@ export default function TicketsPage() {
                   >
                     <td className="px-2 py-1.5"><div className="font-semibold font-mono text-[11px]">{t.ticket_no}</div><div className="text-[11px] text-muted-foreground truncate max-w-[230px]" title={t.subject}>{t.subject}</div><div className="text-[9.5px] text-muted-foreground">{t.category}</div></td>
                     <td className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.subscriber_name || '-'}</div><div className="text-muted-foreground font-mono text-[9.5px]">{t.client_code || ''}</div></td>
-                    <td className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-1.5"><span className={`badge ${priorityBadge(t.priority)}`}>{t.priority}</span>{t.sla_breached && <span className="badge badge-danger">BREACHED</span>}</div><div className={`text-[9.5px] mt-1 whitespace-nowrap ${t.sla_breached ? 'text-danger' : 'text-muted-foreground'}`}>Due {fmt(t.sla_due_at)}</div></td>
+                    <td className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-1.5 flex-wrap"><span className={`badge ${priorityBadge(t.priority)}`}>{t.priority}</span>{slaPill(t)}</div><div className={`text-[9.5px] mt-1 whitespace-nowrap ${t.sla_breached ? 'text-danger' : 'text-muted-foreground'}`}>Due {fmt(t.sla_due_at)}</div></td>
                     <td className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.assigned_technician_name || 'Unassigned'}</div><div className="text-muted-foreground text-[9.5px]">{t.dispatch_status || ''}</div></td>
                     <td className="px-2 py-1.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
                   </tr>
@@ -233,7 +262,7 @@ export default function TicketsPage() {
                   <div>
                     <div className="font-bold">{selected.ticket_no}</div>
                     <div className="text-sm">{selected.subject}</div>
-                    <div className="flex flex-wrap gap-2 mt-1"><span className={statusBadge(selected.status)}>{selected.status}</span><span className="badge badge-outline">{selected.priority}</span>{selected.sla_breached && <span className="badge badge-danger">SLA BREACHED</span>}</div>
+                    <div className="flex flex-wrap gap-2 mt-1"><span className={statusBadge(selected.status)}>{selected.status}</span><span className="badge badge-outline">{selected.priority}</span>{slaPill(selected)}</div>
                   </div>
                 </div>
                 <div className="text-xs space-y-1 text-muted-foreground">
@@ -249,15 +278,24 @@ export default function TicketsPage() {
                 </div>
                 <div className="pt-2 border-t border-border">
                   <div className="text-xs font-semibold mb-2 flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5"/>Comments / Activity</div>
-                  <div className="space-y-2 max-h-[180px] overflow-auto mb-2">
-                    {(selected.comments||[]).map((c:any)=>(
-                      <div key={c.id} className="p-2 rounded-lg bg-muted/30 border border-border/60 text-xs"><div className="font-medium">{c.author_name} <span className="text-muted-foreground font-normal">({c.author_role||'user'}) • {fmt(c.created_at)}</span></div><div className="mt-0.5">{c.body}</div></div>
-                    ))}
+                  <div className="space-y-2 max-h-[220px] overflow-auto mb-2">
+                    {(selected.comments||[]).map((c:any)=>{
+                      const isInternal = String(c.body||'').startsWith('[Internal note]');
+                      return (
+                      <div key={c.id} className={`p-2 rounded-lg border text-xs ${isInternal ? 'bg-warning/10 border-warning/30' : 'bg-muted/30 border-border/60'}`}>
+                        <div className="font-medium flex items-center gap-1.5">{isInternal && <Lock className="w-3 h-3 text-warning"/>}{c.author_name} <span className="text-muted-foreground font-normal">({c.author_role||'user'}) • {fmt(c.created_at)}</span>{isInternal && <span className="badge badge-warning">Internal</span>}</div>
+                        <div className="mt-0.5 whitespace-pre-wrap">{String(c.body||'').replace(/^\[Internal note\]\s*/, '')}</div>
+                      </div>
+                    );})}
                     {!(selected.comments||[]).length && <div className="text-xs text-muted-foreground">No comments yet.</div>}
                   </div>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {cannedReplies.map((r) => <button key={r} type="button" onClick={()=>setComment(r)} className="btn btn-outline btn-sm text-[10px] !py-1">{r.slice(0, 34)}…</button>)}
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-muted-foreground mb-2"><input type="checkbox" checked={internalNote} onChange={e=>setInternalNote(e.target.checked)} /> Internal note (not a public reply)</label>
                   <div className="flex gap-2">
-                    <input className="form-control flex-1" placeholder="Add comment/update..." value={comment} onChange={e=>setComment(e.target.value)} />
-                    <button onClick={addComment} className="btn btn-primary btn-sm">Post</button>
+                    <input className="form-control flex-1" placeholder={internalNote ? "Add internal note..." : "Add public reply/update..."} value={comment} onChange={e=>setComment(e.target.value)} />
+                    <button onClick={addComment} className="btn btn-primary btn-sm"><Send className="w-3.5 h-3.5"/>Post</button>
                   </div>
                 </div>
                 <div className="pt-2 border-t border-border text-xs text-muted-foreground">
@@ -286,6 +324,29 @@ export default function TicketsPage() {
           <div className="card-footer flex justify-end gap-2"><button onClick={()=>setShowNew(false)} className="btn btn-outline">Cancel</button><button onClick={create} className="btn btn-primary">Create Ticket</button></div>
         </div></div>
       )}
+
+      <PromptDialog
+        open={assignOpen}
+        title="Assign / Dispatch Technician"
+        description="Set technician assignment. Saving will mark the ticket as dispatched."
+        confirmLabel="Assign"
+        fields={[
+          { name: 'name', label: 'Technician name', defaultValue: assignName, placeholder: 'Name' },
+          { name: 'phone', label: 'Technician phone (optional)', defaultValue: assignPhone, placeholder: 'Phone' },
+        ]}
+        onConfirm={(v) => {
+          const rec = (v && typeof v === 'object') ? v as Record<string,string> : { name: String(v || ''), phone: '' };
+          setAssignName(rec.name || '');
+          setAssignPhone(rec.phone || '');
+          void (async () => {
+            if (!token || !selected) return;
+            await update(selected.id, { assigned_technician_name: rec.name || '', assigned_technician_phone: rec.phone || '', dispatch_status: 'DISPATCHED', status: selected.status === 'OPEN' ? 'IN_PROGRESS' : selected.status });
+            setAssignOpen(false);
+            toast.push({ tone: 'success', message: 'Technician assigned/dispatched.' });
+          })();
+        }}
+        onCancel={() => setAssignOpen(false)}
+      />
     </div>
   );
 }

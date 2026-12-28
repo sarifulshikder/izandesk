@@ -25,6 +25,7 @@ export default function HrPage() {
   const [att, setAtt] = useState<any>({ employee_id:'', att_date: todayYmd(), status:'PRESENT', notes:'' });
   const [leave, setLeave] = useState<any>({ employee_id:'', leave_type:'CASUAL', from_date: todayYmd(), to_date: todayYmd(), reason:'' });
   const [period, setPeriod] = useState<string>(new Date().toISOString().slice(0,7));
+  const [tab, setTab] = useState<'employees'|'payroll'|'field'>('employees');
 
   const [meStatement, setMeStatement] = useState<any>(null);
   const [meAttendance, setMeAttendance] = useState<any[]>([]);
@@ -71,6 +72,14 @@ export default function HrPage() {
   const createRun = async () => { if(!token) return; setErr(null); try { const r=await apiFetch<any>('/api/hr/payroll/runs', { method:'POST', body: JSON.stringify({ period_month: period }) }, token); setSelectedRun(r.data); setMsg(`Payroll draft created for ${period} (commissions auto-calculated from completed field collections)`); await load(); } catch(e:any){ setErr(e.message);} };
   const viewRun = async (id:string) => { if(!token) return; try { const r=await apiFetch<any>(`/api/hr/payroll/runs/${id}`, {}, token); setSelectedRun(r.data); } catch(e:any){ setErr(e.message);} };
   const viewPayslips = async (id:string) => { if(!token) return; try { const r=await apiFetch<any>(`/api/hr/payroll/runs/${id}/payslips`, {}, token); setSelectedRun({ ...r.data.run, items: r.data.payslips?.map((p:any)=>({ employee_id:p.employee.id, full_name:p.employee.name, employee_code:p.employee.code, designation:p.employee.designation, department:p.employee.department, base_salary:p.earnings.base_salary, commission:p.earnings.commission, bonus:p.earnings.bonus, deductions:p.deductions.total, net_pay:p.net_pay, components:p.components }))||[], payslips:true }); } catch(e:any){ setErr(e.message);} };
+
+  const printPayslips = () => {
+    if (!selectedRun?.items?.length) return;
+    const rows = (selectedRun.items || []).map((i:any) => `<tr><td>${i.full_name||''}</td><td>${i.employee_code||''}</td><td>${money(i.base_salary)}</td><td>${money(i.commission)}</td><td>${money(i.bonus)}</td><td>${money(i.deductions)}</td><td><b>${money(i.net_pay)}</b></td></tr>`).join('');
+    const html = `<html><head><title>Payslips ${selectedRun.period_month||''}</title><style>body{font-family:Arial,sans-serif;padding:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:8px;font-size:12px;text-align:left}th{background:#f5f5f5}</style></head><body><h2>Payslips / Payroll Run ${selectedRun.period_month||''}</h2><p>Status: ${selectedRun.status||''} • Total: ${money(selectedRun.total_amount)}</p><table><thead><tr><th>Employee</th><th>Code</th><th>Base</th><th>Commission</th><th>Bonus</th><th>Deductions</th><th>Net</th></tr></thead><tbody>${rows}</tbody></table><script>window.print()</script></body></html>`;
+    const w = window.open('', '_blank', 'width=1000,height=800');
+    if (w) { w.document.write(html); w.document.close(); }
+  };
   const postRun = async (id:string) => { if(!token) return; try { await apiFetch(`/api/hr/payroll/runs/${id}/post`, { method:'POST' }, token); setMsg('Payroll posted (salary expense recorded)'); await viewRun(id); await load(); } catch(e:any){ setErr(e.message);} };
 
   return (
@@ -81,6 +90,11 @@ export default function HrPage() {
       </div>
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
+      <div className="border-b border-border flex gap-1 flex-wrap">
+        {[['employees','Employees'],['payroll','Payroll'],['field','Field Ops Board']].map(([k,label]) => (
+          <button key={k} onClick={()=>setTab(k as any)} className={`px-3 py-2 text-sm font-semibold border-b-2 -mb-px ${tab===k?'border-primary text-primary':'border-transparent text-muted-foreground hover:text-foreground'}`}>{label}</button>
+        ))}
+      </div>
 
       {meLinked && meStatement && (
         <div className="card p-4 space-y-3">
@@ -147,7 +161,7 @@ export default function HrPage() {
             </div>
             {selectedRun && (
               <div className="card card-body-sm mt-4">
-                <div className="font-semibold mb-2">Run {selectedRun.period_month} • {selectedRun.status} • {money(selectedRun.total_amount)} {selectedRun.payslips?'• Payslips':''}</div>
+                <div className="flex items-center justify-between gap-2 mb-2 flex-wrap"><div className="font-semibold">Run {selectedRun.period_month} • {selectedRun.status} • {money(selectedRun.total_amount)} {selectedRun.payslips?'• Payslips':''}</div><button onClick={printPayslips} className="btn btn-outline btn-sm">Print / Save Payslip PDF</button></div>
                 <div className="table-wrap overflow-auto max-h-56"><table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr><th className="px-3 py-2">Employee</th><th className="px-3 py-2">Base</th><th className="px-3 py-2">Comm</th><th className="px-3 py-2">Bonus</th><th className="px-3 py-2">Deduct</th><th className="px-3 py-2">Net</th></tr></thead><tbody>{(selectedRun.items||[]).map((i:any)=>(<tr key={i.id||i.employee_id} className="border-b border-border/50"><td className="px-3 py-2 text-[11px]">{i.full_name}</td><td className="px-3 py-2 text-[11px] tabular-nums">{money(i.base_salary)}</td><td className="px-3 py-2 text-[11px] tabular-nums">{money(i.commission)}</td><td className="px-3 py-2 text-[11px] tabular-nums">{money(i.bonus)}</td><td className="px-3 py-2 text-[11px] tabular-nums">{money(i.deductions)}</td><td className="px-3 py-2 text-[11px] font-semibold tabular-nums">{money(i.net_pay)}</td></tr>))}</tbody></table></div>
               </div>
             )}

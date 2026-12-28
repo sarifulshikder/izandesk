@@ -18,6 +18,7 @@ export default function AuditPage() {
   const [entityFilter, setEntityFilter] = useState('');
   const canManage = ['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'].includes(String(user?.role));
   const [act, setAct] = useState<any>({ activity_type:'COLLECTION', employee_id:'', status:'PLANNED', amount:'', notes:'', scheduled_at:'' });
+  const [selectedLog, setSelectedLog] = useState<any>(null);
 
   const load = useCallback(async () => {
     if(!token) return; setLoading(true); setErr(null);
@@ -106,9 +107,18 @@ export default function AuditPage() {
             </div>
             <div className="table-wrap overflow-auto max-h-[360px]">
               <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Time</th><th className="px-2 py-1.5">Actor</th><th className="px-2 py-1.5">Action</th><th className="px-2 py-1.5">Entity</th><th className="px-2 py-1.5">Details</th></tr></thead>
-                <tbody>{logs.map(l=>(<tr key={l.id} className="border-b border-border/50 align-top"><td className="px-2 py-1.5 text-[11px] whitespace-nowrap text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td className="px-2 py-1.5 text-[11px]">{l.actor_name||l.actor_id||'-'}<div className="text-muted-foreground">{l.actor_role||''}</div></td><td className="px-2 py-1.5 text-[11px] font-medium">{l.action}</td><td className="px-2 py-1.5 text-[11px]">{l.entity_type||'-'}<div className="text-muted-foreground font-mono">{l.entity_id||''}</div></td><td className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={typeof l.details==='string'?l.details:JSON.stringify(l.details)}>{typeof l.details==='string'?l.details:JSON.stringify(l.details)}</td></tr>))}{!logs.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No audit logs yet. (Logs can be posted via /api/audit)</td></tr>}</tbody>
+                <tbody>{logs.map(l=>(<tr key={l.id} className="border-b border-border/50 align-top cursor-pointer hover:bg-muted/30" onClick={()=>setSelectedLog(l)}><td className="px-2 py-1.5 text-[11px] whitespace-nowrap text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td className="px-2 py-1.5 text-[11px]">{l.actor_name||l.actor_id||'-'}<div className="text-muted-foreground">{l.actor_role||''}</div></td><td className="px-2 py-1.5 text-[11px] font-medium">{l.action}</td><td className="px-2 py-1.5 text-[11px]">{l.entity_type||'-'}<div className="text-muted-foreground font-mono">{l.entity_id||''}</div></td><td className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={typeof l.details==='string'?l.details:JSON.stringify(l.details)}>{typeof l.details==='string'?l.details:JSON.stringify(l.details)}</td></tr>))}{!logs.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No audit logs yet. (Logs can be posted via /api/audit)</td></tr>}</tbody>
               </table>
             </div>
+            {selectedLog && (
+              <div className="mt-3 border-t border-border pt-3">
+                <div className="flex items-center justify-between gap-2 mb-2"><h3 className="font-semibold text-sm">Audit Diff / Detail Viewer</h3><button className="btn btn-ghost btn-sm" onClick={()=>setSelectedLog(null)}>Close</button></div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div className="p-2 rounded-lg bg-muted/30 border border-border"><div className="font-semibold mb-1">Before / Old</div><pre className="mono whitespace-pre-wrap break-words max-h-48 overflow-auto">{JSON.stringify(selectedLog.details?.before ?? selectedLog.details?.old ?? null, null, 2)}</pre></div>
+                  <div className="p-2 rounded-lg bg-primary/5 border border-primary/20"><div className="font-semibold mb-1">After / New</div><pre className="mono whitespace-pre-wrap break-words max-h-48 overflow-auto">{JSON.stringify(selectedLog.details?.after ?? selectedLog.details?.new ?? selectedLog.details ?? null, null, 2)}</pre></div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

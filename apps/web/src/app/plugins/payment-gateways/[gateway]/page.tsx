@@ -4,10 +4,19 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Save, RefreshCw, ArrowLeft, ShieldCheck, KeyRound, Globe, CreditCard } from 'lucide-react';
+import { Save, RefreshCw, ArrowLeft, ShieldCheck, KeyRound, Globe, CreditCard, Copy, TestTube2, CheckCircle2, XCircle } from 'lucide-react';
 import Link from 'next/link';
+import { useToast } from '@/components/ui/toast';
 
 type AnyObj = Record<string, any>;
+
+const GATEWAY_CAPS: Record<string, string[]> = {
+  bkash: ['Checkout', 'Webhook verify', 'Personal MFS SMS ingest', 'Sandbox/Live'],
+  nagad: ['Merchant PGW', 'Webhook verify', 'Sandbox/Live'],
+  rocket: ['Merchant PGW', 'Webhook verify', 'Sandbox/Live'],
+  stripe: ['Cards', 'Webhook signing secret', 'Checkout URLs'],
+  paypal: ['Smart Buttons', 'Webhook ID', 'Sandbox/Live'],
+};
 
 const GATEWAY_META: Record<string, { title: string; fields: { key: string; label: string; type?: string; placeholder?: string }[]; notes?: string }> = {
   bkash: {
@@ -87,6 +96,9 @@ export default function GatewayConfigPage() {
   const [webhookSecret, setWebhookSecret] = useState('');
   const [cred, setCred] = useState<Record<string, string>>({});
   const [configJson, setConfigJson] = useState('{}');
+  const [testResult, setTestResult] = useState<any>(null);
+  const toast = useToast();
+  const webhookUrl = typeof window !== 'undefined' ? `${window.location.origin}/api/billing/webhooks/${gateway}` : `https://<your-domain>/api/billing/webhooks/${gateway}`;
 
   const canManage = user?.role === 'SUPER_ADMIN' || user?.role === 'BILLING_OPERATOR';
 
@@ -122,10 +134,25 @@ export default function GatewayConfigPage() {
       if (webhookSecret.trim()) body.webhook_secret = webhookSecret.trim();
       const r = await apiFetch<any>(`/api/plugins/payment-gateways/${encodeURIComponent(gateway)}`, { method: 'POST', body: JSON.stringify(body) }, token);
       setMsg(`Saved ${gateway} configuration (${r?.gateway?.mode || mode}, ${enabled ? 'enabled' : 'disabled'}).`);
+      toast.push({ tone: 'success', message: `${gateway} configuration saved.` });
       setWebhookSecret('');
       setCred({});
       await load();
     } catch (e: any) { setError(e.message); } finally { setSaving(false); }
+  };
+
+  const copyWebhook = async () => {
+    try { await navigator.clipboard.writeText(webhookUrl); toast.push({ tone: 'success', message: 'Webhook URL copied.' }); } catch { toast.push({ tone: 'error', message: 'Could not copy webhook URL.' }); }
+  };
+
+  const testCredentials = async () => {
+    if (!token) return;
+    setError(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/plugins/payment-gateways/${encodeURIComponent(gateway)}/test`, { method: 'POST', body: JSON.stringify({}) }, token);
+      setTestResult(r);
+      toast.push({ tone: r.ok ? 'success' : 'warning', message: r.message || (r.ok ? 'Configuration looks valid.' : 'Configuration incomplete.') });
+    } catch (e: any) { setError(e.message); }
   };
 
   return (
@@ -165,8 +192,8 @@ export default function GatewayConfigPage() {
             <label className="text-sm block"><div className="form-label">Webhook Secret / Signature Token (set/rotate)</div>
               <input type="password" className="form-control" placeholder={cfg?.has_webhook_secret ? '•••••• (leave blank to keep existing)' : 'Enter webhook secret'} value={webhookSecret} onChange={e=>setWebhookSecret(e.target.value)} disabled={!canManage} />
             </label>
-            <div className="text-xs text-muted-foreground space-y-1">
-              <div>Webhook endpoint (configure at provider): <code className="font-mono">https://&lt;your-domain&gt;/api/billing/webhooks/{gateway}</code></div>
+            <div className="text-xs text-muted-foreground space-y-2">
+              <div className="flex items-center gap-2 flex-wrap"><span>Webhook endpoint:</span> <code className="font-mono break-all">{webhookUrl}</code><button type="button" onClick={copyWebhook} className="btn btn-outline btn-sm"><Copy className="w-3.5 h-3.5"/>Copy</button></div>
               {gateway === 'bkash' && <div>Personal MFS SMS ingest: <code className="font-mono">https://&lt;your-domain&gt;/api/billing/payments/sms/ingest</code> (set <code className="font-mono">MFS_SMS_INGEST_TOKEN</code> for unauthenticated forwarders).</div>}
             </div>
           </div>
@@ -196,10 +223,21 @@ export default function GatewayConfigPage() {
             <h2 className="font-bold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Plugin & Status</h2>
             <div><span className="text-muted-foreground">Plugin:</span> {plugin?.title || plugin?.name || `payment-${gateway}`}</div>
             <div><span className="text-muted-foreground">Version:</span> {plugin?.version || '-'}</div>
-            <div><span className="text-muted-foreground">Status:</span> <span className={plugin?.status==='OK'?'badge badge-success':'badge badge-secondary'}>{plugin?.status || 'Unknown'}</span></div>
-            <div><span className="text-muted-foreground">Configured:</span> {cfg ? `${cfg.mode} • ${cfg.enabled ? 'enabled':'disabled'}` : 'Not configured'}</div>
-            <div><span className="text-muted-foreground">Credentials stored:</span> {cfg?.has_credentials ? 'Yes' : 'No'}</div>
-            <div><span className="text-muted-foreground">Webhook secret:</span> {cfg?.has_webhook_secret ? 'Set' : 'Not set'}</div>
+            <div className="flex items-center gap-2 flex-wrap"><span className="text-muted-foreground">Status:</span> <span className={plugin?.status==='OK'?'badge badge-success':'badge badge-secondary'}>{plugin?.status || 'Unknown'}</span></div>
+            <div className="flex items-center gap-2 flex-wrap"><span className="text-muted-foreground">Configured:</span> {cfg ? <><span className={`badge ${cfg.enabled ? 'badge-success' : 'badge-secondary'}`}>{cfg.enabled ? 'Enabled' : 'Disabled'}</span><span className="badge badge-outline">{cfg.mode}</span></> : <span className="badge badge-warning">Not configured</span>}</div>
+            <div className="flex items-center gap-2 flex-wrap"><span className="text-muted-foreground">Credentials:</span> <span className={`badge ${cfg?.has_credentials ? 'badge-success' : 'badge-secondary'}`}>{cfg?.has_credentials ? 'Configured' : 'Missing'}</span></div>
+            <div className="flex items-center gap-2 flex-wrap"><span className="text-muted-foreground">Webhook secret:</span> <span className={`badge ${cfg?.has_webhook_secret ? 'badge-success' : 'badge-secondary'}`}>{cfg?.has_webhook_secret ? 'Configured' : 'Not set'}</span></div>
+            <div className="pt-2"><div className="text-muted-foreground mb-1">Capabilities</div><div className="flex flex-wrap gap-1.5">{(GATEWAY_CAPS[gateway] || ['Gateway config']).map((c) => <span key={c} className="badge badge-outline">{c}</span>)}</div></div>
+            <div className="pt-2 flex gap-2 flex-wrap">
+              <button onClick={testCredentials} disabled={!canManage} className="btn btn-outline btn-sm"><TestTube2 className="w-3.5 h-3.5"/>Test configuration</button>
+            </div>
+            {testResult && (
+              <div className={`mt-2 p-2 rounded-lg border text-xs ${testResult.ok ? 'border-success/30 bg-success/5' : 'border-warning/30 bg-warning/5'}`}>
+                <div className="font-semibold flex items-center gap-1.5">{testResult.ok ? <CheckCircle2 className="w-3.5 h-3.5 text-success"/> : <XCircle className="w-3.5 h-3.5 text-warning"/>}{testResult.message || (testResult.ok ? 'OK' : 'Incomplete')}</div>
+                {Array.isArray(testResult.missing) && testResult.missing.length > 0 && <div className="mt-1 text-muted-foreground">Missing: {testResult.missing.join(', ')}</div>}
+                {Array.isArray(testResult.warnings) && testResult.warnings.length > 0 && <div className="mt-1 text-warning">{testResult.warnings.join(' ')}</div>}
+              </div>
+            )}
           </div>
           <div className="card p-4 text-xs text-muted-foreground space-y-2">
             <div className="font-semibold text-foreground">Notes</div>

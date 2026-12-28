@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
-import { RefreshCw, Database, Server, HardDrive, Activity, ShieldCheck, Clock, Gauge, Play, HeartPulse } from 'lucide-react';
+import { RefreshCw, Database, Server, HardDrive, Activity, ShieldCheck, Clock, Gauge, Play, HeartPulse, Bot, ToggleLeft, ToggleRight } from 'lucide-react';
 
 export default function SystemHealthPage() {
   const { token } = useAuth();
@@ -19,6 +19,10 @@ export default function SystemHealthPage() {
   const [err, setErr] = useState<string|null>(null);
   const [busy, setBusy] = useState(false);
   const [fupBusy, setFupBusy] = useState(false);
+  const [automationRules, setAutomationRules] = useState<any[]>([]);
+  const [autoRuns, setAutoRuns] = useState<any[]>([]);
+  const [autoBusy, setAutoBusy] = useState<string | null>(null);
+  const [tab, setTab] = useState<'overview'|'automation'|'storage'>('overview');
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -26,7 +30,7 @@ export default function SystemHealthPage() {
     try {
       const h = await fetch(`${getApiBaseUrl()}/api/system/health`).then(r=>r.json());
       setHealth(h);
-      const [d,b,f,a,s,q,m] = await Promise.all([
+      const [d,b,f,a,sched,q,m,ar,ars] = await Promise.all([
         apiFetch<any>('/api/system/diagnostics', {}, token).catch(()=>null),
         apiFetch<any>('/api/system/backups', {}, token).catch(()=>null),
         apiFetch<any>('/api/billing/fup/logs', {}, token).catch(()=>({data:[]})),
@@ -34,8 +38,11 @@ export default function SystemHealthPage() {
         apiFetch<any>('/api/system/schedulers', {}, token).catch(()=>null),
         apiFetch<any>('/api/system/queues', {}, token).catch(()=>null),
         apiFetch<any>('/api/system/migrations', {}, token).catch(()=>({data:[]})),
+        apiFetch<any>('/api/system/automation-rules', {}, token).catch(()=>({data:[]})),
+        apiFetch<any>('/api/system/automation-runs?limit=20', {}, token).catch(()=>({data:[]})),
       ]);
-      setDiag(d); setBackups(b); setFupLogs(f?.data || []); setAlerts(a?.data || []); setSchedulers(s); setQueues(q); setMigrations(m?.data || []);
+      setDiag(d); setBackups(b); setFupLogs(f?.data || []); setAlerts(a?.data || []); setSchedulers(sched); setQueues(q); setMigrations(m?.data || []);
+      setAutomationRules(ar?.data || []); setAutoRuns(ars?.data || []);
     } catch(e:any){ setErr(e.message); }
   }, [token]);
   useEffect(()=>{ void load(); }, [load]);
@@ -77,8 +84,31 @@ export default function SystemHealthPage() {
     } catch (e: any) { setErr(e.message || 'Queue retry failed'); }
   };
 
+  const toggleRule = async (rule: any, patch: any) => {
+    if (!token) return;
+    setAutoBusy(rule.rule_key); setErr(null);
+    try {
+      await apiFetch<any>(`/api/system/automation-rules/${encodeURIComponent(rule.rule_key)}`, { method: 'PUT', body: JSON.stringify(patch) }, token);
+      await load();
+    } catch (e: any) { setErr(e.message || 'Failed to update rule'); } finally { setAutoBusy(null); }
+  };
+  const runRule = async (ruleKey: string) => {
+    if (!token) return;
+    setAutoBusy(ruleKey); setErr(null); setMsg(null);
+    try {
+      const r = await apiFetch<any>(`/api/system/automation-rules/${encodeURIComponent(ruleKey)}/run`, { method: 'POST' }, token);
+      setMsg(`Automation rule ${ruleKey} ran: ${r?.run?.status || 'OK'}.`);
+      await load();
+    } catch (e: any) { setErr(e.message || 'Automation run failed'); } finally { setAutoBusy(null); }
+  };
+
   const ok = (v:any) => v?.ok === true;
   const cfg = backups?.config;
+  const tabs = [
+    { key: 'overview', label: 'Overview' },
+    { key: 'automation', label: 'Automation & Schedulers' },
+    { key: 'storage', label: 'Backups & Storage' },
+  ] as const;
   return (
     <div className="space-y-3">
       <div className="page-header items-start">
@@ -88,6 +118,13 @@ export default function SystemHealthPage() {
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
+      <div className="border-b border-border flex gap-1 flex-wrap">
+        {tabs.map((t) => (
+          <button key={t.key} onClick={() => setTab(t.key as any)} className={`px-3 py-2 text-sm font-semibold border-b-2 -mb-px ${tab===t.key ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{t.label}</button>
+        ))}
+      </div>
+
+      {tab === 'overview' && (<>
       <div className="stat-grid">
         <div className={`dash-stat ${ok(health) ? 'dash-stat-success' : 'dash-stat-danger'}`}><span className="dash-stat-icon"><Activity className="w-3.5 h-3.5"/></span><span className="dash-stat-body"><span className="dash-stat-label">Overall</span><span className="dash-stat-value text-base">{ok(health)?'Healthy':'Degraded'}</span></span></div>
         <div className={`dash-stat ${ok(health?.checks?.db)?'dash-stat-success':'dash-stat-danger'}`}><span className="dash-stat-icon"><Database className="w-3.5 h-3.5"/></span><span className="dash-stat-body"><span className="dash-stat-label">Database</span><span className="dash-stat-value text-base">{ok(health?.checks?.db)?'OK':'Error'}</span></span></div>
@@ -171,6 +208,9 @@ export default function SystemHealthPage() {
         </div>
       </div>
 
+      </>)}
+
+      {tab === 'automation' && (<>
       <div className="card overflow-hidden">
         <div className="card-header">
           <h2 className="card-title flex items-center gap-2"><Clock className="w-4 h-4 text-primary"/>Scheduler Status</h2>
@@ -222,6 +262,55 @@ export default function SystemHealthPage() {
           )}
         </div>
 
+        <div className="card overflow-hidden lg:col-span-2">
+          <div className="card-header">
+            <h2 className="card-title flex items-center gap-2"><Bot className="w-4 h-4 text-primary"/>Automation Rules & Runs</h2>
+            <span className="badge badge-secondary font-mono">{automationRules.length} rules</span>
+          </div>
+          <div className="table-wrap">
+            <table className="table table-hover">
+              <thead><tr><th>Rule</th><th>Category</th><th>Status</th><th>Dry Run</th><th>Last Run</th><th>Result</th><th></th></tr></thead>
+              <tbody>
+                {automationRules.map((r: any) => (
+                  <tr key={r.rule_key}>
+                    <td><div className="font-semibold text-[12.5px]">{r.name || r.rule_key}</div><div className="text-[10.5px] text-muted-foreground">{r.description || r.rule_key}</div></td>
+                    <td><span className="badge badge-secondary">{r.category || 'system'}</span></td>
+                    <td>
+                      <button onClick={() => toggleRule(r, { enabled: !r.enabled })} disabled={autoBusy===r.rule_key} className={`btn btn-sm ${r.enabled ? 'btn-success' : 'btn-outline'}`}>
+                        {r.enabled ? <><ToggleRight className="w-3.5 h-3.5"/>Enabled</> : <><ToggleLeft className="w-3.5 h-3.5"/>Disabled</>}
+                      </button>
+                    </td>
+                    <td>
+                      <button onClick={() => toggleRule(r, { dry_run: !r.dry_run })} disabled={autoBusy===r.rule_key} className={`btn btn-sm ${r.dry_run ? 'btn-warning' : 'btn-outline'}`}>{r.dry_run ? 'Dry run' : 'Live'}</button>
+                    </td>
+                    <td className="font-mono text-[11px] text-muted-foreground">{r.last_run_at ? new Date(r.last_run_at).toLocaleString() : '—'}</td>
+                    <td><span className={`badge ${r.last_status==='SUCCESS'?'badge-success':r.last_status==='FAILED'?'badge-danger':r.last_status==='SKIPPED'?'badge-secondary':'badge-warning'}`}>{r.last_status || '—'}</span></td>
+                    <td className="num"><button onClick={() => runRule(r.rule_key)} disabled={autoBusy===r.rule_key} className="btn btn-primary btn-sm"><Play className="w-3.5 h-3.5"/>{autoBusy===r.rule_key ? 'Running…' : 'Run now'}</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!automationRules.length && <div className="text-xs text-muted-foreground p-4 text-center">No automation rules configured.</div>}
+          </div>
+          {autoRuns.length > 0 && (
+            <div className="card-body border-t border-border">
+              <div className="font-semibold text-xs mb-2">Recent Runs</div>
+              <div className="space-y-1.5 max-h-[220px] overflow-auto">
+                {autoRuns.slice(0, 12).map((run: any) => (
+                  <div key={run.id} className="flex items-center justify-between gap-2 text-[11px] p-2 rounded-lg bg-muted/20 border border-border">
+                    <div className="min-w-0"><span className="font-mono font-semibold">{run.rule_key}</span> <span className="text-muted-foreground">• {run.trigger}</span>{run.error ? <span className="text-danger"> • {String(run.error).slice(0, 80)}</span> : null}</div>
+                    <div className="flex items-center gap-2 shrink-0"><span className={`badge ${run.status==='SUCCESS'?'badge-success':run.status==='FAILED'?'badge-danger':'badge-secondary'}`}>{run.status}</span><span className="text-muted-foreground font-mono">{run.created_at ? new Date(run.created_at).toLocaleString() : ''}</span></div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      </>)}
+
+      {tab === 'storage' && (<>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         <div className="card overflow-hidden">
           <div className="card-header">
             <h2 className="card-title flex items-center gap-2"><Database className="w-4 h-4 text-primary"/>Database Migrations</h2>
@@ -246,12 +335,25 @@ export default function SystemHealthPage() {
         </div>
       </div>
 
+        <div className="card overflow-hidden">
+          <div className="card-header"><h2 className="card-title flex items-center gap-2"><HardDrive className="w-4 h-4 text-primary"/>Backup Controls</h2><button onClick={runBackup} disabled={busy} className="btn btn-primary btn-sm">{busy?'Running…':'Run Backup Now'}</button></div>
+          <div className="card-body text-xs space-y-2">
+            <div>Schedule: <span className={cfg?.enabled?'badge badge-success':'badge badge-secondary'}>{cfg?.enabled ? `Enabled every ${cfg?.schedule_hours}h` : 'Disabled (env)'}</span></div>
+            <div>Retention: keep last <b>{cfg?.retention_count ?? 0}</b> files / <b>{cfg?.retention_days ?? 0}</b> days.</div>
+            <div>Last run: {backups?.last_run ? <span className={backups.last_run.ok ? 'badge badge-success' : 'badge badge-danger'}>{backups.last_run.ok ? 'OK' : 'FAILED'}</span> : <span className="badge badge-secondary">None</span>} {backups?.last_run?.created_at ? ` • ${new Date(backups.last_run.created_at).toLocaleString()}` : ''}</div>
+            <div className="text-muted-foreground">Backup schedule is env-configured (`BACKUP_SCHEDULE_ENABLED/HOURS/RETENTION_*`). Use Run Backup Now for immediate snapshots; queue retries are available in Automation tab.</div>
+          </div>
+        </div>
+      </>)}
+
+      {tab === 'overview' && (
       <details className="card overflow-hidden">
         <summary className="card-header cursor-pointer font-bold text-[13px]">Raw Health Payload</summary>
         <div className="card-body">
           <pre className="mono text-[11px] overflow-auto max-h-[280px] p-3 rounded-lg bg-muted/40 border border-border">{JSON.stringify(health, null, 2)}</pre>
         </div>
       </details>
+      )}
     </div>
   );
 }

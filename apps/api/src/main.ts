@@ -572,6 +572,26 @@ async function bootstrap() {
     res.json({ ok: true, gateway: r.rows[0] });
   });
 
+  app.post('/api/plugins/payment-gateways/:gateway/test', authMiddleware, async (req, res) => {
+    const user = (req as any).user as UserSession;
+    if (!['SUPER_ADMIN','BILLING_OPERATOR'].includes(user.role)) return res.status(403).json({ message: 'Insufficient permissions to test payment gateway plugins' });
+    const gateway = String(req.params.gateway || '').toLowerCase().replace(/^payment-/, '');
+    const cfg = (await pool.query('SELECT gateway, enabled, mode, config, (credentials IS NOT NULL AND credentials <> \'{}\'::jsonb) as has_credentials, (webhook_secret IS NOT NULL AND webhook_secret <> \'\') as has_webhook_secret FROM payment_gateway_configs WHERE gateway=$1 LIMIT 1', [gateway])).rows[0] || null;
+    const required: Record<string, string[]> = {
+      bkash: ['app_key','app_secret','username','password'],
+      nagad: ['merchant_id','public_key','private_key'],
+      rocket: ['merchant_id','merchant_account'],
+      stripe: ['secret_key'],
+      paypal: ['client_id','client_secret'],
+    };
+    const missing = !cfg ? ['configuration_not_saved'] : (!cfg.has_credentials ? (required[gateway] || ['credentials']) : []);
+    const warnings: string[] = [];
+    if (cfg && !cfg.has_webhook_secret && ['stripe','paypal','bkash','nagad','rocket'].includes(gateway)) warnings.push('Webhook secret is not set (recommended for production/webhook verification).');
+    if (cfg && cfg.mode === 'LIVE' && !cfg.enabled) warnings.push('Gateway is in LIVE mode but disabled.');
+    const ok = !!cfg && missing.length === 0;
+    res.json({ ok, gateway, configured: !!cfg, enabled: !!cfg?.enabled, mode: cfg?.mode || null, has_credentials: !!cfg?.has_credentials, has_webhook_secret: !!cfg?.has_webhook_secret, missing, warnings, message: ok ? 'Configuration looks complete for basic connectivity checks. Provider-side credential validity still depends on the gateway account.' : 'Configuration is incomplete.' });
+  });
+
   // Phase 2: BSS core
   // KYC files are served through the ownership-checked route in subscribers.ts
   // (GET /api/subscribers/:id/kyc/:docId/file), never as public static files.

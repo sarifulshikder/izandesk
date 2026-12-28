@@ -3,7 +3,7 @@
   "info": {
     "title": "IzanDesk API",
     "version": "1.0.0",
-    "description": "ISP BSS/OSS API endpoint inventory (701 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
+    "description": "ISP BSS/OSS API endpoint inventory (702 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
   },
   "servers": [
     {
@@ -23987,6 +23987,38 @@
         ],
         "summary": "POST /api/plugins/payment-gateways/{gateway}",
         "operationId": "post_api_plugins_payment_gateways_gateway",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/main.ts"
+      }
+    },
+    "/api/plugins/payment-gateways/{gateway}/test": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "POST /api/plugins/payment-gateways/{gateway}/test",
+        "operationId": "post_api_plugins_payment_gateways_gateway_test",
         "security": [
           {
             "bearerAuth": []

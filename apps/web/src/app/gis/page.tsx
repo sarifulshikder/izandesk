@@ -279,6 +279,31 @@ export default function GisPage() {
     } catch (e: any) { fail(e); } finally { setBusy(false); }
   };
 
+  const suggestNearestBox = () => {
+    if (!picked) { fail(new Error('Place a pin on the map first.')); return; }
+    const candidates = boxesList.filter((b: any) => Number.isFinite(Number(b.lat ?? b.latitude)) && Number.isFinite(Number(b.lng ?? b.longitude)));
+    if (!candidates.length) { fail(new Error('No distribution boxes with coordinates found.')); return; }
+    const toRad = (v: number) => (v * Math.PI) / 180;
+    const distM = (a: any, b: any) => {
+      const R = 6371000;
+      const dLat = toRad(b.lat - a.lat);
+      const dLng = toRad(b.lng - a.lng);
+      const la1 = toRad(a.lat); const la2 = toRad(b.lat);
+      const h = Math.sin(dLat/2)**2 + Math.cos(la1)*Math.cos(la2)*Math.sin(dLng/2)**2;
+      return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+    };
+    let best: any = null; let bestD = Infinity;
+    for (const b of candidates) {
+      const p = { lat: Number(b.lat ?? b.latitude), lng: Number(b.lng ?? b.longitude) };
+      const d = distM(picked, p);
+      if (d < bestD) { bestD = d; best = b; }
+    }
+    if (best) {
+      setPinBoxId(String(best.id));
+      flash(`Suggested nearest box: ${best.name || best.code || best.id} (${Math.round(bestD)} m away).`);
+    }
+  };
+
   // ----- Distribution boxes -----
   const openNewBox = () => {
     setForm({ name: '', code: '', zone_id: zoneFilter || zones[0]?.id || '', box_type: 'TJ', capacity_ports: 8, latitude: '', longitude: '', address: '', notes: '' });
@@ -789,7 +814,10 @@ export default function GisPage() {
                 {pinTarget && (
                   <div className="pt-2 border-t border-border space-y-2">
                     <div className="text-xs">Selected: <b>{pinTarget.full_name}</b> {picked ? <span className="font-mono text-primary">({picked.lat.toFixed(5)}, {picked.lng.toFixed(5)})</span> : <span className="text-warning">(click map to place)</span>}</div>
-                    <Sel label="Assign box (optional)" value={pinBoxId} onChange={setPinBoxId} options={[{ v: '', l: 'Keep current' }, ...boxesList.map(b => ({ v: b.id, l: `${b.name} (${b.subscriber_count || 0}/${b.capacity_ports || 0})` }))]} />
+                    <div className="space-y-1.5">
+                      <Sel label="Assign box (optional)" value={pinBoxId} onChange={setPinBoxId} options={[{ v: '', l: 'Keep current' }, ...boxesList.map(b => ({ v: b.id, l: `${b.name} (${b.subscriber_count || 0}/${b.capacity_ports || 0})` }))]} />
+                      <button type="button" onClick={suggestNearestBox} disabled={!picked} className="btn btn-outline btn-sm w-full">Suggest nearest box</button>
+                    </div>
                     <div className="flex gap-2">
                       <input value={geoQuery} onChange={e => setGeoQuery(e.target.value)} placeholder="Search address…" className="form-control flex-1 min-w-0" />
                       <button onClick={runGeocode} disabled={geoBusy} className="btn btn-outline btn-sm shrink-0">{geoBusy ? '…' : 'Find'}</button>
@@ -930,6 +958,12 @@ export default function GisPage() {
                       <span className="text-[11px] shrink-0">{s.status}</span>
                     </Link>
                   ))}
+                </div>
+                <h4 className="font-bold text-[11px] uppercase tracking-wide text-muted-foreground mt-3">Downstream Fiber Impact</h4>
+                <div className="mt-1 p-2 rounded-lg bg-muted/30 border border-border text-xs space-y-1">
+                  <div>Attached subscribers: <b>{used}</b>{cap ? <> / {cap} ports ({pct}%)</> : null}</div>
+                  <div>Linked routes: <b>{details.routes.length}</b> {details.routes.length ? `(potentially affected if this box/feed is cut)` : '(no linked route metadata)'}</div>
+                  <div>Status: <span className={`badge ${pct >= 100 ? 'badge-danger' : pct >= 80 ? 'badge-warning' : 'badge-success'}`}>{pct >= 100 ? 'Over capacity' : pct >= 80 ? 'High utilization' : 'Healthy'}</span></div>
                 </div>
                 <h4 className="font-bold text-[11px] uppercase tracking-wide text-muted-foreground mt-3">Linked routes ({details.routes.length})</h4>
                 <div className="max-h-32 overflow-auto mt-1 space-y-1">

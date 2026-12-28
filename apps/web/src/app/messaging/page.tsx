@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Send, MessageSquare, Bot, Smartphone, FileText, Megaphone, Trash2, PlusCircle, Clapperboard, UsersRound, History } from 'lucide-react';
+import { RefreshCw, Send, MessageSquare, Bot, Smartphone, FileText, Megaphone, Trash2, PlusCircle, Clapperboard, UsersRound, History, BarChart3, Settings2 } from 'lucide-react';
+import { useToast } from '@/components/ui/toast';
 
 type AnyObj = Record<string, any>;
 
@@ -28,6 +29,9 @@ export default function MessagingPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [annSaving, setAnnSaving] = useState(false);
   const [editingAnn, setEditingAnn] = useState<AnyObj|null>(null);
+  const [tab, setTab] = useState<'channels'|'templates'|'campaigns'|'logs'|'automation'>('channels');
+  const [automationRules, setAutomationRules] = useState<AnyObj[]>([]);
+  const toast = useToast();
 
   const canManage = ['SUPER_ADMIN','BILLING_OPERATOR','NOC_ENGINEER'].includes(String(user?.role));
 
@@ -35,15 +39,17 @@ export default function MessagingPage() {
     if (!token) return;
     setLoading(true); setErr(null);
     try {
-      const [c,t,l,an,qs,mv] = await Promise.all([
+      const [c,t,l,an,qs,mv,ar] = await Promise.all([
         apiFetch<any>('/api/messaging/channels', {}, token),
         apiFetch<any>('/api/messaging/templates', {}, token),
         apiFetch<any>(queueStatus ? `/api/messaging/logs?limit=100&status=${queueStatus}` : '/api/messaging/logs?limit=100', {}, token),
         apiFetch<any>('/api/messaging/announcements', {}, token),
         apiFetch<any>('/api/messaging/queue/stats', {}, token).catch(()=>({data:{}})),
         apiFetch<any>('/api/messaging/movie-servers', {}, token).catch(()=>({data:[]})),
+        apiFetch<any>('/api/system/automation-rules', {}, token).catch(()=>({data:[]})),
       ]);
       setChannels(c.data || []); setTemplates(t.data || []); setLogs(l.data || []); setAnnouncements(an.data || []); setQueueStats(qs.data || {}); setMovies(mv.data || []);
+      setAutomationRules((ar?.data || []).filter((r: any) => ['messaging','billing','network'].includes(String(r.category||'')) || String(r.rule_key||'').includes('dunning') || String(r.rule_key||'').includes('reminder')));
       if (!test.channel_id && (c.data||[]).length) setTest((v:any)=>({...v, channel_id: c.data[0].id}));
     } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
   }, [token, test.channel_id, queueStatus]);
@@ -115,8 +121,8 @@ export default function MessagingPage() {
   };
 
   const deleteMovie = async (id: string) => {
-    if (!token || !confirm('Delete this movie server?')) return;
-    try { await apiFetch(`/api/messaging/movie-servers/${id}`, { method:'DELETE' }, token); setMsg('Movie server deleted.'); await load(); }
+    if (!token) return;
+    try { await apiFetch(`/api/messaging/movie-servers/${id}`, { method:'DELETE' }, token); setMsg('Movie server deleted.'); toast.push({tone:'success', message:'Movie server deleted.'}); await load(); }
     catch(e:any){ setErr(e.message); }
   };
 
@@ -155,10 +161,10 @@ export default function MessagingPage() {
   };
 
   const deleteAnnouncement = async (id: string) => {
-    if (!token || !confirm('Delete this announcement?')) return;
+    if (!token) return;
     try {
       await apiFetch(`/api/messaging/announcements/${id}`, { method: 'DELETE' }, token);
-      setMsg('Announcement deleted.');
+      setMsg('Announcement deleted.'); toast.push({tone:'success', message:'Announcement deleted.'});
       await load();
     } catch(e:any){ setErr(e.message); }
   };
@@ -188,8 +194,28 @@ export default function MessagingPage() {
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="dash-stat dash-stat-success"><span className="dash-stat-icon"><Send /></span><span className="dash-stat-body"><span className="dash-stat-label">Sent</span><span className="dash-stat-value">{Number(queueStats.SENT||0)}</span></span></div>
+        <div className="dash-stat dash-stat-danger"><span className="dash-stat-icon"><History /></span><span className="dash-stat-body"><span className="dash-stat-label">Failed</span><span className="dash-stat-value">{Number(queueStats.FAILED||0)}</span></span></div>
+        <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><RefreshCw /></span><span className="dash-stat-body"><span className="dash-stat-label">Queued</span><span className="dash-stat-value">{Number(queueStats.QUEUED||0)}</span></span></div>
+        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-icon"><Bot /></span><span className="dash-stat-body"><span className="dash-stat-label">Simulated</span><span className="dash-stat-value">{Number(queueStats.SIMULATED||0)}</span></span></div>
+        <div className="dash-stat dash-stat-primary"><span className="dash-stat-icon"><BarChart3 /></span><span className="dash-stat-body"><span className="dash-stat-label">Channels</span><span className="dash-stat-value">{channels.filter((c:any)=>c.enabled).length}/{channels.length}</span></span></div>
+      </div>
+
+      <div className="border-b border-border flex gap-1 flex-wrap">
+        {[
+          ['channels','Channels & Templates'],
+          ['campaigns','Campaigns & Announcements'],
+          ['logs','Delivery Logs'],
+          ['automation','Automation Rules'],
+        ].map(([k,label]) => (
+          <button key={k} onClick={()=>setTab(k as any)} className={`px-3 py-2 text-sm font-semibold border-b-2 -mb-px ${tab===k?'border-primary text-primary':'border-transparent text-muted-foreground hover:text-foreground'}`}>{label}</button>
+        ))}
+      </div>
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 space-y-3.5">
+          {tab === 'channels' && (<>
           <div className="card p-3">
             <h2 className="card-title mb-3 flex items-center gap-2"><Smartphone className="w-4 h-4 text-primary"/>Messaging Channels</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -230,6 +256,9 @@ export default function MessagingPage() {
             </div>
           </div>
 
+          </>)}
+
+          {tab === 'logs' && (
           <div className="card p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 className="card-title flex items-center gap-2"><History className="w-4 h-4 text-primary"/>Notification Queue &amp; Delivery Logs</h2>
@@ -252,9 +281,38 @@ export default function MessagingPage() {
               </table>
             </div>
           </div>
+          )}
+
+          {tab === 'automation' && (
+          <div className="card p-3">
+            <div className="card-header px-0 pt-0"><h2 className="card-title flex items-center gap-2"><Settings2 className="w-4 h-4 text-primary"/>Automation Rules Control Panel</h2><span className="badge badge-secondary">{automationRules.length} rules</span></div>
+            <div className="space-y-2">
+              {automationRules.map((r: any) => (
+                <div key={r.rule_key || r.id} className="p-3 rounded-xl border border-border bg-muted/20 flex items-center justify-between gap-3 flex-wrap">
+                  <div><div className="font-semibold text-sm">{r.name || r.rule_key}</div><div className="text-xs text-muted-foreground">{r.description || r.rule_key}</div></div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`badge ${r.enabled ? 'badge-success' : 'badge-secondary'}`}>{r.enabled ? 'Enabled' : 'Disabled'}</span>
+                    <span className={`badge ${r.dry_run ? 'badge-warning' : 'badge-outline'}`}>{r.dry_run ? 'Dry run' : 'Live'}</span>
+                    <span className="text-[11px] text-muted-foreground font-mono">{r.last_status || '—'}</span>
+                  </div>
+                </div>
+              ))}
+              {!automationRules.length && <div className="text-sm text-muted-foreground">No automation rules visible (admin access may be required).</div>}
+              <div className="text-xs text-muted-foreground">Manage run-now/dry-run toggles in System Health → Automation &amp; Schedulers.</div>
+            </div>
+          </div>
+          )}
+
+          {tab === 'campaigns' && (
+          <div className="card p-3">
+            <h2 className="card-title mb-2">Campaign Workspace</h2>
+            <p className="text-sm text-muted-foreground">Use the campaign, announcement, and movie-server panels below to manage portal-facing communications and bulk outreach.</p>
+          </div>
+          )}
         </div>
 
         <div className="space-y-3">
+          {(tab === 'channels' || tab === 'campaigns') && (<>
           <div className="card p-4 space-y-3">
             <h2 className="card-title"><Send className="w-4 h-4 text-primary"/>Gateway Tester (Dispatch Test SMS)</h2>
             <p className="text-xs text-muted-foreground">Select an SMS/messaging channel and send a test message. If live provider credentials are not configured, the gateway returns a simulated dispatch and logs it for verification.</p>
@@ -273,6 +331,10 @@ export default function MessagingPage() {
             <label className="block text-sm"><div className="form-label">Template Variables (JSON, optional)</div>
               <textarea className="form-control min-h-[70px] font-mono" value={test.variables} onChange={e=>setTest({...test,variables:e.target.value})} />
             </label>
+            <div className="text-[11px] p-2 rounded-lg bg-muted/30 border border-border">
+              <div className="font-semibold mb-1">Live template preview</div>
+              <div className="text-muted-foreground whitespace-pre-wrap">{(() => { try { const vars = test.variables ? JSON.parse(test.variables) : {}; return String(test.body||'').replace(/\{\{\s*(\w+)\s*\}\}/g, (_m:any,k:string)=> String((vars as any)[k] ?? ('{' + '{' + k + '}' + '}'))); } catch { return 'Invalid variables JSON'; } })()}</div>
+            </div>
             <button onClick={sendTest} disabled={sending || (!test.channel_id)} className="btn btn-primary w-full"><Send className="w-4 h-4"/>{sending?'Sending...':'Dispatch Test Message'}</button>
             <div className="text-[11px] text-muted-foreground">Tip: pick a BD Local SMS channel (GreenWeb) or Twilio SMS channel to test SMS dispatch as per verification milestone.</div>
           </div>
@@ -329,9 +391,11 @@ export default function MessagingPage() {
               <p><b>SMS:</b> Local Bangladesh gateways (GreenWeb) and Twilio international SMS.</p>
             </div>
           </div>
+          </>)}
         </div>
       </div>
 
+      {tab === 'campaigns' && (<>
       {/* Portal Announcements */}
       <div className="card p-4 space-y-4">
         <div className="flex items-center justify-between gap-2">
@@ -457,6 +521,7 @@ export default function MessagingPage() {
           </div>
         )}
       </div>
+      </>)}
     </div>
   );
 }

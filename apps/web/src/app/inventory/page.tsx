@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { Plus, Pencil, Trash2, RefreshCw, Warehouse, Package, Barcode, X, Radio } from 'lucide-react';
+import { Plus, Pencil, Trash2, RefreshCw, Warehouse, Package, Barcode, X, Radio, ScanBarcode, AlertTriangle } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { useToast } from '@/components/ui/toast';
 
 type Tab = 'warehouses' | 'items' | 'serials';
 
@@ -21,6 +23,9 @@ export default function InventoryPage() {
   const [serialFilter, setSerialFilter] = useState({ q: '', status: '', item_id: '', warehouse_id: '', source: '' });
   const [onuSummary, setOnuSummary] = useState<any>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{path:string; label:string} | null>(null);
+  const [barcode, setBarcode] = useState('');
+  const toast = useToast();
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -53,8 +58,9 @@ export default function InventoryPage() {
   };
 
   const del = async (path: string) => {
-    if (!token || !confirm('Delete this record?')) return;
+    if (!token) return;
     await apiFetch(path, { method:'DELETE' }, token);
+    toast.push({ tone:'success', message:'Record deleted.' });
     await load();
   };
 
@@ -95,6 +101,13 @@ export default function InventoryPage() {
       </div>
       {error && <div className="alert alert-danger">{error}</div>}
 
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="dash-stat dash-stat-primary"><span className="dash-stat-icon"><Warehouse /></span><span className="dash-stat-body"><span className="dash-stat-label">Warehouses</span><span className="dash-stat-value">{warehouses.length}</span></span></div>
+        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-icon"><Package /></span><span className="dash-stat-body"><span className="dash-stat-label">Items</span><span className="dash-stat-value">{items.length}</span></span></div>
+        <div className="dash-stat dash-stat-success"><span className="dash-stat-icon"><Barcode /></span><span className="dash-stat-body"><span className="dash-stat-label">Serials (view)</span><span className="dash-stat-value">{serials.length}</span></span></div>
+        <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><AlertTriangle /></span><span className="dash-stat-body"><span className="dash-stat-label">Low stock items</span><span className="dash-stat-value">{items.filter((i:any)=>Number(i.in_stock||0) <= Number(i.reorder_level||0) && Number(i.reorder_level||0) > 0).length}</span></span></div>
+      </div>
+
       <div className="page-tabbar">
         {([['warehouses','Warehouses',Warehouse],['items','Items',Package],['serials','Serial Numbers',Barcode]] as any[]).map(([k,label,Icon]) => (
           <button key={k} onClick={()=>setTab(k)} className={`page-tab ${tab===k?'active':''}`}><Icon className="w-3.5 h-3.5"/>{label}</button>
@@ -104,20 +117,32 @@ export default function InventoryPage() {
       {tab === 'warehouses' && (
         <CardTable loading={loading} headers={['Name','Location','In Stock Serials','Created','Actions']} rows={warehouses.map(w => [
           <b key="n">{w.name}</b>, w.location||'-', String(w.in_stock_count ?? 0), new Date(w.created_at).toLocaleDateString(),
-          <Actions key="a" onEdit={()=>openEdit('warehouses',w)} onDelete={()=>del(`/api/inventory/warehouses/${w.id}`)} />
+          <Actions key="a" onEdit={()=>openEdit('warehouses',w)} onDelete={()=>setConfirmDelete({path:`/api/inventory/warehouses/${w.id}`, label:'warehouse'})} />
         ])} empty="No warehouses." />
       )}
 
-      {tab === 'items' && (
+      {tab === 'items' && (<>
+        {items.some((i:any)=>Number(i.in_stock||0) <= Number(i.reorder_level||0) && Number(i.reorder_level||0) > 0) && (
+          <div className="alert alert-warning flex items-center justify-between gap-2 flex-wrap">
+            <div><b>Low stock detected.</b> Some items are at/below reorder level.</div>
+            <a href="/procurement" className="btn btn-outline btn-sm">Open Procurement</a>
+          </div>
+        )}
         <CardTable loading={loading} headers={['Item','Category','Brand/Model','Stock (In/Assigned/Faulty)','Reorder','Actions']} rows={items.map(i => [
           <div key="n"><div className="font-semibold">{i.name}</div><div className="text-xs text-muted-foreground">{i.unit}</div></div>,
           i.category, `${i.brand||'-'} ${i.model||''}`.trim(), `${i.in_stock||0} / ${i.assigned||0} / ${i.faulty||0}`, String(i.reorder_level||0),
-          <Actions key="a" onEdit={()=>openEdit('items',i)} onDelete={()=>del(`/api/inventory/items/${i.id}`)} />
+          <Actions key="a" onEdit={()=>openEdit('items',i)} onDelete={()=>setConfirmDelete({path:`/api/inventory/items/${i.id}`, label:'item'})} />
         ])} empty="No inventory items." />
-      )}
+      </>)}
 
       {tab === 'serials' && (
         <div className="space-y-3">
+          <div className="card card-body-sm flex items-center gap-2 flex-wrap">
+            <ScanBarcode className="w-4 h-4 text-primary" />
+            <input className="form-control max-w-xs" placeholder="Barcode/serial scan..." value={barcode} onChange={e=>setBarcode(e.target.value)} onKeyDown={(e)=>{ if(e.key==='Enter'){ setSerialFilter({...serialFilter, q: barcode}); setBarcode(''); } }} />
+            <button className="btn btn-outline btn-sm" onClick={()=>{ setSerialFilter({...serialFilter, q: barcode}); setBarcode(''); }}>Apply scan</button>
+            <span className="text-[11px] text-muted-foreground">Press Enter to filter serials by scanned code.</span>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
             <input value={serialFilter.q} onChange={e=>setSerialFilter({...serialFilter,q:e.target.value})} placeholder="Search serial/MAC..." className="form-control"/>
             <select value={serialFilter.status} onChange={e=>setSerialFilter({...serialFilter,status:e.target.value})} className="form-select">
@@ -154,7 +179,7 @@ export default function InventoryPage() {
               : <span key="src" className="badge badge-outline text-muted-foreground">MANUAL</span>,
             s.warehouse_name||'-', <span key="st" className="badge badge-outline">{s.status}</span>,
             s.subscriber_name ? `${s.subscriber_name} (${s.subscriber_code})` : '-',
-            <Actions key="a" onEdit={()=>openEdit('serials',s)} onDelete={()=>del(`/api/inventory/serials/${s.id}`)} />
+            <Actions key="a" onEdit={()=>openEdit('serials',s)} onDelete={()=>setConfirmDelete({path:`/api/inventory/serials/${s.id}`, label:'serial'})} />
           ])} empty="No serials found." />
         </div>
       )}
@@ -196,6 +221,7 @@ export default function InventoryPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog open={!!confirmDelete} title={`Delete ${confirmDelete?.label || 'record'}?`} message="This action cannot be undone." confirmLabel="Delete" tone="danger" onConfirm={()=>{ const p = confirmDelete?.path; setConfirmDelete(null); if(p) void del(p); }} onCancel={()=>setConfirmDelete(null)} />
     </div>
   );
 }
