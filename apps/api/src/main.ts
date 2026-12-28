@@ -1,13 +1,20 @@
 import 'dotenv/config';
 
 /**
- * node-routeros throws inside its event handler when RouterOS answers `!empty`
- * (e.g. a transient empty print/ping result). That is a harmless device reply,
- * not a reason to take down the whole API. Fail fast for every other error.
+ * Some device/network libraries throw from async socket handlers on malformed
+ * replies. Those are bad remote packets, not fatal API bugs — log and continue.
+ * Fail fast for every other uncaught exception.
  */
 process.on('uncaughtException', (err: any) => {
   if (err?.errno === 'UNKNOWNREPLY' && String(err?.message || '').includes('!empty')) {
     console.warn('[RouterOS] ignored empty API reply');
+    return;
+  }
+  // Malformed SNMP/BER UDP packets can throw inside net-snmp's datagram handler.
+  const errName = String(err?.name || err?.constructor?.name || '');
+  const stack = String(err?.stack || '');
+  if (errName === 'InvalidAsn1Error' || (stack.includes('asn1-ber') && /InvalidAsn1|Zero-length|Malformed|expected|out of range/i.test(String(err?.message || errName)))) {
+    console.warn('[SNMP] ignored malformed SNMP/BER packet:', String(err?.message || errName));
     return;
   }
   console.error('[Fatal] uncaught exception:', err);
