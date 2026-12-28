@@ -8,6 +8,8 @@ import { apiFetch } from '@/lib/api';
 import {
   AlertTriangle, CheckCircle2, CreditCard, Link2, RefreshCw, Search, ShieldCheck, Smartphone, XCircle,
 } from 'lucide-react';
+import { PromptDialog } from '@/components/ui/prompt-dialog';
+import { LiveIndicator } from '@/components/ui/live-indicator';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -47,6 +49,9 @@ export default function MfsReconciliationPage() {
   const [candidateBusy, setCandidateBusy] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState('');
   const [note, setNote] = useState('');
+  const [ignoreTarget, setIgnoreTarget] = useState<AnyObj | null>(null);
+  const [polling, setPolling] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
   useEffect(() => {
     const tmr = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -115,12 +120,10 @@ export default function MfsReconciliationPage() {
     finally { setBusy(null); }
   };
 
-  const ignore = async (ev: AnyObj) => {
-    const reason = window.prompt('Reason for ignoring this MFS SMS:', 'Not a customer payment');
-    if (reason === null) return;
+  const ignore = async (ev: AnyObj, reason?: string) => {
     setBusy('ignore-' + ev.id); setError(null); setMsg(null);
     try {
-      await apiFetch<any>(`/api/billing/payments/sms/${ev.id}/ignore`, { method: 'POST', body: JSON.stringify({ note: reason }) }, token);
+      await apiFetch<any>(`/api/billing/payments/sms/${ev.id}/ignore`, { method: 'POST', body: JSON.stringify({ note: reason || 'Not a customer payment' }) }, token);
       setMsg('SMS event ignored.');
       await load();
     } catch (e: any) { setError(e.message); }
@@ -150,8 +153,10 @@ export default function MfsReconciliationPage() {
           <p className="page-subtitle">Match bKash, Nagad and Rocket SMS receipts to open invoices, ignore non-customer transfers, and keep the ledger clean.</p>
         </div>
         <div className="page-actions">
+          <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={() => setPolling(p=>!p)} onRefresh={() => void load()} />
           <Link href="/billing" className="btn btn-outline">{t('Billing overview')}</Link>
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />{t('Refresh')}</button>
+          <button onClick={async()=>{ for (const ev of events.filter((x:any)=>['UNMATCHED','MATCH_FOUND','RECEIVED'].includes(String(x.status||'').toUpperCase())).slice(0,20)) { await rematch(ev); } }} className="btn btn-outline">Auto-match</button>
+          <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />{t('Refresh')}</button>
         </div>
       </div>
 
@@ -200,7 +205,7 @@ export default function MfsReconciliationPage() {
                     <button onClick={() => rematch(ev)} disabled={!!busy} className="btn btn-outline btn-sm ml-1">{busy === 'rematch-' + ev.id ? '…' : 'Auto'}</button>
                   )}
                   {String(ev.status) !== 'MATCHED' && String(ev.status) !== 'IGNORED' && (
-                    <button onClick={() => ignore(ev)} disabled={!!busy} className="btn btn-ghost btn-sm ml-1 text-muted-foreground"><XCircle className="w-3.5 h-3.5" />Ignore</button>
+                    <button onClick={() => setIgnoreTarget(ev)} disabled={!!busy} className="btn btn-ghost btn-sm ml-1 text-muted-foreground"><XCircle className="w-3.5 h-3.5" />Ignore</button>
                   )}
                   {String(ev.status) === 'MATCHED' && <span className="text-success inline-flex items-center gap-1 text-xs"><CheckCircle2 className="w-3.5 h-3.5" />{t('Reconciled')}</span>}
                 </td>
@@ -247,6 +252,15 @@ export default function MfsReconciliationPage() {
           </div>
         </div>
       )}
+      <PromptDialog
+        open={!!ignoreTarget}
+        title="Ignore MFS SMS"
+        label="Reason for ignoring this MFS SMS"
+        defaultValue="Not a customer payment"
+        confirmLabel="Ignore SMS"
+        onConfirm={(v) => { const t = ignoreTarget; setIgnoreTarget(null); if (t) void ignore(t, String(v || '')); }}
+        onCancel={() => setIgnoreTarget(null)}
+      />
     </div>
   );
 }

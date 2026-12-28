@@ -100,10 +100,11 @@ router.post('/chat', rateLimit, asyncHandler(async (req, res) => {
   const actor = { id: u.id, name: u.name || u.email, role: u.role, resellerId: u.resellerId || null, scopeType: u.scopeType || null, scopeId: u.scopeId || null };
   const started = Date.now();
   const mode = (['local', 'llm'].includes(String(b.mode || '')) ? String(b.mode) : 'auto') as 'auto' | 'local' | 'llm';
-  const result = await askAI(pool, actor, b.message.trim(), history, { mode });
+  const currentPath = typeof b.current_path === 'string' ? b.current_path.slice(0, 200) : undefined;
+  const result = await askAI(pool, actor, b.message.trim(), history, { mode, currentPath });
   await auditLog({
     ...reqActor(req), action: 'AI_CHAT', entity_type: 'ai', entity_id: result.intent,
-    details: { intent: result.intent, provider: result.provider, latency_ms: Date.now() - started, chars: b.message.length, mode },
+    details: { intent: result.intent, provider: result.provider, latency_ms: Date.now() - started, chars: b.message.length, mode, current_path: currentPath || null },
   });
   res.json(result);
 }));

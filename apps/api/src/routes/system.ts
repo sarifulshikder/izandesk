@@ -14,6 +14,7 @@ import { withSchedulerRun, getSchedulerStatus, getSchedulerMetrics } from '../in
 import { getMigrationStatus } from '../db/migrator';
 import { getQueuesOverview, isQueuesActive, registerQueueHandler, retryFailedJobs, scheduleRecurringJob, type QueueName } from '../infra/queues';
 import { getSecurityStatus } from '../security/guards';
+import { listAutomationRules, listAutomationRuns, updateAutomationRule } from '../integrations/automation-rules';
 import { isRedisReady } from '../infra/redis';
 import { getActiveSecretKeyId, isActiveSecretKeyAvailable, isSecretsEncryptionConfigured } from '../security/secret-store';
 import { stepUpSatisfied } from '../security/step-up';
@@ -26,6 +27,7 @@ import { getCached, invalidateCache } from '../integrations/settings';
 
 const router: Router = Router();
 function requireAdmin(req:any,res:any){ if (!['SUPER_ADMIN','NOC_ENGINEER'].includes(String((req as any).user?.role))) { res.status(403).json({ message: 'Forbidden' }); return false; } return true; }
+function requireStaff(req:any,res:any){ if (!(req as any).user?.id && !(req as any).user?.email) { res.status(401).json({ message: 'Unauthorized' }); return false; } return true; }
 
 function run(cmd: string, args: string[], timeout = 15000, env?: Record<string, string>): Promise<{ ok:boolean; stdout:string; stderr:string; code:number|null }> {
   return new Promise((resolve) => {
@@ -481,6 +483,16 @@ router.get('/alerts', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: r.rows, unread: unread.rows[0]?.c || 0 });
 }));
 
+router.post('/alerts/ack-all', asyncHandler(async (req: any, res) => {
+  if (!requireAdmin(req, res)) return;
+  const who = String(req.user?.email || req.user?.id || 'admin');
+  const r = await pool.query(
+    `UPDATE noc_alerts SET acknowledged=true, acknowledged_at=now(), acknowledged_by=$1 WHERE acknowledged=false`,
+    [who]
+  ).catch(() => ({ rowCount: 0 }));
+  res.json({ ok: true, updated: r.rowCount || 0 });
+}));
+
 router.post('/alerts/:id/ack', asyncHandler(async (req, res) => {
   if (!requireAdmin(req,res)) return;
   const who = String((req as any).user?.email || (req as any).user?.id || 'admin');
@@ -492,16 +504,22 @@ router.post('/alerts/:id/ack', asyncHandler(async (req, res) => {
   res.json({ ok: true, data: r.rows[0] });
 }));
 
-router.get('/notifications', asyncHandler(async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+router.get('/notifications', asyncHandler(async (req: any, res) => {
+  if (!requireStaff(req, res)) return;
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 50)));
   const r = await pool.query('SELECT * FROM system_notifications ORDER BY created_at DESC LIMIT $1', [limit]).catch(() => ({ rows: [] }));
   const unread = await pool.query("SELECT COUNT(*)::int AS c FROM system_notifications WHERE read_at IS NULL").catch(() => ({ rows: [{ c: 0 }] }));
   res.json({ ok: true, data: r.rows, unread: unread.rows[0]?.c || 0 });
 }));
 
-router.post('/notifications/:id/read', asyncHandler(async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+router.post('/notifications/read-all', asyncHandler(async (req: any, res) => {
+  if (!requireStaff(req, res)) return;
+  const r = await pool.query(`UPDATE system_notifications SET read_at = now() WHERE read_at IS NULL`);
+  res.json({ ok: true, updated: r.rowCount || 0 });
+}));
+
+router.post('/notifications/:id/read', asyncHandler(async (req: any, res) => {
+  if (!requireStaff(req, res)) return;
   const r = await pool.query(`UPDATE system_notifications SET read_at=COALESCE(read_at, now()) WHERE id=$1 RETURNING *`, [req.params.id]).catch(() => ({ rows: [] }));
   if (!r.rows[0]) return res.status(404).json({ ok: false, message: 'Notification not found' });
   res.json({ ok: true, data: r.rows[0] });
@@ -1069,6 +1087,332 @@ router.post('/update/rollback', asyncHandler(async (req, res) => {
     res.json({ ok: true, message: 'Rollback restored. Services are restarting.' });
   } finally {
     updateApplying = false;
+  }
+}));
+
+function severityForLevel(level: any): 'info' | 'warning' | 'danger' | 'success' {
+  const v = String(level || '').toUpperCase();
+  if (['CRITICAL', 'DANGER', 'ERROR', 'DOWN', 'FAILED'].includes(v)) return 'danger';
+  if (['WARNING', 'WARN', 'DEGRADED', 'PENDING'].includes(v)) return 'warning';
+  if (['SUCCESS', 'OK', 'RESOLVED', 'UP'].includes(v)) return 'success';
+  return 'info';
+}
+
+router.get('/activity-feed', asyncHandler(async (req: any, res) => {
+  if (!requireStaff(req, res)) return;
+  const role = String(req.user?.role || '');
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 30)));
+  const isReseller = role === 'RESELLER';
+  const [notifications, alerts, pendingKyc, pendingResellerTopups] = await Promise.all([
+    pool.query(`SELECT id, level, title, message, source, metadata, created_at, read_at
+                FROM system_notifications
+                ORDER BY created_at DESC LIMIT $1`, [limit]).catch(() => ({ rows: [] as any[] })),
+    isReseller ? Promise.resolve({ rows: [] as any[] }) : pool.query(`SELECT id, severity, source, title, message, details, created_at, acknowledged
+                FROM noc_alerts WHERE acknowledged = false
+                ORDER BY created_at DESC LIMIT $1`, [limit]).catch(() => ({ rows: [] as any[] })),
+    isReseller ? Promise.resolve({ rows: [{ c: 0 }] as any[] }) : pool.query(`SELECT COUNT(*)::int AS c FROM kyc_documents WHERE status IN ('PENDING','UNDER_REVIEW','RESUBMISSION_REQUIRED')`).catch(() => ({ rows: [{ c: 0 }] })),
+    isReseller ? Promise.resolve({ rows: [{ c: 0 }] as any[] }) : pool.query(`SELECT COUNT(*)::int AS c FROM reseller_wallet_topups WHERE status = 'PENDING'`).catch(() => ({ rows: [{ c: 0 }] })),
+  ]);
+
+  const feed: any[] = [];
+  for (const n of notifications.rows) {
+    feed.push({
+      id: `notification:${n.id}`,
+      kind: 'notification',
+      severity: severityForLevel(n.level),
+      title: n.title,
+      message: n.message,
+      href: n?.metadata?.href || '/system/health',
+      timestamp: n.created_at,
+      unread: !n.read_at,
+      source: n.source || 'system',
+    });
+  }
+  for (const a of alerts.rows) {
+    feed.push({
+      id: `noc:${a.id}`,
+      kind: 'noc_alert',
+      severity: severityForLevel(a.severity),
+      title: a.title || 'NOC alert',
+      message: a.message || a.source || '',
+      href: a?.details?.href || '/system/health',
+      timestamp: a.created_at,
+      unread: !a.acknowledged,
+      source: a.source || 'noc',
+    });
+  }
+  const kycCount = Number(pendingKyc.rows[0]?.c || 0);
+  if (kycCount > 0) {
+    feed.push({
+      id: 'summary:kyc',
+      kind: 'summary',
+      severity: 'warning',
+      title: 'KYC review pending',
+      message: `${kycCount} document(s) need review or resubmission.`,
+      href: '/kyc-review',
+      timestamp: new Date().toISOString(),
+      unread: true,
+      source: 'kyc',
+    });
+  }
+  const topupCount = Number(pendingResellerTopups.rows[0]?.c || 0);
+  if (topupCount > 0) {
+    feed.push({
+      id: 'summary:reseller-topups',
+      kind: 'summary',
+      severity: 'warning',
+      title: 'Reseller wallet top-ups pending',
+      message: `${topupCount} reseller top-up request(s) awaiting action.`,
+      href: '/resellers',
+      timestamp: new Date().toISOString(),
+      unread: true,
+      source: 'resellers',
+    });
+  }
+
+  feed.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  const unread = feed.filter((f) => f.unread).length;
+  res.json({ ok: true, data: feed.slice(0, limit), unread });
+}));
+
+router.get('/global-search', asyncHandler(async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return res.json({ ok: true, q, groups: [] });
+  const like = `%${q}%`;
+  const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try { return await fn(); } catch { return fallback; }
+  };
+  const timeout = <T>(p: Promise<T>, ms: number, fallback: T) => Promise.race([
+    p,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+
+  const [subscribers, routers, olts, invoices, tickets] = await timeout(Promise.all([
+    safe(async () => (await pool.query(
+      `SELECT id, client_code, full_name, username, phone, ip_address, status
+       FROM subscribers
+       WHERE full_name ILIKE $1 OR client_code ILIKE $1 OR COALESCE(username,'') ILIKE $1 OR COALESCE(phone,'') ILIKE $1 OR COALESCE(ip_address,'') ILIKE $1
+       ORDER BY updated_at DESC NULLS LAST LIMIT 5`, [like])).rows, []),
+    safe(async () => (await pool.query(
+      `SELECT id, name, host, status, router_type
+       FROM routers
+       WHERE name ILIKE $1 OR COALESCE(host,'') ILIKE $1
+       ORDER BY updated_at DESC NULLS LAST LIMIT 5`, [like])).rows, []),
+    safe(async () => (await pool.query(
+      `SELECT id, name, host, status, vendor
+       FROM olts
+       WHERE name ILIKE $1 OR COALESCE(host,'') ILIKE $1
+       ORDER BY updated_at DESC NULLS LAST LIMIT 5`, [like])).rows, []),
+    safe(async () => (await pool.query(
+      `SELECT i.id, i.invoice_number, i.status, i.amount_due, i.due_date, s.full_name AS subscriber_name, s.client_code
+       FROM invoices i LEFT JOIN subscribers s ON s.id = i.subscriber_id
+       WHERE i.invoice_number ILIKE $1 OR COALESCE(s.full_name,'') ILIKE $1 OR COALESCE(s.client_code,'') ILIKE $1
+       ORDER BY i.created_at DESC NULLS LAST LIMIT 5`, [like])).rows, []),
+    safe(async () => (await pool.query(
+      `SELECT id, ticket_no, subject, status, priority
+       FROM tickets
+       WHERE COALESCE(ticket_no,'') ILIKE $1 OR subject ILIKE $1
+       ORDER BY created_at DESC NULLS LAST LIMIT 5`, [like])).rows, []),
+  ]), 300, [[], [], [], [], []] as any[]);
+
+  const groups = [
+    {
+      type: 'subscribers',
+      label: 'Subscribers',
+      items: subscribers.map((s: any) => ({
+        id: s.id,
+        title: s.full_name || s.client_code,
+        subtitle: [s.client_code, s.username, s.phone, s.ip_address].filter(Boolean).join(' · '),
+        href: `/subscribers/${s.id}`,
+        status: s.status,
+      })),
+    },
+    {
+      type: 'routers',
+      label: 'Routers & OLTs',
+      items: [
+        ...routers.map((r: any) => ({ id: r.id, title: r.name, subtitle: [r.host, r.router_type].filter(Boolean).join(' · '), href: `/routers/${r.id}`, status: r.status })),
+        ...olts.map((o: any) => ({ id: o.id, title: o.name, subtitle: [o.host, o.vendor, 'OLT'].filter(Boolean).join(' · '), href: `/olts/${o.id}`, status: o.status })),
+      ].slice(0, 5),
+    },
+    {
+      type: 'invoices',
+      label: 'Invoices',
+      items: invoices.map((inv: any) => ({
+        id: inv.id,
+        title: inv.invoice_number || 'Invoice',
+        subtitle: [inv.subscriber_name, inv.client_code, inv.status].filter(Boolean).join(' · '),
+        href: `/billing?invoice=${inv.id}`,
+        status: inv.status,
+      })),
+    },
+    {
+      type: 'tickets',
+      label: 'Tickets',
+      items: tickets.map((t: any) => ({
+        id: t.id,
+        title: t.ticket_no || t.subject,
+        subtitle: [t.subject, t.priority].filter(Boolean).join(' · '),
+        href: `/tickets?ticket=${t.id}`,
+        status: t.status,
+      })),
+    },
+  ].filter((g) => g.items.length > 0);
+
+  res.json({ ok: true, q, groups });
+}));
+
+router.get('/automation-rules', asyncHandler(async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const data = await listAutomationRules();
+  res.json({ ok: true, data });
+}));
+
+router.put('/automation-rules/:ruleKey', asyncHandler(async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const ruleKey = String(req.params.ruleKey || '').trim();
+  const body = req.body || {};
+  const patch: any = {};
+  if (typeof body.enabled === 'boolean') patch.enabled = body.enabled;
+  if (typeof body.dry_run === 'boolean') patch.dry_run = body.dry_run;
+  if (body.config && typeof body.config === 'object' && !Array.isArray(body.config)) patch.config = body.config;
+  if (typeof body.name === 'string') patch.name = body.name;
+  if (typeof body.description === 'string' || body.description === null) patch.description = body.description;
+  const data = await updateAutomationRule(ruleKey, patch);
+  if (!data) return res.status(404).json({ ok: false, message: 'Automation rule not found' });
+  res.json({ ok: true, data });
+}));
+
+router.get('/automation-runs', asyncHandler(async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit || 100)));
+  const ruleKey = String(req.query.rule_key || '').trim() || undefined;
+  const data = await listAutomationRuns(limit, ruleKey);
+  res.json({ ok: true, data });
+}));
+
+router.post('/automation-rules/:ruleKey/run', asyncHandler(async (req: any, res) => {
+  if (!requireAdmin(req, res)) return;
+  const ruleKey = String(req.params.ruleKey || '').trim();
+  const { getAutomationRule, recordAutomationRunStart, completeAutomationRun } = await import('../integrations/automation-rules');
+  const rule = await getAutomationRule(ruleKey);
+  if (!rule) return res.status(404).json({ ok: false, message: 'Automation rule not found' });
+  const started = Date.now();
+  const run = await recordAutomationRunStart(ruleKey, 'manual', { actor: req.user?.email || req.user?.id || null });
+  try {
+    let affected = 0;
+    let details: any = { dry_run: rule.dry_run, enabled: rule.enabled };
+    if (ruleKey === 'kyc_expiry_reminders') {
+      const days = Math.max(1, Number(rule.config?.days_before || 30));
+      const q = await pool.query(`
+        SELECT k.id, k.subscriber_id, k.doc_type, k.expiry_date, s.full_name, s.phone
+        FROM kyc_documents k JOIN subscribers s ON s.id = k.subscriber_id
+        WHERE k.expiry_date IS NOT NULL
+          AND k.expiry_date::date <= (CURRENT_DATE + ($1::int * INTERVAL '1 day'))
+          AND k.expiry_date::date >= CURRENT_DATE
+          AND COALESCE(k.status,'') NOT IN ('REJECTED','EXPIRED')`, [days]);
+      for (const row of q.rows) {
+        await pool.query(`INSERT INTO system_notifications(type, message, target_role, related_entity_type, related_entity_id) VALUES('KYC_EXPIRY', $1, 'SUPER_ADMIN', 'kyc_document', $2)`,
+          [`KYC ${row.doc_type} for ${row.full_name || row.subscriber_id} expires on ${String(row.expiry_date).slice(0,10)}`, row.id]).catch(() => null);
+        if (rule.enabled && !rule.dry_run && row.phone) {
+          const { dispatchMessage } = await import('../integrations/messaging.js');
+          await dispatchMessage({ channel_type: 'SMS', to: row.phone, body: `Dear ${row.full_name || 'Customer'}, your KYC document (${row.doc_type}) is expiring soon. Please update it.`, related_type: 'subscriber', related_id: row.subscriber_id, requireEnabled: false }).catch(() => null);
+        }
+        affected++;
+      }
+      details = { ...details, days_before: days, matched: q.rows.length };
+    } else if (ruleKey === 'stale_lead_followup') {
+      const staleDays = Math.max(1, Number(rule?.config?.stale_days || 3));
+      const q = await pool.query(`
+        SELECT l.id, l.full_name, l.phone, l.status, l.updated_at
+        FROM leads l
+        WHERE COALESCE(l.status,'NEW') NOT IN ('WON','LOST','CONVERTED')
+          AND l.updated_at < (now() - ($1::int * INTERVAL '1 day'))`, [staleDays]);
+      for (const row of q.rows) {
+        await pool.query(`INSERT INTO system_notifications(type, message, target_role, related_entity_type, related_entity_id) VALUES('LEAD_FOLLOWUP', $1, 'SUPER_ADMIN', 'lead', $2)`,
+          [`Stale lead follow-up: ${row.full_name || row.id} (${row.status}) has no activity for ${staleDays}+ days`, row.id]).catch(() => null);
+        affected++;
+      }
+      details = { ...details, stale_days: staleDays, matched: q.rows.length };
+    } else if (ruleKey === 'monthly_auto_invoicing') {
+      const { runMonthlyAutoInvoicing } = await import('../integrations/billing');
+      const out = await runMonthlyAutoInvoicing({ dryRun: rule.dry_run, actor: req.user?.email || 'manual' });
+      await completeAutomationRun(run.id, { status: 'SUCCESS', affected_count: Number((out as any)?.created || 0), details: { delegated: true, ...(out || {}) }, duration_ms: Date.now() - started });
+      return res.json({ ok: true, run: { ...run, status: 'SUCCESS' }, result: out });
+    } else if (ruleKey === 'subscriber_auto_renew_credit') {
+      const { runSubscriberAutoRenewCredit } = await import('../integrations/billing');
+      const out = await runSubscriberAutoRenewCredit({ dryRun: rule.dry_run, actor: req.user?.email || 'manual' });
+      await completeAutomationRun(run.id, { status: 'SUCCESS', affected_count: Number((out as any)?.renewed || 0), details: { delegated: true, ...(out || {}) }, duration_ms: Date.now() - started });
+      return res.json({ ok: true, run: { ...run, status: 'SUCCESS' }, result: out });
+    } else if (ruleKey === 'scheduled_onu_inventory_sync') {
+      const { autoLinkOnusBulk } = await import('../integrations/onu-autolink');
+      const { syncAllLinkedOnusToInventory } = await import('../integrations/onu-inventory-sync');
+      const linkRes = rule.enabled && !rule.dry_run ? await autoLinkOnusBulk({ allowFdb: true, limit: 500 }) : { linked: [], checked: 0 };
+      const syncRes = rule.enabled && !rule.dry_run ? await syncAllLinkedOnusToInventory({ limit: 500 }) : { synced: [], checked: 0, skipped: 0 };
+      const unlinked = (await pool.query(`SELECT COUNT(*)::int AS c FROM onus WHERE subscriber_id IS NULL`)).rows[0]?.c || 0;
+      if (unlinked > 0) {
+        await pool.query(`INSERT INTO system_notifications(type, message, target_role, related_entity_type, related_entity_id) VALUES('ONU_UNLINKED', $1, 'SUPER_ADMIN', 'onu', NULL)`,
+          [`${unlinked} ONU(s) are currently unlinked to subscribers. Run auto-link/review in OLT module.`]).catch(() => null);
+      }
+      affected = Number((linkRes as any)?.linked?.length || 0) + Number((syncRes as any)?.synced?.length || 0);
+      details = { ...details, linked: (linkRes as any)?.linked?.length || 0, checked_link: (linkRes as any)?.checked || 0, synced: (syncRes as any)?.synced?.length || 0, checked_sync: (syncRes as any)?.checked || 0, unlinked };
+    } else if (ruleKey === 'scheduled_ipam_conflict_sweep') {
+      const conflicts = await pool.query(`
+        SELECT ip_address::text AS ip, COUNT(*)::int AS cnt
+        FROM ipam_addresses
+        WHERE status IN ('USED','STATIC','RESERVED')
+        GROUP BY ip_address
+        HAVING COUNT(*) > 1
+        ORDER BY cnt DESC LIMIT 100`).catch(() => ({ rows: [] as any[] }));
+      const highUtil = await pool.query(`
+        SELECT p.id, p.name, p.cidr,
+               COUNT(a.id)::int AS total,
+               COUNT(*) FILTER (WHERE a.status IN ('USED','STATIC','RESERVED'))::int AS used,
+               CASE WHEN COUNT(a.id)=0 THEN 0 ELSE ROUND((COUNT(*) FILTER (WHERE a.status IN ('USED','STATIC','RESERVED'))::numeric / COUNT(a.id)::numeric) * 100, 2) END AS util_pct
+        FROM ipam_pools p LEFT JOIN ipam_addresses a ON a.pool_id=p.id
+        GROUP BY p.id, p.name, p.cidr
+        HAVING COUNT(a.id) > 0 AND ((COUNT(*) FILTER (WHERE a.status IN ('USED','STATIC','RESERVED'))::numeric / COUNT(a.id)::numeric) * 100) >= $1
+        ORDER BY util_pct DESC LIMIT 100`, [Number(rule?.config?.utilization_threshold || 85)]).catch(() => ({ rows: [] as any[] }));
+      for (const c of conflicts.rows) {
+        await pool.query(`INSERT INTO noc_alerts(type,severity,message,entity_type,entity_id) VALUES('IP_CONFLICT','CRITICAL',$1,'ipam',NULL)`, [`IP conflict detected: ${c.ip} assigned ${c.cnt} times`]).catch(() => null);
+      }
+      for (const p of highUtil.rows) {
+        await pool.query(`INSERT INTO noc_alerts(type,severity,message,entity_type,entity_id) VALUES('IPAM_HIGH_UTILIZATION','WARNING',$1,'ipam_pool',$2)`, [`IP pool ${p.name} (${p.cidr}) utilization ${p.util_pct}% (${p.used}/${p.total})`, p.id]).catch(() => null);
+      }
+      affected = conflicts.rows.length + highUtil.rows.length;
+      details = { ...details, conflicts: conflicts.rows.length, high_utilization: highUtil.rows.length, threshold: Number(rule?.config?.utilization_threshold || 85) };
+    } else if (ruleKey === 'scheduled_pppoe_drift_audit') {
+      // DB-level drift audit: active PPPoE subscribers missing router binding/username and duplicates.
+      const missing = await pool.query(`
+        SELECT id, full_name, username, pppoe_username, router_id, status
+        FROM subscribers
+        WHERE status IN ('ACTIVE','PENDING','EXPIRED')
+          AND (router_id IS NULL OR COALESCE(pppoe_username, username, '') = '')
+        ORDER BY updated_at DESC LIMIT 200`).catch(() => ({ rows: [] as any[] }));
+      const dupes = await pool.query(`
+        SELECT LOWER(COALESCE(pppoe_username, username)) AS uname, COUNT(*)::int AS cnt
+        FROM subscribers
+        WHERE COALESCE(pppoe_username, username, '') <> ''
+        GROUP BY LOWER(COALESCE(pppoe_username, username))
+        HAVING COUNT(*) > 1
+        ORDER BY cnt DESC LIMIT 100`).catch(() => ({ rows: [] as any[] }));
+      if ((missing.rows.length || dupes.rows.length) && rule.enabled && !rule.dry_run) {
+        await pool.query(`INSERT INTO noc_alerts(type,severity,message,entity_type,entity_id) VALUES('PPPOE_DRIFT_AUDIT','WARNING',$1,'network',NULL)`,
+          [`PPPoE drift audit: ${missing.rows.length} subscriber(s) missing router/PPPoE binding, ${dupes.rows.length} duplicate username group(s).`]).catch(() => null);
+      }
+      affected = missing.rows.length + dupes.rows.length;
+      details = { ...details, missing_binding: missing.rows.length, duplicate_usernames: dupes.rows.length, dry_run: rule.dry_run, note: 'DB-level drift audit; router-side secret diff requires live router poll.' };
+    } else if (ruleKey === 'auto_ticket_on_outage') {
+      details = { ...details, message: 'Event-driven rule. Tickets are auto-created on router/OLT offline transitions and auto-resolved on recovery.' };
+    } else {
+      details = { ...details, message: 'Rule registered; execution handled by dedicated scheduler/integration when enabled.' };
+    }
+    const done = await completeAutomationRun(run.id, { status: 'SUCCESS', affected_count: affected, details, duration_ms: Date.now() - started });
+    res.json({ ok: true, run: done });
+  } catch (e: any) {
+    const done = await completeAutomationRun(run.id, { status: 'FAILED', affected_count: 0, error: e?.message || String(e), duration_ms: Date.now() - started });
+    res.status(500).json({ ok: false, message: e?.message || 'Run failed', run: done });
   }
 }));
 

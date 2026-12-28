@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { RefreshCw, Download, RotateCcw, ShieldCheck, ExternalLink, AlertTriangle } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 function fmtDateTime(v: any) {
   if (!v) return '-';
@@ -33,6 +34,7 @@ export default function SystemUpdatePage() {
   const [stepUpPending, setStepUpPending] = useState<null | 'apply' | 'rollback'>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaBusy, setMfaBusy] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const restartRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -151,8 +153,7 @@ export default function SystemUpdatePage() {
 
   const apply = async () => {
     if (!token || !url.trim()) { setErr('Bundle URL is required'); return; }
-    if (!window.confirm('Apply this update bundle and restart services?')) return;
-    await runApply();
+    setConfirmAction({ title:'Apply update bundle?', message:'Apply this update bundle and restart services?', onConfirm: () => { void runApply(); } });
   };
 
   const runRollback = async (stepUpToken?: string) => {
@@ -180,8 +181,7 @@ export default function SystemUpdatePage() {
 
   const rollback = async () => {
     if (!token) return;
-    if (!window.confirm('Restore the previous pre-update snapshot and restart services?')) return;
-    await runRollback();
+    setConfirmAction({ title:'Restore rollback snapshot?', message:'Restore the previous pre-update snapshot and restart services?', onConfirm: () => { void runRollback(); } });
   };
 
   const submitStepUp = async (e: React.FormEvent) => {
@@ -377,6 +377,7 @@ export default function SystemUpdatePage() {
           )}
         </div>
       </div>
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
   AlertTriangle, Bot, Check, Copy, ExternalLink, KeyRound, Loader2,
   RefreshCw, ShieldCheck, Trash2, X,
 } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 type McpKey = {
   key_id: string;
@@ -85,6 +86,7 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
   const [keys, setKeys] = useState<McpKey[]>([]);
   const [staffUsers, setStaffUsers] = useState<StaffOption[]>([]);
   const [tools, setTools] = useState<McpTool[]>([]);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
   const [form, setForm] = useState(blankForm);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -173,13 +175,14 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
 
   const revokeKey = async (key: McpKey) => {
     if (!token || !isAdmin) return;
-    if (!window.confirm(`Revoke "${key.name}"? Connected AI clients using it will stop working immediately.`)) return;
-    setBusy(true); setErr(null); setMsg(null);
-    try {
-      await apiFetch(`/api/mcp/keys/${encodeURIComponent(key.key_id)}`, { method: 'DELETE', headers: stepUpHeaders() }, token);
-      setMsg(`Revoked ${key.name}.`);
-      await load();
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    setConfirmAction({ title:'Revoke MCP key?', message:`Revoke "${key.name}"? Connected AI clients using it will stop working immediately.`, onConfirm: () => { void (async () => {
+      setBusy(true); setErr(null); setMsg(null);
+      try {
+        await apiFetch(`/api/mcp/keys/${encodeURIComponent(key.key_id)}`, { method: 'DELETE', headers: stepUpHeaders() }, token);
+        setMsg(`Revoked ${key.name}.`);
+        await load();
+      } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    })(); } });
   };
 
   return (
@@ -390,6 +393,7 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
           </div>
         </Modal>
       )}
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Revoke" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </>
   );
 }

@@ -100,10 +100,12 @@ export default function ReportsPage() {
         </Panel>
         <Panel title="Dues Aging" id="dues-aging">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-            <Bucket label="Current" count={aging?.current_bucket||0} amount={aging?.current_amount} />
-            <Bucket label="1-30 days" count={aging?.d1_30||0} amount={aging?.d1_30_amount} />
-            <Bucket label="31-60 days" count={aging?.d31_60||0} amount={aging?.d31_60_amount} />
-            <Bucket label="> 60 days" count={aging?.d60_plus||0} amount={aging?.d60_plus_amount} />
+            {(() => { const max=Math.max(Number(aging?.current_amount||0), Number(aging?.d1_30_amount||0), Number(aging?.d31_60_amount||0), Number(aging?.d60_plus_amount||0), 1); return (<>
+            <Bucket label="Current" count={aging?.current_bucket||0} amount={aging?.current_amount} max={max} />
+            <Bucket label="1-30 days" count={aging?.d1_30||0} amount={aging?.d1_30_amount} max={max} />
+            <Bucket label="31-60 days" count={aging?.d31_60||0} amount={aging?.d31_60_amount} max={max} />
+            <Bucket label="> 60 days" count={aging?.d60_plus||0} amount={aging?.d60_plus_amount} max={max} />
+            </>); })()}
           </div>
         </Panel>
         <Panel title="Collections (by period & gateway)" id="collections-report">
@@ -128,6 +130,11 @@ export default function ReportsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 table-wrap overflow-auto max-h-[260px]"><Table cols={['Name','Report','Format','Interval','Recipients','Enabled']} rows={schedules.map((s:any)=>[s.name,s.report_key,s.format,s.interval_minutes ? `${s.interval_minutes} min` : (s.schedule_cron || '-'), Array.isArray(s.recipients)?s.recipients.length:0, s.enabled?'Yes':'No'])} empty="No schedules configured." /></div>
           <div className="space-y-2 text-sm">
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setSched((s:any)=>({...s,name:'Daily Collections',report_key:'collections',interval_minutes:1440}))}>Daily 8 AM</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setSched((s:any)=>({...s,name:'Weekly Dues Aging',report_key:'dues-aging',interval_minutes:10080}))}>Weekly Monday</button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={()=>setSched((s:any)=>({...s,name:'Monthly P&L',report_key:'profit-loss',interval_minutes:43200}))}>Monthly 1st</button>
+            </div>
             <input className="form-control" placeholder="Schedule name" value={sched.name} onChange={e=>setSched({...sched,name:e.target.value})} />
             <select className="form-select" value={sched.report_key} onChange={e=>setSched({...sched,report_key:e.target.value})}>{['collections','dues-aging','profit-loss','expenses','resellers','payroll','kyc-compliance'].map(x=><option key={x} value={x}>{x}</option>)}</select>
             <input className="form-control" type="number" min={5} step={5} placeholder="Interval (minutes)" value={sched.interval_minutes} onChange={e=>setSched({...sched,interval_minutes:Number(e.target.value||0)})} />
@@ -140,7 +147,7 @@ export default function ReportsPage() {
               </div>
               {(sched.recipients||[]).length ? <div className="space-y-1">{(sched.recipients||[]).map((r:any,i:number)=>(<div key={i} className="flex items-center justify-between gap-2 text-xs bg-muted/30 rounded px-2 py-1"><span>{r.channel_type}: {r.to}</span><button type="button" className="text-danger" onClick={()=>setSched({...sched, recipients:(sched.recipients||[]).filter((_x:any,j:number)=>j!==i)})}>Remove</button></div>))}</div> : <div className="text-xs text-muted-foreground">No recipients added.</div>}
             </div>
-            <button onClick={createSchedule} className="btn btn-primary w-full">Save Schedule</button>
+            <div className="flex gap-2"><button onClick={createSchedule} className="btn btn-primary flex-1">Save Schedule</button><button onClick={async()=>{ try { await downloadAuthenticatedFile(`/api/reports/${encodeURIComponent(sched.report_key || 'collections')}?format=csv`, `${sched.report_key||'report'}.csv`, token); } catch(e:any){ setErr(e.message); } }} className="btn btn-outline flex-1">Run now / CSV</button></div>
             <div className="text-xs text-muted-foreground">Schedules run by interval (minutes). Recipients are dispatched through configured messaging channels.</div>
           </div>
         </div>
@@ -150,6 +157,6 @@ export default function ReportsPage() {
 }
 
 function Kpi({label,value,sub,tone='primary',icon:Icon}:any){ return <div className={`dash-stat dash-stat-${tone}`}><span className="dash-stat-icon"><Icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span>{sub && <span className="dash-stat-hint">{sub}</span>}</span></div>; }
-function Bucket({label,count,amount}:any){ return <div className="rounded-lg border border-border bg-card-cap/60 p-3"><div className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">{label}</div><div className="text-lg font-extrabold tabular-nums mt-0.5">{count}</div><div className="text-[11px] font-mono text-muted-foreground tabular-nums">{money(amount)}</div></div>; }
+function Bucket({label,count,amount,max=1}:any){ const pct=Math.max(4, Math.min(100, (Number(amount||0)/Math.max(1,Number(max||1)))*100)); return <div className="rounded-lg border border-border bg-card-cap/60 p-3"><div className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">{label}</div><div className="text-lg font-extrabold tabular-nums mt-0.5">{count}</div><div className="text-[11px] font-mono text-muted-foreground tabular-nums">{money(amount)}</div><div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden"><div className="h-full rounded-full bg-warning" style={{width:`${pct}%`}} /></div></div>; }
 function Panel({title,children,id}:any){ return <div id={id} className="card overflow-hidden scroll-mt-24"><div className="card-header"><h2 className="card-title">{title}</h2></div><div className="card-body"><div className="table-wrap overflow-auto max-h-[300px]">{children}</div></div></div>; }
 function Table({cols,rows,empty}:any){ return <table className="table table-hover"><thead><tr>{cols.map((c:string)=><th key={c}>{c}</th>)}</tr></thead><tbody>{(rows||[]).map((r:any,i:number)=>(<tr key={i}>{r.map((c:any,j:number)=><td key={j}>{c}</td>)}</tr>))}{!(rows||[]).length && <tr><td colSpan={cols.length} className="py-6 text-center text-muted-foreground">{empty||'No data.'}</td></tr>}</tbody></table>; }

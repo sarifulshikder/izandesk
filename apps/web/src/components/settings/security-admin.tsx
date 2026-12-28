@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Laptop, RefreshCw, ShieldCheck, Smartphone, Trash2 } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { apiFetch } from '@/lib/api';
 
 type MfaStatus = {
@@ -33,6 +34,7 @@ export function SecurityAdmin({ token, isSuperAdmin }: { token: string | null; i
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [stepCode, setStepCode] = useState('');
   const [stepReady, setStepReady] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
   const [disablePassword, setDisablePassword] = useState('');
   const [disableCode, setDisableCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -102,15 +104,18 @@ export function SecurityAdmin({ token, isSuperAdmin }: { token: string | null; i
     setMsg('Step-up verified for 5 minutes. Sensitive MCP key changes are now allowed.');
   });
 
-  const revoke = (sessionId: string | null) => run(async () => {
-    const payload = sessionId ? { session_id: sessionId } : { all: true };
-    const label = sessionId ? 'session' : 'all other sessions';
-    if (!sessionId && !window.confirm('Sign out every active session for your account?')) return;
-    const r = await apiFetch<{ revoked: number }>('/api/auth/sessions/revoke', {
-      method: 'POST', body: JSON.stringify(payload),
-    }, token);
-    setMsg(`Revoked ${r.revoked} ${label}.`);
-  });
+  const revoke = (sessionId: string | null) => {
+    const doIt = () => run(async () => {
+      const payload = sessionId ? { session_id: sessionId } : { all: true };
+      const label = sessionId ? 'session' : 'all other sessions';
+      const r = await apiFetch<{ revoked: number }>('/api/auth/sessions/revoke', {
+        method: 'POST', body: JSON.stringify(payload),
+      }, token);
+      setMsg(`Revoked ${r.revoked} ${label}.`);
+    });
+    if (!sessionId) { setConfirmAction({ title:'Sign out all sessions?', message:'Sign out every active session for your account?', onConfirm: () => { void doIt(); } }); return; }
+    void doIt();
+  };
 
   return (
     <div className="space-y-4" data-testid="security-admin">
@@ -228,6 +233,7 @@ export function SecurityAdmin({ token, isSuperAdmin }: { token: string | null; i
           </table>
         </div>
       </div>
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Sign out" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

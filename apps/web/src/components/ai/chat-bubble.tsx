@@ -37,6 +37,21 @@ export default function AiChatBubble() {
 
   useEffect(() => { if (!hidden) void loadStatus(); }, [hidden, loadStatus]);
   useEffect(() => { if (pathname === '/ai-assistant') setOpen(false); }, [pathname]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        const editable = (e.target as HTMLElement | null)?.isContentEditable;
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || editable) {
+          // allow toggle even from inputs? better still allow global shortcut
+        }
+        e.preventDefault();
+        setOpen((o) => { const next = !o; if (next) void loadStatus(); return next; });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [loadStatus]);
   useEffect(() => { if (open) endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, busy, open]);
   useEffect(() => {
     const saved = window.localStorage.getItem('izandesk.aiChatMode');
@@ -53,7 +68,7 @@ export default function AiChatBubble() {
     if (inputRef.current) inputRef.current.style.height = 'auto';
     try {
       const res = await apiFetch<any>('/api/ai/chat', {
-        method: 'POST', body: JSON.stringify({ message: msg, history, mode: chatMode }),
+        method: 'POST', body: JSON.stringify({ message: msg, history, mode: chatMode, current_path: pathname }),
       }, token);
       const reply: AiMessage = {
         role: 'assistant', content: res.reply || 'No reply returned.',

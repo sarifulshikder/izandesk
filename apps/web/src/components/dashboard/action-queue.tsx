@@ -7,6 +7,8 @@ import {
   Radio, Router, ShieldAlert, Wallet, Wrench,
 } from 'lucide-react';
 import { useT } from '@/lib/use-translation';
+import { apiFetch } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
 
 export type ActionItem = {
   id: string;
@@ -220,10 +222,29 @@ export function buildActionItems(d: any, canBilling: boolean, canNetwork: boolea
 
 const CATS = ['all', 'billing', 'network', 'support', 'system'] as const;
 
-export function ActionQueue({ items, loaded }: { items: ActionItem[]; loaded: boolean }) {
+function quickActionsFor(item: ActionItem): { label: string; href: string }[] {
+  if (item.category === 'billing') {
+    return [
+      { label: 'Renew queue', href: '/subscribers?expiring=7' },
+      { label: 'Record payment', href: '/billing' },
+    ];
+  }
+  if (item.category === 'network') {
+    return [
+      { label: 'Live diagnostics', href: '/subscribers/live' },
+      { label: 'Open NOC', href: item.href || '/routers' },
+    ];
+  }
+  if (item.category === 'support') return [{ label: 'Tickets', href: '/tickets' }];
+  return [{ label: 'System health', href: '/system/health' }];
+}
+
+export function ActionQueue({ items, loaded, token, onRefresh }: { items: ActionItem[]; loaded: boolean; token?: string | null; onRefresh?: () => void }) {
   const t = useT();
+  const toast = useToast();
   const [cat, setCat] = useState<(typeof CATS)[number]>('all');
   const [expanded, setExpanded] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const filtered = useMemo(() => items.filter((i) => cat === 'all' || i.category === cat), [items, cat]);
   const visible = expanded || cat !== 'all' ? filtered : filtered.slice(0, 6);
   const counts = useMemo(() => {
@@ -231,6 +252,18 @@ export function ActionQueue({ items, loaded }: { items: ActionItem[]; loaded: bo
     for (const i of items) c[i.category] = (c[i.category] || 0) + 1;
     return c;
   }, [items]);
+
+  const acknowledgeAlert = async (item: ActionItem) => {
+    if (!token) return;
+    setBusyId(item.id);
+    try {
+      await apiFetch('/api/system/alerts/ack-all', { method: 'POST' }, token);
+      toast.success(t('Alerts acknowledged'));
+      onRefresh?.();
+    } catch (e: any) {
+      toast.error(e?.message || t('Failed to acknowledge alerts'));
+    } finally { setBusyId(null); }
+  };
 
   return (
     <div className="card deck-card action-queue">
@@ -272,8 +305,9 @@ export function ActionQueue({ items, loaded }: { items: ActionItem[]; loaded: bo
           <div className="action-list">
             {visible.map((item) => {
               const Icon = item.icon;
+              const quick = quickActionsFor(item).slice(0, 2);
               return (
-                <Link key={item.id} href={item.href} className={`action-item action-item--${item.tone}`}>
+                <div key={item.id} className={`action-item action-item--${item.tone}`}>
                   <span className="action-item-icon"><Icon aria-hidden="true" /></span>
                   <div className="action-item-main">
                     <div className="action-item-top">
@@ -288,9 +322,22 @@ export function ActionQueue({ items, loaded }: { items: ActionItem[]; loaded: bo
                     </div>
                     <div className="action-item-detail">{t(item.detail)}</div>
                     <div className="action-item-hint"><span className="action-item-hint-label">{t('Next step')}:</span> {t(item.actionHint)}</div>
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      <Link href={item.href} className="btn btn-outline btn-sm h-7 px-2 text-[10px]">{t(item.cta)} <ArrowUpRight className="w-3 h-3" /></Link>
+                      {quick.map((q) => (
+                        <Link key={q.href + q.label} href={q.href} className="btn btn-ghost btn-sm h-7 px-2 text-[10px] text-muted-foreground hover:text-foreground">{t(q.label)}</Link>
+                      ))}
+                      {(item.category === 'network' || item.category === 'system') && (
+                        <button type="button" className="btn btn-ghost btn-sm h-7 px-2 text-[10px] text-muted-foreground hover:text-foreground" disabled={busyId === item.id} onClick={() => void acknowledgeAlert(item)}>
+                          {busyId === item.id ? t('Working…') : t('Acknowledge alert')}
+                        </button>
+                      )}
+                      {item.category === 'billing' && (
+                        <Link href="/messaging" className="btn btn-ghost btn-sm h-7 px-2 text-[10px] text-muted-foreground hover:text-foreground">{t('Send reminder SMS')}</Link>
+                      )}
+                    </div>
                   </div>
-                  <span className="action-item-cta">{t(item.cta)} <ArrowUpRight aria-hidden="true" /></span>
-                </Link>
+                </div>
               );
             })}
           </div>

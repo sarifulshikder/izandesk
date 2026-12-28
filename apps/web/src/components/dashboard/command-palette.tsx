@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { useT } from '@/lib/use-translation';
+import { apiFetch } from '@/lib/api';
 import {
   Search, Users, Network, CreditCard, Puzzle, X, Radio, ArrowRight,
   LayoutDashboard, Filter, CornerDownLeft, Sparkles, Globe2, Shield, MapPin,
+  Ticket, Receipt, SunMoon,
 } from 'lucide-react';
 
 type Category = 'Navigation' | 'Action' | 'Subscriber' | 'Router' | 'Invoice' | 'Plugin';
@@ -56,6 +58,10 @@ const adminResults: SearchResult[] = [
   { id: 'act-router', category: 'Action', title: 'Add Router', subtitle: 'Register a MikroTik / NAS router', href: '/routers?new=1', badge: 'Create' },
   { id: 'act-olt', category: 'Action', title: 'Add OLT', subtitle: 'Register a fiber cabinet (OLT)', href: '/olts?new=1', badge: 'Create' },
   { id: 'act-billing', category: 'Action', title: 'Open Billing', subtitle: 'Collect payments and generate invoices', href: '/billing' },
+  { id: 'act-record-payment', category: 'Action', title: 'Record Payment', subtitle: 'Open billing desk for collections', href: '/billing', badge: 'Action' },
+  { id: 'act-live-sessions', category: 'Action', title: 'Open Live Sessions', subtitle: 'See active PPPoE sessions now', href: '/subscribers/live', badge: 'Live' },
+  { id: 'act-toggle-theme', category: 'Action', title: 'Toggle Dark/Light', subtitle: 'Switch appearance mode', href: '#toggle-theme', badge: 'Theme' },
+  { id: 'act-ai-copilot', category: 'Action', title: 'Run AI Copilot', subtitle: 'Open the AI operations assistant', href: '/ai-assistant', badge: 'AI' },
   { id: 'plugin-kernel', category: 'Plugin', title: 'Plugin Kernel', subtitle: 'Manage hot-reloadable gateway plugins', href: '/plugins', badge: 'Live' },
 ];
 
@@ -83,7 +89,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 export function CommandPalette() {
   const router = useRouter();
-  const { user, isCommandPaletteOpen, setCommandPaletteOpen } = useAuth();
+  const { user, token, toggleTheme, isCommandPaletteOpen, setCommandPaletteOpen } = useAuth();
   const t = useT();
   const results = user?.role === 'RESELLER'
     ? resellerResults
@@ -91,6 +97,8 @@ export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string>('All');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [liveItems, setLiveItems] = useState<SearchResult[]>([]);
+  const [liveLoading, setLiveLoading] = useState(false);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const categories = useMemo(() => Array.from(new Set(results.map((r) => r.category))), [results]);
@@ -100,10 +108,12 @@ export function CommandPalette() {
       setQuery('');
       setCategory('All');
       setActiveIndex(0);
+      setLiveItems([]);
+      setLiveLoading(false);
     }
   }, [isCommandPaletteOpen]);
 
-  const filteredResults = useMemo(() => {
+  const filteredStatic = useMemo(() => {
     const q = query.trim().toLowerCase();
     return results.filter((item) => {
       if (category !== 'All' && item.category !== category) return false;
@@ -118,12 +128,66 @@ export function CommandPalette() {
     });
   }, [query, category, results, t]);
 
-  useEffect(() => { setActiveIndex(0); }, [query, category]);
+  useEffect(() => {
+    const q = query.trim();
+    if (!isCommandPaletteOpen || q.length < 2 || !token || user?.role === 'RESELLER') {
+      setLiveItems([]);
+      setLiveLoading(false);
+      return;
+    }
+    let alive = true;
+    setLiveLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const r = await apiFetch<any>(`/api/system/global-search?q=${encodeURIComponent(q)}`, {}, token);
+        if (!alive) return;
+        const items: SearchResult[] = [];
+        for (const group of (r.groups || [])) {
+          const cat: Category = group.type === 'subscribers' ? 'Subscriber' : group.type === 'routers' ? 'Router' : group.type === 'invoices' ? 'Invoice' : group.type === 'tickets' ? 'Navigation' : 'Navigation';
+          for (const it of (group.items || [])) {
+            items.push({
+              id: `live-${group.type}-${it.id}`,
+              category: cat,
+              title: it.title,
+              subtitle: it.subtitle || group.label,
+              href: it.href,
+              badge: it.status || undefined,
+            });
+          }
+        }
+        setLiveItems(items);
+      } catch {
+        if (alive) setLiveItems([]);
+      } finally {
+        if (alive) setLiveLoading(false);
+      }
+    }, 200);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [query, isCommandPaletteOpen, token, user?.role]);
+
+  const filteredResults = useMemo(() => {
+    const q = query.trim();
+    if (q.length < 2) return filteredStatic;
+    // merge: static matches first, then live results (dedupe by href+id)
+    const seen = new Set<string>();
+    const out: SearchResult[] = [];
+    for (const item of filteredStatic) { const k = item.id; if (!seen.has(k)) { seen.add(k); out.push(item); } }
+    for (const item of liveItems) { const k = item.id; if (!seen.has(k)) { seen.add(k); out.push(item); } }
+    return out;
+  }, [filteredStatic, liveItems, query]);
+
+  useEffect(() => { setActiveIndex(0); }, [query, category, liveItems.length]);
 
   useEffect(() => {
     if (!isCommandPaletteOpen) return;
     itemRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, isCommandPaletteOpen]);
+
+  const go = useCallback((href: string) => {
+    if (href === '#toggle-theme') { toggleTheme(); setCommandPaletteOpen(false); return; }
+    setCommandPaletteOpen(false);
+    router.push(href);
+  }, [router, setCommandPaletteOpen, toggleTheme]);
 
   useEffect(() => {
     if (!isCommandPaletteOpen) return;
@@ -133,31 +197,30 @@ export function CommandPalette() {
       else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIndex((i) => (filteredResults.length ? (i - 1 + filteredResults.length) % filteredResults.length : 0)); }
       else if (e.key === 'Enter') {
         const target = filteredResults[activeIndex];
-        if (target) { e.preventDefault(); setCommandPaletteOpen(false); router.push(target.href); }
+        if (target) { e.preventDefault(); go(target.href); }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isCommandPaletteOpen, filteredResults, activeIndex, router, setCommandPaletteOpen]);
+  }, [isCommandPaletteOpen, filteredResults, activeIndex, go, setCommandPaletteOpen]);
 
   if (!isCommandPaletteOpen) return null;
 
   const iconFor = (item: SearchResult) => {
-    if (item.id === 'nav-ai' || item.id === 'rs-ai') return <Sparkles className="w-3.5 h-3.5" />;
+    if (item.id === 'nav-ai' || item.id === 'rs-ai' || item.id === 'act-ai-copilot') return <Sparkles className="w-3.5 h-3.5" />;
     if (item.id === 'nav-ipam') return <Globe2 className="w-3.5 h-3.5" />;
     if (item.id === 'nav-wireguard') return <Shield className="w-3.5 h-3.5" />;
     if (item.id === 'nav-gis') return <MapPin className="w-3.5 h-3.5" />;
-    switch (item.category) {
-      case 'Subscriber': return <Users className="w-3.5 h-3.5" />;
-      case 'Router': return <Network className="w-3.5 h-3.5" />;
-      case 'Invoice': return <CreditCard className="w-3.5 h-3.5" />;
-      case 'Plugin': return <Puzzle className="w-3.5 h-3.5" />;
-      case 'Action': return <Radio className="w-3.5 h-3.5" />;
-      default: return <LayoutDashboard className="w-3.5 h-3.5" />;
-    }
+    if (item.id === 'act-toggle-theme') return <SunMoon className="w-3.5 h-3.5" />;
+    if (item.id === 'act-record-payment') return <Receipt className="w-3.5 h-3.5" />;
+    if (item.category === 'Subscriber') return <Users className="w-3.5 h-3.5" />;
+    if (item.category === 'Router') return <Network className="w-3.5 h-3.5" />;
+    if (item.category === 'Invoice') return <CreditCard className="w-3.5 h-3.5" />;
+    if (item.category === 'Plugin') return <Puzzle className="w-3.5 h-3.5" />;
+    if (item.category === 'Action') return <Radio className="w-3.5 h-3.5" />;
+    if (item.id.startsWith('live-tickets')) return <Ticket className="w-3.5 h-3.5" />;
+    return <LayoutDashboard className="w-3.5 h-3.5" />;
   };
-
-  const go = (href: string) => { setCommandPaletteOpen(false); router.push(href); };
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-14 sm:pt-20 px-4 modal-backdrop" onClick={() => setCommandPaletteOpen(false)}>
@@ -204,7 +267,10 @@ export function CommandPalette() {
         </div>
 
         <div className="overflow-y-auto p-1.5 space-y-0.5">
-          {filteredResults.length === 0 ? (
+          {liveLoading && query.trim().length >= 2 ? (
+            <div className="px-3 py-2 text-[11px] text-muted-foreground font-mono">Searching live data…</div>
+          ) : null}
+          {filteredResults.length === 0 && !liveLoading ? (
             <div className="py-10 px-4 text-center">
               <div className="empty-panel-icon mx-auto mb-2.5"><Search className="w-4 h-4" /></div>
               <div className="text-xs font-bold text-foreground">{t('No results found')}</div>
@@ -215,33 +281,49 @@ export function CommandPalette() {
                 {t('Clear filters')}
               </button>
             </div>
-          ) : filteredResults.map((result, idx) => (
-            <button
-              key={result.id}
-              type="button"
-              ref={(el) => { itemRefs.current[idx] = el; }}
-              onMouseEnter={() => setActiveIndex(idx)}
-              onClick={() => go(result.href)}
-              className={`palette-result w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-muted/80 cursor-pointer transition-colors group text-left ${idx === activeIndex ? 'selected' : ''}`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="palette-icon-tile w-7 h-7 rounded-md flex items-center justify-center shrink-0">
-                  {iconFor(result)}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[12.5px] font-semibold text-foreground group-hover:text-primary transition-colors">{t(result.title)}</span>
-                    <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-mono">{t(CATEGORY_LABEL[result.category] || result.category)}</span>
+          ) : filteredResults.map((result, idx) => {
+            const section = result.id.startsWith('live-subscribers') ? 'Subscribers'
+              : result.id.startsWith('live-routers') ? 'Routers & OLTs'
+              : result.id.startsWith('live-invoices') ? 'Invoices'
+              : result.id.startsWith('live-tickets') ? 'Tickets'
+              : (!result.id.startsWith('live-') && idx === 0 ? 'Actions & Navigation' : null);
+            const prev = idx > 0 ? filteredResults[idx - 1] : null;
+            const prevSection = prev?.id.startsWith('live-subscribers') ? 'Subscribers'
+              : prev?.id.startsWith('live-routers') ? 'Routers & OLTs'
+              : prev?.id.startsWith('live-invoices') ? 'Invoices'
+              : prev?.id.startsWith('live-tickets') ? 'Tickets'
+              : (prev && !prev.id.startsWith('live-') ? 'Actions & Navigation' : null);
+            const showSection = section && section !== prevSection && query.trim().length >= 2;
+            return (
+              <React.Fragment key={result.id}>
+                {showSection ? <div className="px-2.5 pt-2 pb-1 text-[9.5px] font-mono font-bold uppercase tracking-[0.09em] text-muted-foreground">{t(section)}</div> : null}
+                <button
+                  type="button"
+                  ref={(el) => { itemRefs.current[idx] = el; }}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => go(result.href)}
+                  className={`palette-result w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-muted/80 cursor-pointer transition-colors group text-left ${idx === activeIndex ? 'selected' : ''}`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="palette-icon-tile w-7 h-7 rounded-md flex items-center justify-center shrink-0">
+                      {iconFor(result)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[12.5px] font-semibold text-foreground group-hover:text-primary transition-colors">{t(result.title)}</span>
+                        <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-mono">{t(CATEGORY_LABEL[result.category] || result.category)}</span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground truncate">{t(result.subtitle)}</div>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-muted-foreground truncate">{t(result.subtitle)}</div>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                {result.badge && <span className="palette-badge text-[9.5px] font-mono px-1.5 py-0.5 rounded font-bold">{result.badge}</span>}
-                <ArrowRight className={`w-3.5 h-3.5 text-primary transition-opacity ${idx === activeIndex ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} />
-              </div>
-            </button>
-          ))}
+                  <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                    {result.badge && <span className="palette-badge text-[9.5px] font-mono px-1.5 py-0.5 rounded font-bold">{result.badge}</span>}
+                    <ArrowRight className={`w-3.5 h-3.5 text-primary transition-opacity ${idx === activeIndex ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} />
+                  </div>
+                </button>
+              </React.Fragment>
+            );
+          })}
         </div>
 
         <div className="px-3.5 py-1.5 border-t border-border bg-card-cap text-[10.5px] text-muted-foreground flex items-center justify-between gap-3">

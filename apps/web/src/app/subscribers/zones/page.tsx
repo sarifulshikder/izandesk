@@ -101,14 +101,27 @@ export default function ZoneHealthPage() {
               ) : zones.map((z) => {
                 const total = Number(z.total || 0);
                 const activePct = total > 0 ? Math.round((Number(z.active || 0) / total) * 100) : 0;
+                const onlinePct = total > 0 ? Math.round((Number(z.online || 0) / total) * 100) : 0;
+                const health = Math.round((activePct * 0.6) + (onlinePct * 0.4));
+                const healthTone = health >= 80 ? 'badge-success' : health >= 55 ? 'badge-warning' : 'badge-danger';
+                const qs = new URLSearchParams();
+                if (z.area_id) qs.set('area_id', String(z.area_id));
+                if (z.zone_id) qs.set('zone_id', String(z.zone_id));
                 return (
-                  <tr key={`${z.area_id || 'none'}:${z.zone_id || 'none'}`}>
+                  <tr key={`${z.area_id || 'none'}:${z.zone_id || 'none'}`} className="cursor-pointer hover:bg-muted/20" onClick={() => { window.location.href = `/subscribers?${qs.toString()}`; }}>
                     <td className="text-muted-foreground">{z.area_name || 'Unassigned'}</td>
                     <td>
-                      <div className="font-semibold text-foreground">{z.zone_name || 'Unassigned'}</div>
-                      <div className="flex items-center gap-1.5 mt-1 max-w-[140px]">
-                        <div className="progress !h-1"><div className="progress-bar" style={{ width: `${activePct}%` }} /></div>
-                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{activePct}%</span>
+                      <div className="flex items-center gap-2">
+                        <div className="font-semibold text-foreground">{z.zone_name || 'Unassigned'}</div>
+                        <span className={`badge ${healthTone}`}>{health}%</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-1 max-w-[180px]">
+                        <div className="progress !h-1.5 flex-1"><div className="progress-bar" style={{ width: `${activePct}%` }} /></div>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">Active {activePct}%</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-1 max-w-[180px]">
+                        <div className="progress !h-1.5 flex-1"><div className="progress-bar bg-info" style={{ width: `${onlinePct}%` }} /></div>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">Online {onlinePct}%</span>
                       </div>
                     </td>
                     <td className="num font-semibold">{total}</td>

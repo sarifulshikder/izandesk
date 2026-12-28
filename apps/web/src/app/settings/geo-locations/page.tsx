@@ -10,28 +10,32 @@ type Item = { id: string; name: string };
 type Level = 'districts' | 'upazilas' | 'thanas' | 'wards' | 'villages';
 
 function GeoColumn({ title, level, items, selected, onSelect, canAdd, canWrite, busy, nameValue, onNameChange, onAdd, onRemove }: any) {
+  const [q, setQ] = useState('');
+  const filtered = (items || []).filter((it: Item) => !q.trim() || String(it.name || '').toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="card p-3 space-y-2">
-      <div className="font-semibold text-sm">{title}</div>
+      <div className="flex items-center justify-between gap-2"><div className="font-semibold text-sm">{title}</div><span className="text-[11px] text-muted-foreground">{filtered.length}/{(items||[]).length}</span></div>
+      <input className="form-control" placeholder={`Search ${title.toLowerCase()}...`} value={q} onChange={(e)=>setQ(e.target.value)} />
       {canAdd && (
         <div className="flex gap-2">
           <input
             className="form-control flex-1"
             value={nameValue || ''}
             onChange={(e) => onNameChange(e.target.value)}
+            onKeyDown={(e)=>{ if(e.key==='Enter'){ e.preventDefault(); onAdd(level); } }}
             placeholder={`New ${title.toLowerCase()}`}
           />
           <button disabled={busy || !canWrite} onClick={() => onAdd(level)} className="btn btn-primary btn-sm"><Plus className="w-3.5 h-3.5" /></button>
         </div>
       )}
       <div className="max-h-64 overflow-auto space-y-1">
-        {items.map((it: Item) => (
+        {filtered.map((it: Item) => (
           <div key={it.id} className={`flex items-center justify-between gap-2 p-2 rounded-lg text-sm ${selected === it.id ? 'bg-primary/10 border border-primary/30' : 'bg-muted/30'}`}>
             <button onClick={() => onSelect(it.id)} className="text-left flex-1 truncate">{it.name}</button>
             {canWrite && <button onClick={() => onRemove(level, it.id)} className="text-muted-foreground hover:text-danger"><Trash2 className="w-3.5 h-3.5" /></button>}
           </div>
         ))}
-        {!items.length && <div className="text-xs text-muted-foreground p-2">No items</div>}
+        {!filtered.length && <div className="text-xs text-muted-foreground p-2">No items</div>}
       </div>
     </div>
   );

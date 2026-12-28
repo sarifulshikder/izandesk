@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ErrorState } from '@/components/ui/state-panels';
 import { RefreshCw, FileText, Play, AlertTriangle, ShieldAlert, CheckCircle2, CreditCard, Wallet, Send, RotateCcw, Ban, Clock3, CalendarX } from 'lucide-react';
+import { PromptDialog } from '@/components/ui/prompt-dialog';
 
 type AnyObj = Record<string, any>;
 
@@ -35,6 +36,7 @@ export default function BillingPage() {
   const [logs, setLogs] = useState<AnyObj[]>([]);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
+  const [expireTarget, setExpireTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [cycleDate, setCycleDate] = useState(() => todayYmd());
@@ -128,11 +130,9 @@ export default function BillingPage() {
     } catch (e:any) { setError(e.message); } finally { setWorking(null); }
   };
 
-  const expireSubscriber = async (id: string) => {
+  const expireSubscriber = async (id: string, reasonRaw?: string) => {
     if (!token) return;
-    const answer = window.prompt('Reason for expiry (portal mode — customer stays connectable and sees expired/pay page):', 'Manual expiry');
-    if (answer === null) return;
-    const reason = answer.trim() || 'Manual expiry';
+    const reason = String(reasonRaw || '').trim() || 'Manual expiry';
     setWorking('expire-'+id); setError(null); setMsg(null);
     try {
       const r = await apiFetch<any>(`/api/billing/subscribers/${id}/expire`, { method: 'POST', body: JSON.stringify({ reason }) }, token);
@@ -357,6 +357,7 @@ export default function BillingPage() {
           <li>Sandbox checkout/confirmation flow records payments and triggers instant auto-reactivation (target &lt;2s).</li>
         </ul>
       </details>
+      <PromptDialog open={!!expireTarget} title="Expire subscriber" label="Reason for expiry (portal mode — customer stays connectable and sees expired/pay page)" defaultValue="Manual expiry" confirmLabel="Expire" onConfirm={(v)=>{ const id=expireTarget; setExpireTarget(null); if(id) void expireSubscriber(id, String(v||'')); }} onCancel={()=>setExpireTarget(null)} />
     </div>
   );
 }

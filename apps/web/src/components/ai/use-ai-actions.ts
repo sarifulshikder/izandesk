@@ -3,6 +3,7 @@
 import { useCallback, useRef } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
 import type { AiMessage, AiMessageAction } from './chat-message';
 
 /** Executes server-approved, allowlisted AI actions with the signed-in user's
@@ -10,6 +11,7 @@ import type { AiMessage, AiMessageAction } from './chat-message';
  *  never gets an API key and never supplies arbitrary request fields. */
 export function useAiActions(onResult: (message: AiMessage) => void) {
   const { token } = useAuth();
+  const toast = useToast();
   // Commands are queued so a rapid follow-up is never dropped while an earlier
   // action is still waiting on its API call.
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -17,13 +19,17 @@ export function useAiActions(onResult: (message: AiMessage) => void) {
   return useCallback((action: AiMessageAction) => {
     if (!token || action.type === 'set_theme') return;
     const run = async () => {
-      const ok = (content: string, cards?: AiMessage['cards']) =>
+      const ok = (content: string, cards?: AiMessage['cards']) => {
+        toast.success('AI action completed');
         onResult({ role: 'assistant', intent: `${action.type}_result`, provider: 'local', content, cards });
-      const fail = (error: any) =>
+      };
+      const fail = (error: any) => {
+        toast.error(error?.message || 'AI action failed');
         onResult({
           role: 'assistant', intent: `${action.type}_error`, provider: 'local',
           content: `⚠️ Could not complete that action: ${error?.message || 'request failed'}`,
         });
+      };
 
       // Package lookup by name (case-insensitive) for assign_package actions.
       const findPackage = async (name: string): Promise<any | null> => {

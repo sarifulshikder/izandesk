@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Plus, Pencil, Trash2, RefreshCw, Zap, Router, X, Download, Gauge } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export default function BandwidthPage() {
   const { token } = useAuth();
@@ -11,6 +12,7 @@ export default function BandwidthPage() {
   const [routers, setRouters] = useState<any[]>([]);
   const [syncStatus, setSyncStatus] = useState<any[]>([]);
   const [, setLoading] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
   const [error, setError] = useState<string | null>(null);
   const [modal, setModal] = useState<any>(null);
   const [form, setForm] = useState<any>({});
@@ -50,7 +52,7 @@ export default function BandwidthPage() {
       setModal(null); await load();
     } catch(e:any){ setError(e.message); }
   };
-  const del = async (id:string) => { if(!token||!confirm('Delete package?')) return; await apiFetch(`/api/network/packages/${id}`,{method:'DELETE'},token); load(); };
+  const del = async (id:string) => { if(!token) return; setConfirmAction({title:'Delete package?', message:'This will delete the bandwidth package.', onConfirm: async ()=>{ await apiFetch(`/api/network/packages/${id}`,{method:'DELETE'},token); load(); }}); };
   const sync = async () => {
     if(!token) return; setSyncing(true); setMsg(null);
     try { const r = await apiFetch<any>('/api/network/packages/sync', { method:'POST', body: JSON.stringify({}) }, token); setMsg(`Synced ${r.synced} package-router mappings (Simple Queue/Queue Tree/PPP profiles).`); await load(); }
@@ -75,7 +77,7 @@ export default function BandwidthPage() {
     if (!token || !importRouterId) return;
     const selected = importItems.map(i => i.name).filter(n => importSelected[n]);
     if (!selected.length) { setError('Select at least one profile to import'); return; }
-    if (!confirm(`Import ${selected.length} selected profile(s) as bandwidth packages?`)) return;
+    if (!selected.length) return;
     setImporting(true); setError(null); setImportMsg(null);
     try {
       const r = await apiFetch<any>(`/api/network/routers/${importRouterId}/mikrotik/import`, { method: 'POST', body: JSON.stringify({ type: importType, selected, options: { skip_existing: true } }) }, token);
@@ -251,6 +253,7 @@ export default function BandwidthPage() {
           <div className="px-5 py-4 border-t border-border flex justify-end gap-2"><button onClick={()=>setModal(null)} className="btn btn-outline">Cancel</button><button onClick={save} className="btn btn-primary">Save</button></div>
         </div></div>
       )}
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

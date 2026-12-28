@@ -1,9 +1,12 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, CalendarDays, CheckCircle2 } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, CheckCircle2, MessageSquare, Activity, CreditCard } from 'lucide-react';
 import { useT } from '@/lib/use-translation';
+import { apiFetch } from '@/lib/api';
+import { useToast } from '@/components/ui/toast';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 function expiryLabel(value: any, timezone: string) {
   if (!value) return '—';
@@ -14,8 +17,29 @@ function money(value: any) {
   return `৳${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 }
 
-export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/Dhaka' }: { renewals: any[]; total?: number; days?: number; timezone?: string }) {
+export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/Dhaka', token }: { renewals: any[]; total?: number; days?: number; timezone?: string; token?: string | null }) {
   const t = useT();
+  const toast = useToast();
+  const [smsTarget, setSmsTarget] = useState<any | null>(null);
+  const [renewTarget, setRenewTarget] = useState<any | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const sendReminder = async () => {
+    if (!token || !smsTarget?.phone) { toast.error(t('No phone number available for this subscriber')); return; }
+    setBusy(true);
+    try {
+      const body = `Dear ${smsTarget.full_name || 'Customer'}, your internet package${smsTarget.package_name ? ` (${smsTarget.package_name})` : ''} is due for renewal. Please pay ${money(smsTarget.monthly_bill || 0)} to keep service active.`;
+      await apiFetch('/api/messaging/send', {
+        method: 'POST',
+        body: JSON.stringify({ channel_type: 'SMS', to: smsTarget.phone, body, related_type: 'subscriber', related_id: smsTarget.id, requireEnabled: false }),
+      }, token);
+      toast.success(t('Reminder SMS sent'));
+      setSmsTarget(null);
+    } catch (e: any) {
+      toast.error(e?.message || t('Failed to send reminder SMS'));
+    } finally { setBusy(false); }
+  };
+
   return (
     <div className="card deck-card h-full">
       <div className="card-header">
@@ -44,13 +68,20 @@ export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/D
             expiryLabel(subscriber.expiry_date, timezone),
           ].filter(Boolean).join(' · ');
           return (
-            <Link key={subscriber.id} href={`/subscribers/${subscriber.id}`} className="q-row">
-              <div className="q-main">
+            <div key={subscriber.id} className="q-row !items-start">
+              <Link href={`/subscribers/${subscriber.id}`} className="q-main min-w-0 flex-1">
                 <div className="q-title">{subscriber.full_name || subscriber.username || subscriber.client_code}</div>
                 <div className="q-sub" title={detail}>{detail}</div>
+              </Link>
+              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                <span className={`q-badge ${daysLeft <= 1 ? 'is-bad' : 'is-warn'}`}>{timing}</span>
+                <div className="flex items-center gap-1">
+                  <button type="button" className="btn btn-ghost btn-sm h-6 px-1.5 text-[10px]" title={t('Send reminder SMS')} onClick={() => setSmsTarget(subscriber)}><MessageSquare className="w-3 h-3" /></button>
+                  <button type="button" className="btn btn-ghost btn-sm h-6 px-1.5 text-[10px]" title={t('One-Click Renew')} onClick={() => setRenewTarget(subscriber)}><CreditCard className="w-3 h-3" /></button>
+                  <Link href={`/subscribers/${subscriber.id}/live`} className="btn btn-ghost btn-sm h-6 px-1.5 text-[10px]" title={t('Open Live Diagnostics')}><Activity className="w-3 h-3" /></Link>
+                </div>
               </div>
-              <span className={`q-badge ${daysLeft <= 1 ? 'is-bad' : 'is-warn'}`}>{timing}</span>
-            </Link>
+            </div>
           );
         }) : (
           <div className="q-empty">
@@ -59,6 +90,27 @@ export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/D
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={!!smsTarget}
+        title={t('Send renewal reminder SMS')}
+        message={smsTarget ? t('Send a renewal reminder to {name} ({phone})?', { name: smsTarget.full_name || smsTarget.client_code, phone: smsTarget.phone || t('no phone') }) : undefined}
+        confirmLabel={t('Send SMS')}
+        tone="primary"
+        busy={busy}
+        onConfirm={() => void sendReminder()}
+        onCancel={() => setSmsTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!renewTarget}
+        title={t('Renew subscriber')}
+        message={renewTarget ? t('Open billing collection for {name} to record payment and renew service.', { name: renewTarget.full_name || renewTarget.client_code }) : undefined}
+        confirmLabel={t('Open collection')}
+        tone="primary"
+        onConfirm={() => { if (renewTarget) window.location.href = `/billing?subscriber_id=${encodeURIComponent(renewTarget.id)}`; }}
+        onCancel={() => setRenewTarget(null)}
+      />
     </div>
   );
 }

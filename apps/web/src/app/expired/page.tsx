@@ -365,6 +365,19 @@ export default function ExpiredNoticePage() {
             )}
 
             {sub && (
+              <div className="rounded-2xl border border-border bg-muted/10 p-4 space-y-3">
+                <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  {[{n:'1',t: language==='bn'?'সাইন ইন':'Sign In',ok:!!token},{n:'2',t: language==='bn'?'অনলাইন পেমেন্ট':'Pay Online',ok:polling || !!checkoutRef},{n:'3',t: language==='bn'?'অটো-রিস্টোর (<2s)':'Auto-Restore (<2s)',ok:!!paymentStatus?.restored}].map((st)=>(
+                    <div key={st.n} className={`rounded-xl border px-2 py-2 text-center ${st.ok?'border-success/40 bg-success/5 text-success':'border-border bg-background/60 text-muted-foreground'}`}>
+                      <div className="font-bold">{st.n}</div>
+                      <div className="mt-0.5 leading-tight">{st.t}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {sub && (
               <div className="rounded-2xl border border-border bg-muted/10 p-4 space-y-3" data-testid="captive-account-summary">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -502,7 +515,7 @@ export default function ExpiredNoticePage() {
               <div className="text-sm font-semibold">{language === 'bn' ? 'সাহায্য লাগলে কল করুন' : t('portal.help.title')}</div>
               <div className="flex flex-wrap gap-2 text-[12px]">
                 {phone && <a className="btn btn-outline btn-sm" href={`tel:${phone}`}><Phone className="w-3.5 h-3.5" />{phone}</a>}
-                {whatsapp && <a className="btn btn-outline btn-sm" href={`https://wa.me/${whatsapp}`} target="_blank" rel="noreferrer"><MessageCircle className="w-3.5 h-3.5" />WhatsApp</a>}
+                {whatsapp && <a className="btn btn-outline btn-sm" href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hello, I need help with my internet account. Client Code: ${view?.client_code || view?.pppoe_username || ''}. My service is expired.`)}`} target="_blank" rel="noreferrer"><MessageCircle className="w-3.5 h-3.5" />WhatsApp</a>}
                 {email && <a className="btn btn-outline btn-sm" href={`mailto:${email}`}><Mail className="w-3.5 h-3.5" />{email}</a>}
               </div>
               {brand?.support_hours && <p className="text-[11px] text-muted-foreground">{brand.support_hours}</p>}

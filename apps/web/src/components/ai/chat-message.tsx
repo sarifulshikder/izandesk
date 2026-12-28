@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Bot, User, Copy, Volume2, Check, ExternalLink } from 'lucide-react';
 import Markdown from './markdown';
 import { useAuth } from '@/lib/auth-context';
+import { useToast } from '@/components/ui/toast';
 
 /** Allowlisted actions emitted by the local intent engine or the external
  *  LLM (after server-side validation). Never trust arbitrary payloads. */
@@ -73,6 +74,7 @@ export default function ChatMessage({
   const [actionState, setActionState] = useState<'pending' | 'confirmed' | 'cancelled'>('pending');
   const appliedAction = useRef(false);
   const { theme, setTheme } = useAuth();
+  const toast = useToast();
   const isUser = msg.role === 'user';
   const doCopy = async () => { await copyText(msg.content); setCopied(true); setTimeout(() => setCopied(false), 1500); };
 
@@ -126,8 +128,8 @@ export default function ChatMessage({
                     <div className="text-xs font-semibold mb-1">Confirm this action?</div>
                     <div className="text-xs text-muted-foreground mb-2.5">{actionSummary(msg.action)}</div>
                     <div className="flex gap-2">
-                      <button className="btn btn-primary btn-sm" onClick={() => { setActionState('confirmed'); onAction?.(msg.action as AiMessageAction); }}>Confirm</button>
-                      <button className="btn btn-outline btn-sm" onClick={() => setActionState('cancelled')}>Cancel</button>
+                      <button className="btn btn-primary btn-sm" onClick={() => { setActionState('confirmed'); toast.info('Executing AI action…'); onAction?.(msg.action as AiMessageAction); }}>Confirm</button>
+                      <button className="btn btn-outline btn-sm" onClick={() => { setActionState('cancelled'); toast.warning('AI action cancelled'); }}>Cancel</button>
                     </div>
                   </>
                 ) : (

@@ -52,23 +52,12 @@ export default function AdjustBillPage() {
     }
     setSubmitting(true); setErr(null); setMsg(null);
     try {
-      const desc = form.description || `Bill adjustment for invoice ${selected?.invoice_number || form.invoice_id}${selected?.subscriber_name ? ` (${selected.subscriber_name})` : ''}`;
-      await apiFetch('/api/finance/transactions', {
+      const reason = form.description || `Bill adjustment for invoice ${selected?.invoice_number || form.invoice_id}${selected?.subscriber_name ? ` (${selected.subscriber_name})` : ''}`;
+      const r = await apiFetch<any>(`/api/billing/invoices/${form.invoice_id}/adjust`, {
         method: 'POST',
-        body: JSON.stringify({
-          txn_date: todayYmd(),
-          txn_type: 'ADJUSTMENT',
-          account_id: form.account_id || null,
-          counter_account_id: form.counter_account_id || null,
-          method: form.method,
-          amount: amt,
-          description: desc,
-          reference_type: 'INVOICE_ADJUSTMENT',
-          reference_id: form.invoice_id,
-          subscriber_id: selected?.subscriber_id || null,
-        }),
+        body: JSON.stringify({ amount: amt, reason, method: form.method, account_id: form.account_id || null, counter_account_id: form.counter_account_id || null }),
       }, token);
-      setMsg('Adjustment transaction recorded in Finance. Review the invoice/subscriber balance as needed in Billing/Finance.');
+      setMsg(`Adjustment applied atomically. Invoice due is now ${money(r?.invoice?.due_amount ?? 0)}.${r?.reactivated ? ' Subscriber reactivation was evaluated.' : ''}`);
       setForm(f => ({ ...f, amount: '', description: '' }));
       await load();
     } catch (e: any) { setErr(e.message); } finally { setSubmitting(false); }

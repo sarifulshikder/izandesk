@@ -11,6 +11,7 @@ import {
   Download, Pencil, Trash2, Layers, Building2, Users, Network, CheckCircle2,
   Upload, Map as MapIcon, Ruler, History, MapPinOff, Copy, AlertTriangle,
 } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 const GisMap = dynamic(() => import('./gis-map'), {
   ssr: false,
@@ -63,6 +64,7 @@ export default function GisPage() {
   const [pinTarget, setPinTarget] = useState<any | null>(null);
   const [pinBoxId, setPinBoxId] = useState('');
   const [loading, setLoading] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -305,10 +307,8 @@ export default function GisPage() {
     } catch (e: any) { fail(e); } finally { setBusy(false); }
   };
   const removeBox = async (id: string) => {
-    if (busy || !window.confirm('Delete this distribution box? Attached subscribers will be unlinked.')) return;
-    setBusy(true);
-    try { await apiFetch(`/api/topology/boxes/${id}`, { method: 'DELETE' }, token); flash('Distribution box deleted'); endMode(); await refreshAll(); }
-    catch (e: any) { fail(e); } finally { setBusy(false); }
+    if (busy) return;
+    setConfirmAction({ title:'Delete distribution box?', message:'Delete this distribution box? Attached subscribers will be unlinked.', onConfirm: () => { void (async () => { setBusy(true); try { await apiFetch(`/api/topology/boxes/${id}`, { method: 'DELETE' }, token); flash('Distribution box deleted'); endMode(); await refreshAll(); } catch (e: any) { fail(e); } finally { setBusy(false); } })(); } });
   };
   const handleBoxAction = async (id: string, action: 'details' | 'edit' | 'delete') => {
     const b = boxesList.find(x => x.id === id);
@@ -386,10 +386,8 @@ export default function GisPage() {
     } catch (e: any) { fail(e); } finally { setBusy(false); }
   };
   const removeRoute = async (id: string) => {
-    if (busy || !window.confirm('Delete this fiber route?')) return;
-    setBusy(true);
-    try { await apiFetch(`/api/topology/fiber-routes/${id}`, { method: 'DELETE' }, token); flash('Fiber route deleted'); endMode(); await refreshAll(); }
-    catch (e: any) { fail(e); } finally { setBusy(false); }
+    if (busy) return;
+    setConfirmAction({ title:'Delete fiber route?', message:'Delete this fiber route?', onConfirm: () => { void (async () => { setBusy(true); try { await apiFetch(`/api/topology/fiber-routes/${id}`, { method: 'DELETE' }, token); flash('Fiber route deleted'); endMode(); await refreshAll(); } catch (e: any) { fail(e); } finally { setBusy(false); } })(); } });
   };
   const handleRouteAction = (id: string, action: 'edit' | 'delete') => {
     const r = routesList.find(x => x.id === id);
@@ -511,14 +509,12 @@ export default function GisPage() {
     } catch (e: any) { fail(e); } finally { setBusy(false); }
   };
   const removeArea = async (id: string) => {
-    if (busy || !window.confirm('Delete this area and its zones?')) return;
-    setBusy(true);
-    try { await apiFetch(`/api/topology/areas/${id}`, { method: 'DELETE' }, token); flash('Area deleted'); await refreshAll(); } catch (e: any) { fail(e); } finally { setBusy(false); }
+    if (busy) return;
+    setConfirmAction({ title:'Delete area?', message:'Delete this area and its zones?', onConfirm: () => { void (async () => { setBusy(true); try { await apiFetch(`/api/topology/areas/${id}`, { method: 'DELETE' }, token); flash('Area deleted'); await refreshAll(); } catch (e: any) { fail(e); } finally { setBusy(false); } })(); } });
   };
   const removeZone = async (id: string) => {
-    if (busy || !window.confirm('Delete this zone?')) return;
-    setBusy(true);
-    try { await apiFetch(`/api/topology/zones/${id}`, { method: 'DELETE' }, token); flash('Zone deleted'); await refreshAll(); } catch (e: any) { fail(e); } finally { setBusy(false); }
+    if (busy) return;
+    setConfirmAction({ title:'Delete zone?', message:'Delete this zone?', onConfirm: () => { void (async () => { setBusy(true); try { await apiFetch(`/api/topology/zones/${id}`, { method: 'DELETE' }, token); flash('Zone deleted'); await refreshAll(); } catch (e: any) { fail(e); } finally { setBusy(false); } })(); } });
   };
 
   const exportGeoJson = () => {
@@ -1090,6 +1086,7 @@ export default function GisPage() {
           )}
         </div>
       </div>
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

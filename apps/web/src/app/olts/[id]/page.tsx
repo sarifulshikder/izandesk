@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/friendly';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { LiveIndicator } from '@/components/ui/live-indicator';
 
 function csvCell(v: any) {
   let s = String(v ?? '');
@@ -72,6 +74,9 @@ export default function OltDetailPage() {
   const [histHours, setHistHours] = useState(168);
   const [histRows, setHistRows] = useState<any[]>([]);
   const [histLoading, setHistLoading] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
+  const [polling,setPolling]=useState(true);
+  const [lastUpdatedAt,setLastUpdatedAt]=useState<Date|null>(null);
 
   useEffect(() => {
     if (!authModal && !linkModal && !editModal && !histOnu) return;
@@ -113,6 +118,7 @@ export default function OltDetailPage() {
   }, [token, id]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(()=>{ if(!polling) return; const t=window.setInterval(()=>{ if(!document.hidden) void load(); },30000); return ()=>window.clearInterval(t); },[polling,load]);
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 5000); return () => clearTimeout(t); } }, [msg]);
 
   const run = async (key: string, label: string, fn: () => Promise<any>) => {
@@ -175,7 +181,6 @@ export default function OltDetailPage() {
   };
 
   const rebootOnu = async (onu: any) => {
-    if (!window.confirm(`Send reboot request for ONU "${onu.name || onu.serial_number}"?`)) return;
     await run(`reb-${onu.id}`, 'Reboot requested', async () => {
       const r = await apiFetch<any>(`/api/olt/onus/${onu.id}/reboot`, { method: 'POST', body: JSON.stringify({}) }, token!);
       const dry = r?.provisioning && !r.provisioning.applied ? ' (DRY_RUN — no SSH command executed)' : '';
@@ -184,7 +189,6 @@ export default function OltDetailPage() {
   };
 
   const deauthOnu = async (onu: any) => {
-    if (!window.confirm(`Mark ONU "${onu.name || onu.serial_number}" as DEAUTHORIZED?`)) return;
     await run(`deauth-${onu.id}`, 'ONU deauthorized', async () => {
       const r = await apiFetch<any>(`/api/olt/onus/${onu.id}/deauthorize`, { method: 'POST', body: JSON.stringify({}) }, token!);
       const dry = r?.provisioning && !r.provisioning.applied ? ' (DRY_RUN on OLT)' : '';
@@ -328,6 +332,7 @@ export default function OltDetailPage() {
           </p>
         </div>
         <div className="page-actions flex-wrap">
+          <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={()=>setPolling(p=>!p)} onRefresh={()=>void load()} />
           <button onClick={() => void load()} disabled={loading} className="btn btn-outline btn-sm md:h-9"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
           <button onClick={openEditOlt} className="btn btn-outline btn-sm md:h-9"><Pencil className="w-3.5 h-3.5" />Edit</button>
           <button onClick={() => void testOlt()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Play className="w-3.5 h-3.5" />{busy === 'test' ? 'Testing…' : 'Test'}</button>
@@ -524,8 +529,8 @@ export default function OltDetailPage() {
                           <button type="button" onClick={() => void openOnuHistory(o)} className="p-1.5 rounded hover:bg-muted" title="Signal trend" aria-label={`Signal trend for ${o.name || o.serial_number}`}><Activity className="w-3.5 h-3.5 text-primary" /></button>
                           <button type="button" onClick={() => { setLinkModal(o); setLinkSub(o.subscriber_id || ''); setLinkName(o.name || o.serial_number || ''); }} className="p-1.5 rounded hover:bg-muted" title="Edit / link customer" aria-label={`Edit ${o.name || o.serial_number}`}><Link2 className="w-3.5 h-3.5" /></button>
                           {o.subscriber_id && <button type="button" onClick={() => void syncSingleInventory(o)} disabled={!!busy} className="p-1.5 rounded hover:bg-muted" title="Sync to inventory" aria-label={`Sync ${o.name || o.serial_number} to inventory`}><Package className="w-3.5 h-3.5" /></button>}
-                          <button type="button" onClick={() => void rebootOnu(o)} disabled={!!busy} className="p-1.5 rounded hover:bg-muted text-warning" title="Reboot ONU" aria-label={`Reboot ${o.name || o.serial_number}`}><RotateCcw className="w-3.5 h-3.5" /></button>
-                          <button type="button" onClick={() => void deauthOnu(o)} disabled={!!busy} className="p-1.5 rounded hover:bg-danger/10 text-danger" title="Deauthorize ONU" aria-label={`Deauthorize ${o.name || o.serial_number}`}><Ban className="w-3.5 h-3.5" /></button>
+                          <button type="button" onClick={() => setConfirmAction({title:'Reboot ONU?',message:`Send reboot request for ONU "${o.name || o.serial_number}"?`, onConfirm: () => void rebootOnu(o)})} disabled={!!busy} className="p-1.5 rounded hover:bg-muted text-warning" title="Reboot ONU" aria-label={`Reboot ${o.name || o.serial_number}`}><RotateCcw className="w-3.5 h-3.5" /></button>
+                          <button type="button" onClick={() => setConfirmAction({title:'Deauthorize ONU?',message:`Mark ONU "${o.name || o.serial_number}" as DEAUTHORIZED?`, onConfirm: () => void deauthOnu(o)})} disabled={!!busy} className="p-1.5 rounded hover:bg-danger/10 text-danger" title="Deauthorize ONU" aria-label={`Deauthorize ${o.name || o.serial_number}`}><Ban className="w-3.5 h-3.5" /></button>
                         </div>
                       </td>
                     </tr>
@@ -667,6 +672,7 @@ export default function OltDetailPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a = confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

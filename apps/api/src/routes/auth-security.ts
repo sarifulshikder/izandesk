@@ -13,6 +13,10 @@ import { createSession, findSession, listSessions, newSessionId, revokeAllSessio
 import { issueStepUpToken } from '../security/step-up';
 import { generateRecoveryCodes, generateTotpSecret, otpauthUri, verifyTotp } from '../security/totp';
 import { getJwtSecret } from '../security/token-secret';
+import { createPasswordResetOtp, dispatchStaffResetOtp, verifyPasswordResetOtp } from '../integrations/password-reset';
+import { validatePasswordPolicy } from '../integrations/settings';
+import { hashPassword } from '../utils/password';
+import { findStaffByIdentifier, isDemoAccountsDisabled, updateStaffPasswordHash } from '../integrations/staff-users';
 
 const JWT_SECRET = getJwtSecret();
 const mfaLimiter = createRateLimiter('mfa', 10, 60_000);
@@ -174,6 +178,49 @@ export function createAuthSecurityRouter(deps: AuthSecurityDeps): Router {
     if (!consumed.ok) return res.status(400).json({ message: consumed.error || 'Invalid verification code.' });
     await auditLog({ ...reqActor(req), action: 'auth.step_up', entity_type: 'auth', entity_id: user.id });
     res.json({ ok: true, step_up_token: issueStepUpToken(user.id), expires_in_sec: 300 });
+  }));
+
+  router.post('/forgot-password', asyncHandler(async (req: any, res) => {
+    const email = String(req.body?.email || req.body?.identifier || '').trim().toLowerCase();
+    const generic = { ok: true, message: 'If the account exists, a reset code has been sent.' };
+    if (!email) return res.json(generic);
+    const ip = String(req.ip || 'unknown');
+    const limit = await mfaLimiter.checkDistributed(`staff-forgot:${ip}:${email}`, 5);
+    if (!limit.allowed) return res.json(generic);
+    try {
+      const staff = await findStaffByIdentifier(email);
+      if (staff && !isDemoAccountsDisabled()) {
+        // Only send to active staff accounts.
+        if (!staff.is_active) return res.json(generic);
+      }
+      if (staff && staff.is_active) {
+        const { otp } = await createPasswordResetOtp({ channel: 'staff', targetId: String(staff.id), identifier: email, requestedIp: ip });
+        await dispatchStaffResetOtp(staff, otp);
+        await auditLog({ actor_id: staff.id, actor_name: staff.name || staff.email, actor_role: staff.role, action: 'auth.password_reset_requested', entity_type: 'auth', ip_address: req.ip });
+      }
+    } catch {}
+    res.json(generic);
+  }));
+
+  router.post('/reset-password', asyncHandler(async (req: any, res) => {
+    const email = String(req.body?.email || req.body?.identifier || '').trim().toLowerCase();
+    const otp = String(req.body?.otp || req.body?.code || '').trim();
+    const newPassword = String(req.body?.new_password || req.body?.password || '');
+    if (!email || !otp || !newPassword) return res.status(400).json({ message: 'email, otp, and new_password are required' });
+    const ip = String(req.ip || 'unknown');
+    const limit = await mfaLimiter.checkDistributed(`staff-reset:${ip}:${email}`, 8);
+    if (!limit.allowed) return res.status(429).json({ message: 'Too many attempts. Try again later.', retry_after_sec: limit.retryAfterSec });
+    const policyError = await validatePasswordPolicy(newPassword);
+    if (policyError) return res.status(400).json({ message: policyError });
+    const verified = await verifyPasswordResetOtp({ channel: 'staff', identifier: email, otp });
+    if (!verified.ok) return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    const staff = await findStaffByIdentifier(email);
+    if (!staff || String(staff.id) !== String(verified.targetId) || !staff.is_active) return res.status(400).json({ message: 'Invalid or expired reset code.' });
+    const hashed = await hashPassword(newPassword);
+    await updateStaffPasswordHash(staff.id, hashed);
+    await revokeAllSessions(staff.id).catch(() => {});
+    await auditLog({ actor_id: staff.id, actor_name: staff.name || staff.email, actor_role: staff.role, action: 'auth.password_reset', entity_type: 'auth', ip_address: req.ip });
+    res.json({ ok: true, message: 'Password reset successful. Please sign in with your new password.' });
   }));
 
   return router;

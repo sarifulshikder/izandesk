@@ -4,7 +4,7 @@ export const openapiSpec: any = {
   "info": {
     "title": "IzanDesk API",
     "version": "1.0.0",
-    "description": "ISP BSS/OSS API endpoint inventory (587 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
+    "description": "ISP BSS/OSS API endpoint inventory (701 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
   },
   "servers": [
     {
@@ -132,6 +132,15 @@ export const openapiSpec: any = {
     },
     {
       "name": "WireGuard"
+    },
+    {
+      "name": "hotspot-admin"
+    },
+    {
+      "name": "hotspot-portal"
+    },
+    {
+      "name": "saved-views"
     }
   ],
   "components": {
@@ -150,6 +159,41 @@ export const openapiSpec: any = {
     }
   },
   "paths": {
+    "/{id}": {
+      "delete": {
+        "tags": [
+          "saved-views"
+        ],
+        "summary": "DELETE /{id}",
+        "operationId": "delete_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/saved-views.ts"
+      }
+    },
     "/api/acs/faults/{id}": {
       "delete": {
         "tags": [
@@ -962,6 +1006,85 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/geo.ts"
+      }
+    },
+    "/api/hotspot/users/{id}": {
+      "delete": {
+        "tags": [
+          "Hotspot"
+        ],
+        "summary": "DELETE /api/hotspot/users/{id}",
+        "operationId": "delete_api_hotspot_users_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot.ts"
+      },
+      "put": {
+        "tags": [
+          "Hotspot"
+        ],
+        "summary": "PUT /api/hotspot/users/{id}",
+        "operationId": "put_api_hotspot_users_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot.ts"
       }
     },
     "/api/installation-orders/{id}": {
@@ -1891,6 +2014,85 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/messaging.ts"
       }
     },
+    "/api/messaging/movie-servers/{id}": {
+      "delete": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "DELETE /api/messaging/movie-servers/{id}",
+        "operationId": "delete_api_messaging_movie_servers_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      },
+      "put": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "PUT /api/messaging/movie-servers/{id}",
+        "operationId": "put_api_messaging_movie_servers_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      }
+    },
     "/api/messaging/templates/{id}": {
       "delete": {
         "tags": [
@@ -2297,6 +2499,41 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/portal.ts"
+      }
+    },
+    "/api/radius/nas/{id}": {
+      "delete": {
+        "tags": [
+          "RADIUS / AAA"
+        ],
+        "summary": "DELETE /api/radius/nas/{id}",
+        "operationId": "delete_api_radius_nas_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/radius.ts"
       }
     },
     "/api/resellers/{id}/branches/{branchId}": {
@@ -3291,6 +3528,167 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/wireguard.ts"
       }
     },
+    "/router-users/{name}": {
+      "delete": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "DELETE /router-users/{name}",
+        "operationId": "delete_router_users_name",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      },
+      "put": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "PUT /router-users/{name}",
+        "operationId": "put_router_users_name",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/": {
+      "get": {
+        "tags": [
+          "saved-views"
+        ],
+        "summary": "GET /",
+        "operationId": "get_",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/saved-views.ts"
+      },
+      "post": {
+        "tags": [
+          "saved-views"
+        ],
+        "summary": "POST /",
+        "operationId": "post_",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/saved-views.ts"
+      }
+    },
     "/api/acs/actions": {
       "get": {
         "tags": [
@@ -3604,6 +4002,38 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/acs.ts"
+      }
+    },
+    "/api/acs/internal/provision": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GET /api/acs/internal/provision",
+        "operationId": "get_api_acs_internal_provision",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/main.ts"
       }
     },
     "/api/acs/presets": {
@@ -4705,6 +5135,41 @@ export const openapiSpec: any = {
           },
           "201": {
             "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/billing.ts"
+      }
+    },
+    "/api/billing/provision-logs": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "GET /api/billing/provision-logs",
+        "operationId": "get_api_billing_provision_logs",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
           },
           "400": {
             "description": "Validation error"
@@ -6960,6 +7425,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/gis.ts"
       }
     },
+    "/api/gis/unmapped": {
+      "get": {
+        "tags": [
+          "GIS"
+        ],
+        "summary": "GET /api/gis/unmapped",
+        "operationId": "get_api_gis_unmapped",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/gis.ts"
+      }
+    },
     "/api/hotspot/reconciliation": {
       "get": {
         "tags": [
@@ -7010,6 +7510,88 @@ export const openapiSpec: any = {
         "responses": {
           "200": {
             "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot.ts"
+      }
+    },
+    "/api/hotspot/users": {
+      "get": {
+        "tags": [
+          "Hotspot"
+        ],
+        "summary": "GET /api/hotspot/users",
+        "operationId": "get_api_hotspot_users",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot.ts"
+      },
+      "post": {
+        "tags": [
+          "Hotspot"
+        ],
+        "summary": "POST /api/hotspot/users",
+        "operationId": "post_api_hotspot_users",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
           },
           "400": {
             "description": "Validation error"
@@ -7291,6 +7873,146 @@ export const openapiSpec: any = {
           },
           "201": {
             "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hr.ts"
+      }
+    },
+    "/api/hr/me": {
+      "get": {
+        "tags": [
+          "HR"
+        ],
+        "summary": "GET /api/hr/me",
+        "operationId": "get_api_hr_me",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hr.ts"
+      }
+    },
+    "/api/hr/me/attendance": {
+      "get": {
+        "tags": [
+          "HR"
+        ],
+        "summary": "GET /api/hr/me/attendance",
+        "operationId": "get_api_hr_me_attendance",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hr.ts"
+      }
+    },
+    "/api/hr/me/salary": {
+      "get": {
+        "tags": [
+          "HR"
+        ],
+        "summary": "GET /api/hr/me/salary",
+        "operationId": "get_api_hr_me_salary",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hr.ts"
+      }
+    },
+    "/api/hr/me/statement": {
+      "get": {
+        "tags": [
+          "HR"
+        ],
+        "summary": "GET /api/hr/me/statement",
+        "operationId": "get_api_hr_me_statement",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
           },
           "400": {
             "description": "Validation error"
@@ -7896,6 +8618,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/ipam.ts"
       }
     },
+    "/api/ipam/addresses/{id}/history": {
+      "get": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "GET /api/ipam/addresses/{id}/history",
+        "operationId": "get_api_ipam_addresses_id_history",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
     "/api/ipam/conflicts": {
       "get": {
         "tags": [
@@ -7903,6 +8660,111 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/ipam/conflicts",
         "operationId": "get_api_ipam_conflicts",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/events": {
+      "get": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "GET /api/ipam/events",
+        "operationId": "get_api_ipam_events",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/export.csv": {
+      "get": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "GET /api/ipam/export.csv",
+        "operationId": "get_api_ipam_export_csv",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/mikrotik-pools": {
+      "get": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "GET /api/ipam/mikrotik-pools",
+        "operationId": "get_api_ipam_mikrotik_pools",
         "security": [
           {
             "bearerAuth": []
@@ -7993,6 +8855,41 @@ export const openapiSpec: any = {
           },
           "201": {
             "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/subscriber/{id}": {
+      "get": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "GET /api/ipam/subscriber/{id}",
+        "operationId": "get_api_ipam_subscriber_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
           },
           "400": {
             "description": "Validation error"
@@ -8763,6 +9660,123 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/messaging/logs",
         "operationId": "get_api_messaging_logs",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      }
+    },
+    "/api/messaging/movie-servers": {
+      "get": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "GET /api/messaging/movie-servers",
+        "operationId": "get_api_messaging_movie_servers",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      },
+      "post": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "POST /api/messaging/movie-servers",
+        "operationId": "post_api_messaging_movie_servers",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      }
+    },
+    "/api/messaging/queue/stats": {
+      "get": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "GET /api/messaging/queue/stats",
+        "operationId": "get_api_messaging_queue_stats",
         "security": [
           {
             "bearerAuth": []
@@ -9761,6 +10775,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/olt.ts"
       }
     },
+    "/api/olt/vendors": {
+      "get": {
+        "tags": [
+          "FTTH & OLT"
+        ],
+        "summary": "GET /api/olt/vendors",
+        "operationId": "get_api_olt_vendors",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/olt.ts"
+      }
+    },
     "/api/plugins": {
       "get": {
         "tags": [
@@ -10187,6 +11236,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/portal.ts"
       }
     },
+    "/api/portal/ledger": {
+      "get": {
+        "tags": [
+          "Customer Portal"
+        ],
+        "summary": "GET /api/portal/ledger",
+        "operationId": "get_api_portal_ledger",
+        "security": [
+          {
+            "portalBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/portal.ts"
+      }
+    },
     "/api/portal/live": {
       "get": {
         "tags": [
@@ -10229,6 +11313,41 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/portal/me",
         "operationId": "get_api_portal_me",
+        "security": [
+          {
+            "portalBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/portal.ts"
+      }
+    },
+    "/api/portal/movie-servers": {
+      "get": {
+        "tags": [
+          "Customer Portal"
+        ],
+        "summary": "GET /api/portal/movie-servers",
+        "operationId": "get_api_portal_movie_servers",
         "security": [
           {
             "portalBearer": []
@@ -11143,6 +12262,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/radius.ts"
       }
     },
+    "/api/radius/nas": {
+      "get": {
+        "tags": [
+          "RADIUS / AAA"
+        ],
+        "summary": "GET /api/radius/nas",
+        "operationId": "get_api_radius_nas",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/radius.ts"
+      }
+    },
     "/api/radius/users": {
       "get": {
         "tags": [
@@ -11318,6 +12472,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/reports.ts"
       }
     },
+    "/api/reports/expired-online-pppoe": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "GET /api/reports/expired-online-pppoe",
+        "operationId": "get_api_reports_expired_online_pppoe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/reports.ts"
+      }
+    },
     "/api/reports/inventory-assets": {
       "get": {
         "tags": [
@@ -11395,6 +12584,41 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/reports/payroll",
         "operationId": "get_api_reports_payroll",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/reports.ts"
+      }
+    },
+    "/api/reports/pppoe-drift": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "GET /api/reports/pppoe-drift",
+        "operationId": "get_api_reports_pppoe_drift",
         "security": [
           {
             "bearerAuth": []
@@ -12959,6 +14183,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/resellers.ts"
       }
     },
+    "/api/resellers/{id}/wallet/statement": {
+      "get": {
+        "tags": [
+          "Resellers"
+        ],
+        "summary": "GET /api/resellers/{id}/wallet/statement",
+        "operationId": "get_api_resellers_id_wallet_statement",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/resellers.ts"
+      }
+    },
     "/api/resellers/{id}/wallet/topups": {
       "get": {
         "tags": [
@@ -13091,6 +14350,88 @@ export const openapiSpec: any = {
         "responses": {
           "200": {
             "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/resellers.ts"
+      }
+    },
+    "/api/resellers/wallet-transfers": {
+      "get": {
+        "tags": [
+          "Resellers"
+        ],
+        "summary": "GET /api/resellers/wallet-transfers",
+        "operationId": "get_api_resellers_wallet_transfers",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/resellers.ts"
+      },
+      "post": {
+        "tags": [
+          "Resellers"
+        ],
+        "summary": "POST /api/resellers/wallet-transfers",
+        "operationId": "post_api_resellers_wallet_transfers",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
           },
           "400": {
             "description": "Validation error"
@@ -13915,6 +15256,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
       }
     },
+    "/api/subscribers/{id}/ledger": {
+      "get": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "GET /api/subscribers/{id}/ledger",
+        "operationId": "get_api_subscribers_id_ledger",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
     "/api/subscribers/{id}/live": {
       "get": {
         "tags": [
@@ -13922,6 +15298,41 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/subscribers/{id}/live",
         "operationId": "get_api_subscribers_id_live",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
+    "/api/subscribers/{id}/router-state": {
+      "get": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "GET /api/subscribers/{id}/router-state",
+        "operationId": "get_api_subscribers_id_router_state",
         "security": [
           {
             "bearerAuth": []
@@ -14335,6 +15746,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
       }
     },
+    "/api/system/activity-feed": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GET /api/system/activity-feed",
+        "operationId": "get_api_system_activity_feed",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
     "/api/system/alerts": {
       "get": {
         "tags": [
@@ -14342,6 +15788,76 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/system/alerts",
         "operationId": "get_api_system_alerts",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/automation-rules": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GET /api/system/automation-rules",
+        "operationId": "get_api_system_automation_rules",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/automation-runs": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GET /api/system/automation-runs",
+        "operationId": "get_api_system_automation_runs",
         "security": [
           {
             "bearerAuth": []
@@ -14475,6 +15991,41 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/system.ts"
       }
     },
+    "/api/system/global-search": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GET /api/system/global-search",
+        "operationId": "get_api_system_global_search",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
     "/api/system/health": {
       "get": {
         "tags": [
@@ -14517,6 +16068,41 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/system/migrations",
         "operationId": "get_api_system_migrations",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/notifications": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GET /api/system/notifications",
+        "operationId": "get_api_system_notifications",
         "security": [
           {
             "bearerAuth": []
@@ -14622,6 +16208,41 @@ export const openapiSpec: any = {
         ],
         "summary": "GET /api/system/security-status",
         "operationId": "get_api_system_security_status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/update": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GET /api/system/update",
+        "operationId": "get_api_system_update",
         "security": [
           {
             "bearerAuth": []
@@ -15405,6 +17026,578 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/wireguard.ts"
       }
     },
+    "/brand": {
+      "get": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "GET /brand",
+        "operationId": "get_brand",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/live": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /live",
+        "operationId": "get_live",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/packages": {
+      "get": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "GET /packages",
+        "operationId": "get_packages",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/portal-info": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /portal-info",
+        "operationId": "get_portal_info",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/purchase-latest": {
+      "get": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "GET /purchase-latest",
+        "operationId": "get_purchase_latest",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/purchase-status": {
+      "get": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "GET /purchase-status",
+        "operationId": "get_purchase_status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/purchases": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /purchases",
+        "operationId": "get_purchases",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/purchases/{id}": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /purchases/{id}",
+        "operationId": "get_purchases_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/router-users": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /router-users",
+        "operationId": "get_router_users",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      },
+      "post": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "POST /router-users",
+        "operationId": "post_router_users",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/servers": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /servers",
+        "operationId": "get_servers",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/session": {
+      "get": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "GET /session",
+        "operationId": "get_session",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/stats": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /stats",
+        "operationId": "get_stats",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/subscriptions": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /subscriptions",
+        "operationId": "get_subscriptions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/subscriptions/sync/status": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /subscriptions/sync/status",
+        "operationId": "get_subscriptions_sync_status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/template-status": {
+      "get": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "GET /template-status",
+        "operationId": "get_template_status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
     "/api/compliance/submissions/{id}": {
       "patch": {
         "tags": [
@@ -15541,6 +17734,55 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/resellers.ts"
+      }
+    },
+    "/{id}/default": {
+      "post": {
+        "tags": [
+          "saved-views"
+        ],
+        "summary": "POST /{id}/default",
+        "operationId": "post_id_default",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/saved-views.ts"
       }
     },
     "/api/acs/devices/{id}/add-object": {
@@ -15984,6 +18226,55 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/acs.ts"
       }
     },
+    "/api/acs/devices/{id}/restore-config": {
+      "post": {
+        "tags": [
+          "ACS / TR-069"
+        ],
+        "summary": "POST /api/acs/devices/{id}/restore-config",
+        "operationId": "post_api_acs_devices_id_restore_config",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/acs.ts"
+      }
+    },
     "/api/acs/devices/{id}/set-params": {
       "post": {
         "tags": [
@@ -15991,6 +18282,55 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/acs/devices/{id}/set-params",
         "operationId": "post_api_acs_devices_id_set_params",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/acs.ts"
+      }
+    },
+    "/api/acs/install-auto-recovery": {
+      "post": {
+        "tags": [
+          "ACS / TR-069"
+        ],
+        "summary": "POST /api/acs/install-auto-recovery",
+        "operationId": "post_api_acs_install_auto_recovery",
         "security": [
           {
             "bearerAuth": []
@@ -16259,6 +18599,55 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/main.ts"
+      }
+    },
+    "/api/auth/forgot-password": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "POST /api/auth/forgot-password",
+        "operationId": "post_api_auth_forgot_password",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/auth-security.ts"
       }
     },
     "/api/auth/login": {
@@ -16540,6 +18929,55 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/auth/mfa/verify",
         "operationId": "post_api_auth_mfa_verify",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/auth-security.ts"
+      }
+    },
+    "/api/auth/reset-password": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "POST /api/auth/reset-password",
+        "operationId": "post_api_auth_reset_password",
         "security": [
           {
             "bearerAuth": []
@@ -16974,6 +19412,55 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/billing.ts"
       }
     },
+    "/api/billing/invoices/{id}/adjust": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "POST /api/billing/invoices/{id}/adjust",
+        "operationId": "post_api_billing_invoices_id_adjust",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/billing.ts"
+      }
+    },
     "/api/billing/invoices/{id}/cancel": {
       "post": {
         "tags": [
@@ -17030,6 +19517,55 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/billing/invoices/{id}/send-email",
         "operationId": "post_api_billing_invoices_id_send_email",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/billing.ts"
+      }
+    },
+    "/api/billing/invoices/{id}/waive": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "POST /api/billing/invoices/{id}/waive",
+        "operationId": "post_api_billing_invoices_id_waive",
         "security": [
           {
             "bearerAuth": []
@@ -17562,6 +20098,55 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/billing.ts"
       }
     },
+    "/api/billing/subscribers/{id}/grant-grace": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "POST /api/billing/subscribers/{id}/grant-grace",
+        "operationId": "post_api_billing_subscribers_id_grant_grace",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/billing.ts"
+      }
+    },
     "/api/billing/subscribers/{id}/reactivate": {
       "post": {
         "tags": [
@@ -17569,6 +20154,55 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/billing/subscribers/{id}/reactivate",
         "operationId": "post_api_billing_subscribers_id_reactivate",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/billing.ts"
+      }
+    },
+    "/api/billing/subscribers/{id}/set-expiry": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "POST /api/billing/subscribers/{id}/set-expiry",
+        "operationId": "post_api_billing_subscribers_id_set_expiry",
         "security": [
           {
             "bearerAuth": []
@@ -17667,6 +20301,55 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/billing/suspension/evaluate",
         "operationId": "post_api_billing_suspension_evaluate",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/billing.ts"
+      }
+    },
+    "/api/billing/walled-garden/provision-all": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "POST /api/billing/walled-garden/provision-all",
+        "operationId": "post_api_billing_walled_garden_provision_all",
         "security": [
           {
             "bearerAuth": []
@@ -18571,6 +21254,104 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/hotspot.ts"
       }
     },
+    "/api/hr/me/attendance/check-in": {
+      "post": {
+        "tags": [
+          "HR"
+        ],
+        "summary": "POST /api/hr/me/attendance/check-in",
+        "operationId": "post_api_hr_me_attendance_check_in",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hr.ts"
+      }
+    },
+    "/api/hr/me/attendance/check-out": {
+      "post": {
+        "tags": [
+          "HR"
+        ],
+        "summary": "POST /api/hr/me/attendance/check-out",
+        "operationId": "post_api_hr_me_attendance_check_out",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hr.ts"
+      }
+    },
     "/api/hr/payroll/runs/{id}/post": {
       "post": {
         "tags": [
@@ -18718,6 +21499,55 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/installation-orders.ts"
       }
     },
+    "/api/ipam/addresses/{id}/block": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/addresses/{id}/block",
+        "operationId": "post_api_ipam_addresses_id_block",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
     "/api/ipam/addresses/{id}/release": {
       "post": {
         "tags": [
@@ -18816,6 +21646,55 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/ipam.ts"
       }
     },
+    "/api/ipam/addresses/{id}/unblock": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/addresses/{id}/unblock",
+        "operationId": "post_api_ipam_addresses_id_unblock",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
     "/api/ipam/addresses/allocate": {
       "post": {
         "tags": [
@@ -18823,6 +21702,153 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/ipam/addresses/allocate",
         "operationId": "post_api_ipam_addresses_allocate",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/addresses/bulk": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/addresses/bulk",
+        "operationId": "post_api_ipam_addresses_bulk",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/mikrotik-pools/import": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/mikrotik-pools/import",
+        "operationId": "post_api_ipam_mikrotik_pools_import",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/mikrotik-pools/reconcile": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/mikrotik-pools/reconcile",
+        "operationId": "post_api_ipam_mikrotik_pools_reconcile",
         "security": [
           {
             "bearerAuth": []
@@ -18921,6 +21947,153 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/ipam/pools/{id}/generate",
         "operationId": "post_api_ipam_pools_id_generate",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/scan-mikrotik": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/scan-mikrotik",
+        "operationId": "post_api_ipam_scan_mikrotik",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/subscriber/{id}/release": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/subscriber/{id}/release",
+        "operationId": "post_api_ipam_subscriber_id_release",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/ipam.ts"
+      }
+    },
+    "/api/ipam/sync-mikrotik": {
+      "post": {
+        "tags": [
+          "IPAM"
+        ],
+        "summary": "POST /api/ipam/sync-mikrotik",
+        "operationId": "post_api_ipam_sync_mikrotik",
         "security": [
           {
             "bearerAuth": []
@@ -19206,6 +22379,202 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/leads.ts"
+      }
+    },
+    "/api/mcp/confirm-token": {
+      "post": {
+        "tags": [
+          "MCP"
+        ],
+        "summary": "POST /api/mcp/confirm-token",
+        "operationId": "post_api_mcp_confirm_token",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/mcp.ts"
+      }
+    },
+    "/api/messaging/bulk": {
+      "post": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "POST /api/messaging/bulk",
+        "operationId": "post_api_messaging_bulk",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      }
+    },
+    "/api/messaging/bulk/preview": {
+      "post": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "POST /api/messaging/bulk/preview",
+        "operationId": "post_api_messaging_bulk_preview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      }
+    },
+    "/api/messaging/logs/{id}/requeue": {
+      "post": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "POST /api/messaging/logs/{id}/requeue",
+        "operationId": "post_api_messaging_logs_id_requeue",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/messaging.ts"
       }
     },
     "/api/messaging/send": {
@@ -20774,6 +24143,55 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/portal.ts"
       }
     },
+    "/api/portal/forgot-password": {
+      "post": {
+        "tags": [
+          "Customer Portal"
+        ],
+        "summary": "POST /api/portal/forgot-password",
+        "operationId": "post_api_portal_forgot_password",
+        "security": [
+          {
+            "portalBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/portal.ts"
+      }
+    },
     "/api/portal/live/focus": {
       "post": {
         "tags": [
@@ -21026,6 +24444,55 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/portal/payments/checkout",
         "operationId": "post_api_portal_payments_checkout",
+        "security": [
+          {
+            "portalBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/portal.ts"
+      }
+    },
+    "/api/portal/reset-password": {
+      "post": {
+        "tags": [
+          "Customer Portal"
+        ],
+        "summary": "POST /api/portal/reset-password",
+        "operationId": "post_api_portal_reset_password",
         "security": [
           {
             "portalBearer": []
@@ -21360,6 +24827,55 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/procurement.ts"
+      }
+    },
+    "/api/radius/nas/{id}/probe": {
+      "post": {
+        "tags": [
+          "RADIUS / AAA"
+        ],
+        "summary": "POST /api/radius/nas/{id}/probe",
+        "operationId": "post_api_radius_nas_id_probe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/radius.ts"
       }
     },
     "/api/radius/sync": {
@@ -22048,6 +25564,104 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/resellers.ts"
       }
     },
+    "/api/resellers/wallet-transfers/{tid}/approve": {
+      "post": {
+        "tags": [
+          "Resellers"
+        ],
+        "summary": "POST /api/resellers/wallet-transfers/{tid}/approve",
+        "operationId": "post_api_resellers_wallet_transfers_tid_approve",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/resellers.ts"
+      }
+    },
+    "/api/resellers/wallet-transfers/{tid}/reject": {
+      "post": {
+        "tags": [
+          "Resellers"
+        ],
+        "summary": "POST /api/resellers/wallet-transfers/{tid}/reject",
+        "operationId": "post_api_resellers_wallet_transfers_tid_reject",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/resellers.ts"
+      }
+    },
     "/api/settings/reset/{category}": {
       "post": {
         "tags": [
@@ -22636,6 +26250,55 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/subscriber-equipment.ts"
       }
     },
+    "/api/subscribers/{id}/confirm-auto-discovered": {
+      "post": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "POST /api/subscribers/{id}/confirm-auto-discovered",
+        "operationId": "post_api_subscribers_id_confirm_auto_discovered",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
     "/api/subscribers/{id}/diagnostics/focus-poll": {
       "post": {
         "tags": [
@@ -22734,6 +26397,104 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
       }
     },
+    "/api/subscribers/{id}/fix-drift": {
+      "post": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "POST /api/subscribers/{id}/fix-drift",
+        "operationId": "post_api_subscribers_id_fix_drift",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
+    "/api/subscribers/{id}/mark-left": {
+      "post": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "POST /api/subscribers/{id}/mark-left",
+        "operationId": "post_api_subscribers_id_mark_left",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
     "/api/subscribers/{id}/renew": {
       "post": {
         "tags": [
@@ -22741,6 +26502,104 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/subscribers/{id}/renew",
         "operationId": "post_api_subscribers_id_renew",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
+    "/api/subscribers/{id}/restore": {
+      "post": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "POST /api/subscribers/{id}/restore",
+        "operationId": "post_api_subscribers_id_restore",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
+    "/api/subscribers/{id}/undo-left": {
+      "post": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "POST /api/subscribers/{id}/undo-left",
+        "operationId": "post_api_subscribers_id_undo_left",
         "security": [
           {
             "bearerAuth": []
@@ -22979,6 +26838,104 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/system.ts"
       }
     },
+    "/api/system/alerts/ack-all": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "POST /api/system/alerts/ack-all",
+        "operationId": "post_api_system_alerts_ack_all",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/automation-rules/{ruleKey}/run": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "POST /api/system/automation-rules/{ruleKey}/run",
+        "operationId": "post_api_system_automation_rules_ruleKey_run",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
     "/api/system/backups/restore": {
       "post": {
         "tags": [
@@ -23077,6 +27034,104 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/system.ts"
       }
     },
+    "/api/system/notifications/{id}/read": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "POST /api/system/notifications/{id}/read",
+        "operationId": "post_api_system_notifications_id_read",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/notifications/read-all": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "POST /api/system/notifications/read-all",
+        "operationId": "post_api_system_notifications_read_all",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
     "/api/system/queues/{name}/retry": {
       "post": {
         "tags": [
@@ -23133,6 +27188,104 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/system/rotate-secrets",
         "operationId": "post_api_system_rotate_secrets",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/update/apply": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "POST /api/system/update/apply",
+        "operationId": "post_api_system_update_apply",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/api/system/update/rollback": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "POST /api/system/update/rollback",
+        "operationId": "post_api_system_update_rollback",
         "security": [
           {
             "bearerAuth": []
@@ -23469,6 +27622,447 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/wireguard.ts"
       }
     },
+    "/connect": {
+      "post": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "POST /connect",
+        "operationId": "post_connect",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/live/disconnect": {
+      "post": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "POST /live/disconnect",
+        "operationId": "post_live_disconnect",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/login": {
+      "post": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "POST /login",
+        "operationId": "post_login",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/logout": {
+      "post": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "POST /logout",
+        "operationId": "post_logout",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/purchase": {
+      "post": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "POST /purchase",
+        "operationId": "post_purchase",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
+    "/router-users/bulk": {
+      "post": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "POST /router-users/bulk",
+        "operationId": "post_router_users_bulk",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/subscriptions/sync": {
+      "post": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "POST /subscriptions/sync",
+        "operationId": "post_subscriptions_sync",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/template-sync": {
+      "post": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "POST /template-sync",
+        "operationId": "post_template_sync",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/test-complete": {
+      "post": {
+        "tags": [
+          "hotspot-portal"
+        ],
+        "summary": "POST /test-complete",
+        "operationId": "post_test_complete",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-portal.ts"
+      }
+    },
     "/api/audit/field-activities/{id}": {
       "put": {
         "tags": [
@@ -23607,6 +28201,52 @@ export const openapiSpec: any = {
         "x-izandesk-source": "apps/api/src/routes/finance.ts"
       }
     },
+    "/api/gis/subscribers/{id}/location": {
+      "put": {
+        "tags": [
+          "GIS"
+        ],
+        "summary": "PUT /api/gis/subscribers/{id}/location",
+        "operationId": "put_api_gis_subscribers_id_location",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/gis.ts"
+      }
+    },
     "/api/hr/employees/{id}": {
       "put": {
         "tags": [
@@ -23743,6 +28383,52 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/messaging.ts"
+      }
+    },
+    "/api/olt/onus/{id}": {
+      "put": {
+        "tags": [
+          "FTTH & OLT"
+        ],
+        "summary": "PUT /api/olt/onus/{id}",
+        "operationId": "put_api_olt_onus_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/olt.ts"
       }
     },
     "/api/portal/profile": {
@@ -24065,6 +28751,144 @@ export const openapiSpec: any = {
           }
         },
         "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
+    "/api/system/automation-rules/{ruleKey}": {
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "PUT /api/system/automation-rules/{ruleKey}",
+        "operationId": "put_api_system_automation_rules_ruleKey",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/system.ts"
+      }
+    },
+    "/servers/profiles/{name}": {
+      "put": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "PUT /servers/profiles/{name}",
+        "operationId": "put_servers_profiles_name",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
+      }
+    },
+    "/subscriptions/{id}": {
+      "put": {
+        "tags": [
+          "hotspot-admin"
+        ],
+        "summary": "PUT /subscriptions/{id}",
+        "operationId": "put_subscriptions_id",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/hotspot-admin.ts"
       }
     }
   }

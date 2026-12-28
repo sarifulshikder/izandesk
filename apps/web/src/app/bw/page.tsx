@@ -6,6 +6,7 @@ import { apiFetch } from '@/lib/api';
 import {
   Activity, ArrowLeft, Building2, CheckCircle2, CreditCard, Gauge, Globe2,
   Plus, Receipt, RefreshCw, Save, Server, Trash2, Wallet, X, Globe } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -58,6 +59,7 @@ export default function BwPage() {
   const [providers, setProviders] = useState<AnyObj[]>([]);
   const [bills, setBills] = useState<AnyObj[]>([]);
   const [upSummary, setUpSummary] = useState<AnyObj | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{ title: string; message?: string; onConfirm: () => void } | null>(null);
 
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -132,13 +134,12 @@ export default function BwPage() {
   }, 'BW client created.');
 
   const deleteClient = (id: string) => {
-    if (!window.confirm('Delete this BW client? Clients with invoices cannot be deleted.')) return;
-    run('client-delete-' + id, async () => {
+    setConfirmAction({ title: 'Delete BW client?', message: 'Clients with invoices cannot be deleted.', onConfirm: () => run('client-delete-' + id, async () => {
       if (!token) return;
       await apiFetch<any>(`/api/bw/clients/${id}`, { method: 'DELETE' }, token);
       if (selectedClient === id) closeClient();
       await load();
-    }, 'BW client deleted.');
+    }, 'BW client deleted.') });
   };
 
   const addItem = () => run('item-create', async () => {
@@ -155,12 +156,11 @@ export default function BwPage() {
   }, 'Bandwidth line added.');
 
   const deleteItem = (id: string) => {
-    if (!window.confirm('Remove this bandwidth line?')) return;
-    run('item-delete-' + id, async () => {
+    setConfirmAction({ title: 'Remove bandwidth line?', message: 'This will remove the bandwidth line from the client.', onConfirm: () => run('item-delete-' + id, async () => {
       if (!token) return;
       await apiFetch<any>(`/api/bw/items/${id}`, { method: 'DELETE' }, token);
       if (selectedClient) await openClient(selectedClient);
-    });
+    }) });
   };
 
   const generateInvoice = () => run('invoice-generate', async () => {
@@ -189,13 +189,12 @@ export default function BwPage() {
   }, 'Invoice payment recorded.');
 
   const cancelInvoice = (id: string) => {
-    if (!window.confirm('Cancel this BW invoice?')) return;
-    run('invoice-cancel-' + id, async () => {
+    setConfirmAction({ title: 'Cancel BW invoice?', message: 'This will cancel the selected BW invoice.', onConfirm: () => run('invoice-cancel-' + id, async () => {
       if (!token) return;
       await apiFetch<any>(`/api/bw/invoices/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) }, token);
       if (selectedClient) await openClient(selectedClient);
       await load();
-    }, 'Invoice cancelled.');
+    }, 'Invoice cancelled.') });
   };
 
   const createSource = () => run('source-create', async () => {
@@ -606,6 +605,7 @@ export default function BwPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a = confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

@@ -13,6 +13,7 @@ import {
 import { RouterStatusBadge, modeBadge, fmtBps, fmtUptime, downloadCsv } from '@/components/routers/friendly';
 import { RouterFormModal } from '@/components/routers/router-form-modal';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 function Stat({ label, value, sub, tone = 'primary' }: { label: string; value: React.ReactNode; sub?: string; tone?: string }) {
   return (
@@ -51,6 +52,7 @@ export default function RouterDetailPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
 
   // Session filters
   const [sessSearch, setSessSearch] = useState('');
@@ -130,16 +132,17 @@ export default function RouterDetailPage() {
   };
   const deleteRouter = async () => {
     if (!token || !router || busyKey) return;
-    if (!confirm(`Delete router "${router.name}"? Assigned subscribers will lose their router reference.`)) return;
-    setBusyKey('delete');
-    setError(null);
-    try {
-      await apiFetch(`/api/network/routers/${id}`, { method: 'DELETE' }, token);
-      nav.push('/routers');
-    } catch (e: any) {
-      setError(e?.message || 'Delete failed');
-      setBusyKey(null);
-    }
+    setConfirmAction({ title:'Delete router?', message:`Delete router "${router.name}"? Assigned subscribers will lose their router reference.`, onConfirm: () => { void (async () => {
+      setBusyKey('delete');
+      setError(null);
+      try {
+        await apiFetch(`/api/network/routers/${id}`, { method: 'DELETE' }, token);
+        nav.push('/routers');
+      } catch (e: any) {
+        setError(e?.message || 'Delete failed');
+        setBusyKey(null);
+      }
+    })(); } });
   };
 
   const runPppAudit = async () => {
@@ -177,28 +180,29 @@ export default function RouterDetailPage() {
     if (!token || !audit?.rows?.length) return;
     const targets = (audit.rows || []).filter((r: any) => r.subscriber_id && !(r.issues || []).every((i: any) => i.type === 'MISSING_IN_APP' || i.type === 'NO_STATIC_IP'));
     if (!targets.length) { setMsg('No pushable subscriber mismatches found.'); return; }
-    if (!confirm(`Push IzanDesk configuration to ${targets.length} subscriber PPP secret(s) on ${router?.name}?`)) return;
-    setAuditBusy('bulk-push');
-    setError(null);
-    let ok = 0;
-    let failed = 0;
-    try {
-      for (const row of targets) {
-        try {
-          await apiFetch<any>(`/api/network/routers/${id}/ppp-audit/fix`, { method: 'POST', body: JSON.stringify({ action: 'PUSH_TO_ROUTER', username: row.username }) }, token);
-          ok++;
-        } catch {
-          failed++;
+    setConfirmAction({ title:'Push PPP config?', message:`Push IzanDesk configuration to ${targets.length} subscriber PPP secret(s) on ${router?.name}?`, onConfirm: () => { void (async () => {
+      setAuditBusy('bulk-push');
+      setError(null);
+      let ok = 0;
+      let failed = 0;
+      try {
+        for (const row of targets) {
+          try {
+            await apiFetch<any>(`/api/network/routers/${id}/ppp-audit/fix`, { method: 'POST', body: JSON.stringify({ action: 'PUSH_TO_ROUTER', username: row.username }) }, token);
+            ok++;
+          } catch {
+            failed++;
+          }
         }
+        setMsg(`Bulk push done: ${ok} succeeded, ${failed} failed.`);
+        const fresh = await apiFetch<any>(`/api/network/routers/${id}/ppp-audit`, {}, token);
+        setAudit(fresh);
+      } catch (e: any) {
+        setError(e?.message || 'Bulk push failed');
+      } finally {
+        setAuditBusy(null);
       }
-      setMsg(`Bulk push done: ${ok} succeeded, ${failed} failed.`);
-      const fresh = await apiFetch<any>(`/api/network/routers/${id}/ppp-audit`, {}, token);
-      setAudit(fresh);
-    } catch (e: any) {
-      setError(e?.message || 'Bulk push failed');
-    } finally {
-      setAuditBusy(null);
-    }
+    })(); } });
   };
 
   const importPpp = async (row: any) => {
@@ -607,6 +611,7 @@ export default function RouterDetailPage() {
           }}
         />
       )}
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a = confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

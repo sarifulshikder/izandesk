@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, grantGracePeriod, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent, runDuePolicySweepLocked, runFupSweepLocked } from '../integrations/billing';
+import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, grantGracePeriod, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent, runDuePolicySweepLocked, runFupSweepLocked, applyInvoiceAdjustmentAtomic, maybeAutoReconcileMfsEvent } from '../integrations/billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { mikrotikProvisionWalledGardenRedirect } from '../integrations/mikrotik';
 import crypto = require('crypto');
@@ -115,6 +115,28 @@ router.get('/invoices/:id', asyncHandler(async (req, res) => {
   if (!inv) return res.status(404).json({ message: 'Invoice not found' });
   if (!(await assertSubscriberOwnership(req, res, String(inv.subscriber_id || '')))) return;
   res.json({ ok: true, invoice: inv });
+}));
+
+async function atomicInvoiceAdjustment(req: any, res: any, mode: 'ADJUST' | 'WAIVE') {
+  if (!requireBillingRole(req, res)) return;
+  const id = String(req.params.id || '');
+  const amount = Number(req.body?.amount || 0);
+  const reason = String(req.body?.reason || req.body?.note || '').trim() || (mode === 'WAIVE' ? 'Invoice waived' : 'Invoice adjusted');
+  if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ message: 'amount must be > 0' });
+  const inv = await getInvoiceWithItems(id);
+  if (!inv) return res.status(404).json({ message: 'Invoice not found' });
+  if (!(await assertSubscriberOwnership(req, res, String(inv.subscriber_id || '')))) return;
+  const result = await applyInvoiceAdjustmentAtomic({ invoiceId: id, amount, reason, mode, actor: req.user?.email || req.user?.id || 'system' });
+  await auditLog({ ...reqActor(req), action: mode === 'WAIVE' ? 'INVOICE_WAIVE' : 'INVOICE_ADJUST', entity_type: 'invoice', entity_id: id, details: { amount, reason, previous_due: result.previous_due, new_due: result.new_due, status: result.status } });
+  res.json({ ok: true, invoice: result.invoice, adjustment: { mode, amount, reason, previous_due: result.previous_due, new_due: result.new_due }, reactivated: result.reactivated });
+}
+
+router.post('/invoices/:id/adjust', asyncHandler(async (req: any, res) => {
+  await atomicInvoiceAdjustment(req, res, 'ADJUST');
+}));
+
+router.post('/invoices/:id/waive', asyncHandler(async (req: any, res) => {
+  await atomicInvoiceAdjustment(req, res, 'WAIVE');
 }));
 
 router.post('/invoices/generate', asyncHandler(async (req, res) => {
@@ -468,7 +490,8 @@ router.post('/payments/sms/ingest', asyncHandler(async (req, res) => {
     }
   } catch {}
   const result = await ingestMfsSmsEvent({ gateway, sender: b.sender || parsed.payer_number, message: parsed.text || b.message || b.text, amount: parsed.amount != null ? Number(parsed.amount) : undefined, trx_id: parsed.trxId || b.trx_id, payer_number: parsed.payer_number || b.sender, payload: { raw: b, parsed } });
-  res.json(result);
+  const auto = await maybeAutoReconcileMfsEvent(result);
+  res.json({ ...result, auto_reconcile: auto });
 }));
 
 router.get('/payments/sms', asyncHandler(async (req, res) => {
@@ -640,10 +663,11 @@ router.post('/payments/sms/:id/rematch', asyncHandler(async (req, res) => {
     payer_number: ev.payer_number,
     payload: ev.payload || {},
   });
+  const auto = await maybeAutoReconcileMfsEvent(result);
   const upd = await pool.query(`UPDATE payment_sms_events SET matched_by=$2, match_note=COALESCE(match_note,'Re-opened for automatic matching'), matched_at=CASE WHEN status='MATCHED' THEN now() ELSE matched_at END WHERE id=$1 RETURNING *`, [ev.id, (req as any).user?.email || 'system']);
-  await auditLog({ ...reqActor(req), action: 'MFS_SMS_REMATCH', entity_type: 'payment_sms_event', entity_id: ev.id, details: { result: result?.event?.status || null } });
+  await auditLog({ ...reqActor(req), action: 'MFS_SMS_REMATCH', entity_type: 'payment_sms_event', entity_id: ev.id, details: { result: result?.event?.status || null, auto_reconcile: auto || null } });
   const rematchReason = (result as any)?.reason || null;
-  res.json({ ok: true, data: upd.rows[0] || result.event, match: result.match || null, reason: rematchReason });
+  res.json({ ok: true, data: upd.rows[0] || result.event, match: result.match || null, reason: rematchReason, auto_reconcile: auto });
 }));
 
 /** Record a received payment (used by the AI Copilot). Identifiers are resolved

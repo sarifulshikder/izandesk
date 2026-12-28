@@ -11,6 +11,7 @@ import { UserRole } from '@izandesk/shared-types';
 import {
   Search, Bell, Command, ChevronDown, Menu, Sun, Moon,
   LogOut, User, ShieldCheck, Plus, Ticket, Network, RadioTower, Receipt, Palette, CreditCard, Settings,
+  AlertTriangle, CheckCircle2, Info, XCircle, Keyboard,
 } from 'lucide-react';
 
 const PAGE_LABELS: Record<string, string> = {
@@ -67,6 +68,26 @@ function titleCase(s: string) {
   return s.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function relTime(ts: string) {
+  const d = new Date(ts).getTime();
+  if (!Number.isFinite(d)) return '';
+  const sec = Math.max(0, Math.floor((Date.now() - d) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const days = Math.floor(hr / 24);
+  return `${days}d ago`;
+}
+
+const SEVERITY_ICON: Record<string, any> = {
+  danger: XCircle,
+  warning: AlertTriangle,
+  success: CheckCircle2,
+  info: Info,
+};
+
 export function Header() {
   const {
     user, token, activeRole, switchRole, theme, toggleTheme,
@@ -78,8 +99,9 @@ export function Header() {
   const [userOpen, setUserOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [feed, setFeed] = useState<any[]>([]);
   const [unread, setUnread] = useState(0);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
   const isReseller = user?.role === 'RESELLER';
@@ -90,6 +112,15 @@ export function Header() {
     setUserOpen(false);
     setAppearanceOpen(false);
     setQuickOpen(false);
+  };
+
+  const markAllRead = async () => {
+    if (!token) return;
+    try {
+      await apiFetch('/api/system/notifications/read-all', { method: 'POST' }, token);
+      setFeed((f) => f.map((x) => ({ ...x, unread: false })));
+      setUnread(0);
+    } catch { /* ignore */ }
   };
 
   useEffect(() => {
@@ -108,18 +139,54 @@ export function Header() {
   }, [roleOpen, notifOpen, userOpen, appearanceOpen, quickOpen]);
 
   useEffect(() => {
-    if (!isReseller || !token) return;
+    let gPending = false;
+    let gTimer: any = null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setShortcutsOpen(false); gPending = false; return; }
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      const editable = (e.target as HTMLElement | null)?.isContentEditable;
+      const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || editable;
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (typing) return;
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (gPending) {
+        gPending = false;
+        if (gTimer) clearTimeout(gTimer);
+        const map: Record<string, string> = { d: '/', s: '/subscribers', b: '/billing', r: '/routers', o: '/olts', t: '/tickets' };
+        if (map[k]) { e.preventDefault(); router.push(map[k]); }
+        return;
+      }
+      if (k === 'g') {
+        gPending = true;
+        if (gTimer) clearTimeout(gTimer);
+        gTimer = setTimeout(() => { gPending = false; }, 800);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); if (gTimer) clearTimeout(gTimer); };
+  }, [router]);
+
+  useEffect(() => {
+    if (!token) return;
     let alive = true;
     const load = async () => {
+      if (document.hidden) return;
       try {
-        const r = await apiFetch<any>('/api/resellers/me/notification-log?unread=1', {}, token).catch(() => null);
-        if (alive && r) { setNotifications(r.data || []); setUnread(r.unread || 0); }
+        const r = await apiFetch<any>('/api/system/activity-feed?limit=20', {}, token).catch(() => null);
+        if (alive && r) { setFeed(r.data || []); setUnread(Number(r.unread || 0)); }
       } catch {}
     };
     void load();
-    const timer = setInterval(load, 60000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [isReseller, token]);
+    const timer = setInterval(load, 30000);
+    const onVis = () => { if (!document.hidden) void load(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
+  }, [token]);
 
   if (!user || !activeRole) return null;
 
@@ -253,6 +320,16 @@ export function Header() {
         </div>
       )}
 
+      <button
+        type="button"
+        onClick={() => setShortcutsOpen(true)}
+        className="topbar-icon-btn shrink-0 hidden md:inline-flex"
+        title={t('Keyboard shortcuts (?)')}
+        aria-label={t('Keyboard shortcuts')}
+      >
+        <Keyboard className="w-3.5 h-3.5" />
+      </button>
+
       <LanguageToggle />
 
       {/* Direct light/dark toggle for fast comfort switching */}
@@ -309,25 +386,47 @@ export function Header() {
           )}
         </button>
         {notifOpen && (
-          <div className="dropdown-menu right-0 w-72 p-2">
-            <div className="px-1.5 pb-1.5 mb-1.5 border-b border-border text-xs font-bold flex items-center justify-between">
-              {t('Notifications')}
-              {isReseller && (
-                <button onClick={() => { setNotifOpen(false); router.push('/resellers?tab=notifications'); }} className="text-primary text-[11px] font-semibold">
-                  {t('View log →')}
-                </button>
-              )}
-            </div>
-            {isReseller && notifications.length ? notifications.slice(0, 6).map((n) => (
-              <div key={n.id} className={`px-2 py-1.5 rounded-lg mb-1 ${n.is_read ? '' : 'bg-primary-soft'}`}>
-                <div className="text-xs font-semibold truncate">{n.title}</div>
-                <div className="text-[11px] text-muted-foreground truncate">{n.message}</div>
+          <div className="dropdown-menu right-0 w-80 p-2">
+            <div className="px-1.5 pb-1.5 mb-1.5 border-b border-border text-xs font-bold flex items-center justify-between gap-2">
+              <span>{t('Notifications')}</span>
+              <div className="flex items-center gap-2">
+                <button onClick={() => void markAllRead()} className="text-[11px] font-semibold text-muted-foreground hover:text-foreground">{t('Mark all read')}</button>
+                {isReseller && (
+                  <button onClick={() => { setNotifOpen(false); router.push('/resellers?tab=notifications'); }} className="text-primary text-[11px] font-semibold">
+                    {t('View log →')}
+                  </button>
+                )}
               </div>
-            )) : (
+            </div>
+            {feed.length ? feed.slice(0, 8).map((n) => {
+              const Icon = SEVERITY_ICON[n.severity] || Info;
+              const tone = n.severity === 'danger' ? 'text-danger' : n.severity === 'warning' ? 'text-warning' : n.severity === 'success' ? 'text-success' : 'text-primary';
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => { setNotifOpen(false); if (n.href) router.push(n.href); }}
+                  className={`w-full text-left px-2 py-2 rounded-lg mb-1 hover:bg-muted/70 transition-colors ${n.unread ? 'bg-primary-soft/50' : ''}`}
+                >
+                  <div className="flex items-start gap-2">
+                    <Icon className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${tone}`} />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold truncate">{n.title}</div>
+                      {n.message ? <div className="text-[11px] text-muted-foreground line-clamp-2">{n.message}</div> : null}
+                      <div className="text-[10px] text-muted-foreground mt-0.5 font-mono">{relTime(n.timestamp)}</div>
+                    </div>
+                  </div>
+                </button>
+              );
+            }) : (
               <div className="text-[11.5px] text-muted-foreground p-2.5 rounded-lg bg-muted/60 border border-border leading-relaxed">
                 {t('No new alerts. Live operational alerts appear here as they are generated.')}
               </div>
             )}
+            <div className="pt-1.5 mt-1 border-t border-border flex items-center justify-between gap-2">
+              <button onClick={() => { setNotifOpen(false); router.push('/system/health'); }} className="text-[11px] font-semibold text-primary hover:underline">{t('Open System Health')}</button>
+              <span className="text-[10px] text-muted-foreground font-mono">{unread} unread</span>
+            </div>
           </div>
         )}
       </div>
@@ -360,6 +459,38 @@ export function Header() {
           </div>
         )}
       </div>
+
+      {shortcutsOpen && (
+        <div className="fixed inset-0 z-50 modal-backdrop items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={t('Keyboard shortcuts')} onMouseDown={(e) => { if (e.target === e.currentTarget) setShortcutsOpen(false); }}>
+          <div className="card palette-panel w-full max-w-lg p-4.5 shadow-xl">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-border">
+              <div>
+                <div className="text-sm font-bold">{t('Keyboard shortcuts')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5">{t('Move faster across IzanDesk.')}</div>
+              </div>
+              <button type="button" className="topbar-icon-btn" onClick={() => setShortcutsOpen(false)} aria-label={t('Close')}><XCircle className="w-4 h-4" /></button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3">
+              {[
+                ['Ctrl/⌘ + K', 'Open command palette / search'],
+                ['?', 'Open this shortcuts guide'],
+                ['C', 'Quick create menu (use Create button)'],
+                ['G then D', 'Dashboard'],
+                ['G then S', 'Subscribers'],
+                ['G then B', 'Billing'],
+                ['G then R', 'Routers'],
+                ['G then O', 'OLTs'],
+                ['G then T', 'Tickets'],
+              ].map(([k, v]) => (
+                <div key={k} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2">
+                  <span className="text-[12px] text-foreground/90">{t(v)}</span>
+                  <span className="kbd shrink-0">{k}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

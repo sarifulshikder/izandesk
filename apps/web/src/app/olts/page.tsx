@@ -7,10 +7,12 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import {
   Plus, RefreshCw, Pencil, Trash2, Play, Search, Radio, X, Wifi, ExternalLink,
-  Server, Activity, AlertTriangle, RadioTower, Download, CheckCircle2,
+  Server, Activity, AlertTriangle, RadioTower, Download, CheckCircle2, Network,
 } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/friendly';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { LiveIndicator } from '@/components/ui/live-indicator';
 
 function csvCell(v: any) {
   let s = String(v ?? '');
@@ -62,6 +64,9 @@ export default function OltsPage() {
   const [histHours, setHistHours] = useState(168);
   const [histRows, setHistRows] = useState<any[]>([]);
   const [histLoading, setHistLoading] = useState(false);
+  const [confirmDeleteOlt, setConfirmDeleteOlt] = useState<any>(null);
+  const [polling, setPolling] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
   const openNewOlt = useCallback(() => {
     setForm({
@@ -115,6 +120,7 @@ export default function OltsPage() {
   }, [token]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!polling) return; const t = window.setInterval(() => { if (!document.hidden) void load(); }, 30000); return () => window.clearInterval(t); }, [polling, load]);
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 5000); return () => clearTimeout(t); } }, [msg]);
 
   const saveOlt = async () => {
@@ -146,7 +152,7 @@ export default function OltsPage() {
   };
 
   const delOlt = async (olt: any) => {
-    if (!token || busy || !window.confirm(`Delete fiber cabinet "${olt.name}" and its ONU records?`)) return;
+    if (!token || busy) return;
     setBusy('del-' + olt.id); setError(null);
     try {
       await apiFetch(`/api/olt/olts/${olt.id}`, { method: 'DELETE' }, token);
@@ -283,7 +289,8 @@ export default function OltsPage() {
           <h1 className="page-title"><span className="page-title-icon"><RadioTower /></span>Fiber cabinets (OLTs) &amp; ONUs</h1>
           <p className="page-subtitle">Monitor signal health, discover home devices, match them to subscribers, and inspect cabinet status in one workspace.</p>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap items-center">
+          <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={()=>setPolling(p=>!p)} onRefresh={()=>void load()} />
           <button onClick={() => void load()} disabled={loading} className="btn btn-outline btn-sm md:h-9"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
           <button onClick={() => void refreshTelemetry()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Radio className={`w-3.5 h-3.5 ${busy === 'tel' ? 'animate-pulse' : ''}`} />{busy === 'tel' ? 'Polling…' : 'Refresh signal'}</button>
           <button onClick={() => void autoLink()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Wifi className="w-3.5 h-3.5" />{busy === 'link' ? 'Matching…' : 'Match customers'}</button>
@@ -301,6 +308,59 @@ export default function OltsPage() {
         <Stat label="Matched" value={stats.linked} sub={`${stats.unlinked} unmatched`} tone="success" icon={Wifi} active={paneTab === 'LINKED'} onClick={() => setPaneTab('LINKED')} />
         <Stat label="Weak signal" value={stats.warning} sub="-27 to -25 dBm" tone="orange" icon={Activity} active={paneTab === 'PROBLEMS'} onClick={() => setPaneTab('PROBLEMS')} />
         <Stat label="Signal problems" value={stats.critical} sub="≤ -27 or ≥ -8 dBm / LOS" tone="danger" icon={AlertTriangle} active={paneTab === 'PROBLEMS'} onClick={() => setPaneTab('PROBLEMS')} />
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="font-bold text-sm flex items-center gap-2"><Activity className="w-4 h-4 text-primary" />Optical dBm Distribution</h2>
+          <div className="text-xs text-muted-foreground">Click a bucket to filter problem view</div>
+        </div>
+        {(() => {
+          const good = onus.filter((o:any)=>o.rx_power_dbm != null && Number(o.rx_power_dbm) > -25 && Number(o.rx_power_dbm) < -8).length;
+          const warn = onus.filter((o:any)=>o.rx_power_dbm != null && Number(o.rx_power_dbm) <= -25 && Number(o.rx_power_dbm) > -28).length;
+          const crit = onus.filter((o:any)=>o.rx_power_dbm != null && (Number(o.rx_power_dbm) <= -28 || Number(o.rx_power_dbm) >= -8)).length;
+          const offline = onus.filter((o:any)=>['OFFLINE','LOS','DOWN'].includes(String(o.status||'').toUpperCase())).length;
+          const total = Math.max(1, good+warn+crit+offline);
+          const bars = [
+            { label: 'Good', count: good, cls: 'bg-success', onClick: () => setPaneTab('ALL') },
+            { label: 'Warning (-25..-28)', count: warn, cls: 'bg-warning', onClick: () => setPaneTab('PROBLEMS') },
+            { label: 'Critical / LOS', count: crit, cls: 'bg-danger', onClick: () => setPaneTab('PROBLEMS') },
+            { label: 'Offline', count: offline, cls: 'bg-muted-foreground/50', onClick: () => setPaneTab('PROBLEMS') },
+          ];
+          return (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {bars.map((b) => (
+                <button key={b.label} type="button" onClick={b.onClick} className="text-left">
+                  <div className="text-[11px] text-muted-foreground mb-1">{b.label}</div>
+                  <div className="font-semibold text-sm tabular-nums">{b.count}</div>
+                  <div className="h-2 rounded-full bg-muted mt-1 overflow-hidden"><div className={`h-full ${b.cls}`} style={{width:`${(b.count/total)*100}%`}} /></div>
+                </button>
+              ))}
+            </div>
+          );
+        })()}
+      </div>
+
+      <div className="card p-4 space-y-3">
+        <h2 className="font-bold text-sm flex items-center gap-2"><Network className="w-4 h-4 text-primary" />PON Port Health Matrix</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2">
+          {(() => {
+            const byPon: Record<string, any[]> = {};
+            for (const o of onus) { const k = `${o.olt_name || o.olt_id || 'OLT'} / ${o.pon_port || 'PON?'}`; (byPon[k] ||= []).push(o); }
+            const entries = Object.entries(byPon).slice(0, 24);
+            if (!entries.length) return <div className="text-sm text-muted-foreground col-span-full">No ONU data yet.</div>;
+            return entries.map(([k, list]) => {
+              const crit = list.filter((x:any)=>['LOS','DOWN','OFFLINE'].includes(String(x.status||'').toUpperCase()) || (x.rx_power_dbm != null && Number(x.rx_power_dbm) <= -28)).length;
+              const warn = list.filter((x:any)=>x.rx_power_dbm != null && Number(x.rx_power_dbm) <= -25 && Number(x.rx_power_dbm) > -28).length;
+              const cls = crit > 0 ? 'border-danger/40 bg-danger/5' : warn > 0 ? 'border-warning/40 bg-warning/5' : 'border-success/30 bg-success/5';
+              const dot = crit > 0 ? 'bg-danger' : warn > 0 ? 'bg-warning' : 'bg-success';
+              return <button key={k} type="button" onClick={()=>{ const pon = k.split(' / ').slice(1).join(' / '); setPonFilter(pon); setPaneTab('ALL'); }} className={`rounded-lg border p-2 text-left ${cls}`} title={k}>
+                <div className="flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${dot}`} /><span className="text-[10px] font-mono truncate">{k}</span></div>
+                <div className="text-[11px] text-muted-foreground mt-1 tabular-nums">{list.length} ONU · {crit} crit · {warn} warn</div>
+              </button>;
+            });
+          })()}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
@@ -345,7 +405,7 @@ export default function OltsPage() {
                     <div className="flex items-center gap-0.5 shrink-0" onClick={e => e.stopPropagation()}>
                       <button onClick={() => void testOlt(o.id)} disabled={!!busy} className="p-1.5 rounded-lg hover:bg-muted" title="Check connection" aria-label={`Test ${o.name}`}><Play className={`w-3.5 h-3.5 ${busy === 'test-' + o.id ? 'animate-pulse text-primary' : ''}`} /></button>
                       <button onClick={() => { setForm({ ...o, ssh_port: String(o.ssh_port ?? 23), snmp_port: String(o.snmp_port ?? 161), password: '', enable_password: '', snmp_community: '', wg_peer_id: o.wg_peer_id || '' }); setModal(o); }} className="p-1.5 rounded-lg hover:bg-muted" title="Edit" aria-label={`Edit ${o.name}`}><Pencil className="w-3.5 h-3.5" /></button>
-                      <button onClick={() => void delOlt(o)} disabled={!!busy} className="p-1.5 rounded-lg hover:bg-danger/10 text-danger" title="Delete" aria-label={`Delete ${o.name}`}><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => setConfirmDeleteOlt(o)} disabled={!!busy} className="p-1.5 rounded-lg hover:bg-danger/10 text-danger" title="Delete" aria-label={`Delete ${o.name}`}><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </div>
                   <div className="mt-2 space-y-1.5">
@@ -571,6 +631,7 @@ export default function OltsPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog open={!!confirmDeleteOlt} title="Delete fiber cabinet?" message={confirmDeleteOlt ? `Delete fiber cabinet "${confirmDeleteOlt.name}" and its ONU records?` : ''} tone="danger" confirmLabel="Delete" onConfirm={() => { const o = confirmDeleteOlt; setConfirmDeleteOlt(null); if (o) void delOlt(o); }} onCancel={() => setConfirmDeleteOlt(null)} />
     </div>
   );
 }

@@ -29,29 +29,40 @@ export default function AiSettingsPage() {
   const [err, setErr] = useState<string | null>(null);
   const [testRes, setTestRes] = useState<{ ok?: boolean; message?: string } | null>(null);
   const [testBusy, setTestBusy] = useState(false);
+  const [testLatencyMs, setTestLatencyMs] = useState<number | null>(null);
+  const [usage, setUsage] = useState<any>(null);
+  const [playgroundPrompt, setPlaygroundPrompt] = useState('How many subscribers are active and what is total due?');
+  const [playgroundBusy, setPlaygroundBusy] = useState(false);
+  const [playgroundReply, setPlaygroundReply] = useState<string | null>(null);
 
   const testConnection = async () => {
-    setTestBusy(true); setTestRes(null);
+    setTestBusy(true); setTestRes(null); setTestLatencyMs(null);
     const provider = String(form['ai.provider'] || 'auto');
     const key = provider === 'gemini' ? form['ai.gemini_api_key']
       : provider === 'openai' ? form['ai.openai_api_key']
       : provider === 'nim' ? form['ai.nim_api_key'] : '';
+    const started = Date.now();
     try {
       const res = await apiFetch<any>('/api/ai/test-provider', { method: 'POST', body: JSON.stringify({ provider, api_key: key }) }, token);
+      setTestLatencyMs(Date.now() - started);
       setTestRes({ ok: !!res.ok, message: res.message || (res.ok ? 'OK' : 'Test failed') });
-    } catch (e: any) { setTestRes({ ok: false, message: e.message }); }
+    } catch (e: any) { setTestLatencyMs(Date.now() - started); setTestRes({ ok: false, message: e.message }); }
     finally { setTestBusy(false); }
   };
 
   const load = useCallback(async () => {
     if (!token || !isAdmin) { setLoading(false); return; }
     try {
-      const res = await apiFetch<any>('/api/ai/settings', {}, token);
+      const [res, usageRes] = await Promise.all([
+        apiFetch<any>('/api/ai/settings', {}, token),
+        apiFetch<any>('/api/ai/usage', {}, token).catch(() => null),
+      ]);
       const v = res.values || {};
       setValues(v);
       const next: Record<string, any> = {};
       for (const [k, val] of Object.entries(v)) next[k] = SECRET_FIELDS.includes(k) ? '' : val;
       setForm(next);
+      setUsage(usageRes?.data || usageRes || null);
     } catch (e: any) { setErr(e.message); }
     finally { setLoading(false); }
   }, [token, isAdmin]);
@@ -60,6 +71,17 @@ export default function AiSettingsPage() {
 
   const set = (key: string, value: any) => setForm((f) => ({ ...f, [key]: value }));
   const secretMeta = (key: string) => values[key] as { masked?: string; has_value?: boolean } | undefined;
+
+  const runPlayground = async () => {
+    if (!token || !playgroundPrompt.trim()) return;
+    setPlaygroundBusy(true); setPlaygroundReply(null);
+    try {
+      const res = await apiFetch<any>('/api/ai/chat', { method: 'POST', body: JSON.stringify({ message: playgroundPrompt, history: [], mode: 'auto', current_path: '/ai-settings' }) }, token);
+      setPlaygroundReply(res.reply || 'No reply returned.');
+    } catch (e: any) {
+      setPlaygroundReply(`Error: ${e.message}`);
+    } finally { setPlaygroundBusy(false); }
+  };
 
   const save = async () => {
     if (!token) return;
@@ -116,9 +138,23 @@ export default function AiSettingsPage() {
               </label>
               <div>
                 <label className="form-label">Provider</label>
-                <select className="form-select" value={form['ai.provider'] || 'auto'} onChange={(e) => set('ai.provider', e.target.value)}>
-                  {PROVIDERS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-                </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1.5 mb-2">
+                  {PROVIDERS.map((p) => {
+                    const active = (form['ai.provider'] || 'auto') === p.value;
+                    return (
+                      <button key={p.value} type="button" onClick={() => set('ai.provider', p.value)}
+                        className={`text-left rounded-lg border p-3 transition-colors ${active ? 'border-primary bg-primary-soft/40 shadow-xs' : 'border-border bg-card hover:border-primary/30'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-semibold">{p.label}</span>
+                          {active ? <span className="badge badge-primary">Active</span> : null}
+                        </div>
+                        <div className="text-[10.5px] text-muted-foreground mt-1">
+                          {p.value === 'auto' ? 'Use external when configured, else local.' : p.value === 'local' ? 'Never call external providers.' : `Use ${p.label} for free-form answers.`}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
                 <p className="form-hint">The built-in engine answers all supported reporting topics for free. An external provider is used only for free-form questions.</p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -126,7 +162,10 @@ export default function AiSettingsPage() {
                   {testBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Gauge className="w-3 h-3" />} Test connection
                 </button>
                 {testRes?.message && (
-                  <span className={`text-xs ${testRes.ok ? 'text-success' : 'text-danger'}`}>{testRes.message}</span>
+                  <span className={`inline-flex items-center gap-2 text-xs ${testRes.ok ? 'text-success' : 'text-danger'}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${testRes.ok ? 'bg-success' : 'bg-danger'}`} />
+                    {testRes.message}{testLatencyMs !== null ? ` · ${testLatencyMs}ms` : ''}
+                  </span>
                 )}
               </div>
               <label className="form-check">
@@ -207,6 +246,33 @@ export default function AiSettingsPage() {
                 <label className="form-label">Model</label>
                 <input className="form-control" type="text" value={form['ai.openai_model'] || ''} onChange={(e) => set('ai.openai_model', e.target.value)} placeholder="gpt-4o-mini" />
               </div>
+            </section>
+
+            <section className="card p-4 space-y-3">
+              <div className="font-bold text-sm text-foreground">Usage & prompt playground</div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5">
+                  <div className="text-muted-foreground">Requests today</div>
+                  <div className="text-lg font-bold font-mono mt-1">{Number(usage?.requests_today || usage?.today || 0)}</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5">
+                  <div className="text-muted-foreground">Tokens / est.</div>
+                  <div className="text-lg font-bold font-mono mt-1">{Number(usage?.tokens_today || usage?.tokens || 0)}</div>
+                </div>
+              </div>
+              <div className="h-2 rounded-full bg-muted overflow-hidden">
+                <div className="h-full bg-primary rounded-full" style={{ width: `${Math.min(100, ((Number(usage?.requests_today || usage?.today || 0)) / Math.max(1, Number(form['ai.rate_limit_per_min'] || 30) * 60)) * 100)}%` }} />
+              </div>
+              <div className="text-[11px] text-muted-foreground">Daily usage bar is an estimate based on available usage counters.</div>
+              <div className="divider my-1" />
+              <label className="form-label">Test prompt playground</label>
+              <textarea className="form-control min-h-[84px] text-xs" value={playgroundPrompt} onChange={(e) => setPlaygroundPrompt(e.target.value)} />
+              <div className="flex items-center gap-2">
+                <button className="btn btn-outline btn-sm" onClick={() => void runPlayground()} disabled={playgroundBusy || !playgroundPrompt.trim()}>
+                  {playgroundBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} Run test prompt
+                </button>
+              </div>
+              {playgroundReply && <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs whitespace-pre-wrap max-h-48 overflow-auto">{playgroundReply}</div>}
             </section>
 
             <section className="card p-4 text-xs text-muted-foreground space-y-2">

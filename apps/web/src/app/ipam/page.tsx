@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Router, Search, Server, Trash2, UserPlus, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Router, Search, Server, Trash2, UserPlus, XCircle, Download } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { LiveIndicator } from '@/components/ui/live-indicator';
 
 type AnyObj = Record<string, any>;
 
@@ -42,6 +44,10 @@ export default function IpamPage() {
   const [mtPools, setMtPools] = useState<AnyObj[]>([]);
   const [mtSelected, setMtSelected] = useState<string[]>([]);
   const [mtBusy, setMtBusy] = useState<string | null>(null);
+  const [confirmDeletePool, setConfirmDeletePool] = useState<any>(null);
+  const [confirmReleaseAddr, setConfirmReleaseAddr] = useState<any>(null);
+  const [polling, setPolling] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
   const fetchMtPools = async () => {
     if (!token || !mtRouterId) return;
@@ -113,6 +119,7 @@ export default function IpamPage() {
       setSubscribers(s.data || []);
       setRouters(r.data || []);
       setConflicts(c);
+      setLastUpdatedAt(new Date());
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
   }, [token, filter, page]);
 
@@ -138,7 +145,7 @@ export default function IpamPage() {
   };
 
   const deletePool = async (p: AnyObj) => {
-    if (!token || !window.confirm(`Delete pool "${p.name}" and its address rows?`)) return;
+    if (!token) return;
     setBusy('del-' + p.id); setError(null); setMsg(null);
     try {
       await apiFetch<any>(`/api/ipam/pools/${p.id}`, { method: 'DELETE' }, token);
@@ -171,7 +178,7 @@ export default function IpamPage() {
   };
 
   const release = async (a: AnyObj) => {
-    if (!token || !window.confirm(`Release ${a.ip}? The subscriber's IP field is cleared.`)) return;
+    if (!token) return;
     setBusy('rel-' + a.id); setError(null); setMsg(null);
     try {
       await apiFetch<any>(`/api/ipam/addresses/${a.id}/release`, { method: 'POST', body: JSON.stringify({}) }, token);
@@ -273,6 +280,41 @@ export default function IpamPage() {
         </div>
       </div>
 
+      <div className="card p-4 space-y-3">
+        <h2 className="font-bold flex items-center gap-2"><Network className="w-4 h-4 text-primary" />Subnet Heatmap</h2>
+        <div className="space-y-2">
+          {pools.map((p: AnyObj) => {
+            const total = Math.max(1, Number(p.address_total || 0));
+            const used = Number(p.address_in_use || 0);
+            const allocd = Number(p.address_allocated || 0);
+            const free = Math.max(0, Number(p.address_free || 0));
+            const conflict = 0;
+            const pct = (n:number) => `${Math.max(0, Math.min(100, (n/total)*100))}%`;
+            const util = Math.round(((used+allocd)/total)*100);
+            const tone = util >= 85 ? 'text-danger' : util >= 60 ? 'text-warning' : 'text-success';
+            return (
+              <div key={p.id} className="rounded-lg border border-border p-3">
+                <div className="flex items-center justify-between gap-2 text-sm mb-1.5">
+                  <div className="font-medium">{p.name} <span className="font-mono text-xs text-muted-foreground">{p.cidr}</span></div>
+                  <div className={`text-xs font-semibold ${tone}`}>{util}% used · {free} free</div>
+                </div>
+                <div className="h-3 w-full rounded-full bg-muted overflow-hidden flex" title={`Used ${used}, Static ${allocd}, Free ${free}`}>
+                  <div className="h-full bg-primary/80" style={{ width: pct(allocd) }} />
+                  <div className="h-full bg-warning/80" style={{ width: pct(used) }} />
+                  <div className="h-full bg-success/50" style={{ width: pct(free) }} />
+                </div>
+                <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-muted-foreground">
+                  <span><span className="inline-block w-2 h-2 rounded-full bg-primary/80 mr-1" />Static {allocd}</span>
+                  <span><span className="inline-block w-2 h-2 rounded-full bg-warning/80 mr-1" />Used {used}</span>
+                  <span><span className="inline-block w-2 h-2 rounded-full bg-success/50 mr-1" />Free {free}</span>
+                </div>
+              </div>
+            );
+          })}
+          {!pools.length && <div className="text-sm text-muted-foreground">No pools yet.</div>}
+        </div>
+      </div>
+
       <div className="card overflow-hidden">
         <div className="p-4 flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />Pools</h2></div>
         <div className="table-wrap overflow-auto">
@@ -291,7 +333,7 @@ export default function IpamPage() {
                     <div className="flex flex-wrap gap-1.5">
                       <button onClick={() => generate(p)} disabled={busy === 'gen-' + p.id} className="btn btn-outline btn-sm" title="Generate">Create addresses</button>
                       <button onClick={() => editPool(p)} className="btn btn-outline btn-sm">Edit</button>
-                      <button onClick={() => deletePool(p)} disabled={busy === 'del-' + p.id} className="btn btn-outline btn-sm text-danger"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => setConfirmDeletePool(p)} disabled={busy === 'del-' + p.id} className="btn btn-outline btn-sm text-danger"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </td>
                 </tr>
@@ -419,7 +461,7 @@ export default function IpamPage() {
                   <td>
                     <div className="flex flex-wrap gap-1">
                       <button onClick={() => openHistory(a)} className="btn btn-outline btn-xs">History</button>
-                      {a.status !== 'FREE' && <button onClick={() => release(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-xs">Free</button>}
+                      {a.status !== 'FREE' && <button onClick={() => setConfirmReleaseAddr(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-xs">Free</button>}
                       {a.status === 'FREE' && <button onClick={() => setAddrState(a,'reserve')} disabled={busy === 'reserve-' + a.id} className="btn btn-outline btn-xs">Reserve</button>}
                       {a.status === 'FREE' && <button onClick={() => setAddrState(a,'block')} disabled={busy === 'block-' + a.id} className="btn btn-outline btn-xs">Block</button>}
                       {(a.status === 'BLOCKED' || a.status === 'RESERVED' || a.status === 'IN_USE_DYNAMIC') && <button onClick={() => setAddrState(a,'unblock')} disabled={busy === 'unblock-' + a.id} className="btn btn-outline btn-xs">Unblock/Free</button>}
@@ -514,6 +556,8 @@ export default function IpamPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog open={!!confirmDeletePool} title="Delete IP pool?" message={confirmDeletePool ? `Delete pool "${confirmDeletePool.name}" and its address rows?` : ''} tone="danger" confirmLabel="Delete pool" onConfirm={() => { const p = confirmDeletePool; setConfirmDeletePool(null); if (p) void deletePool(p); }} onCancel={() => setConfirmDeletePool(null)} />
+      <ConfirmDialog open={!!confirmReleaseAddr} title="Release IP address?" message={confirmReleaseAddr ? `Release ${confirmReleaseAddr.ip}? The subscriber's IP field is cleared.` : ''} tone="danger" confirmLabel="Release" onConfirm={() => { const a = confirmReleaseAddr; setConfirmReleaseAddr(null); if (a) void release(a); }} onCancel={() => setConfirmReleaseAddr(null)} />
     </div>
   );
 }

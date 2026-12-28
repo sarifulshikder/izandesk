@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, MapPin, Plus, RefreshCw, Shield, Trash2, UserCheck, UserX, Users } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { apiFetch } from '@/lib/api';
 
 type StaffRow = {
@@ -30,6 +31,7 @@ const ROLES = [
 export function StaffAdmin({ token, currentUserId }: { token: string | null; currentUserId?: string }) {
   const [rows, setRows] = useState<StaffRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -149,17 +151,19 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
   };
 
   const deleteStaff = async (row: StaffRow) => {
-    if (!token || !window.confirm(`Delete staff user ${row.email}?`)) return;
-    setBusy(true); setErr(null); setMsg(null);
-    try {
-      await apiFetch(`/api/staff/${row.id}`, { method: 'DELETE' }, token);
-      setMsg(`Deleted ${row.email}.`);
-      await load();
-    } catch (e: any) {
-      setErr(e?.message || 'Delete failed');
-    } finally {
-      setBusy(false);
-    }
+    if (!token) return;
+    setConfirmAction({ title:'Delete staff user?', message:`Delete staff user ${row.email}?`, onConfirm: () => { void (async () => {
+      setBusy(true); setErr(null); setMsg(null);
+      try {
+        await apiFetch(`/api/staff/${row.id}`, { method: 'DELETE' }, token);
+        setMsg(`Deleted ${row.email}.`);
+        await load();
+      } catch (e: any) {
+        setErr(e?.message || 'Delete failed');
+      } finally {
+        setBusy(false);
+      }
+    })(); } });
   };
 
   return (
@@ -340,6 +344,7 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
           </table>
         </div>
       </div>
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Delete" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

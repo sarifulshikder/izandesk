@@ -93,6 +93,7 @@ import installationOrdersRouter from './routes/installation-orders';
 import subscriberEquipmentRouter from './routes/subscriber-equipment';
 import subscriberCommunicationsRouter from './routes/subscriber-communications';
 import settingsRouter from './routes/settings';
+import savedViewsRouter from './routes/saved-views';
 import aiRouter from './routes/ai';
 import { createMcpRouter } from './routes/mcp';
 import { createMcpAuth } from './integrations/mcp-auth';
@@ -367,6 +368,7 @@ async function bootstrap() {
   app.use('/api/captive', captiveRouter);
   app.use('/api/system', (req, res, next) => { const h = req.headers.authorization; if (h?.startsWith('Bearer ')) return authMiddleware(req, res, next); return next(); }, systemRouter);
   app.use('/api/settings', authMiddleware, settingsRouter);
+  app.use('/api/saved-views', authMiddleware, savedViewsRouter);
   // GenieACS auto-recovery provision lookup: token-protected (no staff auth).
   app.get('/api/acs/internal/provision', asyncHandler(handleAcsProvisionLookup));
   app.use('/api/acs', authMiddleware, acsRouter);
@@ -468,6 +470,8 @@ async function bootstrap() {
   app.get('/api/auth/me', authMiddleware, (req, res) => res.json({ user: (req as any).user as UserSession }));
   // Revocable sessions + TOTP enrollment (mounted after the legacy auth routes).
   app.use('/api/auth', async (req, res, next) => {
+    // Public self-service password recovery (rate-limited inside route).
+    if (req.path === '/forgot-password' || req.path === '/reset-password') return next();
     // MFA verification uses the short-lived challenge token, not a staff JWT.
     if (req.path === '/mfa/verify') return next();
     // Enrollment challenge tokens are accepted only for the three enrollment
@@ -883,6 +887,9 @@ async function bootstrap() {
     const legacySync = () => { void runLegacyNuxSync().then((r) => { if (!r.ok) logger.warn({ message: r.message }, '[LegacyNuxSync] scheduled sync failed'); }).catch(() => {}); };
     setTimeout(legacySync, 2 * 60_000).unref?.();
     setInterval(legacySync, 6 * 3600_000).unref();
+
+    const phase4Net = async () => { try { const m = await import('./integrations/network-automation'); await m.runPhase4NetworkAutomationSweeps(); } catch {} };
+    setInterval(() => { void phase4Net(); }, 30 * 60_000).unref();
   };
 
   if (dbReady) {

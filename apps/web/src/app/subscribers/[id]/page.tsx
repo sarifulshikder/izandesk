@@ -8,6 +8,7 @@ import { apiFetch } from '@/lib/api';
 import { displayDate, displayDateTime } from '@/lib/timezone';
 import { ArrowLeft, RefreshCw, User, Activity, Package, MessageSquare, History, Wifi, ShieldCheck, CreditCard } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 function badge(status: string) {
   const s = String(status || '').toUpperCase();
@@ -46,6 +47,7 @@ export default function Subscriber360Page() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{ open: boolean; title: string; message?: string; onConfirm?: () => void }>({ open: false, title: '' });
   // recharge & activate (created-EXPIRED / expired)
   const [rechargeBusy, setRechargeBusy] = useState(false);
   const [rechargeMsg, setRechargeMsg] = useState<string | null>(null);
@@ -107,7 +109,6 @@ export default function Subscriber360Page() {
 
   const releaseIpamIp = async () => {
     if (!token || !id) return;
-    if (!confirm('Release allocated IPAM/static IP for this subscriber?')) return;
     setIpamBusy(true); setActionErr(null); setRechargeMsg(null);
     try {
       const r = await apiFetch<any>(`/api/ipam/subscriber/${id}/release`, { method:'POST', body: JSON.stringify({}) }, token);
@@ -147,7 +148,6 @@ export default function Subscriber360Page() {
 
   const fixDrift = async () => {
     if (!token || !id) return;
-    if (!confirm('Re-apply provisioning for this subscriber based on current IzanDesk state?')) return;
     setFixBusy(true); setRechargeMsg(null); setActionErr(null);
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/fix-drift`, { method: 'POST', body: JSON.stringify({}) }, token);
@@ -251,6 +251,33 @@ export default function Subscriber360Page() {
         <div className="dash-stat dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Package</span><span className="dash-stat-value text-base">{d.package_name || '-'}</span><span className="dash-stat-hint">{d.bandwidth_mbps ? `${d.bandwidth_mbps} Mbps` : ''}</span></span></div>
         <div className="dash-stat dash-stat-secondary"><span className="dash-stat-body"><span className="dash-stat-label">Expiry</span><span className="dash-stat-value text-base">{displayDate(d.expiry_date)}</span></span></div>
       </div>
+      {(() => {
+        const exp = d.expiry_date ? new Date(d.expiry_date) : null;
+        const now = new Date();
+        const daysLeft = exp ? Math.ceil((exp.getTime() - now.getTime()) / 86400000) : null;
+        const totalWindow = 30;
+        const pct = daysLeft == null ? 0 : Math.max(0, Math.min(100, (daysLeft / totalWindow) * 100));
+        const tone = daysLeft == null ? 'bg-muted' : daysLeft <= 0 ? 'bg-danger' : daysLeft <= 3 ? 'bg-warning' : 'bg-success';
+        const onu = onuRows?.[0];
+        const rx = onu?.rx_power_dbm ?? onu?.rx_power ?? null;
+        const rxNum = rx == null ? null : Number(rx);
+        const rxTone = rxNum == null ? 'text-muted-foreground' : rxNum >= -25 ? 'text-success' : rxNum >= -28 ? 'text-warning' : 'text-danger';
+        const rxPct = rxNum == null ? 0 : Math.max(0, Math.min(100, ((rxNum + 35) / 20) * 100));
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="card p-3">
+              <div className="flex items-center justify-between text-sm mb-2"><span className="font-semibold">Expiry countdown</span><span className={daysLeft != null && daysLeft <= 3 ? 'text-warning font-semibold' : 'text-muted-foreground'}>{daysLeft == null ? '—' : daysLeft <= 0 ? 'Expired' : `${daysLeft} day(s) left`}</span></div>
+              <div className="h-2 rounded-full bg-muted overflow-hidden"><div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} /></div>
+              <div className="text-[11px] text-muted-foreground mt-2">Expiry date: {displayDate(d.expiry_date)} · Status: {d.status || '—'}</div>
+            </div>
+            <div className="card p-3">
+              <div className="flex items-center justify-between text-sm mb-2"><span className="font-semibold">Optical health (RX)</span><span className={`font-mono font-semibold ${rxTone}`}>{rxNum == null ? 'No ONU data' : `${rxNum.toFixed(2)} dBm`}</span></div>
+              <div className="h-2 rounded-full bg-muted overflow-hidden"><div className={`h-full rounded-full ${rxNum == null ? 'bg-muted-foreground/30' : rxNum >= -25 ? 'bg-success' : rxNum >= -28 ? 'bg-warning' : 'bg-danger'}`} style={{ width: `${rxPct}%` }} /></div>
+              <div className="text-[11px] text-muted-foreground mt-2">Good: -8 to -25 dBm · Warn: -25 to -28 dBm · Critical: below -28 dBm</div>
+            </div>
+          </div>
+        );
+      })()}
 
       {String(d.status).toUpperCase() === 'EXPIRED' && (
         <div className="card p-4 border border-warning/40">
@@ -339,7 +366,7 @@ export default function Subscriber360Page() {
             <input className="form-control font-mono text-xs" placeholder="Specific IP (optional)" value={ipamAssign.ip} onChange={e=>setIpamAssign(s=>({...s,ip:e.target.value}))} />
             <div className="flex gap-2 flex-wrap">
               <button onClick={allocateIpamIp} disabled={ipamBusy || !canRechargeAdmin} className="btn btn-outline btn-sm">{ipamBusy ? 'Assigning...' : 'Assign IP'}</button>
-              <button onClick={releaseIpamIp} disabled={ipamBusy || !canRechargeAdmin} className="btn btn-outline btn-sm">Release IP</button>
+              <button onClick={() => setConfirmState({ open: true, title: 'Release allocated IPAM/static IP?', message: 'This will release the allocated IPAM/static IP for this subscriber.', onConfirm: () => { setConfirmState(s => ({...s, open:false})); void releaseIpamIp(); } })} disabled={ipamBusy || !canRechargeAdmin} className="btn btn-outline btn-sm">Release IP</button>
               <Link href="/ipam" className="btn btn-ghost btn-sm">Open IPAM</Link>
             </div>
             <div className="text-[10px] text-muted-foreground">Assign/release updates subscriber IP + IPAM allocation and syncs MikroTik PPP secret (ROUTER mode).</div>
@@ -360,7 +387,7 @@ export default function Subscriber360Page() {
           <h2 className="font-semibold text-sm flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Router Truth (PPPoE)</h2>
           <div className="flex items-center gap-2">
             <button onClick={loadRouterState} disabled={routerStateBusy} className="btn btn-outline btn-sm">{routerStateBusy ? 'Checking...' : 'Check router'}</button>
-            {canRechargeAdmin && <button onClick={fixDrift} disabled={fixBusy} className="btn btn-outline btn-sm">{fixBusy ? 'Fixing...' : 'Fix drift'}</button>}
+            {canRechargeAdmin && <button onClick={() => setConfirmState({ open: true, title: 'Fix provisioning drift?', message: 'Re-apply provisioning for this subscriber based on current IzanDesk state.', onConfirm: () => { setConfirmState(s => ({...s, open:false})); void fixDrift(); } })} disabled={fixBusy} className="btn btn-outline btn-sm">{fixBusy ? 'Fixing...' : 'Fix drift'}</button>}
           </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -486,6 +513,16 @@ export default function Subscriber360Page() {
       </div>
 
       {fupLogs.length > 0 && <div className="card p-3"><h2 className="font-bold mb-2">FUP Logs</h2><div className="space-y-2 max-h-[220px] overflow-auto">{fupLogs.map((f:any,i:number)=><div key={f.id||i} className="text-xs p-2 rounded border border-border bg-muted/20 flex justify-between gap-2"><span>{f.action || 'FUP'} {f.details?.reason ? `- ${f.details.reason}` : ''}</span><span className="text-muted-foreground">{fmtDate(f.created_at)}</span></div>)}</div></div>}
+
+      <ConfirmDialog
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        tone="primary"
+        confirmLabel="Confirm"
+        onConfirm={() => confirmState.onConfirm?.()}
+        onCancel={() => setConfirmState((s) => ({ ...s, open: false }))}
+      />
     </div>
   );
 }

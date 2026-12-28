@@ -1,5 +1,6 @@
 import crypto = require('crypto');
 import { pool } from '../db';
+import { dispatchMessage } from './messaging';
 import { withSchedulerRun } from './scheduler-observability';
 import { emitNocAlert } from './noc-alerts';
 import { emitEventAlert, type EventAlertKey } from './event-alerts';
@@ -72,6 +73,54 @@ function diffDays(a: Date, b: Date) { return Math.floor((a.getTime() - b.getTime
 async function getDefaultPolicy() {
   const r = await pool.query(`SELECT * FROM billing_policies ORDER BY is_default DESC, created_at ASC LIMIT 1`);
   return r.rows[0] || { grace_days: 7, warning_days: 3, auto_suspend: true, isolate_on_suspend: true, enable_walled_garden: true, currency: 'BDT' };
+}
+
+export async function applyInvoiceAdjustmentAtomic(input: {
+  invoiceId: string;
+  amount: number;
+  reason: string;
+  mode: 'ADJUST' | 'WAIVE';
+  actor?: string | null;
+}) {
+  const amount = Number(input.amount || 0);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('amount must be > 0');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const invR = await client.query('SELECT * FROM invoices WHERE id=$1 FOR UPDATE', [input.invoiceId]);
+    const inv = invR.rows[0];
+    if (!inv) throw new Error('Invoice not found');
+    const due = Number(inv.due_amount || 0);
+    if (amount - due > 0.01) throw new Error(`Amount exceeds due amount (${due})`);
+    const newDue = Math.max(0, Number((due - amount).toFixed(2)));
+    const newPaid = Number((Number(inv.paid_amount || 0) + amount).toFixed(2));
+    const newStatus = newDue <= 0.009 ? 'PAID' : (newPaid > 0 ? 'PARTIAL' : inv.status);
+    const updated = (await client.query(
+      `UPDATE invoices SET due_amount=$2, paid_amount=$3, status=$4, paid_at=CASE WHEN $4='PAID' THEN COALESCE(paid_at, now()) ELSE paid_at END, updated_at=now() WHERE id=$1 RETURNING *`,
+      [input.invoiceId, newDue, newPaid, newStatus]
+    )).rows[0];
+    await client.query(
+      `INSERT INTO finance_transactions(txn_date, txn_type, method, amount, currency, reference_type, reference_id, subscriber_id, description, created_by)
+       VALUES(CURRENT_DATE, 'ADJUSTMENT', $1, $2, 'BDT', 'INVOICE', $3, $4, $5, $6)`,
+      [input.mode === 'WAIVE' ? 'WAIVER' : 'ADJUSTMENT', amount, String(inv.invoice_number || inv.id), inv.subscriber_id || null, `${input.mode === 'WAIVE' ? 'Waiver' : 'Adjustment'} for invoice ${inv.invoice_number || inv.id}: ${input.reason}`, input.actor || 'system']
+    );
+    await client.query('COMMIT');
+    if (inv.subscriber_id) await recalcSubscriberDue(String(inv.subscriber_id)).catch(() => {});
+    let reactivated: any = null;
+    if (inv.subscriber_id && newStatus === 'PAID') {
+      const dueRes = await pool.query('SELECT COALESCE(current_due,0)::numeric(12,2) AS due FROM subscribers WHERE id=$1', [inv.subscriber_id]);
+      const remaining = Number(dueRes.rows[0]?.due || 0);
+      if (remaining <= 0.01) {
+        reactivated = await reactivateSubscriber(String(inv.subscriber_id), `${input.mode === 'WAIVE' ? 'Waiver' : 'Adjustment'} cleared dues (${inv.invoice_number || inv.id})`).catch((e: any) => ({ ok: false, error: e?.message || String(e) }));
+      }
+    }
+    return { invoice: updated, previous_due: due, new_due: newDue, status: newStatus, reactivated };
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch {}
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 export async function recalcSubscriberDue(subscriberId: string) {
@@ -1812,6 +1861,115 @@ export async function withSchedulerLock<T>(name: string, ttlMs: number, fn: () =
 }
 
 /** Due-policy sweep under the shared lock (manual route + scheduler). */
+export async function runMonthlyAutoInvoicing(opts: { dryRun?: boolean; actor?: string } = {}) {
+  const { getAutomationRule, recordAutomationRunStart, completeAutomationRun } = await import('./automation-rules');
+  const rule = await getAutomationRule('monthly_auto_invoicing');
+  const dryRun = typeof opts.dryRun === 'boolean' ? opts.dryRun : !!rule?.dry_run;
+  const enabled = rule?.enabled ?? false;
+  const started = Date.now();
+  const run = await recordAutomationRunStart('monthly_auto_invoicing', 'scheduler', { dryRun, enabled });
+  const client = await pool.connect();
+  try {
+    const lock = await client.query("SELECT pg_try_advisory_lock(hashtext('monthly_auto_invoicing')) AS ok");
+    if (!lock.rows[0]?.ok) {
+      await completeAutomationRun(run.id, { status: 'SKIPPED', details: { reason: 'lock_not_acquired' }, duration_ms: Date.now() - started });
+      return { ok: false, skipped: 'lock_not_acquired' };
+    }
+    try {
+      if (!enabled && !opts.actor) {
+        await completeAutomationRun(run.id, { status: 'SKIPPED', details: { reason: 'disabled' }, duration_ms: Date.now() - started });
+        return { ok: true, skipped: 'disabled' };
+      }
+      const bizToday = await getBusinessDateYmd();
+      const candidates = (await client.query(`
+        SELECT s.id FROM subscribers s
+        WHERE s.status IN ('ACTIVE','EXPIRED','SUSPENDED')
+          AND COALESCE(s.auto_suspend_enabled, true) = true
+          AND s.billing_cycle_day IS NOT NULL
+          AND s.billing_cycle_day = LEAST(EXTRACT(DAY FROM $1::date)::int, EXTRACT(DAY FROM (date_trunc('month', $1::date) + INTERVAL '1 month - 1 day'))::int)
+          AND NOT EXISTS (
+            SELECT 1 FROM invoices i WHERE i.subscriber_id=s.id AND date_trunc('month', i.issue_date)=date_trunc('month', $1::date)
+          )
+        LIMIT 500
+      `, [bizToday])).rows;
+      let created = 0; let failed = 0; const errors: any[] = [];
+      for (const row of candidates) {
+        try {
+          if (!dryRun) {
+            const sub = (await client.query('SELECT * FROM subscribers WHERE id=$1', [row.id])).rows[0];
+            if (sub) await generateInvoiceForSubscriber(sub, { force: false });
+            created++;
+          } else {
+            created++;
+          }
+        } catch (e: any) {
+          failed++; errors.push({ id: row.id, error: e?.message || String(e) });
+        }
+      }
+      const summary = { bizToday, candidates: candidates.length, created, failed, dryRun, errors: errors.slice(0, 10) };
+      await completeAutomationRun(run.id, { status: failed ? 'PARTIAL' : 'SUCCESS', affected_count: created, details: summary, duration_ms: Date.now() - started });
+      return { ok: true, ...summary };
+    } finally {
+      await client.query("SELECT pg_advisory_unlock(hashtext('monthly_auto_invoicing'))").catch(() => {});
+    }
+  } finally {
+    client.release();
+  }
+}
+
+export async function runSubscriberAutoRenewCredit(opts: { dryRun?: boolean; actor?: string } = {}) {
+  const { getAutomationRule, recordAutomationRunStart, completeAutomationRun } = await import('./automation-rules');
+  const rule = await getAutomationRule('subscriber_auto_renew_credit');
+  const dryRun = typeof opts.dryRun === 'boolean' ? opts.dryRun : !!rule?.dry_run;
+  const enabled = rule?.enabled ?? false;
+  const started = Date.now();
+  const run = await recordAutomationRunStart('subscriber_auto_renew_credit', 'scheduler', { dryRun, enabled });
+  const client = await pool.connect();
+  try {
+    const lock = await client.query("SELECT pg_try_advisory_lock(hashtext('subscriber_auto_renew_credit')) AS ok");
+    if (!lock.rows[0]?.ok) {
+      await completeAutomationRun(run.id, { status: 'SKIPPED', details: { reason: 'lock_not_acquired' }, duration_ms: Date.now() - started });
+      return { ok: false, skipped: 'lock_not_acquired' };
+    }
+    try {
+      if (!enabled && !opts.actor) {
+        await completeAutomationRun(run.id, { status: 'SKIPPED', details: { reason: 'disabled' }, duration_ms: Date.now() - started });
+        return { ok: true, skipped: 'disabled' };
+      }
+      const rows = (await client.query(`
+        SELECT id, full_name, phone, monthly_bill, excess_amount, expiry_date
+        FROM subscribers
+        WHERE auto_renew = true
+          AND status IN ('ACTIVE','EXPIRED')
+          AND expiry_date IS NOT NULL
+          AND expiry_date <= (CURRENT_DATE + INTERVAL '1 day')
+          AND COALESCE(excess_amount,0) >= COALESCE(monthly_bill,0)
+          AND COALESCE(monthly_bill,0) > 0
+        LIMIT 200
+      `)).rows;
+      let renewed = 0; let failed = 0; const errors: any[] = [];
+      for (const s of rows) {
+        try {
+          if (!dryRun) {
+            await renewSubscriber(String(s.id), { amount: Number(s.monthly_bill || 0), method: 'CREDIT', note: 'Auto-renew from advance credit', recordPayment: true });
+            if (s.phone) {
+              await dispatchMessage({ channel_type: 'SMS', to: s.phone, body: `Dear ${s.full_name || 'Customer'}, your service was auto-renewed using advance credit. Thank you.`, related_type: 'subscriber', related_id: String(s.id), requireEnabled: false }).catch(() => null);
+            }
+          }
+          renewed++;
+        } catch (e: any) { failed++; errors.push({ id: s.id, error: e?.message || String(e) }); }
+      }
+      const summary = { candidates: rows.length, renewed, failed, dryRun, errors: errors.slice(0, 10) };
+      await completeAutomationRun(run.id, { status: failed ? 'PARTIAL' : 'SUCCESS', affected_count: renewed, details: summary, duration_ms: Date.now() - started });
+      return { ok: true, ...summary };
+    } finally {
+      await client.query("SELECT pg_advisory_unlock(hashtext('subscriber_auto_renew_credit'))").catch(() => {});
+    }
+  } finally {
+    client.release();
+  }
+}
+
 export async function runDuePolicySweepLocked() {
   const out = await withSchedulerLock('billing-due-policy-sweep', 2 * 60 * 1000, async () => {
     await ensureOverdueInvoiceStatuses();
@@ -2272,7 +2430,14 @@ export async function runResellerAutoRenewSweep() {
         }
         const charge = wholesale > 0 ? wholesale : retail;
         if (!(charge > 0)) throw new Error('no billable package');
-        if (Number(rr.wallet_balance || 0) < charge) throw new Error('insufficient wallet balance');
+        if (Number(rr.wallet_balance || 0) < charge) {
+          const already = (await pool.query(`SELECT 1 FROM system_notifications WHERE type='RESELLER_LOW_BALANCE' AND related_entity_type='reseller' AND related_entity_id=$1 AND created_at::date=CURRENT_DATE LIMIT 1`, [rr.id]).catch(()=>({rows:[]} as any))).rows[0];
+          if (!already) {
+            await pool.query(`INSERT INTO reseller_notifications(reseller_id,kind,title,message,severity) VALUES($1,'WALLET_LOW','Low wallet balance',$2,'warning')`, [rr.id, `Auto-renew skipped for ${sr.full_name || sr.client_code || sr.username}: wallet ${Number(rr.wallet_balance||0).toFixed(2)} < required ${charge.toFixed(2)}.`]).catch(() => null);
+            await pool.query(`INSERT INTO system_notifications(type, message, target_role, related_entity_type, related_entity_id) VALUES('RESELLER_LOW_BALANCE',$1,'SUPER_ADMIN','reseller',$2)`, [`Reseller ${rr.company_name || rr.id} low balance: cannot auto-renew ${sr.full_name || sr.client_code || sr.username} (need ${charge.toFixed(2)}).`, rr.id]).catch(() => null);
+          }
+          throw new Error('insufficient wallet balance');
+        }
         // Allocate to open invoices (due_amount is authoritative).
         let remaining = charge;
         const open = (await client.query(`SELECT * FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE') AND GREATEST(due_amount,0)>0 ORDER BY COALESCE(due_date, issue_date, created_at) ASC FOR UPDATE`, [sr.id])).rows;
@@ -2444,6 +2609,51 @@ async function stagePayerInvoiceMatch(gateway: string, ev: any): Promise<any | n
   );
   if (inv.rows.length !== 1) return null;
   return inv.rows[0];
+}
+
+export async function maybeAutoReconcileMfsEvent(result: any) {
+  try {
+    const { getAutomationRule, recordAutomationRunStart, completeAutomationRun } = await import('./automation-rules');
+    const rule = await getAutomationRule('mfs_auto_reconcile');
+    if (!rule?.enabled) return { ok: true, skipped: 'disabled' };
+    const ev = result?.event;
+    if (!ev?.id) return { ok: true, skipped: 'no_event' };
+    if (result?.recorded?.payment) return { ok: true, skipped: 'already_recorded' };
+    // Only auto-match when we have a unique staged invoice suggestion or unique subscriber+single open invoice by payer/amount.
+    const amount = Number(ev.amount || 0);
+    const payer = String(ev.payer_number || ev.sender || '').trim();
+    if (!(amount > 0) || !payer) return { ok: true, skipped: 'insufficient_signal' };
+    const candidates = (await pool.query(`
+      SELECT s.id, s.full_name, s.phone
+      FROM subscribers s
+      WHERE regexp_replace(COALESCE(s.phone,''), '[^0-9]', '', 'g') = regexp_replace($1, '[^0-9]', '', 'g')
+      LIMIT 3
+    `, [payer])).rows;
+    if (candidates.length !== 1) return { ok: true, skipped: 'ambiguous_or_no_subscriber', candidates: candidates.length };
+    const sub = candidates[0];
+    const invs = (await pool.query(`
+      SELECT id, invoice_number, due_amount FROM invoices
+      WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE') AND ABS(COALESCE(due_amount,0)-$2) < 0.01
+      ORDER BY due_date ASC LIMIT 3
+    `, [sub.id, amount])).rows;
+    if (invs.length !== 1) return { ok: true, skipped: 'ambiguous_or_no_invoice', invoices: invs.length };
+    const inv = invs[0];
+    const started = Date.now();
+    const run = await recordAutomationRunStart('mfs_auto_reconcile', 'event', { event_id: ev.id, subscriber_id: sub.id, invoice_id: inv.id });
+    if (rule.dry_run) {
+      await completeAutomationRun(run.id, { status: 'SUCCESS', affected_count: 0, details: { dryRun: true, suggested_subscriber_id: sub.id, suggested_invoice_id: inv.id }, duration_ms: Date.now() - started });
+      return { ok: true, dryRun: true, suggested: { subscriber: sub, invoice: inv } };
+    }
+    const recorded = await recordPaymentAndReactivate({ gateway: String(ev.gateway || 'bkash').toLowerCase(), amount, subscriber_id: String(sub.id), invoice_id: String(inv.id), trx_id: ev.trx_id || undefined, method: 'MFS', payer_number: payer, raw: { auto_reconciled: true, event_id: ev.id } });
+    await pool.query(`UPDATE payment_sms_events SET status='MATCHED', processed_at=now(), matched_payment_id=$2, matched_subscriber_id=$3 WHERE id=$1`, [ev.id, recorded?.payment?.id || null, sub.id]).catch(() => null);
+    if (sub.phone) {
+      await dispatchMessage({ channel_type: 'SMS', to: sub.phone, body: `Dear ${sub.full_name || 'Customer'}, we received your payment of BDT ${amount}. Thank you.`, related_type: 'subscriber', related_id: String(sub.id), requireEnabled: false }).catch(() => null);
+    }
+    await completeAutomationRun(run.id, { status: 'SUCCESS', affected_count: 1, details: { subscriber_id: sub.id, invoice_id: inv.id, payment_id: recorded?.payment?.id || null }, duration_ms: Date.now() - started });
+    return { ok: true, recorded, matched: { subscriber: sub, invoice: inv } };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
 }
 
 export async function ingestMfsSmsEvent(input: { gateway?: string; sender?: string; message?: string; amount?: number; trx_id?: string; payer_number?: string; payload?: any }) {

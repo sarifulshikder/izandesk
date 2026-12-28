@@ -8,7 +8,13 @@ import { todayYmd, displayDate } from '@/lib/timezone';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
 import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-panels';
-import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, MessageCircle, Smartphone, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX, Inbox, BookOpen, RotateCcw, LogOut, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { PromptDialog } from '@/components/ui/prompt-dialog';
+import { SlideOver } from '@/components/ui/slide-over';
+import { SavedViewsBar } from '@/components/ui/saved-views-bar';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { useToast } from '@/components/ui/toast';
+import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, MessageCircle, Smartphone, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX, Inbox, BookOpen, RotateCcw, LogOut, ChevronLeft, ChevronRight, Copy, Eye, ArrowUpDown } from 'lucide-react';
 
 const EMPTY_EQUIP_FORM = {
   equipment_type: 'CPE', serial_number: '', mac_address: '', inventory_serial_id: '', onu_id: '',
@@ -102,6 +108,8 @@ export default function SubscribersPage() {
     setPage(1);
   }, [searchParams]);
   const [loading, setLoading] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+  const [polling, setPolling] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [detail, setDetail] = useState<any | null>(null);
@@ -137,6 +145,33 @@ export default function SubscribersPage() {
   const [, setEquipLoading] = useState(false);
   const [showEquipModal, setShowEquipModal] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
+  const [sortBy, setSortBy] = useState<'full_name' | 'package_name' | 'monthly_bill' | 'current_due' | 'expiry_date' | 'status' | ''>('');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [preview, setPreview] = useState<any | null>(null);
+  const [confirmState, setConfirmState] = useState<{ open: boolean; title: string; message?: string; tone?: 'danger'|'primary'; confirmLabel?: string; requireReason?: boolean; onConfirm?: (reason?: string) => void }>({ open: false, title: '' });
+  const [promptState, setPromptState] = useState<{ open: boolean; title: string; label?: string; placeholder?: string; defaultValue?: string; multiline?: boolean; confirmLabel?: string; onConfirm?: (value: string | Record<string,string>) => void }>({ open: false, title: '' });
+
+  const confirmResolver = useRef<((v: string | undefined) => void) | null>(null);
+  const promptResolver = useRef<((v: string | null) => void) | null>(null);
+  const askConfirm = (opts: { title: string; message?: string; tone?: 'danger'|'primary'; confirmLabel?: string; requireReason?: boolean }) =>
+    new Promise<string | undefined>((resolve) => {
+      confirmResolver.current = resolve;
+      setConfirmState({
+        open: true, ...opts,
+        onConfirm: (reason?: string) => { setConfirmState((s) => ({ ...s, open: false })); confirmResolver.current = null; resolve(reason ?? '__confirmed__'); },
+      });
+    });
+  const closeConfirm = () => { setConfirmState((s) => ({ ...s, open: false })); confirmResolver.current?.(undefined); confirmResolver.current = null; };
+  const askPrompt = (opts: { title: string; label?: string; placeholder?: string; defaultValue?: string; multiline?: boolean; confirmLabel?: string }) =>
+    new Promise<string | null>((resolve) => {
+      promptResolver.current = resolve;
+      setPromptState({
+        open: true, ...opts,
+        onConfirm: (value) => { setPromptState((s) => ({ ...s, open: false })); promptResolver.current = null; resolve(String(value ?? '')); },
+      });
+    });
+  const closePrompt = () => { setPromptState((s) => ({ ...s, open: false })); promptResolver.current?.(null); promptResolver.current = null; };
   const [driftRows, setDriftRows] = useState<any[] | null>(null);
   const [driftBusy, setDriftBusy] = useState(false);
   // One-click renew ("recharge") modal state
@@ -219,6 +254,7 @@ export default function SubscribersPage() {
         }
         setOnlineIds(fallbackIds);
       }
+      if (reqId === loadReqRef.current) setLastUpdatedAt(new Date());
     } catch (e: any) {
       if (reqId === loadReqRef.current) setError(e.message);
     } finally {
@@ -228,6 +264,13 @@ export default function SubscribersPage() {
 
   useEffect(() => { void loadRefs(); void loadSummary(); }, [loadRefs, loadSummary]);
   useEffect(() => { const t = setTimeout(() => { void load(); }, 250); return () => clearTimeout(t); }, [load]);
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(() => { if (!document.hidden) { void load(); void loadSummary(); } }, 15000);
+    const onVis = () => { if (!document.hidden && polling) { void load(); void loadSummary(); } };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
+  }, [polling, load, loadSummary]);
 
   const openCreate = () => { setEditing(null); setShowForm(true); };
   useEffect(() => {
@@ -238,7 +281,9 @@ export default function SubscribersPage() {
   const openEdit = (row: any) => { setEditing(row); setShowForm(true); };
 
   const remove = async (id: string) => {
-    if (!token || !confirm('Delete this subscriber?')) return;
+    if (!token) return;
+    const ok = await askConfirm({ title: 'Delete subscriber?', message: 'This will remove the subscriber record. This action cannot be undone from the UI.', tone: 'danger', confirmLabel: 'Delete' });
+    if (!ok) return;
     setError(null);
     try {
       await apiFetch(`/api/subscribers/${id}`, { method: 'DELETE' }, token);
@@ -250,9 +295,8 @@ export default function SubscribersPage() {
   const confirmAutoFound = async (row: any) => {
     if (!token || !canRenew || confirmBusyId) return;
     const label = row.full_name || row.username || row.client_code || 'this subscriber';
-    if (!confirm(`Confirm ${label}?
-
-This account was found automatically on a router (it is not billed yet). Confirming means you have verified it is a real customer — normal monthly billing and expiry rules will start applying to this account.`)) return;
+    const ok = await askConfirm({ title: `Confirm ${label}?`, message: 'This account was found automatically on a router (it is not billed yet). Confirming means you have verified it is a real customer — normal monthly billing and expiry rules will start applying to this account.', tone: 'primary', confirmLabel: 'Confirm subscriber' });
+    if (!ok) return;
     setConfirmBusyId(String(row.id));
     setError(null);
     try {
@@ -344,7 +388,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
     if (!token || !detail || !canReviewKyc || kycBusyId) return;
     let reason = '';
     if (decision !== 'APPROVE') {
-      const answer = window.prompt('Reason (stored in the review trail and shown to the subscriber):');
+      const answer = await askPrompt({ title: decision === 'REJECT' ? 'Reject KYC document' : 'Request resubmission', label: 'Reason (stored in review trail and shown to subscriber)', placeholder: 'Enter reason...', multiline: true, confirmLabel: 'Continue' });
       if (answer === null || !answer.trim()) return;
       reason = answer.trim();
     }
@@ -414,7 +458,8 @@ This account was found automatically on a router (it is not billed yet). Confirm
     if (!token || !mtImportRouterId) return;
     const selected = mtImportItems.map(i => i.name).filter(n => mtImportSelected[n]);
     if (!selected.length) { setError('Select at least one user to import'); return; }
-    if (!confirm(`Import ${selected.length} selected user(s) from MikroTik as subscribers?`)) return;
+    const ok = await askConfirm({ title: 'Import MikroTik users?', message: `Import ${selected.length} selected user(s) from MikroTik as subscribers?`, tone: 'primary', confirmLabel: 'Import' });
+    if (!ok) return;
     setImportLoading(true); setError(null); setMtImportMsg(null);
     try {
       const r = await apiFetch<any>(`/api/network/routers/${mtImportRouterId}/mikrotik/import`, { method: 'POST', body: JSON.stringify({ type: mtImportType, selected, options: { skip_existing: true } }) }, token);
@@ -435,7 +480,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
       if (!batchResellerId) { setError('Select a reseller for bulk assignment'); return; }
       params.reseller_id = batchResellerId;
     } else if (batchAction === 'renew') {
-      const amtRaw = window.prompt(`Optional charge amount per subscriber for ${selectedIds.length} account(s) (leave blank for package price):`, '');
+      const amtRaw = await askPrompt({ title: `Renew ${selectedIds.length} subscriber(s)`, label: 'Optional charge amount per subscriber (leave blank for package price)', placeholder: 'Package price', defaultValue: '' });
       if (amtRaw === null) return;
       if (amtRaw.trim() !== '') {
         const n = Number(amtRaw);
@@ -444,7 +489,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
       }
       params.method = 'CASH';
     } else {
-      const answer = window.prompt(`Reason for ${batchAction} (${selectedIds.length} subscriber(s)):`, '');
+      const answer = await askPrompt({ title: `Bulk action: ${batchAction}`, label: `Reason for ${batchAction} (${selectedIds.length} subscriber(s))`, placeholder: 'Optional reason', defaultValue: '' });
       if (answer === null) return;
       if (answer.trim()) params.reason = answer.trim();
     }
@@ -606,7 +651,9 @@ This account was found automatically on a router (it is not billed yet). Confirm
   };
 
   const removeEquip = async (id: string) => {
-    if (!token || !confirm('Remove this equipment assignment?')) return;
+    if (!token) return;
+    const ok = await askConfirm({ title: 'Remove equipment assignment?', message: 'This will remove the equipment assignment record.', tone: 'danger', confirmLabel: 'Remove' });
+    if (!ok) return;
     setError(null);
     try {
       await apiFetch(`/api/subscriber-equipment/${id}`, { method: 'DELETE' }, token);
@@ -616,11 +663,13 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
   const logComm = async (channel: string) => {
     if (!token || !detail) return;
-    const subject = window.prompt('Subject (optional):', '') || undefined;
-    const body = window.prompt('Details:', '') || undefined;
+    const subject = await askPrompt({ title: `Log ${channel} communication`, label: 'Subject (optional)', placeholder: 'Subject' });
+    if (subject === null) return;
+    const body = await askPrompt({ title: `Log ${channel} communication`, label: 'Details', placeholder: 'What was discussed?', multiline: true });
+    if (body === null) return;
     if (!body && !subject) return;
     try {
-      await apiFetch('/api/subscriber-communications/log-' + channel.toLowerCase(), { method: 'POST', body: JSON.stringify({ subscriber_id: detail.id, subject, body }) }, token);
+      await apiFetch('/api/subscriber-communications/log-' + channel.toLowerCase(), { method: 'POST', body: JSON.stringify({ subscriber_id: detail.id, subject: subject || undefined, body: body || undefined }) }, token);
       const comm = await apiFetch<any>(`/api/subscriber-communications/subscriber/${detail.id}?limit=50`, {}, token);
       setCommunications(comm?.data || []);
     } catch (e: any) { setError(e.message); }
@@ -628,7 +677,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
   const fupAction = async (action: 'evaluate'|'clear'|'apply') => {
     if (!token || !detail) return;
-    const answer = window.prompt('Optional reason (leave blank to skip):', '');
+    const answer = await askPrompt({ title: `FUP ${action}`, label: 'Optional reason (leave blank to skip)', placeholder: 'Reason', multiline: true });
     if (answer === null) return;
     const reason = answer.trim() || undefined;
     setFupBusy(true); setError(null);
@@ -639,10 +688,38 @@ This account was found automatically on a router (it is not billed yet). Confirm
     } catch (e: any) { setError(e.message); }
     finally { setFupBusy(false); }
   };
+  const expireFromDetail = async () => {
+    if (!token || !detail) return;
+    const answer = await askPrompt({ title: 'Expire subscriber', label: 'Reason for expiry (customer will stay connectable and see expired portal)', defaultValue: 'Manual expiry', multiline: true, confirmLabel: 'Expire' });
+    if (answer === null) return;
+    const reason = answer.trim() || 'Manual expiry';
+    setError(null);
+    try {
+      const r = await apiFetch<any>(`/api/billing/subscribers/${detail.id}/expire`, { method:'POST', body: JSON.stringify({ reason }) }, token);
+      const rr = r?.applied?.results?.router;
+      setNotice(`Expired ${detail.full_name || detail.client_code} (portal mode). Customer can connect and sees expired/pay page. Router: ${rr?.action || rr?.mode || (rr?.ok ? 'ok' : (rr?.error || 'n/a'))}.`);
+      await openDetail(detail.id);
+      await Promise.all([load(), loadSummary()]);
+    } catch(e:any){ setError(e.message); }
+  };
+
+  const markLeftFromDetail = async () => {
+    if (!token || !detail) return;
+    const ok = await askConfirm({ title: `Mark ${detail.full_name || detail.client_code} as LEFT?`, message: 'Provisioning will be removed and invoicing/enforcement stop.', tone: 'danger', confirmLabel: 'Mark Left', requireReason: false });
+    if (!ok) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/subscribers/${detail.id}/mark-left`, { method:'POST' }, token);
+      setNotice(`Marked left: ${detail.full_name || detail.client_code}.`);
+      await openDetail(detail.id);
+      await Promise.all([load(), loadSummary()]);
+    } catch(e:any){ setError(e.message); }
+  };
+
   const toggleFupExempt = async () => {
     if (!token || !detail) return;
     const next = !detail.fup_exempt;
-    const answer = window.prompt('Optional reason (leave blank to skip):', next ? 'Marked FUP exempt by admin' : 'FUP exemption removed by admin');
+    const answer = await askPrompt({ title: next ? 'Mark FUP exempt' : 'Remove FUP exemption', label: 'Optional reason', defaultValue: next ? 'Marked FUP exempt by admin' : 'FUP exemption removed by admin', multiline: true });
     if (answer === null) return;
     const reason = answer.trim() || undefined;
     setFupBusy(true); setError(null);
@@ -661,6 +738,43 @@ This account was found automatically on a router (it is not billed yet). Confirm
     expiredValidity: summary?.expired_validity ?? rows.filter(r => { const d = String(r.expiry_date || '').slice(0, 10); return d && d < todayStr && String(r.status).toUpperCase() !== 'TERMINATED'; }).length,
     suspended: summary?.suspended ?? rows.filter(r => String(r.status).toUpperCase() === 'SUSPENDED').length,
     pending: summary?.pending ?? rows.filter(r => ['PENDING','INACTIVE'].includes(String(r.status).toUpperCase())).length,
+  };
+
+  const sortedRows = [...rows].sort((a: any, b: any) => {
+    if (!sortBy) return 0;
+    const av = a?.[sortBy] ?? '';
+    const bv = b?.[sortBy] ?? '';
+    const an = typeof av === 'number' ? av : Number(av);
+    const bn = typeof bv === 'number' ? bv : Number(bv);
+    let cmp = 0;
+    if (!Number.isNaN(an) && !Number.isNaN(bn) && String(av).trim() !== '' && String(bv).trim() !== '' && /^-?\d+(\.\d+)?$/.test(String(av)) && /^-?\d+(\.\d+)?$/.test(String(bv))) cmp = an - bn;
+    else cmp = String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: 'base' });
+    return sortDir === 'asc' ? cmp : -cmp;
+  });
+  const toggleSort = (key: typeof sortBy) => {
+    if (sortBy === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else { setSortBy(key); setSortDir('asc'); }
+  };
+  const copyText = async (label: string, value?: string | null) => {
+    const v = String(value || '').trim();
+    if (!v) { toast.error(`${label} not available`); return; }
+    try { await navigator.clipboard.writeText(v); toast.success(`${label} copied`); } catch { toast.error(`Failed to copy ${label}`); }
+  };
+  const waLink = (phone?: string | null) => {
+    const digits = String(phone || '').replace(/[^0-9]/g, '');
+    if (!digits) return null;
+    const norm = digits.startsWith('880') ? digits : digits.startsWith('0') ? `880${digits.slice(1)}` : digits.length === 10 ? `880${digits}` : digits;
+    return `https://wa.me/${norm}`;
+  };
+  const openQuickPreview = async (row: any) => {
+    setPreview(row);
+    // load richer detail in background
+    if (token) {
+      try {
+        const r = await apiFetch<any>(`/api/subscribers/${row.id}`, {}, token);
+        setPreview((p: any) => (p?.id === row.id ? { ...p, ...(r.data || r || {}) } : p));
+      } catch {}
+    }
   };
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const statusBadge = (s: string) => {
@@ -727,6 +841,7 @@ This account was found automatically on a router (it is not billed yet). Confirm
           <p className="page-subtitle">Onboarding, PPPoE profiles, KYC, topology and billing in one client record · {total} total</p>
         </div>
         <div className="page-actions">
+          <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={() => setPolling((p) => !p)} onRefresh={() => { void load(); void loadSummary(); }} />
           <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
           <button onClick={exportCsv} className="btn btn-outline"><Download className="w-4 h-4"/>Export CSV</button>
           <button onClick={()=>{ setShowImport(true); setImportMode('file'); resetMtImport(); }} className="btn btn-outline btn-icon" title="Import subscribers" aria-label="Import subscribers"><UploadIcon className="w-4 h-4"/></button>
@@ -736,6 +851,84 @@ This account was found automatically on a router (it is not billed yet). Confirm
 
       {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {notice && <div className="alert alert-success flex items-center justify-between gap-2">{notice}<button onClick={()=>setNotice(null)} className="p-1 rounded hover:bg-success/10"><X className="w-3.5 h-3.5"/></button></div>}
+
+      {selectedIds.length > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[min(980px,calc(100vw-2rem))] rounded-2xl border border-border bg-card/95 backdrop-blur shadow-xl p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-foreground">{selectedIds.length} subscriber(s) selected</div>
+              <div className="text-[11px] text-muted-foreground">Monthly bill: ৳{rows.filter((r:any)=>selectedIds.includes(r.id)).reduce((s:number,r:any)=>s+Number(r.monthly_bill||0),0).toLocaleString()} · Due: ৳{rows.filter((r:any)=>selectedIds.includes(r.id)).reduce((s:number,r:any)=>s+Number(r.current_due||0),0).toLocaleString()}</div>
+            </div>
+            <div className="flex-1" />
+            <select value={batchAction} onChange={e=>setBatchAction(e.target.value)} className="form-select !h-9 !w-auto !text-[12px]" aria-label="Bulk action">
+              <option value="">Bulk action…</option>
+              <option value="activate">Activate</option>
+              <option value="suspend">Suspend</option>
+              <option value="walled_garden">Walled Garden</option>
+              {user?.role === 'SUPER_ADMIN' || user?.role === 'NOC_ENGINEER' ? <option value="provision">Re-provision</option> : null}
+              {canRenew && <option value="set_package">Set Package</option>}
+              {canRenew && <option value="set_reseller">Set Reseller</option>}
+              {canRenew && <option value="renew">Renew (extend validity)</option>}
+              {canRenew && <option value="delete">Move to Trash</option>}
+            </select>
+            {batchAction === 'set_package' && (
+              <select value={batchPackage} onChange={e => setBatchPackage(e.target.value)} className="form-select !h-9 !w-auto !text-[12px]" aria-label="Select package">
+                <option value="">Select package…</option>
+                {packages.map((p: any) => <option key={p.id || p.name} value={p.name}>{p.name}</option>)}
+              </select>
+            )}
+            {batchAction === 'set_reseller' && (
+              <select value={batchResellerId} onChange={e => setBatchResellerId(e.target.value)} className="form-select !h-9 !w-auto !text-[12px]" aria-label="Select reseller">
+                <option value="">Select reseller…</option>
+                {resellers.map((rs: any) => <option key={rs.id} value={rs.id}>{rs.name}</option>)}
+              </select>
+            )}
+            <button onClick={() => void handleBatchAction()} disabled={!batchAction || batchBusy || (batchAction === 'set_package' && !batchPackage) || (batchAction === 'set_reseller' && !batchResellerId)} className="btn btn-primary btn-sm">{batchBusy ? 'Applying…' : 'Apply action'}</button>
+            <button onClick={clearSelection} className="btn btn-outline btn-sm">Clear</button>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        tone={confirmState.tone}
+        confirmLabel={confirmState.confirmLabel}
+        requireReason={confirmState.requireReason}
+        onConfirm={(reason) => confirmState.onConfirm?.(reason)}
+        onCancel={closeConfirm}
+      />
+      <PromptDialog
+        open={promptState.open}
+        title={promptState.title}
+        label={promptState.label}
+        placeholder={promptState.placeholder}
+        defaultValue={promptState.defaultValue}
+        multiline={promptState.multiline}
+        confirmLabel={promptState.confirmLabel}
+        onConfirm={(v) => promptState.onConfirm?.(v)}
+        onCancel={closePrompt}
+      />
+      <SlideOver open={!!preview} title={preview?.full_name || preview?.client_code || 'Subscriber preview'} description={preview ? `${preview.client_code || ''} · ${preview.username || ''} · ${preview.status || ''}` : ''} onClose={() => setPreview(null)}>
+        {preview && (
+          <div className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-2">
+              <div><div className="text-muted-foreground text-xs">Phone</div><div className="font-medium">{preview.phone || '—'}</div></div>
+              <div><div className="text-muted-foreground text-xs">Package</div><div className="font-medium">{preview.package_name || '—'}</div></div>
+              <div><div className="text-muted-foreground text-xs">Monthly bill</div><div className="font-medium">৳{Number(preview.monthly_bill || 0).toLocaleString()}</div></div>
+              <div><div className="text-muted-foreground text-xs">Due</div><div className="font-medium">৳{Number(preview.current_due || 0).toLocaleString()}</div></div>
+              <div><div className="text-muted-foreground text-xs">Expiry</div><div className="font-medium">{displayDate(preview.expiry_date)}</div></div>
+              <div><div className="text-muted-foreground text-xs">IP</div><div className="font-medium">{preview.ip_address || '—'}</div></div>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
+              <Link href={`/subscribers/${preview.id}`} className="btn btn-primary btn-sm">Open 360°</Link>
+              <Link href={`/subscribers/${preview.id}/live`} className="btn btn-outline btn-sm">Live diagnostics</Link>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => { void navigator.clipboard?.writeText(String(preview.client_code || '')); toast.success('Copied client code'); }}>Copy code</button>
+            </div>
+          </div>
+        )}
+      </SlideOver>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
         <button onClick={()=>{ setStatus(''); setDueOnly(false); setValidityExpired(false); setExpiringDays(null); setExpiringTomorrow(false); setNeedsConfirmation(false); setPage(1); }} className={`dash-stat dash-stat-primary compact ${status === '' && !dueOnly && !validityExpired && !expiringDays && !expiringTomorrow && !needsConfirmation ? '!border-primary/50' : ''}`}>
@@ -811,35 +1004,22 @@ This account was found automatically on a router (it is not billed yet). Confirm
         {selectedIds.length > 0 && (
           <>
             <span className="toolbar-divider" />
-            <span className="text-[11px] font-semibold text-warning">{selectedIds.length} selected</span>
-            <select value={batchAction} onChange={e=>setBatchAction(e.target.value)} className="form-select !h-[28px] !w-auto !text-[11px] !pl-2 !pr-7" aria-label="Bulk action">
-              <option value="">Bulk action…</option>
-              <option value="activate">Activate</option>
-              <option value="suspend">Suspend</option>
-              <option value="walled_garden">Walled Garden</option>
-              {user?.role === 'SUPER_ADMIN' || user?.role === 'NOC_ENGINEER' ? <option value="provision">Re-provision</option> : null}
-              {canRenew && <option value="set_package">Set Package</option>}
-              {canRenew && <option value="set_reseller">Set Reseller</option>}
-              {canRenew && <option value="renew">Renew (extend validity)</option>}
-              {canRenew && <option value="delete">Move to Trash</option>}
-            </select>
-            {batchAction === 'set_package' && (
-              <select value={batchPackage} onChange={e => setBatchPackage(e.target.value)} className="form-select !h-[28px] !w-auto !text-[11px] !pl-2 !pr-7" aria-label="Select package">
-                <option value="">Select package…</option>
-                {packages.map((p: any) => <option key={p.id || p.name} value={p.name}>{p.name}</option>)}
-              </select>
-            )}
-            {batchAction === 'set_reseller' && (
-              <select value={batchResellerId} onChange={e => setBatchResellerId(e.target.value)} className="form-select !h-[28px] !w-auto !text-[11px] !pl-2 !pr-7" aria-label="Select reseller">
-                <option value="">Select reseller…</option>
-                {resellers.map((rs: any) => <option key={rs.id} value={rs.id}>{rs.name}</option>)}
-              </select>
-            )}
-            <button onClick={() => void handleBatchAction()} disabled={!batchAction || batchBusy} className="btn btn-warning btn-sm">{batchBusy ? 'Applying…' : 'Apply'}</button>
+            <span className="text-[11px] font-semibold text-warning">{selectedIds.length} selected · use action dock below</span>
             <button onClick={clearSelection} className="topbar-icon-btn !w-[28px] !h-[28px]" title="Clear selection" aria-label="Clear selection"><X className="w-3.5 h-3.5"/></button>
           </>
         )}
       </div>
+
+      <SavedViewsBar
+        scope="subscribers"
+        currentFilters={{ q, status, type, connectionType, areaFilter, zoneFilter, dueOnly, validityExpired, expiringDays, expiringTomorrow, needsConfirmation, trashOnly }}
+        onApply={(f) => {
+          setQ(String(f.q || '')); setStatus(String(f.status || '')); setType(String(f.type || ''));
+          setConnectionType(String(f.connectionType || 'NOT_HOTSPOT')); setAreaFilter(String(f.areaFilter || '')); setZoneFilter(String(f.zoneFilter || ''));
+          setDueOnly(!!f.dueOnly); setValidityExpired(!!f.validityExpired); setExpiringDays(f.expiringDays ?? null); setExpiringTomorrow(!!f.expiringTomorrow);
+          setNeedsConfirmation(!!f.needsConfirmation); setTrashOnly(!!f.trashOnly); setPage(1);
+        }}
+      />
 
       <div className="card p-2.5 grid grid-cols-1 md:grid-cols-5 gap-2">
         <div className="md:col-span-2 input-icon">
@@ -869,29 +1049,29 @@ This account was found automatically on a router (it is not billed yet). Confirm
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th className="text-center px-2 py-2 w-9"><input type="checkbox" checked={selectedIds.length === rows.length && rows.length > 0} onChange={selectedIds.length === rows.length ? clearSelection : selectAll} className="w-4 h-4"/></th>
-                  <th className="text-left px-2 py-2">Client</th>
+                  <th className="text-left px-2 py-2"><button type="button" className="inline-flex items-center gap-1 hover:text-primary" onClick={() => toggleSort('full_name')}>Client <ArrowUpDown className="w-3 h-3 opacity-60"/></button></th>
                   {clientView === 'detailed' && <th className="text-left px-2 py-2">Contact</th>}
                   {clientView === 'detailed' && <th className="text-left px-2 py-2">Address</th>}
                   <th className="text-left px-2 py-2">Connection</th>
-                  <th className="text-left px-2 py-2">Package</th>
-                  {clientView === 'detailed' && <th className="text-left px-2 py-2">Billing</th>}
+                  <th className="text-left px-2 py-2"><button type="button" className="inline-flex items-center gap-1 hover:text-primary" onClick={() => toggleSort('package_name')}>Package <ArrowUpDown className="w-3 h-3 opacity-60"/></button></th>
+                  {clientView === 'detailed' && <th className="text-left px-2 py-2"><button type="button" className="inline-flex items-center gap-1 hover:text-primary" onClick={() => toggleSort('current_due')}>Billing <ArrowUpDown className="w-3 h-3 opacity-60"/></button></th>}
                   <th className="text-left px-2 py-2">Location / Topology</th>
-                  <th className="text-left px-2 py-2">Status</th>
+                  <th className="text-left px-2 py-2"><button type="button" className="inline-flex items-center gap-1 hover:text-primary" onClick={() => toggleSort('status')}>Status <ArrowUpDown className="w-3 h-3 opacity-60"/></button></th>
                   <th className="text-right px-2 py-2">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="p-0"><TableSkeleton rows={6} cols={clientView === 'detailed' ? 8 : 5} /></td></tr>
-                ) : rows.length === 0 ? (
+                ) : sortedRows.length === 0 ? (
                   <tr><td colSpan={clientView === 'detailed' ? 10 : 7} className="p-0">
                     <EmptyState icon={<Inbox className="w-4 h-4" />} title="No subscribers found" description={q || status || type || connectionType !== 'NOT_HOTSPOT' || areaFilter || zoneFilter || dueOnly || validityExpired || needsConfirmation ? 'Try adjusting your filters or search.' : 'Add a subscriber to start managing clients, billing, and provisioning.'} action={!q && !status && !type && connectionType === 'NOT_HOTSPOT' && !areaFilter && !zoneFilter && !dueOnly && !validityExpired && !needsConfirmation ? { label: 'Add Subscriber', onClick: openCreate } : { label: 'Clear filters', onClick: () => { setQ(''); setStatus(''); setType(''); setConnectionType('NOT_HOTSPOT'); setAreaFilter(''); setZoneFilter(''); setDueOnly(false); setExpiringDays(null); setExpiringTomorrow(false); setValidityExpired(false); setNeedsConfirmation(false); }, variant: 'outline' }} />
                   </td></tr>
-                ) : rows.map(r => (
+                ) : sortedRows.map(r => (
                   <tr
                     key={r.id}
                     className="border-t border-border/70 hover:bg-muted/30 cursor-pointer"
-                    onClick={(e)=>{ if(!(e.target as HTMLElement).closest('button,input,a')) void openDetail(r.id); }}
+                    onClick={(e)=>{ if(!(e.target as HTMLElement).closest('button,input,a')) { void openQuickPreview(r); void openDetail(r.id); } }}
                   >
                     <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={selectedIds.includes(r.id)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(r.id); }} aria-label={`Select ${r.full_name || r.client_code || 'subscriber'}`} className="w-4 h-4"/></td>
                     <td className="px-2 py-1.5">
@@ -948,6 +1128,9 @@ This account was found automatically on a router (it is not billed yet). Confirm
                     </div></td>
                     <td className="px-2 py-1.5 text-right" onClick={e=>e.stopPropagation()}>
                       <div className="inline-flex items-center gap-0.5">
+                        <button onClick={(e)=>{e.stopPropagation(); void copyText('Client code', r.client_code);}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Copy client code"><Copy className="w-3.5 h-3.5"/></button>
+                        <button onClick={(e)=>{e.stopPropagation(); void copyText('Username', r.username);}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Copy PPPoE username"><User className="w-3.5 h-3.5"/></button>
+                        {r.phone && waLink(r.phone) && <a href={waLink(r.phone) as string} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()} className="topbar-icon-btn !w-7 !h-7 !rounded-lg hover:!text-success" title="WhatsApp"><MessageCircle className="w-3.5 h-3.5"/></a>}
                         <Link href={`/subscribers/${r.id}`} onClick={e=>e.stopPropagation()} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Open 360° View"><ExternalLink className="w-3.5 h-3.5"/></Link>
                         <Link href={`/subscribers/${r.id}/live`} onClick={e=>e.stopPropagation()} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Open Live Dashboard"><Activity className="w-3.5 h-3.5"/></Link>
                         {canRenew && <button onClick={(e)=>{e.stopPropagation();openRenew(r)}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg hover:!text-success" title="Renew / extend validity"><CreditCard className="w-3.5 h-3.5"/></button>}
@@ -1017,8 +1200,8 @@ This account was found automatically on a router (it is not billed yet). Confirm
                   <button onClick={()=>downloadCaf(detail.id)} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border" title="Download CAF PDF" aria-label="Download CAF PDF"><FileText className="w-4 h-4"/></button>
                   {canRenew && detail.auto_discovered && <button disabled={confirmBusyId===String(detail.id)} onClick={()=>confirmAutoFound(detail)} className="btn btn-warning btn-sm inline-flex items-center gap-1" title="Confirm this auto-found subscriber so normal billing applies"><UserCheck className="w-3.5 h-3.5"/>Confirm</button>}
                   {canRenew && <button onClick={()=>openRenew(detail)} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-success" title="Renew / extend validity" aria-label="Renew subscriber"><CreditCard className="w-4 h-4"/></button>}
-                  {canRenew && <button onClick={async ()=>{ const answer = window.prompt('Reason for expiry (customer will stay connectable and see expired portal):', 'Manual expiry'); if (answer === null || !token || !detail) return; const reason = answer.trim() || 'Manual expiry'; setError(null); try { const r = await apiFetch<any>(`/api/billing/subscribers/${detail.id}/expire`, { method:'POST', body: JSON.stringify({ reason }) }, token); const rr = r?.applied?.results?.router; setNotice(`Expired ${detail.full_name || detail.client_code} (portal mode). Customer can connect and sees expired/pay page. Router: ${rr?.action || rr?.mode || (rr?.ok ? 'ok' : (rr?.error || 'n/a'))}.`); await openDetail(detail.id); await Promise.all([load(), loadSummary()]); } catch(e:any){ setError(e.message); } }} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-warning" title="Expire (portal) — keep connectable, redirect to expired/pay page" aria-label="Expire subscriber"><CalendarX className="w-4 h-4"/></button>}
-                  {canRenew && String(detail.status || '').toUpperCase() !== 'LEFT' && !detail.deleted_at && <button onClick={async ()=>{ if (!token || !detail || !window.confirm(`Mark ${detail.full_name || detail.client_code} as LEFT? Provisioning will be removed and invoicing/enforcement stop.`)) return; setError(null); try { await apiFetch(`/api/subscribers/${detail.id}/mark-left`, { method:'POST' }, token); setNotice(`Marked left: ${detail.full_name || detail.client_code}.`); await openDetail(detail.id); await Promise.all([load(), loadSummary()]); } catch(e:any){ setError(e.message); } }} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-warning" title="Mark Left" aria-label="Mark subscriber left"><LogOut className="w-4 h-4"/></button>}
+                  {canRenew && <button onClick={() => void expireFromDetail()} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-warning" title="Expire (portal) — keep connectable, redirect to expired/pay page" aria-label="Expire subscriber"><CalendarX className="w-4 h-4"/></button>}
+                  {canRenew && String(detail.status || '').toUpperCase() !== 'LEFT' && !detail.deleted_at && <button onClick={() => void markLeftFromDetail()} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-warning" title="Mark Left" aria-label="Mark subscriber left"><LogOut className="w-4 h-4"/></button>}
                   {canRenew && String(detail.status || '').toUpperCase() === 'LEFT' && <button onClick={async ()=>{ if (!token || !detail) return; setError(null); try { await apiFetch(`/api/subscribers/${detail.id}/undo-left`, { method:'POST' }, token); setNotice(`Undo left: ${detail.full_name || detail.client_code} is PENDING again — recharge to activate.`); await openDetail(detail.id); await Promise.all([load(), loadSummary()]); } catch(e:any){ setError(e.message); } }} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border text-success" title="Undo Left" aria-label="Undo left status"><RotateCcw className="w-4 h-4"/></button>}
                   {canRenew && detail.deleted_at && <button onClick={async ()=>{ if (!token || !detail) return; setError(null); try { await apiFetch(`/api/subscribers/${detail.id}/restore`, { method:'POST' }, token); setNotice(`Restored from Trash: ${detail.full_name || detail.client_code}.`); await openDetail(detail.id); await Promise.all([load(), loadSummary()]); } catch(e:any){ setError(e.message); } }} className="btn btn-success btn-sm inline-flex items-center gap-1" title="Restore from Trash"><RotateCcw className="w-3.5 h-3.5"/>Restore</button>}
                   <button onClick={()=>openEdit(detail)} className="p-1.5 rounded-lg hover:bg-muted border border-transparent hover:border-border" title="Edit" aria-label="Edit subscriber"><Pencil className="w-4 h-4"/></button>

@@ -10,6 +10,7 @@ import { MobileBottomNav } from '@/components/layout/mobile-bottom-nav';
 import { WorkspaceNav } from '@/components/layout/workspace-nav';
 import { CommandPalette } from '@/components/dashboard/command-palette';
 import AiChatBubble from '@/components/ai/chat-bubble';
+import { ToastProvider } from '@/components/ui/toast';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -44,7 +45,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <>
+    <ToastProvider>
       <a href="#main-content" className="skip-link">{t('Skip to main content')}</a>
       <div className="page">
         <Sidebar />
@@ -61,6 +62,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <MobileBottomNav />
       <CommandPalette />
       <AiChatBubble />
-    </>
+    </ToastProvider>
   );
 }

@@ -42,6 +42,7 @@ export default function InstallationOrdersPage() {
   const [leads, setLeads] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [checklist, setChecklist] = useState<any[]>([]);
+  const [viewMode, setViewMode] = useState<'list' | 'day'>('list');
 
   const loadRefs = useCallback(async () => {
     if (!token) return;
@@ -117,10 +118,13 @@ export default function InstallationOrdersPage() {
   };
 
   const remove = async (id: string) => {
-    if (!token || !confirm('Delete this order?')) return;
-    await apiFetch(`/api/installation-orders/${id}`, { method: 'DELETE' }, token);
-    if (detail?.id === id) setDetail(null);
-    await load();
+    if (!token) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/installation-orders/${id}`, { method: 'DELETE' }, token);
+      if (detail?.id === id) setDetail(null);
+      await load();
+    } catch (e: any) { setError(e?.message || 'Failed to delete order'); }
   };
 
   const statusBadge = (s: string) => {
@@ -194,10 +198,47 @@ export default function InstallationOrdersPage() {
         </select>
         <input type="date" value={from} onChange={e=>setFrom(e.target.value)} className="form-control w-auto" />
         <input type="date" value={to} onChange={e=>setTo(e.target.value)} className="form-control w-auto" />
+        <span className="toolbar-divider"/>
+        <div className="flex items-center gap-1">
+          <button type="button" className={`btn btn-sm ${viewMode==='list'?'btn-primary':'btn-outline'}`} onClick={()=>setViewMode('list')}>List</button>
+          <button type="button" className={`btn btn-sm ${viewMode==='day'?'btn-primary':'btn-outline'}`} onClick={()=>setViewMode('day')}>Day view</button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
+          {viewMode === 'day' ? (
+            <div className="p-3 space-y-3">
+              {(() => {
+                const groups: Record<string, any[]> = {};
+                for (const r of rows) {
+                  const key = String(r.scheduled_date || '').slice(0,10) || 'Unscheduled';
+                  (groups[key] ||= []).push(r);
+                }
+                const entries = Object.entries(groups).sort(([a],[b]) => a.localeCompare(b));
+                if (entries.length === 0) return <div className="text-sm text-muted-foreground p-4">No installation orders found.</div>;
+                return entries.map(([day, items]) => (
+                  <div key={day} className="rounded-xl border border-border overflow-hidden">
+                    <div className="px-3 py-2 bg-muted/30 border-b border-border flex items-center justify-between">
+                      <div className="font-semibold text-sm flex items-center gap-2"><Calendar className="w-4 h-4 text-primary"/>{day}</div>
+                      <span className="badge badge-secondary">{items.length}</span>
+                    </div>
+                    <div className="divide-y divide-border">
+                      {items.map((r:any) => (
+                        <button key={r.id} type="button" className="w-full text-left px-3 py-2 hover:bg-muted/20 flex items-center gap-3" onClick={() => void openDetail(r.id)}>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium truncate">{r.order_no} · {r.subscriber_name || r.site_contact_name || '—'}</div>
+                            <div className="text-[11px] text-muted-foreground truncate">{r.order_type} · {r.site_address || 'No address'} {r.scheduled_time_start ? `· ${r.scheduled_time_start}` : ''}</div>
+                          </div>
+                          <span className={`badge ${statusBadge(r.status)}`}>{r.status}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          ) : (
           <div className="table-wrap overflow-auto">
             <table className="table table-hover min-w-[720px]">
               <thead className="sticky top-0 z-10">
@@ -248,6 +289,7 @@ export default function InstallationOrdersPage() {
               </tbody>
             </table>
           </div>
+          )}
         </div>
 
         <div className="card p-4 space-y-4">

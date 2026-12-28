@@ -11,6 +11,7 @@ import {
   MapPin, LocateFixed, ChevronLeft, ChevronRight, CheckCircle2, X, Copy, Sparkles,
   Eye, EyeOff, Plus, RefreshCw, AlertTriangle, CheckCircle, UserPlus, Languages, Wifi,
 } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 // Same MapLibre map picker the admin panel uses. Loaded client-side only (WebGL needs window).
 const LocationPicker = dynamic(() => import('@/app/subscribers/location-picker'), {
@@ -212,10 +213,11 @@ export function SubscriberFormWizard({
     return s;
   };
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const requestClose = useCallback(() => {
     if (saving) return;
-    if (isDirty && !window.confirm('Discard unsaved subscriber changes?')) return;
+    if (isDirty) { setConfirmDiscard(true); return; }
     onCancel();
   }, [saving, isDirty, onCancel]);
   const [geoLoading, setGeoLoading] = useState(false);
@@ -447,6 +449,39 @@ export function SubscriberFormWizard({
     }, 650);
     return () => clearTimeout(tmr);
   }, [token, form.nid_number, form.latitude, form.longitude, initial?.id, mode]);
+
+  // Auto-suggest nearest distribution box when map pin is set.
+  useEffect(() => {
+    const lat = form.latitude === '' ? null : Number(form.latitude);
+    const lng = form.longitude === '' ? null : Number(form.longitude);
+    if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (form.distribution_box_id) return; // don't override manual choice
+    const candidates = (boxes || []).filter((b: any) => b.latitude != null && b.longitude != null);
+    if (!candidates.length) return;
+    const toRad = (v: number) => (v * Math.PI) / 180;
+    const dist = (aLat: number, aLng: number, bLat: number, bLng: number) => {
+      const R = 6371000;
+      const dLat = toRad(bLat - aLat);
+      const dLng = toRad(bLng - aLng);
+      const x = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(x));
+    };
+    let best: any = null;
+    let bestD = Infinity;
+    for (const b of candidates) {
+      const d = dist(lat, lng, Number(b.latitude), Number(b.longitude));
+      if (d < bestD) { bestD = d; best = b; }
+    }
+    if (best && bestD <= 3000) {
+      setForm((p: any) => ({
+        ...p,
+        distribution_box_id: p.distribution_box_id || String(best.id),
+        zone_id: p.zone_id || (best.zone_id ? String(best.zone_id) : p.zone_id),
+        area_id: p.area_id || (best.area_id ? String(best.area_id) : p.area_id),
+      }));
+      setGeoMsg(`Nearest distribution box suggested: ${best.name || best.code || best.id} (${Math.round(bestD)}m)`);
+    }
+  }, [form.latitude, form.longitude, boxes, form.distribution_box_id]);
 
   // First-invoice preview (proration + tax), debounced.
   useEffect(() => {
@@ -1392,6 +1427,7 @@ export function SubscriberFormWizard({
           </div>
         </div>
       </div>
+      <ConfirmDialog open={confirmDiscard} title="Discard unsaved changes?" message="Discard unsaved subscriber changes?" tone="danger" confirmLabel="Discard" onConfirm={() => { setConfirmDiscard(false); onCancel(); }} onCancel={() => setConfirmDiscard(false)} />
     </div>
   );
 }

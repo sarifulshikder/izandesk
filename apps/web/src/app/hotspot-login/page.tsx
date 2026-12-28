@@ -40,6 +40,8 @@ export default function HotspotLoginPage() {
   const [code, setCode] = useState('');
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
+  const [remember, setRemember] = useState(true);
+  const [lang, setLang] = useState<'en'|'bn'>('en');
   const [mac, setMac] = useState('');
   const [loginUrl, setLoginUrl] = useState('');
   const [dst, setDst] = useState('');
@@ -72,6 +74,14 @@ export default function HotspotLoginPage() {
     // Deep-link into a tab (e.g. the status page's Renew button uses ?tab=buy).
     const tabParam = String(q.get('tab') || '').trim().toLowerCase();
     if (tabParam === 'buy' || tabParam === 'mobile') setMode(tabParam);
+    try {
+      const savedCode = localStorage.getItem('iz_hotspot_voucher') || '';
+      const savedPhone = localStorage.getItem('iz_hotspot_phone') || '';
+      if (savedCode) setCode(savedCode);
+      if (savedPhone) { setPhone(savedPhone); setPayerPhone(savedPhone); }
+      const savedLang = localStorage.getItem('iz_hotspot_lang');
+      if (savedLang === 'bn' || savedLang === 'en') setLang(savedLang);
+    } catch {}
     const failed = ['failed', 'cancelled', 'cancel', 'error'].includes(bkashStatus);
     if (purchaseRef && failed) {
       // The gateway bounced us back with a non-success status: the payment did
@@ -300,6 +310,7 @@ export default function HotspotLoginPage() {
     e.preventDefault();
     setError(null); setDone(null);
     if (!mac) { setError('This page must be opened from the Wi-Fi captive portal (no device MAC detected). Please reconnect to the hotspot and try again.'); return; }
+    if (remember) { try { localStorage.setItem('iz_hotspot_voucher', code.trim()); localStorage.setItem('iz_hotspot_phone', phone.trim()); localStorage.setItem('iz_hotspot_lang', lang); } catch {} }
     setBusy(true);
     try {
       const body = mode === 'voucher'
@@ -407,7 +418,7 @@ export default function HotspotLoginPage() {
                   {packagesLoaded && packages.map((p) => (
                     <div key={p.id} className="flex items-center justify-between gap-3 rounded-xl border p-3">
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold truncate">{p.name}</div>
+                        <div className="flex items-center gap-2"><div className="text-sm font-semibold truncate">{p.name}</div>{packages.length > 1 && p.id === packages[Math.min(1, packages.length-1)]?.id && <span className="badge badge-warning text-[9px]">Popular</span>}</div>
                         <div className="text-xs text-muted-foreground">{p.validity}{p.description ? ` · ${p.description}` : ''}</div>
                       </div>
                       <button type="button" disabled={!!buying || !!payWait} className="btn btn-primary btn-sm shrink-0" onClick={() => void buy(p)}>
@@ -447,16 +458,24 @@ export default function HotspotLoginPage() {
                 </>
               )}
 
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input type="checkbox" checked={remember} onChange={(e)=>setRemember(e.target.checked)} />
+                {lang==='bn' ? 'ভাউচার/ফোন মনে রাখুন' : 'Remember voucher/phone'}
+              </label>
+
               <button type="submit" disabled={busy} className="btn btn-primary w-full">
                 {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Signing in…</> : <><Wifi className="w-4 h-4" /> Connect</>}
               </button>
             </form>
           )}
 
-          <div className="text-[11px] text-muted-foreground space-y-1 pt-1">
-            {mac ? <div>Device detected: <span className="font-mono">{mac}</span></div>
-                 : <div className="text-warning">Open this page from the Wi-Fi login popup to connect automatically.</div>}
-            {supportPhone && <div>Need help? Call <a href={`tel:${supportPhone}`} className="text-primary hover:underline">{supportPhone}</a></div>}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1">
+            <div className="space-y-1">
+              {mac ? <div>{lang==='bn' ? 'ডিভাইস সনাক্ত:' : 'Device detected:'} <span className="font-mono">{mac}</span></div>
+                   : <div className="text-warning">{lang==='bn' ? 'স্বয়ংক্রিয় সংযোগের জন্য Wi-Fi লগইন পপআপ থেকে এই পেজ খুলুন।' : 'Open this page from the Wi-Fi login popup to connect automatically.'}</div>}
+              {supportPhone && <div>{lang==='bn' ? 'সাহায্য দরকার?' : 'Need help?'} <a href={`tel:${supportPhone}`} className="text-primary hover:underline">{supportPhone}</a></div>}
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={()=>{ const next = lang==='en'?'bn':'en'; setLang(next); try{localStorage.setItem('iz_hotspot_lang',next);}catch{} }}>{lang==='en'?'বাংলা':'EN'}</button>
           </div>
         </div>
       </div>

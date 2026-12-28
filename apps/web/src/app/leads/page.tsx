@@ -51,6 +51,8 @@ export default function LeadsPage() {
   const [step, setStep] = useState(1);
   const [, setGeoLoading] = useState(false);
   const [geoMsg, setGeoMsg] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadRefs = useCallback(async () => {
     if (!token) return;
@@ -104,6 +106,30 @@ export default function LeadsPage() {
     setDetail(d);
   };
 
+  const moveLead = async (id: string, nextStatus: string) => {
+    if (!token) return;
+    setBusyId(id);
+    try {
+      await apiFetch(`/api/leads/${id}`, { method: 'PUT', body: JSON.stringify({ status: nextStatus }) }, token);
+      await load();
+      if (detail?.lead?.id === id || detail?.id === id) await openDetail(id);
+    } catch (e: any) { setError(e.message); }
+    finally { setBusyId(null); }
+  };
+
+  const convertLead = async (row: any) => {
+    if (!token) return;
+    setBusyId(row.id);
+    try {
+      const r = await apiFetch<any>(`/api/leads/${row.id}/convert`, { method: 'POST', body: JSON.stringify({ create_installation_order: true, send_welcome_sms: !!row.phone }) }, token);
+      await load();
+      await openDetail(row.id);
+      setError(null);
+      setGeoMsg(`Converted to subscriber ${r?.subscriber?.client_code || ''}${r?.installation_order?.order_no ? ` · Install order ${r.installation_order.order_no}` : ''}`);
+    } catch (e: any) { setError(e.message); }
+    finally { setBusyId(null); }
+  };
+
   const validateStep = () => {
     if (step === 1 && !String(form.full_name || '').trim()) { setError('Full name is required'); return false; }
     setError(null); return true;
@@ -126,20 +152,13 @@ export default function LeadsPage() {
     } catch (e: any) { setError(e.message); }
   };
 
-  const convertLead = async (id: string) => {
-    if (!token || !confirm('Convert this lead to a subscriber?')) return;
-    try {
-      await apiFetch(`/api/leads/${id}/convert`, { method: 'POST', body: JSON.stringify({}) }, token);
-      await load();
-      if (detail?.id === id) setDetail(null);
-    } catch (e: any) { setError(e.message); }
-  };
-
   const remove = async (id: string) => {
-    if (!token || !confirm('Delete this lead?')) return;
-    await apiFetch(`/api/leads/${id}`, { method: 'DELETE' }, token);
-    if (detail?.id === id) setDetail(null);
-    await load();
+    if (!token) return;
+    try {
+      await apiFetch(`/api/leads/${id}`, { method: 'DELETE' }, token);
+      if (detail?.id === id) setDetail(null);
+      await load();
+    } catch (e: any) { setError(e.message); }
   };
 
   const applyReverseGeocode = (addr: any, display?: string) => {
@@ -253,10 +272,55 @@ export default function LeadsPage() {
           <option value="">All Sources</option>
           {LEAD_SOURCES.map(s=><option key={s} value={s}>{s}</option>)}
         </select>
+        <span className="toolbar-divider"/>
+        <div className="flex items-center gap-1">
+          <button type="button" className={`btn btn-sm ${viewMode==='table' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewMode('table')}>Table</button>
+          <button type="button" className={`btn btn-sm ${viewMode==='kanban' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewMode('kanban')}>Kanban</button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
+          {viewMode === 'kanban' ? (
+            <div className="p-3 overflow-auto">
+              <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-2 min-w-[900px]">
+                {LEAD_STATUSES.map((st) => {
+                  const items = rows.filter((r: any) => String(r.status || 'NEW').toUpperCase() === st);
+                  return (
+                    <div key={st} className="rounded-xl border border-border bg-muted/20 min-h-[220px]">
+                      <div className="px-2.5 py-2 border-b border-border flex items-center justify-between">
+                        <span className="text-[11px] font-bold">{st}</span>
+                        <span className="badge badge-secondary">{items.length}</span>
+                      </div>
+                      <div className="p-2 space-y-2">
+                        {items.map((r: any) => (
+                          <div key={r.id} className="rounded-lg border border-border bg-card p-2.5 shadow-xs">
+                            <button type="button" className="text-left w-full" onClick={() => void openDetail(r.id)}>
+                              <div className="text-[12px] font-semibold truncate">{r.full_name}</div>
+                              <div className="text-[10px] text-muted-foreground truncate">{r.phone || r.email || '—'}</div>
+                              <div className="text-[10px] text-muted-foreground mt-1 truncate">{r.interested_package || r.source || '—'}</div>
+                            </button>
+                            <div className="flex flex-wrap gap-1 mt-2">
+                              {st !== 'WON' && st !== 'LOST' && (
+                                <button type="button" className="btn btn-ghost btn-sm !h-6 !px-1.5 !text-[10px]" disabled={busyId===r.id} onClick={() => void moveLead(r.id, LEAD_STATUSES[Math.min(LEAD_STATUSES.indexOf(st)+1, LEAD_STATUSES.length-1)] || 'CONTACTED')}>Advance</button>
+                              )}
+                              {st === 'WON' && !r.converted_subscriber_id && (
+                                <button type="button" className="btn btn-primary btn-sm !h-6 !px-1.5 !text-[10px]" disabled={busyId===r.id} onClick={() => void convertLead(r)}>Convert</button>
+                              )}
+                              {st !== 'LOST' && st !== 'WON' && (
+                                <button type="button" className="btn btn-ghost btn-sm !h-6 !px-1.5 !text-[10px] text-danger" disabled={busyId===r.id} onClick={() => void moveLead(r.id, 'LOST')}>Lost</button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {items.length === 0 && <div className="text-[10px] text-muted-foreground px-1 py-3 text-center">No leads</div>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
           <div className="table-wrap overflow-auto">
             <table className="table table-hover min-w-[720px]">
               <thead className="sticky top-0 z-10">
@@ -296,8 +360,8 @@ export default function LeadsPage() {
                       </div>
                     </td>
                     <td className="px-2 py-1.5 text-right" onClick={e=>e.stopPropagation()}>
-                      {r.status !== 'WON' && r.status !== 'LOST' && (
-                        <button onClick={()=>convertLead(r.id)} className="btn btn-ghost btn-icon btn-sm text-success" title="Convert to Subscriber"><ArrowRight className="w-4 h-4"/></button>
+                       {r.status !== 'WON' && r.status !== 'LOST' && !r.converted_subscriber_id && (
+                        <button onClick={()=>void convertLead(r)} className="btn btn-ghost btn-icon btn-sm text-success" title="Convert to Subscriber" disabled={busyId===r.id}><ArrowRight className="w-4 h-4"/></button>
                       )}
                       <button onClick={()=>openEdit(r)} className="btn btn-ghost btn-icon btn-sm"><Pencil className="w-4 h-4"/></button>
                       <button onClick={()=>remove(r.id)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button>
@@ -307,6 +371,7 @@ export default function LeadsPage() {
               </tbody>
             </table>
           </div>
+          )}
         </div>
 
         <div className="card p-4 space-y-4">

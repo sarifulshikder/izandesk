@@ -691,7 +691,7 @@ router.get('/renewals', asyncHandler(async (req, res) => {
   if (scoped) where.push(scoped);
   params.push(limit);
   const rows = (await pool.query(`
-    SELECT s.id, s.full_name, s.client_code, s.username, s.package_name,
+    SELECT s.id, s.full_name, s.client_code, s.username, s.phone, s.package_name,
       s.monthly_bill, s.current_due, s.expiry_date, s.status,
       (s.expiry_date - $1::date)::int AS days_left, COUNT(*) OVER()::int AS total_matching
     FROM subscribers s

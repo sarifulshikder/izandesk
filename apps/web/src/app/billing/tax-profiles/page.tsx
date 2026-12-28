@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Percent, Plus, RefreshCw, Save, Trash2, Star } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 type TaxProfile = {
   id: string; name: string; rate: number; description?: string | null;
@@ -26,13 +27,19 @@ export default function TaxProfilesPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [draft, setDraft] = useState<any>(emptyDraft);
   const [editing, setEditing] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TaxProfile | null>(null);
+  const [metrics, setMetrics] = useState<any>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
     setLoading(true); setError(null);
     try {
-      const r = await apiFetch<any>('/api/billing/tax-profiles', {}, token);
+      const [r, m] = await Promise.all([
+        apiFetch<any>('/api/billing/tax-profiles', {}, token),
+        apiFetch<any>('/api/billing/metrics', {}, token).catch(() => null),
+      ]);
       setRows(r.data || []);
+      setMetrics(m?.metrics || null);
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
   }, [token]);
   useEffect(() => { load(); }, [load]);
@@ -65,7 +72,6 @@ export default function TaxProfilesPage() {
 
   const remove = async (row: TaxProfile) => {
     if (!token) return;
-    if (!window.confirm(`Delete tax profile "${row.name}"? Subscribers using it fall back to their tax percentage.`)) return;
     setBusy('del-' + row.id); setError(null); setMsg(null);
     try {
       await apiFetch<any>(`/api/billing/tax-profiles/${row.id}`, { method: 'DELETE' }, token);
@@ -118,14 +124,29 @@ export default function TaxProfilesPage() {
             </button>
           </div>
         </div>
+        {(() => {
+          const rate = Number(draft.rate || 0);
+          const active = Number(metrics?.active_subscribers || 0);
+          const avgBill = active > 0 ? Number(metrics?.monthly_billed || 0) / active : 0;
+          const est = Math.round(avgBill * active * (rate / 100));
+          return (
+            <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+              <span className="font-semibold text-foreground">Estimated monthly VAT impact:</span> ৳{est.toLocaleString()} <span className="opacity-80">(rate {rate || 0}% × avg bill ৳{avgBill.toFixed(0)} × {active} active subscribers)</span>
+            </div>
+          );
+        })()}
       </div>
 
       <div className="card overflow-hidden">
         <div className="table-wrap overflow-auto">
           <table className="table table-hover text-sm w-full min-w-[720px]">
-            <thead><tr><th>Name</th><th>Rate</th><th>Description</th><th>Subscribers</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Name</th><th>Rate</th><th>Description</th><th>Subscribers</th><th>Est. monthly VAT</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
-              {rows.map(row => (
+              {rows.map(row => {
+                const active = Number(metrics?.active_subscribers || 0);
+                const avgBill = active > 0 ? Number(metrics?.monthly_billed || 0) / active : 0;
+                const est = Math.round(Number(row.subscriber_count || 0) * avgBill * (Number(row.rate || 0) / 100));
+                return (
                 <tr key={row.id}>
                   <td className="font-medium">
                     {row.name} {row.is_default && <span className="badge badge-info ml-1"><Star className="w-3 h-3 inline" /> default</span>}
@@ -133,20 +154,23 @@ export default function TaxProfilesPage() {
                   <td className="tabular-nums">{Number(row.rate).toFixed(2)}%</td>
                   <td className="text-muted-foreground">{row.description || '-'}</td>
                   <td className="tabular-nums">{row.subscriber_count ?? 0}</td>
+                  <td className="tabular-nums">৳{est.toLocaleString()}</td>
                   <td>{row.is_active === false ? <span className="badge badge-secondary">Inactive</span> : <span className="badge badge-success">Active</span>}</td>
                   <td>
                     <div className="flex gap-2">
                       <button onClick={() => edit(row)} className="btn btn-outline btn-sm">Edit</button>
-                      <button onClick={() => remove(row)} disabled={busy === 'del-' + row.id} className="btn btn-outline btn-sm text-danger" aria-label={`Delete ${row.name}`} title="Delete tax profile"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => setDeleteTarget(row)} disabled={busy === 'del-' + row.id} className="btn btn-outline btn-sm text-danger" aria-label={`Delete ${row.name}`} title="Delete tax profile"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </td>
                 </tr>
-              ))}
-              {!rows.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-10">{loading ? 'Loading tax profiles…' : 'No tax profiles yet. Create one above.'}</td></tr>}
+                );
+              })}
+              {!rows.length && <tr><td colSpan={7} className="text-center text-muted-foreground py-10">{loading ? 'Loading tax profiles…' : 'No tax profiles yet. Create one above.'}</td></tr>}
             </tbody>
           </table>
         </div>
       </div>
+      <ConfirmDialog open={!!deleteTarget} title="Delete tax profile?" message={deleteTarget ? `Delete tax profile "${deleteTarget.name}"? Subscribers using it fall back to their tax percentage.` : ''} tone="danger" confirmLabel="Delete" onConfirm={() => { const t = deleteTarget; setDeleteTarget(null); if (t) void remove(t); }} onCancel={() => setDeleteTarget(null)} />
     </div>
   );
 }

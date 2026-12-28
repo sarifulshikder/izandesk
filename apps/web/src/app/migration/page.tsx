@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { AlertTriangle, ArrowRight, Database, FileSpreadsheet, Play, RefreshCw, RotateCcw, Upload, XCircle } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 type AnyObj = Record<string, any>;
 
@@ -34,6 +35,7 @@ export default function MigrationPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
 
   const loadRefs = useCallback(async () => {
     if (!token) return;
@@ -85,25 +87,29 @@ export default function MigrationPage() {
   };
 
   const commit = async (id: string) => {
-    if (!token || !window.confirm('Commit this batch? Subscribers will be created/updated.')) return;
-    setBusy('commit-' + id); setError(null); setMsg(null);
-    try {
-      const r = await apiFetch<any>(`/api/migration/batches/${id}/commit`, { method: 'POST', body: JSON.stringify({}) }, token);
-      setMsg(`Commit ${r.status}: ${r.created} created, ${r.updated} updated, ${r.failed} failed.`);
-      await loadBatches();
-      await openBatch(id);
-    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+    if (!token) return;
+    setConfirmAction({ title:'Commit migration batch?', message:'Commit this batch? Subscribers will be created/updated.', onConfirm: () => { void (async () => {
+      setBusy('commit-' + id); setError(null); setMsg(null);
+      try {
+        const r = await apiFetch<any>(`/api/migration/batches/${id}/commit`, { method: 'POST', body: JSON.stringify({}) }, token);
+        setMsg(`Commit ${r.status}: ${r.created} created, ${r.updated} updated, ${r.failed} failed.`);
+        await loadBatches();
+        await openBatch(id);
+      } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+    })(); } });
   };
 
   const rollback = async (id: string) => {
-    if (!token || !window.confirm('Roll back subscribers created by this batch? Rows with invoices/payments/etc. are kept.')) return;
-    setBusy('rollback-' + id); setError(null); setMsg(null);
-    try {
-      const r = await apiFetch<any>(`/api/migration/batches/${id}/rollback`, { method: 'POST', body: JSON.stringify({}) }, token);
-      setMsg(`Rollback ${r.status}: ${r.deleted} deleted, ${r.skipped} kept (dependent records).`);
-      await loadBatches();
-      await openBatch(id);
-    } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+    if (!token) return;
+    setConfirmAction({ title:'Rollback migration batch?', message:'Roll back subscribers created by this batch? Rows with invoices/payments/etc. are kept.', onConfirm: () => { void (async () => {
+      setBusy('rollback-' + id); setError(null); setMsg(null);
+      try {
+        const r = await apiFetch<any>(`/api/migration/batches/${id}/rollback`, { method: 'POST', body: JSON.stringify({}) }, token);
+        setMsg(`Rollback ${r.status}: ${r.deleted} deleted, ${r.skipped} kept (dependent records).`);
+        await loadBatches();
+        await openBatch(id);
+      } catch (e: any) { setError(e.message); } finally { setBusy(null); }
+    })(); } });
   };
 
   const summary = preview?.summary || {};
@@ -121,6 +127,22 @@ export default function MigrationPage() {
         </div>
         <div className="page-actions">
           <button onClick={loadBatches} className="btn btn-outline"><RefreshCw className="w-4 h-4" />Refresh batches</button>
+        </div>
+      </div>
+
+      <div className="card p-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+          {[
+            { n: 1, label: 'Upload file', ok: !!file || !!detected },
+            { n: 2, label: 'Map & defaults', ok: !!detected || !!preview },
+            { n: 3, label: 'Dry-run validation', ok: !!preview },
+            { n: 4, label: 'Commit / Rollback', ok: ['COMMITTED','ROLLED_BACK','PARTIAL'].includes(String(preview?.batch?.status || '').toUpperCase()) },
+          ].map((st) => (
+            <div key={st.n} className={`rounded-lg border p-2 ${st.ok ? 'border-success/40 bg-success/5' : 'border-border bg-muted/20'}`}>
+              <div className="font-semibold">Step {st.n}</div>
+              <div className="text-muted-foreground">{st.label}</div>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -257,6 +279,7 @@ export default function MigrationPage() {
           </table>
         </div>
       </div>
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

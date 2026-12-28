@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, getApiBaseUrl } from '@/lib/api';
+import { LanguageToggle } from '@/components/layout/language-toggle';
 import {
   LogIn, User, Lock, Moon, Sun, ShieldCheck, Activity, RadioTower,
   ArrowUpRight, CheckCircle2, Network, Eye, EyeOff, Users, UserCog, Signal,
@@ -24,9 +25,32 @@ export function LoginScreen() {
   const [showCustomerPassword, setShowCustomerPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [apiStatus, setApiStatus] = useState<'checking' | 'ok' | 'down'>('checking');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  React.useEffect(() => {
+    let alive = true;
+    const check = async () => {
+      try {
+        const r = await fetch(`${getApiBaseUrl()}/api/health`, { cache: 'no-store' });
+        if (!alive) return;
+        setApiStatus(r.ok ? 'ok' : 'down');
+      } catch {
+        if (alive) setApiStatus('down');
+      }
+    };
+    void check();
+    const t = setInterval(check, 30000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
 
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!email.trim()) errs.email = 'Email or username is required';
+    if (!password) errs.password = 'Password is required';
+    setFieldErrors(errs);
+    if (Object.keys(errs).length) return;
     setSubmitting(true);
     setLocalError(null);
     try {
@@ -53,6 +77,11 @@ export function LoginScreen() {
 
   const submitCustomer = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!customerId.trim()) errs.customerId = 'Client code, username, or phone is required';
+    if (!customerPassword) errs.customerPassword = 'Password is required';
+    setFieldErrors(errs);
+    if (Object.keys(errs).length) return;
     setSubmitting(true);
     setLocalError(null);
     try {
@@ -94,7 +123,15 @@ export function LoginScreen() {
           </span>
         </div>
 
-        <div className="max-w-xl py-8">
+        <div className="max-w-xl py-8 relative">
+          <div className="pointer-events-none absolute -right-6 top-8 hidden lg:block" aria-hidden="true">
+            <div className="relative w-40 h-40">
+              <span className="absolute inset-0 rounded-full border border-[var(--auth-accent)]/15 animate-ping" style={{ animationDuration: '3s' }} />
+              <span className="absolute inset-4 rounded-full border border-[var(--auth-accent)]/20 animate-ping" style={{ animationDuration: '2.4s' }} />
+              <span className="absolute inset-8 rounded-full border border-[var(--auth-accent)]/25" />
+              <span className="absolute inset-[4.2rem] rounded-full bg-[var(--auth-accent)]/15 border border-[var(--auth-accent)]/30" />
+            </div>
+          </div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--auth-border)] bg-[var(--auth-chip-bg)] font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-[var(--auth-accent)] mb-5">
             <Signal className="w-3 h-3" /> Precision telecom operations
           </div>
@@ -139,15 +176,22 @@ export function LoginScreen() {
       </aside>
 
       <main className="auth-form-side relative">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="topbar-icon-btn border border-border bg-card absolute top-4 right-4 shadow-xs"
-          title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-          aria-label="Toggle theme"
-        >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-warning" /> : <Moon className="w-3.5 h-3.5" />}
-        </button>
+        <div className="absolute top-4 right-4 flex items-center gap-2">
+          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-mono ${apiStatus === 'ok' ? 'border-emerald-500/30 text-emerald-600 bg-emerald-500/5' : apiStatus === 'down' ? 'border-red-500/30 text-red-500 bg-red-500/5' : 'border-border text-muted-foreground bg-card'}`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${apiStatus === 'ok' ? 'bg-emerald-500 animate-pulse' : apiStatus === 'down' ? 'bg-red-500' : 'bg-muted-foreground/50'}`} />
+            {apiStatus === 'ok' ? 'API online' : apiStatus === 'down' ? 'API offline' : 'Checking API'}
+          </span>
+          <LanguageToggle />
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="topbar-icon-btn border border-border bg-card shadow-xs"
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            aria-label="Toggle theme"
+          >
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-warning" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+        </div>
 
         <div className="w-full max-w-[416px]">
           <div className="flex lg:hidden items-center justify-center gap-2.5 mb-5">
@@ -202,14 +246,16 @@ export function LoginScreen() {
                     <input
                       id="customer-id"
                       value={customerId}
-                      onChange={(e) => setCustomerId(e.target.value)}
+                      onChange={(e) => { setCustomerId(e.target.value); if (fieldErrors.customerId) setFieldErrors((p) => ({ ...p, customerId: '' })); }}
                       type="text"
                       autoComplete="username"
-                      className="form-control !h-[38px]"
+                      className={`form-control !h-[38px] ${fieldErrors.customerId ? '!border-danger focus:!ring-danger/20' : ''}`}
                       placeholder="IZN-00142 or 017..."
+                      aria-invalid={!!fieldErrors.customerId}
                       required
                     />
                   </div>
+                  {fieldErrors.customerId && <div className="text-[11px] text-danger mt-1">{fieldErrors.customerId}</div>}
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
@@ -221,11 +267,12 @@ export function LoginScreen() {
                     <input
                       id="customer-password"
                       value={customerPassword}
-                      onChange={(e) => setCustomerPassword(e.target.value)}
+                      onChange={(e) => { setCustomerPassword(e.target.value); if (fieldErrors.customerPassword) setFieldErrors((p) => ({ ...p, customerPassword: '' })); }}
                       type={showCustomerPassword ? 'text' : 'password'}
                       autoComplete="current-password"
-                      className="form-control !h-[38px] !pr-9"
+                      className={`form-control !h-[38px] !pr-9 ${fieldErrors.customerPassword ? '!border-danger focus:!ring-danger/20' : ''}`}
                       placeholder="Your portal password"
+                      aria-invalid={!!fieldErrors.customerPassword}
                       required
                     />
                     <button
@@ -238,6 +285,7 @@ export function LoginScreen() {
                       {showCustomerPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   </div>
+                  {fieldErrors.customerPassword && <div className="text-[11px] text-danger mt-1">{fieldErrors.customerPassword}</div>}
                 </div>
                 {localError && <div className="alert alert-danger">{localError}</div>}
                 <button disabled={submitting || loading} type="submit" className="btn btn-primary w-full !h-[38px]">
@@ -276,8 +324,9 @@ export function LoginScreen() {
                   <label className="form-label" htmlFor="login-username">Username or email</label>
                   <div className="input-icon">
                     <User />
-                    <input id="login-username" value={email} onChange={(e) => setEmail(e.target.value)} type="text" autoComplete="username" className="form-control !h-[38px]" placeholder="you@company.com" required />
+                    <input id="login-username" value={email} onChange={(e) => { setEmail(e.target.value); if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: '' })); }} type="text" autoComplete="username" className={`form-control !h-[38px] ${fieldErrors.email ? '!border-danger focus:!ring-danger/20' : ''}`} placeholder="you@company.com" aria-invalid={!!fieldErrors.email} required />
                   </div>
+                  {fieldErrors.email && <div className="text-[11px] text-danger mt-1">{fieldErrors.email}</div>}
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
@@ -286,11 +335,12 @@ export function LoginScreen() {
                   </div>
                   <div className="input-icon">
                     <Lock />
-                    <input id="login-password" value={password} onChange={(e) => setPassword(e.target.value)} type={showPassword ? 'text' : 'password'} autoComplete="current-password" className="form-control !h-[38px] !pr-9" placeholder="Your password" required />
+                    <input id="login-password" value={password} onChange={(e) => { setPassword(e.target.value); if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: '' })); }} type={showPassword ? 'text' : 'password'} autoComplete="current-password" className={`form-control !h-[38px] !pr-9 ${fieldErrors.password ? '!border-danger focus:!ring-danger/20' : ''}`} placeholder="Your password" aria-invalid={!!fieldErrors.password} required />
                     <button type="button" onClick={() => setShowPassword((v) => !v)} className="input-icon-btn" aria-label={showPassword ? 'Hide password' : 'Show password'} title={showPassword ? 'Hide password' : 'Show password'}>
                       {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   </div>
+                  {fieldErrors.password && <div className="text-[11px] text-danger mt-1">{fieldErrors.password}</div>}
                 </div>
                 <label className="form-check cursor-pointer select-none">
                   <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />

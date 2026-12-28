@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, ShieldCheck, Unplug, Zap, Send, UserCheck, KeyRound, Server, Trash2, Play, Search, AlertTriangle } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { RouterStatusBadge } from '@/components/routers/friendly';
 
 function nasStateBadge(state: string) {
@@ -45,6 +46,7 @@ export default function RadiusPage() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
 
   const [userSearch, setUserSearch] = useState('');
   const [userStatusFilter, setUserStatusFilter] = useState('ALL');
@@ -130,18 +132,20 @@ export default function RadiusPage() {
     }
   };
 
-  const deleteNas = async (n: any) => {
-    if (!token || busyKey || !confirm(`Delete NAS entry "${n.nasname}" from FreeRADIUS nas table?`)) return;
-    setBusyKey(`del-nas-${n.id}`); setMsg(null); setError(null);
-    try {
-      await apiFetch(`/api/radius/nas/${n.id}`, { method: 'DELETE' }, token);
-      setMsg(`Deleted NAS entry ${n.nasname}.`);
-      await load();
-    } catch (e: any) {
-      setError(e?.message || 'Failed to delete NAS entry');
-    } finally {
-      setBusyKey(null);
-    }
+  const deleteNas = (n: any) => {
+    if (!token || busyKey) return;
+    setConfirmAction({ title:'Delete RADIUS NAS?', message:`Delete NAS entry "${n.nasname}" from FreeRADIUS nas table?`, onConfirm: () => { void (async () => {
+      setBusyKey(`del-nas-${n.id}`); setMsg(null); setError(null);
+      try {
+        await apiFetch(`/api/radius/nas/${n.id}`, { method: 'DELETE' }, token);
+        setMsg(`Deleted NAS entry ${n.nasname}.`);
+        await load();
+      } catch (e: any) {
+        setError(e?.message || 'Failed to delete NAS entry');
+      } finally {
+        setBusyKey(null);
+      }
+    })(); } });
   };
 
   const sendCoa = async () => {
@@ -425,6 +429,7 @@ export default function RadiusPage() {
           </table>
         </div>
       </div>
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

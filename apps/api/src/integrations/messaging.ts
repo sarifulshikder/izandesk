@@ -321,20 +321,43 @@ export async function runMessagingSchedulerSweep() {
     }
   } catch {}
 
-  // Due reminders: notify subscribers with invoices due within warning window (once per invoice/channel type per day, best-effort)
+  // Due/expiry reminders: multi-stage dunning (configurable via automation rule), quiet hours respected.
   try {
-    const policy = (await pool.query('SELECT * FROM billing_policies ORDER BY is_default DESC, created_at ASC LIMIT 1')).rows[0];
-    const warnDays = Number(policy?.warning_days ?? 3);
-    const rows = (await pool.query(`
-      SELECT i.id as invoice_id, i.invoice_number, i.due_amount::float as due_amount, i.due_date, s.id as subscriber_id, s.full_name, s.phone
-      FROM invoices i JOIN subscribers s ON s.id=i.subscriber_id
-      WHERE i.status IN ('UNPAID','PARTIAL','OVERDUE') AND i.due_amount > 0 AND s.phone IS NOT NULL AND s.phone <> ''
-        AND i.due_date <= (CURRENT_DATE + ($1::int * INTERVAL '1 day'))
-      ORDER BY i.due_date ASC LIMIT 100`, [warnDays])).rows;
-    for (const r of rows) {
-      const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE related_type='INVOICE_DUE_REMINDER' AND related_id=$1 AND status='SENT' AND created_at::date=CURRENT_DATE LIMIT 1`, [String(r.invoice_id)])).rows[0];
-      if (sent) continue;
-      await dispatchMessage({ channel_type: 'SMS', template_name: 'invoice_due_reminder_sms', to: r.phone, variables: { name: r.full_name, invoice_no: r.invoice_number, invoice_number: r.invoice_number, amount: r.due_amount, due: r.due_amount, due_date: r.due_date, brand: 'IzanDesk' }, related_type: 'INVOICE_DUE_REMINDER', related_id: String(r.invoice_id), requireEnabled: false }).catch(()=>{});
+    const { getAutomationRule } = await import('./automation-rules');
+    const rule = await getAutomationRule('dunning_multi_stage_reminders').catch(() => null);
+    if (rule?.enabled === false) {
+      // disabled
+    } else {
+      const cfg = (rule?.config || {}) as any;
+      const stages: number[] = Array.isArray(cfg.stages) && cfg.stages.length ? cfg.stages.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n)) : [-3, 0, 1, 3, 7];
+      const quietStart = Number.isFinite(Number(cfg.quiet_start_hour)) ? Number(cfg.quiet_start_hour) : 9;
+      const quietEnd = Number.isFinite(Number(cfg.quiet_end_hour)) ? Number(cfg.quiet_end_hour) : 21;
+      const tzRow = await pool.query("SELECT value FROM settings WHERE key='general.timezone'").catch(() => ({ rows: [] as any[] }));
+      const tz = (tzRow.rows[0] as any)?.value || 'Asia/Dhaka';
+      const hourStr = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', hour12: false }).format(new Date());
+      const hour = Number(hourStr);
+      const inWindow = hour >= quietStart && hour < quietEnd;
+      // Allow send in business window; also allow when rule is absent (legacy/default behavior/tests).
+      if (inWindow || !rule) {
+        const policy = (await pool.query('SELECT * FROM billing_policies ORDER BY is_default DESC, created_at ASC LIMIT 1')).rows[0];
+        const warnDays = Number(policy?.warning_days ?? 3);
+        const rows = (await pool.query(`
+          SELECT i.id as invoice_id, i.invoice_number, i.due_amount::float as due_amount, i.due_date, s.id as subscriber_id, s.full_name, s.phone,
+                 (CURRENT_DATE - i.due_date::date)::int AS days_past_due
+          FROM invoices i JOIN subscribers s ON s.id=i.subscriber_id
+          WHERE i.status IN ('UNPAID','PARTIAL','OVERDUE') AND i.due_amount > 0 AND s.phone IS NOT NULL AND s.phone <> ''
+            AND i.due_date <= (CURRENT_DATE + ($1::int * INTERVAL '1 day'))
+          ORDER BY i.due_date ASC LIMIT 200`, [warnDays])).rows;
+        for (const r of rows) {
+          const daysPastDue = Number(r.days_past_due || 0);
+          const stage = stages.includes(daysPastDue) ? daysPastDue : 0;
+          if (rule && !stages.includes(daysPastDue)) continue;
+          const stageKey = stage === 0 ? 'INVOICE_DUE_REMINDER' : `INVOICE_DUE_REMINDER_S${stage}`;
+          const sent = (await pool.query(`SELECT 1 FROM message_logs WHERE related_type='${stageKey}' AND related_id=$1 AND status='SENT' LIMIT 1`, [String(r.invoice_id)])).rows[0];
+          if (sent) continue;
+          await dispatchMessage({ channel_type: 'SMS', template_name: 'invoice_due_reminder_sms', to: r.phone, variables: { name: r.full_name, invoice_no: r.invoice_number, invoice_number: r.invoice_number, amount: r.due_amount, due: r.due_amount, due_date: r.due_date, brand: 'IzanDesk', stage_days: String(stage) }, related_type: stageKey, related_id: String(r.invoice_id), requireEnabled: false }).catch(()=>{});
+        }
+      }
     }
   } catch {}
 

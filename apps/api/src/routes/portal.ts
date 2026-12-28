@@ -22,6 +22,7 @@ import { confirmSandboxCheckout, createCheckoutForSubscriber, describePortalStat
 import { getJwtSecret } from '../security/token-secret';
 import { createRateLimiter } from '../security/rate-limit';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
+import { createPasswordResetOtp, dispatchPortalResetOtp, verifyPasswordResetOtp } from '../integrations/password-reset';
 
 const router: Router = Router();
 // Subscription state, payments and measured rates must never be replayed by
@@ -241,6 +242,59 @@ router.post('/logout', portalAuth, asyncHandler(async (req, res) => {
   await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE id=$1 AND subscriber_id=$2', [(req as any).portal.jti, (req as any).portal.sub]);
   await auditLog({ actor_id: (req as any).portal.sub, actor_role: 'PORTAL_SUBSCRIBER', action: 'PORTAL_LOGOUT', entity_type: 'subscriber', entity_id: (req as any).portal.sub, ip_address: req.ip });
   res.json({ ok: true });
+}));
+
+router.post('/forgot-password', asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const identifier = String(b.client_code || b.username || b.phone || b.email || '').trim();
+  // Always generic response to prevent enumeration.
+  const generic = { ok: true, message: 'If the account exists, a reset code has been sent.' };
+  if (!identifier) return res.json(generic);
+  const ip = String(req.ip || 'unknown');
+  const limit = await portalLoginIpLimiter.checkDistributed(`forgot:${crypto.createHash('sha256').update(ip + ':' + identifier.toLowerCase()).digest('hex').slice(0, 32)}`);
+  if (!limit.allowed) return res.json(generic);
+  try {
+    const r = await pool.query(
+      `SELECT id, client_code, full_name, username, phone, email, status
+       FROM subscribers
+       WHERE (lower(client_code)=lower($1) OR lower(username)=lower($1) OR phone=$1 OR lower(email)=lower($1))
+       LIMIT 1`,
+      [identifier]
+    );
+    const s = r.rows[0];
+    if (s && String(s.status || '').toUpperCase() !== 'TERMINATED') {
+      const { otp } = await createPasswordResetOtp({ channel: 'portal', targetId: String(s.id), identifier, requestedIp: ip });
+      await dispatchPortalResetOtp(s, otp);
+      await auditLog({ actor_id: s.id, actor_role: 'PORTAL_SUBSCRIBER', action: 'PORTAL_PASSWORD_RESET_REQUEST', entity_type: 'subscriber', entity_id: s.id, ip_address: req.ip, details: { via: s.phone ? 'sms_or_email' : (s.email ? 'email' : 'none') } });
+    }
+  } catch (e) {
+    // Never leak existence or internal errors.
+  }
+  res.json(generic);
+}));
+
+router.post('/reset-password', asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const identifier = String(b.client_code || b.username || b.phone || b.email || '').trim();
+  const otp = String(b.otp || b.code || '').trim();
+  const newPassword = String(b.new_password || b.password || '');
+  if (!identifier || !otp || !newPassword) return res.status(400).json({ message: 'identifier, otp, and new_password are required' });
+  const ip = String(req.ip || 'unknown');
+  const limit = await portalLoginLimiter.checkDistributed(`reset:${crypto.createHash('sha256').update(ip + ':' + identifier.toLowerCase()).digest('hex').slice(0, 32)}`);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(Math.max(1, limit.retryAfterSec)));
+    return res.status(429).json({ message: 'Too many attempts. Try again later.' });
+  }
+  const policyError = await validatePasswordPolicy(newPassword);
+  if (policyError) return res.status(400).json({ message: policyError });
+  const verified = await verifyPasswordResetOtp({ channel: 'portal', identifier, otp });
+  if (!verified.ok) return res.status(400).json({ message: 'Invalid or expired reset code.' });
+  const hashed = await hashPassword(newPassword);
+  const r = await pool.query(`UPDATE subscribers SET portal_password=$2, updated_at=now() WHERE id=$1 RETURNING id`, [verified.targetId, hashed]);
+  if (!r.rows[0]) return res.status(400).json({ message: 'Invalid or expired reset code.' });
+  await pool.query('UPDATE portal_sessions SET revoked_at=now() WHERE subscriber_id=$1 AND revoked_at IS NULL', [verified.targetId]).catch(() => {});
+  await auditLog({ actor_id: verified.targetId, actor_role: 'PORTAL_SUBSCRIBER', action: 'PORTAL_PASSWORD_RESET', entity_type: 'subscriber', entity_id: verified.targetId, ip_address: req.ip });
+  res.json({ ok: true, message: 'Password reset successful. Please sign in with your new password.' });
 }));
 
 router.get('/brand', asyncHandler(async (req, res) => {

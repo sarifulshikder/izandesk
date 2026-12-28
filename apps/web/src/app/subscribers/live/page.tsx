@@ -36,6 +36,9 @@ export default function LiveSubscribersPage() {
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('ONLINE');
+  const [routerFilter, setRouterFilter] = useState('');
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [throughputHist, setThroughputHist] = useState<Array<{ t: number; rx: number; tx: number }>>([]);
   const inFlight = useRef(false);
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
@@ -44,8 +47,12 @@ export default function LiveSubscribersPage() {
     if (!opts?.silent) { setLoading(true); setError(null); }
     try {
       const res = await apiFetch<{ data: AnyObj[]; summary: AnyObj }>('/api/network/sessions?nopoll=1', {}, token);
-      setSessions(res.data || []);
-      setSummary(res.summary || {});
+      const data = res.data || [];
+      const sum = res.summary || {};
+      setSessions(data);
+      setSummary(sum);
+      const rx = Number(sum.aggRxBps || 0); const tx = Number(sum.aggTxBps || 0);
+      setThroughputHist((h) => [...h.slice(-59), { t: Date.now(), rx, tx }]);
     } catch (e: any) {
       if (!opts?.silent) setError(e.message);
     } finally {
@@ -64,14 +71,33 @@ export default function LiveSubscribersPage() {
     return () => clearInterval(t);
   }, [load]);
 
+  const routers = useMemo(() => Array.from(new Set(sessions.map((s:any) => String(s.router_name || '').trim()).filter(Boolean))).sort(), [sessions]);
   const filtered = useMemo(() => {
     const qq = q.trim().toLowerCase();
     return sessions.filter((s) => {
       if (status && String(s.status || '').toUpperCase() !== status) return false;
+      if (routerFilter && String(s.router_name || '') !== routerFilter) return false;
       if (!qq) return true;
       return [s.username, s.full_name, s.client_code, s.router_name, s.ip_address, s.provisioning_mode].some(v => String(v || '').toLowerCase().includes(qq));
     });
-  }, [sessions, q, status]);
+  }, [sessions, q, status, routerFilter]);
+
+  const toggleSelect = (id: string) => setSelected((p) => ({ ...p, [id]: !p[id] }));
+  const selectedIds = Object.keys(selected).filter((k) => selected[k]);
+  const bulkDisconnect = async () => {
+    if (!token || selectedIds.length === 0) return;
+    setError(null);
+    try {
+      for (const sid of selectedIds) {
+        const row = sessions.find((x: any) => String(x.id || x.session_id || x.username) === sid);
+        if (row?.subscriber_id) {
+          await apiFetch(`/api/subscribers/${row.subscriber_id}/disconnect`, { method: 'POST', body: JSON.stringify({}) }, token).catch(() => null);
+        }
+      }
+      setSelected({});
+      await load();
+    } catch (e: any) { setError(e?.message || 'Bulk disconnect failed'); }
+  };
 
   const findSubscriber = async () => {
     if (!token || !lookup.trim()) return;
@@ -142,16 +168,37 @@ export default function LiveSubscribersPage() {
           <option value="ONLINE">ONLINE</option>
           <option value="OFFLINE">OFFLINE</option>
         </select>
+        {selectedIds.length > 0 && <button className="btn btn-outline btn-sm" onClick={() => void bulkDisconnect()}>Disconnect selected ({selectedIds.length})</button>}
+      </div>
+      {routers.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className={`filter-chip ${!routerFilter ? 'active' : ''}`} onClick={() => setRouterFilter('')}>All routers</button>
+          {routers.map((r) => <button key={r} type="button" className={`filter-chip ${routerFilter===r ? 'active' : ''}`} onClick={() => setRouterFilter(r)}>{r}</button>)}
+        </div>
+      )}
+      <div className="card p-3">
+        <div className="text-xs font-semibold mb-2">Aggregate throughput (rolling)</div>
+        <div className="flex items-end gap-1 h-16">
+          {throughputHist.slice(-40).map((p, i) => {
+            const max = Math.max(1, ...throughputHist.map(x => x.rx + x.tx));
+            const h = Math.max(2, Math.round(((p.rx + p.tx) / max) * 56));
+            return <div key={i} className="flex-1 rounded-sm bg-primary/50" style={{ height: `${h}px` }} title={`RX ${fmtBps(p.rx)} / TX ${fmtBps(p.tx)}`} />;
+          })}
+          {throughputHist.length === 0 && <div className="text-xs text-muted-foreground">Collecting samples…</div>}
+        </div>
       </div>
 
       <div className="card overflow-hidden">
         <div className="card-header text-xs text-muted-foreground">Live snapshot from session store · auto-refreshes every 5s when tab is active (no router login polling).</div>
         <div className="table-wrap overflow-auto">
           <table className="table table-hover min-w-[720px]">
-            <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">Router / NAS</th><th className="text-left px-2 py-1.5">Session / IP</th><th className="text-left px-2 py-1.5">Throughput</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
+            <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-center">Sel</th><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">Router / NAS</th><th className="text-left px-2 py-1.5">Session / IP</th><th className="text-left px-2 py-1.5">Throughput</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
             <tbody>
-              {filtered.map((s: AnyObj, i: number) => (
-                <tr key={s.id || s.username || i} className="border-t border-border/70 hover:bg-muted/20">
+              {filtered.map((s: AnyObj, i: number) => {
+                const rowKey = String(s.id || s.session_id || s.username || i);
+                return (
+                <tr key={rowKey} className="border-t border-border/70 hover:bg-muted/20">
+                  <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!selected[rowKey]} onChange={() => toggleSelect(rowKey)} /></td>
                   <td className="px-2 py-1.5 text-[11px]">
                     {s.subscriber_id ? (
                       <Link href={`/subscribers/${s.subscriber_id}/live`} className="block group">
@@ -172,8 +219,9 @@ export default function LiveSubscribersPage() {
                   <td className="px-2 py-1.5 text-[11px] tabular-nums whitespace-nowrap"><div className="text-info">↓ RX {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ TX {fmtBps(Number(s.tx_bps || 0))}</div></td>
                   <td className="px-2 py-1.5"><span className={`badge ${String(s.status).toUpperCase()==='ONLINE' ? 'badge-success' : 'badge-secondary'}`}>{s.status || 'UNKNOWN'}</span></td>
                 </tr>
-              ))}
-              {!filtered.length && <tr><td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">{loading ? 'Loading live sessions...' : 'No live sessions found for current filter.'}</td></tr>}
+                );
+              })}
+              {!filtered.length && <tr><td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">{loading ? 'Loading live sessions...' : 'No live sessions found for current filter.'}</td></tr>}
             </tbody>
           </table>
         </div>

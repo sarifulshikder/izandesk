@@ -48,6 +48,7 @@ export default function KycReviewPage() {
   const [submissions, setSubmissions] = useState<any[]>([]);
   const [holds, setHolds] = useState<any[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [detail, setDetail] = useState<any>(null);
   const [status, setStatus] = useState('');
   const [docType, setDocType] = useState('');
   const [expiring, setExpiring] = useState('');
@@ -97,10 +98,11 @@ export default function KycReviewPage() {
     if (!token) return;
     setSelected(docId); setReason(''); setEvidenceRef('');
     try {
-      const detail = await apiFetch<any>(`/api/kyc/documents/${docId}`, {}, token);
-      setEvents(detail.events || []);
-      if (detail.data?.subscriber_id) {
-        const p = await apiFetch<any>(`/api/kyc/profiles/${detail.data.subscriber_id}`, {}, token).catch(() => ({ data: null }));
+      const res = await apiFetch<any>(`/api/kyc/documents/${docId}`, {}, token);
+      setDetail(res.data || res || null);
+      setEvents(res.events || []);
+      if ((res.data || res)?.subscriber_id) {
+        const p = await apiFetch<any>(`/api/kyc/profiles/${(res.data || res).subscriber_id}`, {}, token).catch(() => ({ data: null }));
         setProfile(p.data || null);
       } else setProfile(null);
     } catch (e: any) { setError(e?.message || 'Could not load document detail'); }
@@ -160,31 +162,53 @@ export default function KycReviewPage() {
     } catch (e: any) { setError(e?.message || 'Could not create legal hold'); } finally { setBusy(false); }
   };
 
-  const createSubmission = async () => {
-    if (!token || !submissionForm.period_label.trim()) { setError('period_label is required'); return; }
+    const createSubmission = async () => {
+    if (!token || !submissionForm.portal || !submissionForm.report_type || !submissionForm.period_label) {
+      setError('Portal, report type and period are required'); return;
+    }
     setBusy(true); setError(null); setNotice(null);
     try {
-      await apiFetch('/api/compliance/submissions', { method: 'POST', body: JSON.stringify(submissionForm) }, token);
-      setNotice('Submission record created. Attach the original acknowledgement in Compliance settings.');
+      await apiFetch('/api/compliance/submissions', { method: 'POST', body: JSON.stringify({
+        portal: submissionForm.portal, report_type: submissionForm.report_type, period_label: submissionForm.period_label,
+        acknowledgement_ref: submissionForm.acknowledgement_ref || null,
+      }) }, token);
+      setNotice('Compliance submission recorded');
       setSubmissionForm({ ...submissionForm, period_label: '', acknowledgement_ref: '' });
       await load();
     } catch (e: any) { setError(e?.message || 'Could not record submission'); } finally { setBusy(false); }
   };
 
+  const statusCounts = summary?.by_status || {};
   const exportCsv = async () => {
-    if (!token) return;
-    try {
-      const res = await fetch(`${getApiBaseUrl()}/api/kyc/export.csv?${query}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.message || `Export failed: ${res.status}`);
-      const url = URL.createObjectURL(await res.blob());
-      const a = document.createElement('a');
-      a.href = url; a.download = 'izandesk-kyc-compliance.csv'; a.click();
-      URL.revokeObjectURL(url);
-    } catch (e: any) { setError(e?.message || 'Export failed'); }
+    const header = ['subscriber', 'document_type', 'status', 'expiry_date', 'updated_at'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      lines.push([r.subscriber_name || r.subscriber_id || '', r.doc_type || '', r.status || '', r.expires_at || '', r.updated_at || ''].map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `kyc-review-${new Date().toISOString().slice(0,10)}.csv`; a.click();
+    URL.revokeObjectURL(url);
   };
 
-  const detail = rows.find((r) => r.id === selected);
-  const statusCounts = summary.by_status || {};
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement | null)?.isContentEditable) return;
+      if (!selected) return;
+      if (e.key.toLowerCase() === 'a') { e.preventDefault(); void decide('APPROVE'); }
+      if (e.key.toLowerCase() === 'r') { e.preventDefault(); void decide('REQUEST_RESUBMISSION'); }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const idx = rows.findIndex((x: any) => x.id === selected);
+        const next = rows[idx + 1];
+        if (next) void loadDetail(next.id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected, rows, decide, loadDetail]);
 
   return (
     <div className="space-y-3">

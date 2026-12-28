@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import {
   Sparkles, Send, RotateCcw, Volume2, VolumeX, Download, Bot,
   Loader2, ShieldCheck, Globe2, Zap,
@@ -23,10 +24,14 @@ const ROLE_LABEL: Record<string, string> = {
   TECHNICIAN: 'Field Technician', RESELLER: 'Reseller',
 };
 
+type SavedThread = { id: string; title: string; updatedAt: string; messages: Msg[] };
+
 export default function AiAssistantPage() {
   const { token } = useAuth();
+  const pathname = usePathname();
   const [status, setStatus] = useState<Status | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
+  const [threads, setThreads] = useState<SavedThread[]>([]);
   const handleActionResult = useCallback((m: AiMessage) => setMessages((prev) => [...prev, m]), []);
   const handleAction = useAiActions(handleActionResult);
   const [input, setInput] = useState('');
@@ -50,6 +55,25 @@ export default function AiAssistantPage() {
   }, [token]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('izandesk.ai.thread.current');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setMessages(parsed.slice(-40));
+      }
+      const tRaw = localStorage.getItem('izandesk.ai.threads');
+      if (tRaw) {
+        const parsed = JSON.parse(tRaw);
+        if (Array.isArray(parsed)) setThreads(parsed.slice(0, 10));
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem('izandesk.ai.thread.current', JSON.stringify(messages.slice(-40))); } catch {}
+  }, [messages]);
   // Chat mode toggle (shared with the floating bubble via localStorage).
   useEffect(() => {
     const saved = window.localStorage.getItem('izandesk.aiChatMode');
@@ -69,7 +93,7 @@ export default function AiAssistantPage() {
     if (inputRef.current) inputRef.current.style.height = 'auto';
     try {
       const res = await apiFetch<any>('/api/ai/chat', {
-        method: 'POST', body: JSON.stringify({ message: msg, history, mode: chatMode }),
+        method: 'POST', body: JSON.stringify({ message: msg, history, mode: chatMode, current_path: pathname }),
       }, token);
       const reply: Msg = {
         role: 'assistant', content: res.reply || 'No reply returned.',
@@ -87,7 +111,9 @@ export default function AiAssistantPage() {
 
   const newChat = () => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
-    setMessages([]); setErr(null); inputRef.current?.focus();
+    setMessages([]); setErr(null);
+    try { localStorage.removeItem('izandesk.ai.thread.current'); } catch {}
+    inputRef.current?.focus();
   };
 
   const exportChat = () => {
@@ -96,6 +122,40 @@ export default function AiAssistantPage() {
       .concat(messages.flatMap((m) => [`### ${m.role === 'user' ? 'User' : 'IzanDesk AI'}`, m.content, '', '---', ''])).join('\n');
     const url = URL.createObjectURL(new Blob([body], { type: 'text/markdown;charset=utf-8' }));
     const a = document.createElement('a'); a.href = url; a.download = `izandesk-ai-chat-${Date.now()}.md`; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const saveThread = () => {
+    if (!messages.length) return;
+    const first = messages.find((m) => m.role === 'user')?.content || 'Chat';
+    const entry: SavedThread = { id: String(Date.now()), title: first.slice(0, 48), updatedAt: new Date().toISOString(), messages: messages.slice(-40) };
+    setThreads((prev) => {
+      const next = [entry, ...prev.filter((t) => t.id !== entry.id)].slice(0, 10);
+      try { localStorage.setItem('izandesk.ai.threads', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const loadThread = (t: SavedThread) => {
+    setMessages(t.messages || []);
+    try { localStorage.setItem('izandesk.ai.thread.current', JSON.stringify(t.messages || [])); } catch {}
+  };
+
+  const deleteThread = (id: string) => {
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      try { localStorage.setItem('izandesk.ai.threads', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const exportCsv = () => {
+    if (!messages.length) return;
+    const esc = (v: string) => `"${String(v || '').replace(/"/g, '""').replace(/\n/g, ' ')}"`;
+    const rows = [['role', 'content', 'time'], ...messages.map((m) => [m.role, m.content, new Date().toISOString()])];
+    const csv = rows.map((r) => r.map((c) => esc(String(c))).join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = `izandesk-ai-chat-${Date.now()}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
 
@@ -117,7 +177,13 @@ export default function AiAssistantPage() {
             {voice ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}<span className="hidden sm:inline">{voice ? 'Voice on' : 'Voice off'}</span>
           </button>
           <button className="btn btn-outline inline-flex items-center gap-2" onClick={exportChat} disabled={!messages.length}>
-            <Download className="w-4 h-4" /><span className="hidden sm:inline">Export</span>
+            <Download className="w-4 h-4" /><span className="hidden sm:inline">Export MD</span>
+          </button>
+          <button className="btn btn-outline inline-flex items-center gap-2" onClick={exportCsv} disabled={!messages.length}>
+            <Download className="w-4 h-4" /><span className="hidden sm:inline">Export CSV</span>
+          </button>
+          <button className="btn btn-outline inline-flex items-center gap-2" onClick={saveThread} disabled={!messages.length}>
+            <Sparkles className="w-4 h-4" />Save thread
           </button>
           <button className="btn btn-primary inline-flex items-center gap-2" onClick={newChat}>
             <RotateCcw className="w-4 h-4" />New chat
@@ -248,9 +314,49 @@ export default function AiAssistantPage() {
             </div>
             <div className="divider my-3" />
             <div className="font-bold text-xs mb-2">Suggested questions</div>
-            <div className="flex flex-wrap gap-2">
-              {(status?.quick_prompts || []).map((p) => <button key={p} className="filter-chip" onClick={() => void send(p)}>{p}</button>)}
-            </div>
+            {(() => {
+              const prompts = (status?.quick_prompts || []) as string[];
+              const groups: Record<string, string[]> = { Billing: [], NOC: [], 'Field Tech': [], General: [] };
+              for (const p of prompts) {
+                const s = p.toLowerCase();
+                if (/(bill|due|payment|collect|invoice|expire|revenue|money|৳)/.test(s)) groups.Billing.push(p);
+                else if (/(router|olt|onu|pppoe|session|fiber|signal|snmp|network|offline|los)/.test(s)) groups.NOC.push(p);
+                else if (/(ticket|install|visit|technician|dispatch|field|fault)/.test(s)) groups['Field Tech'].push(p);
+                else groups.General.push(p);
+              }
+              const entries = Object.entries(groups).filter(([, v]) => v.length > 0);
+              return (
+                <div className="space-y-2.5">
+                  {entries.map(([name, items]) => (
+                    <div key={name}>
+                      <div className="text-[10px] font-mono font-bold uppercase tracking-[0.08em] text-muted-foreground mb-1.5">{name}</div>
+                      <div className="flex flex-wrap gap-2">
+                        {items.map((p) => <button key={p} className="filter-chip" onClick={() => void send(p)}>{p}</button>)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+
+          <div className="card p-3">
+            <div className="font-bold text-xs mb-2">Recent chats</div>
+            {threads.length === 0 ? (
+              <div className="text-[11px] text-muted-foreground">No saved threads yet. Use “Save thread” to keep a conversation.</div>
+            ) : (
+              <div className="space-y-1.5">
+                {threads.map((th) => (
+                  <div key={th.id} className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-2 py-1.5">
+                    <button type="button" className="min-w-0 flex-1 text-left" onClick={() => loadThread(th)}>
+                      <div className="text-[11px] font-semibold truncate">{th.title}</div>
+                      <div className="text-[10px] text-muted-foreground">{new Date(th.updatedAt).toLocaleString()}</div>
+                    </button>
+                    <button type="button" className="text-[10px] text-muted-foreground hover:text-danger" onClick={() => deleteThread(th.id)}>Delete</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="card p-4 text-[11px] text-muted-foreground space-y-1">

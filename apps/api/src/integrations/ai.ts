@@ -1787,13 +1787,15 @@ async function agentExternal(pool: any, ctx: Ctx, message: string, lang: 'bn' | 
 
 /* ------------------------------- public -------------------------------- */
 
-export async function askAI(pool: any, actorInput: AIActor, message: string, history: Array<{ role: string; content: string }> = [], opts?: { mode?: 'auto' | 'local' | 'llm' }): Promise<AIResult> {
+export async function askAI(pool: any, actorInput: AIActor, message: string, history: Array<{ role: string; content: string }> = [], opts?: { mode?: 'auto' | 'local' | 'llm'; currentPath?: string }): Promise<AIResult> {
   const actor = await normalizeActor(pool, actorInput);
   // 'local': built-in engine only — never call the external provider.
   // 'llm': ask the external provider for free-form questions (falls back to
   //        the local answer if the provider isn't ready).
   // 'auto' (default): external provider when ready, else local.
   const mode = opts?.mode === 'local' || opts?.mode === 'llm' ? opts.mode : 'auto';
+  const currentPath = String(opts?.currentPath || '').slice(0, 200);
+  const contextualMessage = currentPath ? `[Operator UI page: ${currentPath}]\n${message}` : message;
   const ctx: Ctx = { role: actor.role, actor, errors: 0 };
   const start = Date.now();
   const detected = detectIntent(message);
@@ -1822,7 +1824,7 @@ export async function askAI(pool: any, actorInput: AIActor, message: string, his
       // it isn't configured/allowed. Greeting is routed through the provider in
       // 'llm' mode — a user who toggled it expects chat replies from the LLM.
       const useAgent = mode !== 'local' && detected.intent !== 'greeting' && shouldUseAgent(message, detected.intent, history);
-      const external = mode === 'local' ? null : useAgent ? (await agentExternal(pool, ctx, message, detected.lang, merged, history) ?? await freeFormExternal(pool, ctx, message, detected.lang, merged, history)) : await freeFormExternal(pool, ctx, message, detected.lang, merged, history);
+      const external = mode === 'local' ? null : useAgent ? (await agentExternal(pool, ctx, contextualMessage, detected.lang, merged, history) ?? await freeFormExternal(pool, ctx, contextualMessage, detected.lang, merged, history)) : await freeFormExternal(pool, ctx, contextualMessage, detected.lang, merged, history);
       if (external) {
         reply = external.reply;
         provider = external.provider;

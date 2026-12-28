@@ -19,6 +19,8 @@ import { RecentCollectionsCard } from '@/components/dashboard/recent-collections
 import { CommercialPulseCard } from '@/components/dashboard/commercial-pulse-card';
 import { SupportPipelineCard } from '@/components/dashboard/support-pipeline-card';
 import { ErrorState } from '@/components/ui/state-panels';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { useToast } from '@/components/ui/toast';
 
 function DeckBand({ index, title, meta }: { index: string; title: string; meta?: string }) {
   return (
@@ -34,12 +36,16 @@ function DeckBand({ index, title, meta }: { index: string; title: string; meta?:
 export default function DashboardPage() {
   const { user, activeRole, token } = useAuth();
   const tr = useT();
+  const toast = useToast();
   const [d, setD] = useState<any>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const [view, setView] = useState<'overview' | 'network' | 'revenue'>('overview');
+  const [range, setRange] = useState<'today' | '7d' | '30d'>(() => (typeof window !== 'undefined' && (localStorage.getItem('izandesk.dashboard.range') as any)) || '7d');
+  const [compact, setCompact] = useState<boolean>(() => typeof window !== 'undefined' && localStorage.getItem('izandesk.dashboard.compact') === '1');
+  const [polling, setPolling] = useState(true);
   const hasDataRef = useRef(false);
   const loadingRef = useRef(false);
 
@@ -56,20 +62,25 @@ export default function DashboardPage() {
     setView(roleFocus === 'billing' ? 'revenue' : roleFocus === 'network' ? 'network' : 'overview');
   }, [roleFocus]);
 
+  useEffect(() => { localStorage.setItem('izandesk.dashboard.range', range); }, [range]);
+  useEffect(() => { localStorage.setItem('izandesk.dashboard.compact', compact ? '1' : '0'); }, [compact]);
+
   const load = useCallback(async () => {
     if (!token || loadingRef.current) return;
     loadingRef.current = true;
     setIsRefreshing(true);
     setRefreshError(null);
+    const renewalDays = range === 'today' ? 1 : range === '30d' ? 30 : 7;
+    const trendRange = range === 'today' ? '7d' : range;
     try {
       const [sum, sessions, billing, billingTrend, areaHealth, zoneHealth, renewals, collections, routers, olts, onus, health, apiHealth, diag, general, kpis] = await Promise.all([
         apiFetch<any>('/api/subscribers/summary', {}, token).catch(() => null),
         canNetwork ? apiFetch<any>('/api/network/sessions?nopoll=1', {}, token).catch(() => null) : Promise.resolve(null),
         canBilling ? apiFetch<any>('/api/billing/metrics', {}, token).catch(() => null) : Promise.resolve(null),
-        canBilling ? apiFetch<any>('/api/billing/trend', {}, token).catch(() => null) : Promise.resolve(null),
+        canBilling ? apiFetch<any>(`/api/billing/trend?range=${encodeURIComponent(trendRange)}`, {}, token).catch(() => apiFetch<any>('/api/billing/trend', {}, token).catch(() => null)) : Promise.resolve(null),
         apiFetch<any>('/api/subscribers/area-health', {}, token).catch(() => null),
         apiFetch<any>('/api/subscribers/zone-health', {}, token).catch(() => null),
-        apiFetch<any>('/api/subscribers/renewals?days=7&limit=6', {}, token).catch(() => null),
+        apiFetch<any>(`/api/subscribers/renewals?days=${renewalDays}&limit=6`, {}, token).catch(() => null),
         canBilling ? apiFetch<any>('/api/billing/payments/recent?limit=6', {}, token).catch(() => null) : Promise.resolve(null),
         canNetwork ? apiFetch<any>('/api/network/routers?nopoll=1', {}, token).catch(() => null) : Promise.resolve(null),
         canNetwork ? apiFetch<any>('/api/olt/olts', {}, token).catch(() => null) : Promise.resolve(null),
@@ -91,7 +102,7 @@ export default function DashboardPage() {
         zoneTotal: Number(zoneHealth?.total || 0),
         renewals: renewals?.data || [],
         renewalTotal: Number(renewals?.total || 0),
-        renewalDays: Number(renewals?.days || 7),
+        renewalDays: Number(renewals?.days || renewalDays),
         collections: collections?.data || [],
         routers: routers?.data || [],
         olts: olts?.data || [],
@@ -112,15 +123,42 @@ export default function DashboardPage() {
       loadingRef.current = false;
       setIsRefreshing(false);
     }
-  }, [token, canBilling, canDiagnostics, canNetwork]);
+  }, [token, canBilling, canDiagnostics, canNetwork, range]);
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 60_000);
-    return () => window.clearInterval(timer);
+  }, [load]);
+
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 60_000);
+    const onVis = () => { if (!document.hidden && polling) void load(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
   }, [load]);
 
   const actionItems = useMemo(() => buildActionItems(d, canBilling, canNetwork), [d, canBilling, canNetwork]);
+
+  const markNotificationsRead = async () => {
+    if (!token) return;
+    try {
+      await apiFetch('/api/system/notifications/read-all', { method: 'POST' }, token);
+      toast.success(tr('Notifications marked as read'));
+    } catch (e: any) {
+      toast.error(e?.message || tr('Failed to mark notifications read'));
+    }
+  };
+
+  const runDuePolicy = async () => {
+    if (!token) return;
+    try {
+      await apiFetch('/api/billing/due-policy/evaluate', { method: 'POST' }, token);
+      toast.success(tr('Due policy evaluation started'));
+      void load();
+    } catch (e: any) {
+      toast.error(e?.message || tr('Failed to run due policy'));
+    }
+  };
 
   if (!user || !activeRole) return null;
 
@@ -142,7 +180,7 @@ export default function DashboardPage() {
   if (showRevenue) opsSlots.push({
     key: 'rev',
     rank: roleFocus === 'billing' ? 0 : 1,
-    node: <RevenueSnapshotCard billing={d.billing} trend={d.billingTrend} />,
+    node: <RevenueSnapshotCard billing={d.billing} trend={d.billingTrend} activeSubscribers={Number(d.summary?.active || 0)} kpis={d.kpis} />,
   });
   if (showNetwork) opsSlots.push({
     key: 'net',
@@ -153,7 +191,7 @@ export default function DashboardPage() {
   const opsCards = opsSlots.sort((a, b) => a.rank - b.rank).map((s) => <React.Fragment key={s.key}>{s.node}</React.Fragment>);
 
   return (
-    <div className="deck" data-testid="signal-deck">
+    <div className={`deck ${compact ? 'deck--compact' : ''}`} data-testid="signal-deck">
       <WatchPanel
         loaded={!!d}
         greeting={greeting}
@@ -192,26 +230,41 @@ export default function DashboardPage() {
       {d && (
         <>
           <div className="deck-viewbar">
-            <div className="deck-viewtabs" role="tablist" aria-label={tr('Dashboard view')}>
-              {(['overview', 'network', 'revenue'] as const)
-                .filter((v) => v === 'overview' || (v === 'network' && canNetwork) || (v === 'revenue' && canBilling))
-                .map((v) => (
-                  <button key={v} role="tab" aria-selected={activeView === v} className={`deck-viewtab ${activeView === v ? 'is-active' : ''}`} onClick={() => setView(v)}>
-                    {tr(v === 'overview' ? 'Overview' : v === 'network' ? 'Network' : 'Revenue')}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="deck-viewtabs" role="tablist" aria-label={tr('Dashboard view')}>
+                {(['overview', 'network', 'revenue'] as const)
+                  .filter((v) => v === 'overview' || (v === 'network' && canNetwork) || (v === 'revenue' && canBilling))
+                  .map((v) => (
+                    <button key={v} role="tab" aria-selected={activeView === v} className={`deck-viewtab ${activeView === v ? 'is-active' : ''}`} onClick={() => setView(v)}>
+                      {tr(v === 'overview' ? 'Overview' : v === 'network' ? 'Network' : 'Revenue')}
+                    </button>
+                  ))}
+              </div>
+              <div className="flex items-center gap-1 rounded-lg border border-border bg-card p-1">
+                {(['today', '7d', '30d'] as const).map((r) => (
+                  <button key={r} type="button" onClick={() => setRange(r)} className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${range === r ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+                    {r === 'today' ? tr('Today') : r === '7d' ? tr('7d') : tr('30d')}
                   </button>
                 ))}
+              </div>
             </div>
-            <div className="deck-viewhint">
-              {activeView === 'network' ? tr('Focus on sessions, routers, OLTs and fiber issues.')
-                : activeView === 'revenue' ? tr('Focus on billing, collections and renewals.')
-                  : tr('A balanced view of actions, health and revenue.')}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="deck-viewhint">
+                {activeView === 'network' ? tr('Focus on sessions, routers, OLTs and fiber issues.')
+                  : activeView === 'revenue' ? tr('Focus on billing, collections and renewals.')
+                    : tr('A balanced view of actions, health and revenue.')}
+              </div>
+              {canBilling && <button type="button" className="btn btn-outline btn-sm h-8" onClick={() => void runDuePolicy()}>{tr('Run due policy')}</button>}
+              <button type="button" className="btn btn-outline btn-sm h-8" onClick={() => void markNotificationsRead()}>{tr('Mark alerts read')}</button>
+              <button type="button" className="btn btn-outline btn-sm h-8" onClick={() => setCompact((v) => !v)}>{compact ? tr('Comfortable') : tr('Compact')}</button>
+              <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={() => setPolling((p) => !p)} onRefresh={() => void load()} label={tr('Live')} />
             </div>
           </div>
 
           <div id="action-center" className="deck-anchor">
             <DeckBand index="01" title={tr('Action center')} meta={tr('Prioritized by impact')} />
             <div className="deck-action-grid">
-              <ActionQueue items={actionItems} loaded={!!d} />
+              <ActionQueue items={actionItems} loaded={!!d} token={token} onRefresh={() => void load()} />
               <OperationsBriefing d={d} canBilling={canBilling} canNetwork={canNetwork} />
             </div>
           </div>
@@ -240,7 +293,7 @@ export default function DashboardPage() {
 
           <DeckBand index={queueIndex} title={tr('Work queues')} meta={tr('Act, collect, renew')} />
           <div className={`deck-queues ${showPulse ? '' : 'deck-queues--three'}`}>
-            <RenewalQueueCard renewals={d.renewals || []} total={d.renewalTotal} days={d.renewalDays} timezone={d.timezone} />
+            <RenewalQueueCard renewals={d.renewals || []} total={d.renewalTotal} days={d.renewalDays} timezone={d.timezone} token={token} />
             {showRevenue && <RecentCollectionsCard payments={d.collections || []} timezone={d.timezone} />}
             {showCoverage && <AreaHealthCard areas={[...(d.areaHealth || [])].sort((a, b) => riskOf(b) - riskOf(a))} total={d.areaTotal} />}
             {showCoverage && <ZoneHealthCard zones={[...(d.zoneHealth || [])].sort((a, b) => riskOf(b) - riskOf(a))} total={d.zoneTotal} />}

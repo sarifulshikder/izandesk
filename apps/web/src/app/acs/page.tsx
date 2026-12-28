@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Wifi, Server, Power, RotateCcw, Link2, Search, AlertTriangle, CheckCircle2, XCircle, Activity, Settings2, ListChecks, Database, FileCode2, Bug, Play, Gauge, Users, Radio, Binary, Network } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 function fmtDate(v: any) { if (!v) return '-'; try { return new Date(v).toLocaleString(); } catch { return String(v); } }
 function bytesHuman(n: any) {
@@ -29,6 +30,7 @@ export default function AcsPage() {
   const [selected, setSelected] = useState<any>(null);
   const [detail, setDetail] = useState<any>(null);
   const [tab, setTab] = useState<'overview'|'diagnostics'|'raw'|'actions'|'tasks'|'faults'|'catalog'>('overview');
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void;tone?:'danger'|'primary'}|null>(null);
   const [tasks, setTasks] = useState<any[]>([]);
   const [faults, setFaults] = useState<any[]>([]);
   const [local, setLocal] = useState<any>(null);
@@ -141,8 +143,8 @@ export default function AcsPage() {
 
   const sync = () => run('Sync', async () => { await apiFetch('/api/acs/sync', { method:'POST' }, token!); });
   const refreshDevice = () => selected?.id && run('Refresh', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/refresh`, { method:'POST', body: JSON.stringify({ root: 'InternetGatewayDevice.' }) }, token!); });
-  const rebootDevice = () => selected?.id && confirm('Reboot this CPE device via TR-069?') && run('Reboot', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/reboot`, { method:'POST' }, token!); });
-  const factoryReset = () => selected?.id && confirm('Reset this router to factory defaults? This wipes its configuration (Wi-Fi and PPPoE login). You can push the saved config back afterwards with "Restore router config" in the Actions tab. Continue?') && run('Factory reset', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/factory-reset`, { method:'POST', body: JSON.stringify({ confirm: 'FACTORY_RESET' }) }, token!); }, false);
+  const rebootDevice = () => { if (!selected?.id) return; setConfirmAction({ title:'Reboot CPE device?', message:'Reboot this CPE device via TR-069?', tone:'primary', onConfirm: () => void run('Reboot', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/reboot`, { method:'POST' }, token!); }) }); };
+  const factoryReset = () => { if (!selected?.id) return; setConfirmAction({ title:'Factory reset CPE?', message:'Reset this router to factory defaults? This wipes its configuration (Wi-Fi and PPPoE login). You can push the saved config back afterwards with "Restore router config" in the Actions tab. Continue?', tone:'danger', onConfirm: () => void run('Factory reset', async () => { await apiFetch(`/api/acs/devices/${encodeURIComponent(selected.id)}/factory-reset`, { method:'POST', body: JSON.stringify({ confirm: 'FACTORY_RESET' }) }, token!); }, false) }); };
   const saveWifi = () => selected?.id && run('Wi-Fi update', async () => { await apiFetch('/api/acs/wifi', { method:'POST', body: JSON.stringify({ device_id: selected.id, ssid: wifi.ssid || undefined, password: wifi.password || undefined, ssid_path: wifi.ssid_path || undefined, password_path: wifi.password_path || undefined }) }, token!); });
 
   const restoreConfig = async () => {
@@ -574,6 +576,7 @@ export default function AcsPage() {
           )}
         </div>
       </div>
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone={confirmAction?.tone || 'danger'} confirmLabel="Confirm" onConfirm={() => { const a=confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

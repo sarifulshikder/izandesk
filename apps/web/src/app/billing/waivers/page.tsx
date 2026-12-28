@@ -40,6 +40,7 @@ export default function WaiversPage() {
 
   const submit = async () => {
     if (!token || submitting) return;
+    if (!form.invoice_id) { setErr('Select an invoice to waive.'); return; }
     const amt = Number(form.amount);
     if (!Number.isFinite(amt) || amt <= 0) {
       setErr('Waiver amount must be greater than 0.');
@@ -47,22 +48,14 @@ export default function WaiversPage() {
     }
     setSubmitting(true); setErr(null); setMsg(null);
     try {
-      const desc = `WAIVER: ${form.reason}${selected?.invoice_number ? ` • Invoice ${selected.invoice_number}` : ''}${selected?.subscriber_name ? ` • ${selected.subscriber_name}` : ''}${form.notes ? ` • ${form.notes}` : ''}`;
-      await apiFetch('/api/finance/transactions', {
+      const reason = `WAIVER: ${form.reason}${selected?.invoice_number ? ` • Invoice ${selected.invoice_number}` : ''}${selected?.subscriber_name ? ` • ${selected.subscriber_name}` : ''}${form.notes ? ` • ${form.notes}` : ''}`;
+      const r = await apiFetch<any>(`/api/billing/invoices/${form.invoice_id}/waive`, {
         method: 'POST',
-        body: JSON.stringify({
-          txn_date: todayYmd(),
-          txn_type: 'ADJUSTMENT',
-          method: 'OTHER',
-          amount: amt,
-          description: desc,
-          reference_type: 'WAIVER',
-          reference_id: form.invoice_id || null,
-          subscriber_id: selected?.subscriber_id || null,
-        }),
+        body: JSON.stringify({ amount: amt, reason }),
       }, token);
-      setMsg('Waiver recorded as a finance adjustment transaction. Review balances/service eligibility in Billing and Finance as needed.');
+      setMsg(`Waiver applied atomically. Invoice due is now ${money(r?.invoice?.due_amount ?? 0)}.${r?.reactivated ? ' Subscriber reactivation was evaluated.' : ''}`);
       setForm(f => ({ ...f, amount: '', notes: '' }));
+      await load();
     } catch (e: any) { setErr(e.message); } finally { setSubmitting(false); }
   };
 

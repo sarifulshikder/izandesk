@@ -182,6 +182,13 @@ export default function HotspotStatusPage() {
             <div className="mt-2 flex items-center justify-center gap-2 text-white"><Loader2 className="w-4 h-4 animate-spin" /><span className="font-semibold text-sm">Checking your session…</span></div>
           ) : authed ? (
             <>
+              <div className="mx-auto mt-2 mb-1 relative w-20 h-20">
+                <svg viewBox="0 0 36 36" className="w-20 h-20 -rotate-90">
+                  <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="3" />
+                  <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="#34d399" strokeWidth="3" strokeDasharray={`${Math.max(0, Math.min(100, 100 - (timePct ?? 0)))} , 100`} />
+                </svg>
+                <div className="absolute inset-0 flex items-center justify-center text-white text-[10px] font-bold">{remain ? remain.replace(' left','') : 'Live'}</div>
+              </div>
               <h1 className="text-xl font-extrabold text-white mt-1 flex items-center justify-center gap-2 tracking-tight">
                 <span className="relative flex h-2.5 w-2.5">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success/60 opacity-75" />
@@ -252,8 +259,10 @@ export default function HotspotStatusPage() {
               </div>
 
               <div className="space-y-2 pt-1">
-                {dst && (
-                  <a href={dst} className="btn btn-primary w-full inline-flex">Continue to your page <ArrowRight className="w-4 h-4" /></a>
+                {dst ? (
+                  <a href={dst} className="btn btn-primary w-full inline-flex">Continue to Internet <ArrowRight className="w-4 h-4" /></a>
+                ) : (
+                  <a href="https://www.google.com" className="btn btn-primary w-full inline-flex">Continue to Internet <ArrowRight className="w-4 h-4" /></a>
                 )}
                 <a href={buyHref} className="btn btn-outline w-full inline-flex"><CreditCard className="w-4 h-4" /> Buy / renew a pass</a>
                 <button type="button" onClick={() => void logout()} disabled={logoutBusy} className="btn btn-ghost w-full inline-flex text-muted-foreground">

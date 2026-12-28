@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { RefreshCw, Plus, Pencil, Trash2, Shield, Server, KeyRound, Copy, Play, Network, Activity, X, Globe, Cable } from 'lucide-react';
+import { RefreshCw, Plus, Pencil, Trash2, Server, KeyRound, Copy, Play, Network, Activity, X, Globe, Cable } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { useToast } from '@/components/ui/toast';
 
 function fmtBytes(n: number) {
   if (!n) return '0 B';
@@ -26,6 +28,8 @@ export default function WireGuardPage() {
   const [peerModal, setPeerModal] = useState<any>(null);
   const [peerForm, setPeerForm] = useState<any>({});
   const [scriptModal, setScriptModal] = useState<{title:string; script:string} | null>(null);
+  const [confirmDeletePeer, setConfirmDeletePeer] = useState<any>(null);
+  const toast = useToast();
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -68,11 +72,11 @@ export default function WireGuardPage() {
       setPeerModal(null); await load();
     } catch (e:any) { setError(e.message); }
   };
-  const delPeer = async (id: string) => { if (!token || !confirm('Delete peer?')) return; await apiFetch(`/api/wireguard/peers/${id}`, { method: 'DELETE' }, token); load(); };
+  const delPeer = async (id: string) => { if (!token) return; await apiFetch(`/api/wireguard/peers/${id}`, { method: 'DELETE' }, token); toast.success('Peer deleted'); load(); };
   const provision = async (id: string) => {
     if (!token) return;
-    try { const r = await apiFetch<any>(`/api/wireguard/peers/${id}/provision`, { method: 'POST' }, token); alert(r.ok ? 'Provisioned to router' : (r.message||'Failed')); await load(); }
-    catch(e:any){ setError(e.message); }
+    try { const r = await apiFetch<any>(`/api/wireguard/peers/${id}/provision`, { method: 'POST' }, token); if (r.ok) toast.success('Provisioned to router'); else toast.error(r.message||'Failed'); await load(); }
+    catch(e:any){ setError(e.message); toast.error(e.message); }
   };
   const showBootstrap = async (p: any) => {
     if (!token) return;
@@ -154,7 +158,7 @@ export default function WireGuardPage() {
                     <button onClick={()=>showBootstrap(p)} className="btn btn-outline btn-sm" title="Bootstrap script"><Copy className="w-3.5 h-3.5"/>Setup script</button>
                     {p.router_id && <button onClick={()=>provision(p.id)} className="btn btn-primary btn-sm" title="Provision to linked router"><Play className="w-3.5 h-3.5"/>Send to router</button>}
                     <button onClick={()=>{ setPeerForm({ ...p, allowed_ips: (p.allowed_ips||[]).join(', '), olt_mgmt_cidrs: (p.olt_mgmt_cidrs||[]).join(', '), router_id: p.router_id||'' }); setPeerModal(p); }} className="btn btn-ghost btn-icon btn-sm"><Pencil className="w-4 h-4"/></button>
-                    <button onClick={()=>delPeer(p.id)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button>
+                    <button onClick={()=>setConfirmDeletePeer(p)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
@@ -211,6 +215,7 @@ export default function WireGuardPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog open={!!confirmDeletePeer} title="Delete WireGuard peer?" message={confirmDeletePeer ? `Delete peer "${confirmDeletePeer.name}"? This removes the tunnel configuration.` : ''} tone="danger" confirmLabel="Delete" onConfirm={() => { const p = confirmDeletePeer; setConfirmDeletePeer(null); if (p) void delPeer(p.id); }} onCancel={() => setConfirmDeletePeer(null)} />
     </div>
   );
 }

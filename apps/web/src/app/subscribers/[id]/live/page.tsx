@@ -282,7 +282,7 @@ export default function SubscriberLivePage() {
             <button onClick={() => void loadDiag()} className="btn btn-outline btn-sm"><RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`}/>Refresh</button>
             <button onClick={() => void runProbe()} disabled={probing} className="btn btn-outline btn-sm"><Play className="w-3.5 h-3.5"/>{probing ? 'Probing…' : 'Probe now'}</button>
             <button onClick={() => void copyEvidence()} className="btn btn-outline btn-sm"><Copy className="w-3.5 h-3.5"/>Copy evidence</button>
-            <button onClick={() => void logTicket()} disabled={ticketBusy || !diag?.evidence} className="btn btn-outline btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>{ticketBusy ? 'Creating…' : `Log ticket${ticketNo ? ` (${ticketNo})` : ''}`}</button>
+            <button onClick={() => void logTicket()} disabled={ticketBusy || !diag?.evidence} className="btn btn-outline btn-sm"><AlertTriangle className="w-3.5 h-3.5"/>{ticketBusy ? 'Creating…' : `Open Pre-Filled Fault Ticket${ticketNo ? ` (${ticketNo})` : ''}`}</button>
           </div>
         </div>
         {diagMsg && <div className="alert alert-warning">
@@ -487,7 +487,7 @@ export default function SubscriberLivePage() {
             )}
           </div>
         )}
-        <div className="text-xs text-muted-foreground flex items-start gap-2"><AlertTriangle className="w-4 h-4 mt-0.5 text-warning"/>Optical/ONU telemetry is polled from the OLT (via SNMP over the tunnel). Refresh or run OLT discovery/telemetry if values look stale.</div>
+        <div className="text-xs text-muted-foreground flex items-start gap-2"><AlertTriangle className="w-4 h-4 mt-0.5 text-warning"/>Optical/ONU telemetry is polled from the OLT (via SNMP over the tunnel). Refresh or run OLT discovery/telemetry if values look stale. Thresholds: Good -8 to -25 dBm · Warn -25 to -28 dBm · Critical below -28 dBm.</div>
       </div>
 
       <div className="text-xs text-muted-foreground">Live bandwidth updates every 1s via focused SNMP sampling (account/session details refresh every 5s). Use Probe now for RTT/loss. Last fetched: {data?.fetched_at ? new Date(data.fetched_at).toLocaleString() : '-'}</div>

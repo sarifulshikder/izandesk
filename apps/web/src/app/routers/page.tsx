@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { RouterStatusBadge, modeBadge, fmtBps, fmtUptime } from '@/components/routers/friendly';
 import { RouterFormModal } from '@/components/routers/router-form-modal';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export default function RoutersPage() {
   const { token } = useAuth();
@@ -24,6 +25,7 @@ export default function RoutersPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [modal, setModal] = useState<any | 'new' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{title:string;message:string;onConfirm:()=>void}|null>(null);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -112,13 +114,13 @@ export default function RoutersPage() {
   };
 
   const del = (rtr: any) => {
-    if (!token || !confirm(`Delete router "${rtr.name}"? Subscribers assigned to it will lose their router reference.`)) return;
-    void runAction(`del-${rtr.id}`, async () => {
+    if (!token) return;
+    setConfirmAction({ title: 'Delete router?', message: `Delete router "${rtr.name}"? Subscribers assigned to it will lose their router reference.`, onConfirm: () => void runAction(`del-${rtr.id}`, async () => {
       const r = await apiFetch<any>(`/api/network/routers/${rtr.id}`, { method: 'DELETE' }, token);
       const extra = r?.affected_subscribers ? ` (${r.affected_subscribers} assigned subscriber(s) unlinked)` : '';
       setMsg(`Deleted router ${rtr.name}${extra}.`);
       await load(false);
-    });
+    }) });
   };
 
   const testConn = (rtr: any) => {
@@ -155,12 +157,12 @@ export default function RoutersPage() {
   };
 
   const provisionAllWalledGarden = () => {
-    if (!token || !confirm('Provision walled-garden + expired redirect rules on all enabled API/REST routers?')) return;
-    void runAction('wg-all', async () => {
+    if (!token) return;
+    setConfirmAction({ title: 'Provision walled garden on all routers?', message: 'Provision walled-garden + expired redirect rules on all enabled API/REST routers?', onConfirm: () => void runAction('wg-all', async () => {
       const r = await apiFetch<any>('/api/billing/walled-garden/provision-all', { method: 'POST', body: JSON.stringify({}) }, token);
       setMsg(`Provisioned walled-garden rules on ${r.count || 0} router(s).`);
       void loadProvLogs();
-    });
+    }) });
   };
 
   const syncRadiusNasAll = () => {
@@ -250,7 +252,7 @@ export default function RoutersPage() {
     if (!token || !importRouter) return;
     const selected = importItems.map((i) => i.name).filter((n) => importSelected[n]);
     if (!selected.length) { setImportError('Select at least one item to import.'); return; }
-    if (!confirm(`Import ${selected.length} selected item(s) as ${importType}?`)) return;
+    if (!selected.length) return;
     setImporting(true);
     setImportError(null);
     setImportMsg(null);
@@ -652,6 +654,7 @@ export default function RoutersPage() {
           }}
         />
       )}
+      <ConfirmDialog open={!!confirmAction} title={confirmAction?.title || 'Confirm'} message={confirmAction?.message} tone="danger" confirmLabel="Confirm" onConfirm={() => { const a = confirmAction; setConfirmAction(null); a?.onConfirm(); }} onCancel={() => setConfirmAction(null)} />
     </div>
   );
 }

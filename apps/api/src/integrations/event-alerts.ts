@@ -167,6 +167,43 @@ export async function resolveEventAlert(
  *  so a device seen healthy for the first time does not cry wolf. `RECOVER`
  *  keys always close the matching outage alert, even when category alerts are
  *  muted. */
+async function maybeAutoOutageTicket(kind: 'ROUTER' | 'OLT', offline: boolean, label: string, details?: Record<string, any>) {
+  try {
+    const sourceId = String(details?.router_id || details?.olt_id || '').trim();
+    if (!sourceId) return; // require real entity id to avoid noisy/duplicate tickets
+    const { getAutomationRule, recordAutomationRunStart, completeAutomationRun } = await import('./automation-rules');
+    const rule = await getAutomationRule('auto_ticket_on_outage');
+    if (rule && rule.enabled === false) return;
+    const sourceKey = sourceId;
+    const tag = `AUTO_OUTAGE:${kind}:${sourceKey}`;
+    if (offline) {
+      const existing = await pool.query(`SELECT id FROM tickets WHERE status NOT IN ('CLOSED','RESOLVED') AND (title ILIKE $1 OR description ILIKE $1) ORDER BY created_at DESC LIMIT 1`, [`%${tag}%`]);
+      if (existing.rows[0]) return;
+      const started = Date.now();
+      const run = await recordAutomationRunStart('auto_ticket_on_outage', 'event', { kind, label, sourceKey });
+      if (rule?.dry_run) {
+        await completeAutomationRun(run.id, { status: 'SUCCESS', affected_count: 0, details: { dryRun: true, tag }, duration_ms: Date.now() - started });
+        return;
+      }
+      const priority = 'HIGH';
+      const title = `${kind} outage: ${label}`;
+      const desc = `[${tag}]\nAuto-detected ${kind.toLowerCase()} outage.\nLabel: ${label}\nDetails: ${JSON.stringify(details || {})}`;
+      await pool.query(`INSERT INTO tickets(title, description, priority, status, source, category) VALUES($1,$2,$3,'OPEN','SYSTEM','NETWORK')`, [title, desc, priority]).catch(async () => {
+        // fallback for schemas without source/category columns
+        await pool.query(`INSERT INTO tickets(title, description, priority, status) VALUES($1,$2,$3,'OPEN')`, [title, desc, priority]).catch(() => null);
+      });
+      await completeAutomationRun(run.id, { status: 'SUCCESS', affected_count: 1, details: { tag, kind, label }, duration_ms: Date.now() - started });
+    } else {
+      // recovery: comment and optionally auto-resolve after stability is immediate for now
+      const open = await pool.query(`SELECT id FROM tickets WHERE status NOT IN ('CLOSED','RESOLVED') AND (title ILIKE $1 OR description ILIKE $1) ORDER BY created_at DESC LIMIT 1`, [`%${tag}%`]);
+      const t = open.rows[0];
+      if (!t) return;
+      await pool.query(`INSERT INTO ticket_comments(ticket_id, comment, created_by) VALUES($1,$2,$3)`, [t.id, `Auto-recovery detected for ${kind} ${label} at ${new Date().toISOString()}.`, 'system']).catch(() => null);
+      await pool.query(`UPDATE tickets SET status='RESOLVED', updated_at=now() WHERE id=$1 AND status NOT IN ('CLOSED','RESOLVED')`, [t.id]).catch(() => null);
+    }
+  } catch {}
+}
+
 export async function emitConnectivityTransition(
   offlineKey: EventAlertKey,
   onlineKey: EventAlertKey,
@@ -184,11 +221,15 @@ export async function emitConnectivityTransition(
 
   if (isDown && (wasUp || !before)) {
     await emitEventAlert(offlineKey, label, details);
+    if (offlineKey === 'ROUTER_OFFLINE') void maybeAutoOutageTicket('ROUTER', true, label, details).catch(() => {});
+    if (offlineKey === 'OLT_OFFLINE') void maybeAutoOutageTicket('OLT', true, label, details).catch(() => {});
     return offlineKey;
   }
   if (isUp && wasDown) {
     await resolveEventAlert(offlineKey, label, details?.subscriber_id ? { subscriber_id: String(details.subscriber_id) } : undefined);
     await emitEventAlert(onlineKey, label, details);
+    if (onlineKey === 'ROUTER_ONLINE') void maybeAutoOutageTicket('ROUTER', false, label, details).catch(() => {});
+    if (onlineKey === 'OLT_ONLINE') void maybeAutoOutageTicket('OLT', false, label, details).catch(() => {});
     return onlineKey;
   }
   return null;

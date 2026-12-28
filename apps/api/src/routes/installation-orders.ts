@@ -178,7 +178,41 @@ router.put('/:id', asyncHandler(async (req, res) => {
      b.actual_end_at ? new Date(b.actual_end_at) : existing.actual_end_at,
      req.params.id]);
   await auditLog({ ...reqActor(req), action: 'ORDER_UPDATE', entity_type: 'installation_order', entity_id: r.rows[0].id, details: { status_change: { from: existing.status, to: status } } });
-  res.json({ ok: true, order: r.rows[0] });
+
+  // Phase 2 automation: when completed, optionally activate subscriber and send confirmation SMS.
+  let automation: any = null;
+  if (status === 'COMPLETED' && existing.status !== 'COMPLETED' && r.rows[0].subscriber_id) {
+    const autoActivate = b.auto_activate_subscriber !== false; // default true on completion
+    const subId = r.rows[0].subscriber_id;
+    try {
+      if (autoActivate) {
+        await pool.query(`UPDATE subscribers SET status='ACTIVE', updated_at=now() WHERE id=$1 AND status IN ('PENDING','READY_FOR_ACTIVATION','SUSPENDED','EXPIRED')`, [subId]);
+      }
+      // Assign ONU serial from inventory if provided
+      if (b.onu_serial) {
+        await pool.query(`UPDATE inventory_items SET assigned_to_subscriber_id=$2, status='ASSIGNED', updated_at=now() WHERE serial_number=$1`, [String(b.onu_serial), subId]).catch(() => null);
+        await pool.query(`UPDATE subscribers SET onu_serial=$2, updated_at=now() WHERE id=$1`, [subId, String(b.onu_serial)]).catch(() => null);
+      }
+      // Send confirmation SMS (best-effort)
+      const sub = (await pool.query('SELECT phone, full_name, client_code FROM subscribers WHERE id=$1', [subId])).rows[0];
+      if (sub?.phone) {
+        const { dispatchMessage } = await import('../integrations/messaging.js');
+        await dispatchMessage({
+          channel_type: 'SMS',
+          to: sub.phone,
+          body: `Dear ${sub.full_name || 'Customer'}, your installation (${r.rows[0].order_no}) is completed. Welcome to IzanDesk service.`,
+          related_type: 'installation_order',
+          related_id: r.rows[0].id,
+          requireEnabled: false,
+        }).catch(() => null);
+      }
+      automation = { subscriber_activated: autoActivate, onu_serial: b.onu_serial || null, sms_attempted: !!sub?.phone };
+    } catch (e: any) {
+      automation = { error: e?.message || String(e) };
+    }
+  }
+
+  res.json({ ok: true, order: r.rows[0], automation });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {

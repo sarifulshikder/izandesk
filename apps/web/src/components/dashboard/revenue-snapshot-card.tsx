@@ -30,7 +30,7 @@ function linePath(points: { x: number; y: number }[]) {
   return points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 }
 
-export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; trend?: any[] }) {
+export function RevenueSnapshotCard({ billing, trend = [], activeSubscribers = 0, kpis }: { billing: any; trend?: any[]; activeSubscribers?: number; kpis?: any }) {
   const t = useT();
   const b = billing || {};
   const bill = Number(b.monthlyBillGenerated || 0);
@@ -39,6 +39,12 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
   const pct = bill > 0 ? Math.min(100, Math.round((collected / bill) * 100)) : (collected > 0 ? 100 : 0);
   const pctClass = pct >= 90 ? 'is-good' : pct >= 70 ? 'is-warn' : 'is-bad';
   const gap = Math.max(0, bill - collected);
+  const arpu = activeSubscribers > 0 ? collected / activeSubscribers : 0;
+  const prevCollected = Number((kpis as any)?.revenue?.prev_month_collections || 0);
+  const arpuDelta = prevCollected > 0 && activeSubscribers > 0 ? (((collected - prevCollected) / prevCollected) * 100) : null;
+  const ringR = 18;
+  const ringC = 2 * Math.PI * ringR;
+  const ringOffset = ringC * (1 - pct / 100);
 
   const collectedWidth = bill > 0 ? Math.min(100, (collected / bill) * 100) : 0;
   const dueWidth = bill > 0 ? Math.max(0, Math.min(100 - collectedWidth, (outstanding / bill) * 100)) : 0;
@@ -79,8 +85,23 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
           <div className="rev-headline">
             <span className="rev-value">{money(collected)}</span>
             <span className="rev-caption">{t('collected of {billed}', { billed: money(bill) })}</span>
+            <div className="flex items-center gap-2 mt-1 text-[11px] text-muted-foreground">
+              <span>{t('ARPU')} <b className="text-foreground font-mono">{money(arpu)}</b></span>
+              {arpuDelta !== null && (
+                <span className={`font-mono font-semibold ${arpuDelta >= 0 ? 'text-success' : 'text-danger'}`}>{arpuDelta >= 0 ? '+' : ''}{arpuDelta.toFixed(1)}%</span>
+              )}
+            </div>
           </div>
-          <span className={`rev-pct ${pctClass}`}>{t('{pct}% collected', { pct })}</span>
+          <div className="flex items-center gap-3">
+            <div className="relative w-12 h-12 shrink-0" title={`${pct}% collected`}>
+              <svg viewBox="0 0 44 44" className="w-12 h-12 -rotate-90">
+                <circle cx="22" cy="22" r={ringR} fill="none" stroke="var(--muted)" strokeWidth="4" />
+                <circle cx="22" cy="22" r={ringR} fill="none" stroke="var(--success)" strokeWidth="4" strokeLinecap="round" strokeDasharray={ringC} strokeDashoffset={ringOffset} />
+              </svg>
+              <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold font-mono">{pct}%</span>
+            </div>
+            <span className={`rev-pct ${pctClass}`}>{t('{pct}% collected', { pct })}</span>
+          </div>
         </div>
 
         <div className={`rev-gap ${gap > 0 ? 'is-open' : 'is-clear'}`}>
@@ -154,10 +175,14 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
               <path d={genLine} fill="none" stroke="var(--info)" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
               <path d={colLine} fill="none" stroke="var(--success)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
               {genPts.map((p, i) => (
-                <circle key={`g${i}`} cx={p.x} cy={p.y} r="2.2" fill="var(--card)" stroke="var(--info)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+                <circle key={`g${i}`} cx={p.x} cy={p.y} r="2.8" fill="var(--card)" stroke="var(--info)" strokeWidth="1.4" vectorEffect="non-scaling-stroke">
+                  <title>{`${trendRows[i]?.label || ''}: Billed ${money(trendRows[i]?.generated || 0)} · Collected ${money(trendRows[i]?.collected || 0)}`}</title>
+                </circle>
               ))}
               {colPts.map((p, i) => (
-                <circle key={`c${i}`} cx={p.x} cy={p.y} r="2.2" fill="var(--card)" stroke="var(--success)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+                <circle key={`c${i}`} cx={p.x} cy={p.y} r="2.8" fill="var(--card)" stroke="var(--success)" strokeWidth="1.4" vectorEffect="non-scaling-stroke">
+                  <title>{`${trendRows[i]?.label || ''}: Collected ${money(trendRows[i]?.collected || 0)} · Billed ${money(trendRows[i]?.generated || 0)}`}</title>
+                </circle>
               ))}
             </svg>
             <div className="rev-months" aria-hidden="true">

@@ -211,7 +211,28 @@ router.post('/:id/convert', asyncHandler(async (req, res) => {
     by: reqActor(req).actor_name || 'system', source: 'lead_conversion',
   }).catch(() => null);
 
-  res.json({ ok: true, lead: { ...lead, status: 'WON', converted_subscriber_id: sub.rows[0].id }, subscriber: sub.rows[0] });
+  let installation_order: any = null;
+  if (b.create_installation_order) {
+    const orderNo = `INS-${Date.now().toString().slice(-8)}`;
+    const io = await pool.query(`INSERT INTO installation_orders(order_no, subscriber_id, order_type, status, priority, scheduled_date, site_address, site_contact_name, site_contact_phone, notes)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [orderNo, sub.rows[0].id, b.order_type || 'NEW_CONNECTION', b.scheduled_date ? 'SCHEDULED' : 'PENDING', b.priority || 'MEDIUM', b.scheduled_date ? new Date(b.scheduled_date) : null, lead.address || null, lead.full_name, lead.phone, `Auto-created from lead ${lead.lead_no}`]);
+    installation_order = io.rows[0];
+  }
+
+  if (b.send_welcome_sms && lead.phone) {
+    const { dispatchMessage } = await import('../integrations/messaging.js');
+    await dispatchMessage({
+      channel_type: 'SMS',
+      to: lead.phone,
+      body: `Dear ${lead.full_name || 'Customer'}, your account (${sub.rows[0].client_code}) has been created. Welcome to IzanDesk service.`,
+      related_type: 'subscriber',
+      related_id: sub.rows[0].id,
+      requireEnabled: false,
+    }).catch(() => null);
+  }
+
+  res.json({ ok: true, lead: { ...lead, status: 'WON', converted_subscriber_id: sub.rows[0].id }, subscriber: sub.rows[0], installation_order });
 }));
 
 export default router;
