@@ -38,6 +38,7 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
   const outstanding = Number(b.totalDueOutstanding || 0);
   const pct = bill > 0 ? Math.min(100, Math.round((collected / bill) * 100)) : (collected > 0 ? 100 : 0);
   const pctClass = pct >= 90 ? 'is-good' : pct >= 70 ? 'is-warn' : 'is-bad';
+  const gap = Math.max(0, bill - collected);
 
   const collectedWidth = bill > 0 ? Math.min(100, (collected / bill) * 100) : 0;
   const dueWidth = bill > 0 ? Math.max(0, Math.min(100 - collectedWidth, (outstanding / bill) * 100)) : 0;
@@ -80,6 +81,19 @@ export function RevenueSnapshotCard({ billing, trend = [] }: { billing: any; tre
             <span className="rev-caption">{t('collected of {billed}', { billed: money(bill) })}</span>
           </div>
           <span className={`rev-pct ${pctClass}`}>{t('{pct}% collected', { pct })}</span>
+        </div>
+
+        <div className={`rev-gap ${gap > 0 ? 'is-open' : 'is-clear'}`}>
+          <div className="rev-gap-main">
+            <span className="rev-gap-label">{t('Collection gap')}</span>
+            <strong>{money(gap)}</strong>
+          </div>
+          <span className="rev-gap-hint">
+            {gap > 0
+              ? t('{overdue} overdue invoices · {outstanding} receivables', { overdue: Number(b.overdueInvoices || 0), outstanding: money(outstanding) })
+              : t('Nothing left to collect from this cycle')}
+          </span>
+          <Link href="/collections" className="rev-gap-cta">{t('Work collections')} <ArrowUpRight aria-hidden="true" /></Link>
         </div>
 
         <div className="rev-bar" role="img" aria-label={`${t('Collected')} ${money(collected)} · ${t('Outstanding')} ${money(outstanding)}`}>
