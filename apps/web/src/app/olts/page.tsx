@@ -13,6 +13,10 @@ import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/friendly';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LiveIndicator } from '@/components/ui/live-indicator';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 function csvCell(v: any) {
   let s = String(v ?? '');
@@ -55,6 +59,7 @@ export default function OltsPage() {
   const [ponFilter, setPonFilter] = useState('');
   const [oltStatusFilter, setOltStatusFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -105,9 +110,10 @@ export default function OltsPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [modal, histOnu]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setError(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setError(null);
     try {
       const [o, n, w, v] = await Promise.all([
         apiFetch<{ data: any[] }>('/api/olt/olts', {}, token),
@@ -116,11 +122,12 @@ export default function OltsPage() {
         apiFetch<{ data: any[] }>('/api/olt/vendors', {}, token).catch(() => ({ data: [] })),
       ]);
       setOlts(o.data || []); setOnus(n.data || []); setWgPeers(w.data || []); setVendors(v.data || []);
-    } catch (e: any) { setError(e.message); } finally { setLoading(false); }
+      setLastUpdatedAt(new Date());
+    } catch (e: any) { setError(e.message); } finally { setLoading(false); setRefreshing(false); }
   }, [token]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (!polling) return; const t = window.setInterval(() => { if (!document.hidden) void load(); }, 30000); return () => window.clearInterval(t); }, [polling, load]);
+  useLiveRefresh(() => load(true), { intervalMs: 30000, enabled: !!token && polling && !busy && !modal && !histOnu });
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(null), 5000); return () => clearTimeout(t); } }, [msg]);
 
   const saveOlt = async () => {
@@ -283,23 +290,25 @@ export default function OltsPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Optical operations · Access network</span>
-          <h1 className="page-title"><span className="page-title-icon"><RadioTower /></span>Fiber cabinets (OLTs) &amp; ONUs</h1>
-          <p className="page-subtitle">Monitor signal health, discover home devices, match them to subscribers, and inspect cabinet status in one workspace.</p>
-        </div>
-        <div className="flex gap-2 flex-wrap items-center">
-          <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={()=>setPolling(p=>!p)} onRefresh={()=>void load()} />
-          <button onClick={() => void load()} disabled={loading} className="btn btn-outline btn-sm md:h-9"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
-          <button onClick={() => void refreshTelemetry()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Radio className={`w-3.5 h-3.5 ${busy === 'tel' ? 'animate-pulse' : ''}`} />{busy === 'tel' ? 'Polling…' : 'Refresh signal'}</button>
-          <button onClick={() => void autoLink()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Wifi className="w-3.5 h-3.5" />{busy === 'link' ? 'Matching…' : 'Match customers'}</button>
-          <button onClick={openNewOlt} className="btn btn-primary btn-sm md:h-9"><Plus className="w-3.5 h-3.5" />Add cabinet</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Optical operations · Access network"
+        icon={<RadioTower />}
+        title="Fiber cabinets (OLTs) &amp; ONUs"
+        subtitle="Monitor signal health, discover home devices, match them to subscribers, and inspect cabinet status in one workspace. Auto-refreshes every 30 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={()=>setPolling(p=>!p)} onRefresh={()=>void load(true)} refreshing={refreshing} staleAfterMs={90000} />
+            <AutomationShortcut compact label="Signal alerts" category="network" />
+            <button onClick={() => void load()} disabled={loading} className="btn btn-outline btn-sm md:h-9"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+            <button onClick={() => void refreshTelemetry()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Radio className={`w-3.5 h-3.5 ${busy === 'tel' ? 'animate-pulse' : ''}`} />{busy === 'tel' ? 'Polling…' : 'Refresh signal'}</button>
+            <button onClick={() => void autoLink()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Wifi className="w-3.5 h-3.5" />{busy === 'link' ? 'Matching…' : 'Match customers'}</button>
+            <button onClick={openNewOlt} className="btn btn-primary btn-sm md:h-9"><Plus className="w-3.5 h-3.5" />Add cabinet</button>
+          </>
+        )}
+      />
 
-      {error && <div className="alert alert-danger">{error}</div>}
-      {msg && <div className="alert alert-success flex items-center gap-2"><CheckCircle2 className="w-4 h-4 shrink-0" />{msg}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success flex items-center gap-2" role="status"><CheckCircle2 className="w-4 h-4 shrink-0" />{msg}</div>}
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
         <Stat label="Cabinets online" value={`${stats.onlineOlts}/${stats.olts}`} sub={oltStatusFilter ? `filter: ${oltStatusFilter}` : 'total OLTs'} tone="primary" icon={Server} active={!!oltStatusFilter} onClick={() => setOltStatusFilter(f => f ? '' : 'OFFLINE')} />
@@ -480,7 +489,7 @@ export default function OltsPage() {
           </div>
 
           <div className="table-wrap overflow-auto max-h-[580px] flex-1">
-            <table className="table table-hover text-[11px] w-full min-w-[740px]">
+            <table className="table table-hover text-[11px] w-full min-w-[740px] mobile-card-table">
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th className="px-2.5 py-2 text-left">Device</th>
@@ -494,30 +503,30 @@ export default function OltsPage() {
               <tbody>
                 {paneRows.slice(0, 200).map((o: any) => (
                   <tr key={o.id} className="border-t border-border/70">
-                    <td className="px-2.5 py-1.5">
+                    <td data-label="Device" className="px-2.5 py-1.5">
                       <div className="font-semibold truncate max-w-[180px]">{o.name || o.serial_number || '-'}</div>
                       <div className="text-[10px] font-mono text-muted-foreground">{o.serial_number || ''}{o.mac_address ? ` · ${o.mac_address}` : ''}</div>
                     </td>
-                    <td className="px-2.5 py-1.5 whitespace-nowrap">
+                    <td data-label="Cabinet / Port" className="px-2.5 py-1.5 whitespace-nowrap">
                       <div>{o.olt_name || '-'}</div>
                       <div className="text-[10px] font-mono text-muted-foreground">PON {o.pon_port || '-'}{o.onu_id ? ` · #${o.onu_id}` : ''}</div>
                     </td>
-                    <td className="px-2.5 py-1.5">
+                    <td data-label="Signal" className="px-2.5 py-1.5">
                       <SignalMeter rx={o.rx_power_dbm} />
                       <div className="mt-0.5"><OpticalBadge status={o.optical_status} /></div>
                     </td>
-                    <td className="px-2.5 py-1.5">
+                    <td data-label="Status" className="px-2.5 py-1.5">
                       <OnuStatusBadge status={o.status} />
                       {o.distance_m != null && <div className="text-[10px] text-muted-foreground mt-0.5 tabular-nums">{o.distance_m} m</div>}
                     </td>
-                    <td className="px-2.5 py-1.5">
+                    <td data-label="Customer" className="px-2.5 py-1.5">
                       {o.subscriber_id ? (
                         <Link href={`/subscribers/${encodeURIComponent(o.subscriber_id)}`} className="hover:underline text-primary font-medium block truncate max-w-[150px]">
                           {o.subscriber_name || o.subscriber_code || 'Customer'}
                         </Link>
                       ) : <span className="text-muted-foreground">Unmatched</span>}
                     </td>
-                    <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                    <td data-label="Actions" className="px-2.5 py-1.5 text-right whitespace-nowrap">
                       <button type="button" onClick={() => void loadHistory(o, 168)} className="btn btn-ghost btn-sm">Trend</button>
                       {o.olt_id && <Link href={`/olts/${o.olt_id}`} className="btn btn-ghost btn-sm inline-flex items-center gap-1">Open <ExternalLink className="w-3 h-3" /></Link>}
                     </td>

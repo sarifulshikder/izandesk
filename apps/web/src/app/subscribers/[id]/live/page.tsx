@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ArrowLeft, RefreshCw, Wifi, Activity, Gauge, Globe, KeyRound, Signal, Server, AlertTriangle, Stethoscope, Copy, Play, Square } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
 
 function fmtBps(bps: number) {
   const n = Number(bps || 0);
@@ -217,7 +218,7 @@ export default function SubscriberLivePage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
 
       <div className="stat-grid">
         <div className={`dash-stat ${bw.online ? 'dash-stat-success' : 'dash-stat-secondary'}`}>

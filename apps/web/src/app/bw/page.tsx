@@ -7,6 +7,7 @@ import {
   Activity, ArrowLeft, Building2, CheckCircle2, CreditCard, Gauge, Globe2,
   Plus, Receipt, RefreshCw, Save, Server, Trash2, Wallet, X, Globe } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -272,7 +273,7 @@ export default function BwPage() {
         })}
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
       {!canWrite && <div className="alert alert-info">You have read-only access to dedicated bandwidth billing.</div>}

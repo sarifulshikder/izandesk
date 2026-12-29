@@ -1,9 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
-import { RefreshCw, Database, Server, HardDrive, Activity, ShieldCheck, Clock, Gauge, Play, HeartPulse, Bot, ToggleLeft, ToggleRight } from 'lucide-react';
+import { RefreshCw, Database, Server, HardDrive, Activity, ShieldCheck, Clock, Gauge, Play, HeartPulse, Bot, ToggleLeft, ToggleRight, X } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 export default function SystemHealthPage() {
   const { token } = useAuth();
@@ -23,10 +27,15 @@ export default function SystemHealthPage() {
   const [autoRuns, setAutoRuns] = useState<any[]>([]);
   const [autoBusy, setAutoBusy] = useState<string | null>(null);
   const [tab, setTab] = useState<'overview'|'automation'|'storage'>('overview');
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
+  const [ruleCategory, setRuleCategory] = useState('');
+  const [ruleQuery, setRuleQuery] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
-    setErr(null);
+    setRefreshing(true); setErr(null);
     try {
       const h = await fetch(`${getApiBaseUrl()}/api/system/health`).then(r=>r.json());
       setHealth(h);
@@ -43,9 +52,42 @@ export default function SystemHealthPage() {
       ]);
       setDiag(d); setBackups(b); setFupLogs(f?.data || []); setAlerts(a?.data || []); setSchedulers(sched); setQueues(q); setMigrations(m?.data || []);
       setAutomationRules(ar?.data || []); setAutoRuns(ars?.data || []);
-    } catch(e:any){ setErr(e.message); }
+      setUpdatedAt(new Date());
+    } catch(e:any){ setErr(e.message); } finally { setRefreshing(false); }
   }, [token]);
   useEffect(()=>{ void load(); }, [load]);
+
+  // Deep links from other workspaces: /system/health?tab=automation&category=billing&rule=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get('tab');
+    if (requestedTab === 'automation' || requestedTab === 'storage' || requestedTab === 'overview') setTab(requestedTab);
+    const category = params.get('category') || '';
+    const rule = params.get('rule') || '';
+    if (category) setRuleCategory(category);
+    if (rule) setRuleQuery(rule);
+  }, []);
+
+  const selectTab = (next: 'overview' | 'automation' | 'storage') => {
+    setTab(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === 'overview') url.searchParams.delete('tab'); else url.searchParams.set('tab', next);
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch { /* ignore */ }
+  };
+
+  useLiveRefresh(load, { intervalMs: 30000, enabled: !!token && !livePaused });
+
+  const visibleRules = useMemo(() => {
+    const q = ruleQuery.trim().toLowerCase();
+    return automationRules.filter((r: any) => {
+      if (ruleCategory && String(r.category || '').toLowerCase() !== ruleCategory.toLowerCase()) return false;
+      if (q && !`${r.rule_key || ''} ${r.name || ''} ${r.description || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [automationRules, ruleCategory, ruleQuery]);
+
 
   const runBackup = async () => {
     if (!token) return;
@@ -111,16 +153,31 @@ export default function SystemHealthPage() {
   ] as const;
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div><span className="page-eyebrow">Operations · Diagnostics</span><h1 className="page-title"><span className="page-title-icon"><HeartPulse /></span>System Health &amp; Diagnostics</h1><p className="page-subtitle">Runtime health checks, diagnostics, backups, and FUP enforcement audit.</p></div>
-        <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button></div>
-      </div>
-      {err && <div className="alert alert-danger">{err}</div>}
+      <PageHeader
+        eyebrow="Operations · Diagnostics"
+        icon={<HeartPulse />}
+        title="System Health & Diagnostics"
+        subtitle="Runtime health checks, diagnostics, backups, and FUP enforcement audit. Auto-refreshes every 30 seconds while this tab is visible."
+        actions={(
+          <>
+            <LiveIndicator
+              updatedAt={updatedAt}
+              polling={!livePaused}
+              onToggle={() => setLivePaused((v) => !v)}
+              onRefresh={() => void load()}
+              refreshing={refreshing}
+              staleAfterMs={90000}
+            />
+            <button onClick={() => void load()} disabled={refreshing} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}/>Refresh</button>
+          </>
+        )}
+      />
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
-      <div className="border-b border-border flex gap-1 flex-wrap">
+      <div className="page-tabbar" role="tablist" aria-label="System health sections">
         {tabs.map((t) => (
-          <button key={t.key} onClick={() => setTab(t.key as any)} className={`px-3 py-2 text-sm font-semibold border-b-2 -mb-px ${tab===t.key ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{t.label}</button>
+          <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => selectTab(t.key)} className={`page-tab ${tab===t.key ? 'active' : ''}`}>{t.label}</button>
         ))}
       </div>
 
@@ -263,34 +320,49 @@ export default function SystemHealthPage() {
         </div>
 
         <div className="card overflow-hidden lg:col-span-2">
-          <div className="card-header">
-            <h2 className="card-title flex items-center gap-2"><Bot className="w-4 h-4 text-primary"/>Automation Rules & Runs</h2>
-            <span className="badge badge-secondary font-mono">{automationRules.length} rules</span>
+          <div className="card-header flex-wrap">
+            <div>
+              <h2 className="card-title flex items-center gap-2"><Bot className="w-4 h-4 text-primary"/>Automation Rules & Runs</h2>
+              <p className="card-subtitle">Every rule can run in dry-run before going live, or be triggered manually now.</p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {(ruleCategory || ruleQuery) && (
+                <button type="button" className="filter-chip active" onClick={() => { setRuleCategory(''); setRuleQuery(''); }}>
+                  {ruleCategory ? `Category: ${ruleCategory}` : `Rule: ${ruleQuery}`} <X className="w-3 h-3" />
+                </button>
+              )}
+              <span className="badge badge-secondary font-mono">{visibleRules.length} of {automationRules.length} rules</span>
+            </div>
           </div>
           <div className="table-wrap">
-            <table className="table table-hover">
+            <table className="table table-hover mobile-card-table">
               <thead><tr><th>Rule</th><th>Category</th><th>Status</th><th>Dry Run</th><th>Last Run</th><th>Result</th><th></th></tr></thead>
               <tbody>
-                {automationRules.map((r: any) => (
+                {visibleRules.map((r: any) => (
                   <tr key={r.rule_key}>
-                    <td><div className="font-semibold text-[12.5px]">{r.name || r.rule_key}</div><div className="text-[10.5px] text-muted-foreground">{r.description || r.rule_key}</div></td>
-                    <td><span className="badge badge-secondary">{r.category || 'system'}</span></td>
-                    <td>
+                    <td data-label="Rule"><div className="font-semibold text-[12.5px]">{r.name || r.rule_key}</div><div className="text-[11px] text-muted-foreground">{r.description || r.rule_key}</div></td>
+                    <td data-label="Category"><span className="badge badge-secondary">{r.category || 'system'}</span></td>
+                    <td data-label="Status">
                       <button onClick={() => toggleRule(r, { enabled: !r.enabled })} disabled={autoBusy===r.rule_key} className={`btn btn-sm ${r.enabled ? 'btn-success' : 'btn-outline'}`}>
                         {r.enabled ? <><ToggleRight className="w-3.5 h-3.5"/>Enabled</> : <><ToggleLeft className="w-3.5 h-3.5"/>Disabled</>}
                       </button>
                     </td>
-                    <td>
+                    <td data-label="Mode">
                       <button onClick={() => toggleRule(r, { dry_run: !r.dry_run })} disabled={autoBusy===r.rule_key} className={`btn btn-sm ${r.dry_run ? 'btn-warning' : 'btn-outline'}`}>{r.dry_run ? 'Dry run' : 'Live'}</button>
                     </td>
-                    <td className="font-mono text-[11px] text-muted-foreground">{r.last_run_at ? new Date(r.last_run_at).toLocaleString() : '—'}</td>
-                    <td><span className={`badge ${r.last_status==='SUCCESS'?'badge-success':r.last_status==='FAILED'?'badge-danger':r.last_status==='SKIPPED'?'badge-secondary':'badge-warning'}`}>{r.last_status || '—'}</span></td>
-                    <td className="num"><button onClick={() => runRule(r.rule_key)} disabled={autoBusy===r.rule_key} className="btn btn-primary btn-sm"><Play className="w-3.5 h-3.5"/>{autoBusy===r.rule_key ? 'Running…' : 'Run now'}</button></td>
+                    <td data-label="Last Run" className="font-mono text-[11px] text-muted-foreground">{r.last_run_at ? new Date(r.last_run_at).toLocaleString() : '—'}</td>
+                    <td data-label="Result"><span className={`badge ${r.last_status==='SUCCESS'?'badge-success':r.last_status==='FAILED'?'badge-danger':r.last_status==='SKIPPED'?'badge-secondary':'badge-warning'}`}>{r.last_status || '—'}</span></td>
+                    <td data-label="Action" className="num"><button onClick={() => runRule(r.rule_key)} disabled={autoBusy===r.rule_key} className="btn btn-primary btn-sm"><Play className="w-3.5 h-3.5"/>{autoBusy===r.rule_key ? 'Running…' : 'Run now'}</button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {!automationRules.length && <div className="text-xs text-muted-foreground p-4 text-center">No automation rules configured.</div>}
+            {!visibleRules.length && (
+              <div className="p-4 text-center text-xs text-muted-foreground">
+                {automationRules.length ? 'No automation rules match this filter.' : 'No automation rules configured.'}
+                {automationRules.length > 0 && <button type="button" className="btn btn-outline btn-sm ml-2" onClick={() => { setRuleCategory(''); setRuleQuery(''); }}>Clear filter</button>}
+              </div>
+            )}
           </div>
           {autoRuns.length > 0 && (
             <div className="card-body border-t border-border">

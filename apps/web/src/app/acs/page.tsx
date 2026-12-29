@@ -5,6 +5,10 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Wifi, Server, Power, RotateCcw, Link2, Search, AlertTriangle, CheckCircle2, XCircle, Activity, Settings2, ListChecks, Database, FileCode2, Bug, Play, Gauge, Users, Radio, Binary, Network } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 function fmtDate(v: any) { if (!v) return '-'; try { return new Date(v).toLocaleString(); } catch { return String(v); } }
 function bytesHuman(n: any) {
@@ -24,6 +28,9 @@ export default function AcsPage() {
   const [devices, setDevices] = useState<any[]>([]);
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -54,14 +61,16 @@ export default function AcsPage() {
     try { const r = await apiFetch<any>('/api/acs/status', {}, token); setStatus(r); } catch (e:any) { setStatus({ ok:false, configured:false, message:e.message }); }
   }, [token]);
 
-  const loadDevices = useCallback(async () => {
+  const loadDevices = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setErr(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setErr(null);
     try {
       const r = await apiFetch<any>('/api/acs/devices?limit=200', {}, token);
       setDevices(r.data || []);
+      setUpdatedAt(new Date());
     } catch (e:any) { setErr(e.message); }
-    finally { setLoading(false); }
+    finally { if (silent) setRefreshing(false); else setLoading(false); }
   }, [token]);
 
   const loadSubscribers = useCallback(async () => {
@@ -114,7 +123,8 @@ export default function AcsPage() {
   }, [token]);
 
   useEffect(() => { if (token) { loadStatus(); loadSubscribers(); } }, [token, loadStatus, loadSubscribers]);
-  useEffect(() => { if (token) { loadDevices(); loadCatalog(); } }, [token, loadDevices, loadCatalog]);
+  useEffect(() => { if (token) { void loadDevices(); loadCatalog(); } }, [token, loadDevices, loadCatalog]);
+  useLiveRefresh(async () => { await Promise.all([loadStatus(), loadDevices(true)]); }, { intervalMs: 30000, enabled: !!token && !livePaused && !busy && !autoPolling });
   useEffect(() => {
     if (selected?.id && token) {
       prevStatsRef.current = {};
@@ -264,20 +274,22 @@ export default function AcsPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Network · CPE Management</span>
-          <h1 className="page-title"><span className="page-title-icon"><Network /></span>Home Wi-Fi devices</h1>
-          <p className="page-subtitle">Customer home routers (CPEs), managed remotely via GenieACS — see who is connected, check Wi-Fi, restart a device, or run diagnostics without a visit.</p>
-        </div>
-        <div className="page-actions">
-          <button onClick={loadDevices} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button>
-          <button onClick={sync} disabled={!canDanger || !status?.configured || busy==='Sync'} className="btn btn-primary" title="Sync from ACS"><Database className="w-4 h-4"/>Sync devices</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Network · CPE Management"
+        icon={<Network />}
+        title="Home Wi-Fi devices"
+        subtitle="Customer home routers (CPEs), managed remotely via GenieACS — see who is connected, check Wi-Fi, restart a device, or run diagnostics without a visit. Auto-refreshes every 30 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={updatedAt} polling={!livePaused} onToggle={() => setLivePaused((v) => !v)} onRefresh={() => void loadDevices(true)} refreshing={refreshing} staleAfterMs={90000} />
+            <button onClick={() => void loadDevices()} disabled={loading || refreshing} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading || refreshing ?'animate-spin':''}`}/>Refresh</button>
+            <button onClick={sync} disabled={!canDanger || !status?.configured || busy==='Sync'} className="btn btn-primary" title="Sync from ACS"><Database className="w-4 h-4"/>Sync devices</button>
+          </>
+        )}
+      />
 
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {err && <ErrorState message={err} onRetry={() => void loadDevices()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="stat-grid">
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-icon"><Server className="w-3.5 h-3.5"/></span><span className="dash-stat-body"><span className="dash-stat-label">ACS Status</span><span className="dash-stat-value text-sm flex items-center gap-2">{status?.configured ? (status?.reachable !== false ? <><CheckCircle2 className="w-4 h-4 text-success"/>Configured</> : <><AlertTriangle className="w-4 h-4 text-warning"/>Unreachable</>) : <><XCircle className="w-4 h-4 text-danger"/>Not configured</>}</span><span className="dash-stat-hint">{status?.baseUrl || 'Set in Settings → ACS / TR-069 (or GENIEACS_URL env)'}{status?.source ? ` • source: ${status.source}` : ''}</span></span></div>

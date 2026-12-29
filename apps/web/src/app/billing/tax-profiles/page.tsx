@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Percent, Plus, RefreshCw, Save, Trash2, Star } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 
 type TaxProfile = {
   id: string; name: string; rate: number; description?: string | null;
@@ -95,7 +96,7 @@ export default function TaxProfilesPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="card p-4 space-y-3">
@@ -139,7 +140,7 @@ export default function TaxProfilesPage() {
 
       <div className="card overflow-hidden">
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover text-sm w-full min-w-[720px]">
+          <table className="table table-hover text-sm w-full min-w-[720px] mobile-card-table">
             <thead><tr><th>Name</th><th>Rate</th><th>Description</th><th>Subscribers</th><th>Est. monthly VAT</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               {rows.map(row => {
@@ -148,15 +149,15 @@ export default function TaxProfilesPage() {
                 const est = Math.round(Number(row.subscriber_count || 0) * avgBill * (Number(row.rate || 0) / 100));
                 return (
                 <tr key={row.id}>
-                  <td className="font-medium">
+                  <td data-label="Name" className="font-medium">
                     {row.name} {row.is_default && <span className="badge badge-info ml-1"><Star className="w-3 h-3 inline" /> default</span>}
                   </td>
-                  <td className="tabular-nums">{Number(row.rate).toFixed(2)}%</td>
-                  <td className="text-muted-foreground">{row.description || '-'}</td>
-                  <td className="tabular-nums">{row.subscriber_count ?? 0}</td>
-                  <td className="tabular-nums">৳{est.toLocaleString()}</td>
-                  <td>{row.is_active === false ? <span className="badge badge-secondary">Inactive</span> : <span className="badge badge-success">Active</span>}</td>
-                  <td>
+                  <td data-label="Rate" className="tabular-nums">{Number(row.rate).toFixed(2)}%</td>
+                  <td data-label="Description" className="text-muted-foreground">{row.description || '-'}</td>
+                  <td data-label="Subscribers" className="tabular-nums">{row.subscriber_count ?? 0}</td>
+                  <td data-label="Est. monthly VAT" className="tabular-nums">৳{est.toLocaleString()}</td>
+                  <td data-label="Status">{row.is_active === false ? <span className="badge badge-secondary">Inactive</span> : <span className="badge badge-success">Active</span>}</td>
+                  <td data-label="Actions">
                     <div className="flex gap-2">
                       <button onClick={() => edit(row)} className="btn btn-outline btn-sm">Edit</button>
                       <button onClick={() => setDeleteTarget(row)} disabled={busy === 'del-' + row.id} className="btn btn-outline btn-sm text-danger" aria-label={`Delete ${row.name}`} title="Delete tax profile"><Trash2 className="w-3.5 h-3.5" /></button>

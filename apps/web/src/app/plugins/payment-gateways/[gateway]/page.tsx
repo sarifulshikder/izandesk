@@ -7,6 +7,7 @@ import { apiFetch } from '@/lib/api';
 import { Save, RefreshCw, ArrowLeft, ShieldCheck, KeyRound, Globe, CreditCard, Copy, TestTube2, CheckCircle2, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/components/ui/toast';
+import { ErrorState } from '@/components/ui/state-panels';
 
 type AnyObj = Record<string, any>;
 
@@ -170,7 +171,7 @@ export default function GatewayConfigPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

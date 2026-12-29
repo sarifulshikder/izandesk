@@ -77,7 +77,7 @@ export default function ZoneHealthPage() {
 
       <div className="card overflow-hidden">
         <div className="table-wrap">
-          <table className="table table-hover min-w-[760px]">
+          <table className="table table-hover min-w-[760px] mobile-card-table">
             <thead>
               <tr>
                 <th>Area</th>
@@ -109,8 +109,8 @@ export default function ZoneHealthPage() {
                 if (z.zone_id) qs.set('zone_id', String(z.zone_id));
                 return (
                   <tr key={`${z.area_id || 'none'}:${z.zone_id || 'none'}`} className="cursor-pointer hover:bg-muted/20" onClick={() => { window.location.href = `/subscribers?${qs.toString()}`; }}>
-                    <td className="text-muted-foreground">{z.area_name || 'Unassigned'}</td>
-                    <td>
+                    <td data-label="Area" className="text-muted-foreground">{z.area_name || 'Unassigned'}</td>
+                    <td data-label="Zone">
                       <div className="flex items-center gap-2">
                         <div className="font-semibold text-foreground">{z.zone_name || 'Unassigned'}</div>
                         <span className={`badge ${healthTone}`}>{health}%</span>
@@ -124,15 +124,15 @@ export default function ZoneHealthPage() {
                         <span className="font-mono text-[10px] text-muted-foreground tabular-nums">Online {onlinePct}%</span>
                       </div>
                     </td>
-                    <td className="num font-semibold">{total}</td>
-                    <td className="num text-success font-semibold">{z.active}</td>
-                    <td className="num">{z.online}</td>
-                    <td className="num text-muted-foreground">{z.offline}</td>
-                    <td className="num">{Number(z.suspended || 0) > 0 ? <span className="text-danger font-semibold">{z.suspended}</span> : z.suspended}</td>
-                    <td className="num">{Number(z.expired_validity || 0) > 0 ? <span className="text-warning font-semibold">{z.expired_validity}</span> : z.expired_validity}</td>
-                    <td className="num">{Number(z.due || 0) > 0 ? <span className="text-warning font-semibold">{z.due}</span> : z.due}</td>
-                    <td className="num">{z.expiring}</td>
-                    <td className="num">
+                    <td data-label="Total" className="num font-semibold">{total}</td>
+                    <td data-label="Active" className="num text-success font-semibold">{z.active}</td>
+                    <td data-label="Online" className="num">{z.online}</td>
+                    <td data-label="Offline" className="num text-muted-foreground">{z.offline}</td>
+                    <td data-label="Suspended" className="num">{Number(z.suspended || 0) > 0 ? <span className="text-danger font-semibold">{z.suspended}</span> : z.suspended}</td>
+                    <td data-label="Expired" className="num">{Number(z.expired_validity || 0) > 0 ? <span className="text-warning font-semibold">{z.expired_validity}</span> : z.expired_validity}</td>
+                    <td data-label="Due" className="num">{Number(z.due || 0) > 0 ? <span className="text-warning font-semibold">{z.due}</span> : z.due}</td>
+                    <td data-label="Expiring" className="num">{z.expiring}</td>
+                    <td data-label="View" className="num">
                       {z.zone_id ? (
                         <Link href={`/subscribers?zone_id=${encodeURIComponent(z.zone_id)}`} className="btn btn-outline btn-sm">View</Link>
                       ) : (

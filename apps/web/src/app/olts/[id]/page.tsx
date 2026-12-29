@@ -14,6 +14,7 @@ import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/friendly';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
 
 function csvCell(v: any) {
   let s = String(v ?? '');
@@ -343,7 +344,7 @@ export default function OltDetailPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success flex items-center gap-2"><CheckCircle2 className="w-4 h-4 shrink-0" />{msg}</div>}
 
       <div className={`card p-3.5 flex items-start gap-3 ${derived.critical > 0 ? 'border-warning/50' : ''}`}>
@@ -484,7 +485,7 @@ export default function OltDetailPage() {
               ))}
             </div>
             <div id="onu-table" className="table-wrap overflow-auto max-h-[620px] scroll-mt-24">
-              <table className="table table-hover text-[11px] min-w-[780px]">
+              <table className="table table-hover text-[11px] min-w-[780px] mobile-card-table">
                 <thead className="sticky top-0 z-10"><tr>
                   <th className="px-2 py-1.5 text-left">Device</th>
                   <th className="px-2 py-1.5 text-left">Customer</th>
@@ -496,11 +497,11 @@ export default function OltDetailPage() {
                 <tbody>
                   {chipFiltered.map(o => (
                     <tr key={o.id} className="border-t border-border/70">
-                      <td className="px-2 py-1.5">
+                      <td data-label="Device" className="px-2 py-1.5">
                         <div className="font-semibold">{o.name || o.serial_number}</div>
                         <div className="text-[10px] text-muted-foreground font-mono">{o.serial_number} • PON {o.pon_port}{o.onu_id ? ` • #${o.onu_id}` : ''}{o.mac_address ? ` • ${o.mac_address}` : ''}</div>
                       </td>
-                      <td className="px-2 py-1.5">
+                      <td data-label="Customer" className="px-2 py-1.5">
                         {o.subscriber_id ? (
                           <Link href={`/subscribers/${encodeURIComponent(o.subscriber_id)}`} className="hover:underline text-primary font-medium block">
                             <div>{o.subscriber_name || o.subscriber_code || 'Customer'}</div>
@@ -512,19 +513,19 @@ export default function OltDetailPage() {
                           </button>
                         )}
                       </td>
-                      <td className="px-2 py-1.5">
+                      <td data-label="Signal" className="px-2 py-1.5">
                         <SignalMeter rx={o.rx_power_dbm} />
                         <div className="text-[10px] text-muted-foreground tabular-nums mt-0.5">Tx {o.tx_power_dbm ?? '-'} dBm</div>
                       </td>
-                      <td className="px-2 py-1.5 text-muted-foreground tabular-nums text-[10px]">
+                      <td data-label="Distance / DDM" className="px-2 py-1.5 text-muted-foreground tabular-nums text-[10px]">
                         <div>{o.distance_m != null ? `${o.distance_m} m` : '-'} · {o.temperature_c != null ? `${Number(o.temperature_c).toFixed(1)} °C` : '-'}</div>
                         <div>{o.voltage_v != null ? `${Number(o.voltage_v).toFixed(2)} V` : '-'} · {o.tx_bias_ma != null ? `${Number(o.tx_bias_ma).toFixed(1)} mA` : '-'}</div>
                       </td>
-                      <td className="px-2 py-1.5">
+                      <td data-label="Status" className="px-2 py-1.5">
                         <OnuStatusBadge status={o.status} />
                         <div className="mt-1"><OpticalBadge status={o.optical_status} /></div>
                       </td>
-                      <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                      <td data-label="Actions" className="px-2 py-1.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button type="button" onClick={() => void openOnuHistory(o)} className="p-1.5 rounded hover:bg-muted" title="Signal trend" aria-label={`Signal trend for ${o.name || o.serial_number}`}><Activity className="w-3.5 h-3.5 text-primary" /></button>
                           <button type="button" onClick={() => { setLinkModal(o); setLinkSub(o.subscriber_id || ''); setLinkName(o.name || o.serial_number || ''); }} className="p-1.5 rounded hover:bg-muted" title="Edit / link customer" aria-label={`Edit ${o.name || o.serial_number}`}><Link2 className="w-3.5 h-3.5" /></button>

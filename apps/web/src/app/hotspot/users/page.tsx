@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { useDebouncedValue } from '@/lib/hotspot';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 import { Users, RefreshCw, Plus, Unplug, Trash2, Pencil, Ban, CheckCircle2, Search, KeyRound, X } from 'lucide-react';
 
 /** Router hotspot users with the izandesk expiry overlay (legacy subscriptions
@@ -162,7 +163,7 @@ export default function HotspotUsers() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {createdPassword && (
         <div className="alert alert-success flex items-start justify-between gap-3 text-sm" role="status">
@@ -201,7 +202,7 @@ export default function HotspotUsers() {
           )}
         </div>
         <div className="table-wrap overflow-auto max-h-[620px]">
-          <table className="table table-hover text-[10px]">
+          <table className="table table-hover text-[10px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 <th className="px-2 py-2.5"><span className="sr-only">Select</span></th>
@@ -217,20 +218,20 @@ export default function HotspotUsers() {
               )}
               {rows.map((u) => (
                 <tr key={u.name} className={`border-b border-border/50 ${u.disabled ? 'opacity-60' : ''}`}>
-                  <td className="px-2 py-2">
+                  <td data-label="Select" className="px-2 py-2">
                     {canManage && (
                       <input type="checkbox" aria-label={`Select ${u.name}`} checked={selected.has(u.name)} onChange={(e) => {
                         setSelected((prev) => { const s = new Set(prev); if (e.target.checked) s.add(u.name); else s.delete(u.name); return s; });
                       }} />
                     )}
                   </td>
-                  <td className="px-2.5 py-1.5 font-mono font-semibold">{u.name}</td>
-                  <td className="px-2.5 py-1.5">{u.legacy_name || <span className="text-muted-foreground">—</span>}</td>
-                  <td className="px-2.5 py-1.5">{u.profile}</td>
-                  <td className="px-2.5 py-1.5 font-mono text-muted-foreground">{u.mac_address || '—'}</td>
-                  <td className="px-2.5 py-1.5">{u.disabled ? <span className="badge badge-danger">disabled</span> : <span className="badge badge-success">active</span>}
+                  <td data-label="User" className="px-2.5 py-1.5 font-mono font-semibold">{u.name}</td>
+                  <td data-label="Name (legacy)" className="px-2.5 py-1.5">{u.legacy_name || <span className="text-muted-foreground">—</span>}</td>
+                  <td data-label="Profile" className="px-2.5 py-1.5">{u.profile}</td>
+                  <td data-label="MAC" className="px-2.5 py-1.5 font-mono text-muted-foreground">{u.mac_address || '—'}</td>
+                  <td data-label="Status" className="px-2.5 py-1.5">{u.disabled ? <span className="badge badge-danger">disabled</span> : <span className="badge badge-success">active</span>}
                     {u.izan_session ? <span className="badge badge-info ml-1">izan:{u.izan_session.status === 'ASSIGNED' ? 'paid' : 'sess'}</span> : null}</td>
-                  <td className="px-2.5 py-1.5">
+                  <td data-label="Expires" className="px-2.5 py-1.5">
                     {u.expires_at ? (
                       <span className={u.expired ? 'text-danger font-semibold' : ''}>
                         {new Date(u.expires_at).toLocaleDateString()}
@@ -238,10 +239,10 @@ export default function HotspotUsers() {
                       </span>
                     ) : <span className="text-muted-foreground">no expiry</span>}
                   </td>
-                  <td className="px-2.5 py-1.5">{u.online ? <span className="badge badge-success">online</span> : <span className="text-muted-foreground">—</span>}
+                  <td data-label="Online" className="px-2.5 py-1.5">{u.online ? <span className="badge badge-success">online</span> : <span className="text-muted-foreground">—</span>}
                     {u.live ? <div className="text-muted-foreground">{u.live.uptime} · {u.live.ip}</div> : null}</td>
-                  <td className="px-2.5 py-1.5 text-right tabular-nums text-muted-foreground">{u.live ? `${(u.live.bytes_in / 1048576).toFixed(1)}↓ / ${(u.live.bytes_out / 1048576).toFixed(1)}↑ MB` : '—'}</td>
-                  <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                  <td data-label="Traffic" className="px-2.5 py-1.5 text-right tabular-nums text-muted-foreground">{u.live ? `${(u.live.bytes_in / 1048576).toFixed(1)}↓ / ${(u.live.bytes_out / 1048576).toFixed(1)}↑ MB` : '—'}</td>
+                  <td data-label="Actions" className="px-2.5 py-1.5 text-right whitespace-nowrap">
                     {canManage && <>
                       {u.online && <button type="button" disabled={!!busy} onClick={() => disconnect(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Disconnect ${u.name}`} title="Disconnect"><Unplug className="w-3.5 h-3.5" /></button>}
                       <button type="button" disabled={!!busy} onClick={() => toggleDisable(u)} className="btn btn-outline btn-sm mr-1" aria-label={u.disabled ? `Enable ${u.name}` : `Disable ${u.name}`} title={u.disabled ? 'Enable' : 'Disable'}>{u.disabled ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Ban className="w-3.5 h-3.5" />}</button>

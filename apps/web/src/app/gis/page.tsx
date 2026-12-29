@@ -12,6 +12,7 @@ import {
   Upload, Map as MapIcon, Ruler, History, MapPinOff, Copy, AlertTriangle,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 
 const GisMap = dynamic(() => import('./gis-map'), {
   ssr: false,
@@ -638,7 +639,7 @@ export default function GisPage() {
       </div>
 
       {notice && <div className="alert alert-success flex items-center gap-2"><CheckCircle2 className="w-4 h-4 shrink-0" />{notice}</div>}
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void loadOverview()} retryLabel="Retry" />}
       {summary.truncated && <div className="alert alert-warning">Map pin limit reached — showing the first {subCount} geocoded subscribers in this view. Raise “Max pins” to load more.</div>}
       {summary.boxes_high_util > 0 && (
         <div className="alert alert-warning flex items-center gap-2 text-xs">

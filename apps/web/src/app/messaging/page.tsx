@@ -5,6 +5,9 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Send, MessageSquare, Bot, Smartphone, FileText, Megaphone, Trash2, PlusCircle, Clapperboard, UsersRound, History, BarChart3, Settings2 } from 'lucide-react';
 import { useToast } from '@/components/ui/toast';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 type AnyObj = Record<string, any>;
 
@@ -30,6 +33,18 @@ export default function MessagingPage() {
   const [annSaving, setAnnSaving] = useState(false);
   const [editingAnn, setEditingAnn] = useState<AnyObj|null>(null);
   const [tab, setTab] = useState<'channels'|'templates'|'campaigns'|'logs'|'automation'>('channels');
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested && ['channels','campaigns','logs','automation'].includes(requested)) setTab(requested as any);
+  }, []);
+  const selectTab = (next: 'channels'|'templates'|'campaigns'|'logs'|'automation') => {
+    setTab(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === 'channels') url.searchParams.delete('tab'); else url.searchParams.set('tab', next);
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch { /* ignore */ }
+  };
   const [automationRules, setAutomationRules] = useState<AnyObj[]>([]);
   const toast = useToast();
 
@@ -183,16 +198,20 @@ export default function MessagingPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Communications · Omnichannel delivery</span>
-          <h1 className="page-title"><span className="page-title-icon"><MessageSquare /></span>Omnichannel Messaging</h1>
-          <p className="page-subtitle">SMS (Local BD &amp; Twilio), WhatsApp Business API (invoice delivery), Telegram Bot (NOC alerts &amp; daily revenue summaries), templates, and gateway tester.</p>
-        </div>
-        <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button></div>
-      </div>
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      <PageHeader
+        eyebrow="Communications · Omnichannel delivery"
+        icon={<MessageSquare />}
+        title="Omnichannel Messaging"
+        subtitle="SMS (Local BD & Twilio), WhatsApp Business API (invoice delivery), Telegram Bot (NOC alerts & daily revenue summaries), templates, and gateway tester."
+        actions={(
+          <>
+            <AutomationShortcut compact label="Notification rules" category="notifications" />
+            <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
+          </>
+        )}
+      />
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="dash-stat dash-stat-success"><span className="dash-stat-icon"><Send /></span><span className="dash-stat-body"><span className="dash-stat-label">Sent</span><span className="dash-stat-value">{Number(queueStats.SENT||0)}</span></span></div>
@@ -202,14 +221,14 @@ export default function MessagingPage() {
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-icon"><BarChart3 /></span><span className="dash-stat-body"><span className="dash-stat-label">Channels</span><span className="dash-stat-value">{channels.filter((c:any)=>c.enabled).length}/{channels.length}</span></span></div>
       </div>
 
-      <div className="border-b border-border flex gap-1 flex-wrap">
-        {[
+      <div className="page-tabbar" role="tablist" aria-label="Messaging sections">
+        {([
           ['channels','Channels & Templates'],
           ['campaigns','Campaigns & Announcements'],
           ['logs','Delivery Logs'],
           ['automation','Automation Rules'],
-        ].map(([k,label]) => (
-          <button key={k} onClick={()=>setTab(k as any)} className={`px-3 py-2 text-sm font-semibold border-b-2 -mb-px ${tab===k?'border-primary text-primary':'border-transparent text-muted-foreground hover:text-foreground'}`}>{label}</button>
+        ] as const).map(([k,label]) => (
+          <button key={k} role="tab" aria-selected={tab===k} onClick={()=>selectTab(k)} className={`page-tab ${tab===k?'active':''}`}>{label}</button>
         ))}
       </div>
 
@@ -248,9 +267,9 @@ export default function MessagingPage() {
           <div className="card p-3">
             <h2 className="card-title mb-3 flex items-center gap-2"><FileText className="w-4 h-4 text-primary"/>Message Templates</h2>
             <div className="table-wrap overflow-auto max-h-[320px]">
-              <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Channel</th><th className="px-2 py-1.5">Purpose</th><th className="px-2 py-1.5">Preview</th></tr></thead>
+              <table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Channel</th><th className="px-2 py-1.5">Purpose</th><th className="px-2 py-1.5">Preview</th></tr></thead>
                 <tbody>{templates.map(t=>(
-                  <tr key={t.id} className="border-b border-border/50 align-top"><td className="px-2 py-1.5 text-[11px] font-medium">{t.name}</td><td className="px-2 py-1.5 text-[11px]">{t.channel_type}</td><td className="px-2 py-1.5 text-[11px]">{t.purpose||'-'}</td><td className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[420px] truncate">{t.subject ? `[${t.subject}] ` : ''}{t.body}</td></tr>
+                  <tr key={t.id} className="border-b border-border/50 align-top"><td data-label="Name" className="px-2 py-1.5 text-[11px] font-medium">{t.name}</td><td data-label="Channel" className="px-2 py-1.5 text-[11px]">{t.channel_type}</td><td data-label="Purpose" className="px-2 py-1.5 text-[11px]">{t.purpose||'-'}</td><td data-label="Preview" className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[420px] truncate">{t.subject ? `[${t.subject}] ` : ''}{t.body}</td></tr>
                 ))}{!templates.length && <tr><td colSpan={4} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No templates.</td></tr>}</tbody>
               </table>
             </div>
@@ -274,9 +293,9 @@ export default function MessagingPage() {
               <span className="text-muted-foreground">(last 30 days; failed messages auto-retry up to 3 attempts)</span>
             </div>
             <div className="table-wrap overflow-auto max-h-[320px]">
-              <table className="table table-hover min-w-[820px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Time</th><th className="px-2 py-1.5">Channel</th><th className="px-2 py-1.5">Recipient</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Attempts</th><th className="px-2 py-1.5">Message</th><th className="px-2 py-1.5"></th></tr></thead>
+              <table className="table table-hover min-w-[820px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Time</th><th className="px-2 py-1.5">Channel</th><th className="px-2 py-1.5">Recipient</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Attempts</th><th className="px-2 py-1.5">Message</th><th className="px-2 py-1.5"></th></tr></thead>
                 <tbody>{logs.map(l=>(
-                  <tr key={l.id} className="border-b border-border/50 align-top"><td className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{l.created_at ? new Date(l.created_at).toLocaleString() : '-'}</td><td className="px-2 py-1.5 text-[11px]">{l.channel_type}<div className="text-muted-foreground">{l.provider}</div></td><td className="px-2 py-1.5 text-[11px]">{l.recipient || '-'}</td><td className="px-2 py-1.5 text-[11px]"><span className={`badge ${['SENT','SIMULATED'].includes(String(l.status))?'badge-success':String(l.status)==='FAILED'?'badge-danger':'badge-secondary'}`}>{l.status}</span>{l.error_message && <div className="text-danger text-[10px] max-w-[180px] truncate" title={l.error_message}>{l.error_message}</div>}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{Number(l.attempts || 1)}</td><td className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={l.body||''}>{l.body}</td><td className="px-2 py-1.5 text-[11px]">{(String(l.status) === 'FAILED' || String(l.status) === 'QUEUED') && <button onClick={()=>requeue(l.id)} disabled={!canManage} className="btn btn-outline btn-sm">Requeue</button>}</td></tr>
+                  <tr key={l.id} className="border-b border-border/50 align-top"><td data-label="Time" className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{l.created_at ? new Date(l.created_at).toLocaleString() : '-'}</td><td data-label="Channel" className="px-2 py-1.5 text-[11px]">{l.channel_type}<div className="text-muted-foreground">{l.provider}</div></td><td data-label="Recipient" className="px-2 py-1.5 text-[11px]">{l.recipient || '-'}</td><td data-label="Status" className="px-2 py-1.5 text-[11px]"><span className={`badge ${['SENT','SIMULATED'].includes(String(l.status))?'badge-success':String(l.status)==='FAILED'?'badge-danger':'badge-secondary'}`}>{l.status}</span>{l.error_message && <div className="text-danger text-[10px] max-w-[180px] truncate" title={l.error_message}>{l.error_message}</div>}</td><td data-label="Attempts" className="px-2 py-1.5 text-[11px] tabular-nums">{Number(l.attempts || 1)}</td><td data-label="Message" className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={l.body||''}>{l.body}</td><td data-label="Action" className="px-2 py-1.5 text-[11px]">{(String(l.status) === 'FAILED' || String(l.status) === 'QUEUED') && <button onClick={()=>requeue(l.id)} disabled={!canManage} className="btn btn-outline btn-sm">Requeue</button>}</td></tr>
                 ))}{!logs.length && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No messages in this status.</td></tr>}</tbody>
               </table>
             </div>
@@ -405,7 +424,7 @@ export default function MessagingPage() {
 
         {/* Table of existing announcements */}
         <div className="table-wrap overflow-auto max-h-[280px]">
-          <table className="table table-hover min-w-[640px]">
+          <table className="table table-hover min-w-[640px] mobile-card-table">
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-border">
                 <th className="px-2 py-1.5">Title</th>
@@ -419,17 +438,17 @@ export default function MessagingPage() {
             <tbody>
               {announcements.map(a => (
                 <tr key={a.id} className="border-b border-border/50 align-middle">
-                  <td className="px-2 py-1.5 text-[12px] font-medium max-w-[220px]">
+                  <td data-label="Title" className="px-2 py-1.5 text-[12px] font-medium max-w-[220px]">
                     <div className="truncate">{a.title}</div>
                     <div className="text-muted-foreground text-[11px] truncate">{a.body}</div>
                   </td>
-                  <td className="px-2 py-1.5 text-[11px]">
+                  <td data-label="Active" className="px-2 py-1.5 text-[11px]">
                     <span className={`badge ${a.is_active ? 'badge-success' : 'badge-secondary'}`}>{a.is_active ? 'Active' : 'Inactive'}</span>
                   </td>
-                  <td className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.starts_at ? new Date(a.starts_at).toLocaleString() : '—'}</td>
-                  <td className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.ends_at ? new Date(a.ends_at).toLocaleString() : '—'}</td>
-                  <td className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.created_at ? new Date(a.created_at).toLocaleString() : '—'}</td>
-                  <td className="px-2 py-1.5">
+                  <td data-label="From" className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.starts_at ? new Date(a.starts_at).toLocaleString() : '—'}</td>
+                  <td data-label="Until" className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.ends_at ? new Date(a.ends_at).toLocaleString() : '—'}</td>
+                  <td data-label="Created" className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{a.created_at ? new Date(a.created_at).toLocaleString() : '—'}</td>
+                  <td data-label="Actions" className="px-2 py-1.5">
                     <div className="flex items-center gap-1.5">
                       <button onClick={() => startEditAnn(a)} disabled={!canManage} className="btn btn-outline btn-sm py-0.5 px-2 text-[11px]">Edit</button>
                       <button onClick={() => deleteAnnouncement(a.id)} disabled={!canManage} className="btn btn-sm py-0.5 px-2 text-[11px] text-danger border border-danger/30 hover:bg-danger/10"><Trash2 className="w-3 h-3"/></button>
@@ -494,17 +513,17 @@ export default function MessagingPage() {
           <span className="text-xs text-muted-foreground">Streaming links shown to subscribers in the portal “Movies” tab</span>
         </div>
         <div className="table-wrap overflow-auto max-h-[220px]">
-          <table className="table table-hover min-w-[640px]">
+          <table className="table table-hover min-w-[640px] mobile-card-table">
             <thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Category</th><th className="px-2 py-1.5">URL</th><th className="px-2 py-1.5">Order</th><th className="px-2 py-1.5">Active</th><th className="px-2 py-1.5"></th></tr></thead>
             <tbody>
               {movies.map((m:any) => (
                 <tr key={m.id} className="border-b border-border/50 align-middle">
-                  <td className="px-2 py-1.5 text-[12px] font-medium">{m.name}</td>
-                  <td className="px-2 py-1.5 text-[11px]">{m.category}</td>
-                  <td className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[260px] truncate">{m.url}</td>
-                  <td className="px-2 py-1.5 text-[11px] tabular-nums">{m.sort_order}</td>
-                  <td className="px-2 py-1.5 text-[11px]"><span className={`badge ${m.is_active ? 'badge-success' : 'badge-secondary'}`}>{m.is_active ? 'Active' : 'Inactive'}</span></td>
-                  <td className="px-2 py-1.5"><button onClick={()=>deleteMovie(m.id)} disabled={!canManage} className="btn btn-sm py-0.5 px-2 text-[11px] text-danger border border-danger/30 hover:bg-danger/10"><Trash2 className="w-3 h-3"/></button></td>
+                  <td data-label="Name" className="px-2 py-1.5 text-[12px] font-medium">{m.name}</td>
+                  <td data-label="Category" className="px-2 py-1.5 text-[11px]">{m.category}</td>
+                  <td data-label="URL" className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[260px] truncate">{m.url}</td>
+                  <td data-label="Order" className="px-2 py-1.5 text-[11px] tabular-nums">{m.sort_order}</td>
+                  <td data-label="Active" className="px-2 py-1.5 text-[11px]"><span className={`badge ${m.is_active ? 'badge-success' : 'badge-secondary'}`}>{m.is_active ? 'Active' : 'Inactive'}</span></td>
+                  <td data-label="Actions" className="px-2 py-1.5"><button onClick={()=>deleteMovie(m.id)} disabled={!canManage} className="btn btn-sm py-0.5 px-2 text-[11px] text-danger border border-danger/30 hover:bg-danger/10"><Trash2 className="w-3 h-3"/></button></td>
                 </tr>
               ))}
               {!movies.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground text-[11px]">No movie servers yet. Add one below.</td></tr>}

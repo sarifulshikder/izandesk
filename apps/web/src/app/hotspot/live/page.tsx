@@ -5,6 +5,8 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Activity, RefreshCw, Unplug, Play, Pause, Search } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type SortKey = 'user' | 'mac' | 'ip' | 'login_by' | 'bytes_in' | 'bytes_out' | 'profile' | 'comment';
 
@@ -46,11 +48,7 @@ export default function HotspotLive() {
     document.addEventListener('visibilitychange', update);
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
-  useEffect(() => {
-    if (!auto || !visible) return;
-    const iv = window.setInterval(() => { void load(true); }, 5000);
-    return () => window.clearInterval(iv);
-  }, [auto, visible, load]);
+  useLiveRefresh(() => load(true), { intervalMs: 5000, enabled: !!token && auto });
   // Reflect hidden-tab auto-pause in the button label.
   const autoRunning = auto && visible;
 
@@ -113,7 +111,7 @@ export default function HotspotLive() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {refreshErr && <div className="alert alert-warning text-xs" role="status">Auto-refresh failed: {refreshErr}. Retrying every 5 seconds.</div>}
       {auto && !visible && <div className="text-xs text-muted-foreground">Auto-refresh is paused while this tab is hidden.</div>}
 
@@ -138,7 +136,7 @@ export default function HotspotLive() {
           </span>
         </div>
         <div className="table-wrap overflow-auto max-h-[520px]">
-          <table className="table table-hover text-[10px]">
+          <table className="table table-hover text-[10px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 {sortHead('user', 'User')}
@@ -157,20 +155,20 @@ export default function HotspotLive() {
               {loading && !live && <tr><td colSpan={10} className="px-3 py-10 text-center text-muted-foreground">Loading live sessions…</td></tr>}
               {filtered.map((s: any) => (
                 <tr key={s.id} className="border-b border-border/50">
-                  <td className="px-2.5 py-1.5">
+                  <td data-label="User" className="px-2.5 py-1.5">
                     <div className="font-semibold">{s.portal_name || s.phone || s.user || '(anonymous)'}</div>
                     {(s.portal_name || s.phone) && s.user ? <div className="text-[10px] font-mono text-muted-foreground">{s.user}</div> : null}
                     {s.plan_name ? <div className="text-[10px] text-muted-foreground">{s.plan_name}</div> : null}
                   </td>
-                  <td className="px-2.5 py-1.5 font-mono text-muted-foreground">{s.mac}</td>
-                  <td className="px-2.5 py-1.5 font-mono">{s.ip}</td>
-                  <td className="px-2.5 py-1.5"><span className="badge badge-info">{s.login_by || '—'}</span></td>
-                  <td className="px-2.5 py-1.5 tabular-nums">{s.uptime || '—'}</td>
-                  <td className="px-2.5 py-1.5 text-right tabular-nums">{bytes(s.bytes_in)}</td>
-                  <td className="px-2.5 py-1.5 text-right tabular-nums">{bytes(s.bytes_out)}</td>
-                  <td className="px-2.5 py-1.5">{s.profile || '-'}</td>
-                  <td className="px-2.5 py-1.5 text-muted-foreground max-w-[220px] truncate" title={s.comment}>{s.comment || '-'}</td>
-                  <td className="px-2.5 py-1.5 text-right">
+                  <td data-label="MAC" className="px-2.5 py-1.5 font-mono text-muted-foreground">{s.mac}</td>
+                  <td data-label="IP" className="px-2.5 py-1.5 font-mono">{s.ip}</td>
+                  <td data-label="Login by" className="px-2.5 py-1.5"><span className="badge badge-info">{s.login_by || '—'}</span></td>
+                  <td data-label="Uptime" className="px-2.5 py-1.5 tabular-nums">{s.uptime || '—'}</td>
+                  <td data-label="↓ In" className="px-2.5 py-1.5 text-right tabular-nums">{bytes(s.bytes_in)}</td>
+                  <td data-label="↑ Out" className="px-2.5 py-1.5 text-right tabular-nums">{bytes(s.bytes_out)}</td>
+                  <td data-label="Profile" className="px-2.5 py-1.5">{s.profile || '-'}</td>
+                  <td data-label="Comment" className="px-2.5 py-1.5 text-muted-foreground max-w-[220px] truncate" title={s.comment}>{s.comment || '-'}</td>
+                  <td data-label="Actions" className="px-2.5 py-1.5 text-right">
                     {canDisconnect && (
                       <button type="button" onClick={() => setConfirm({ mac: s.mac, user: s.user || s.mac })} disabled={busyMac === s.mac} className="btn btn-outline btn-sm" aria-label={`Disconnect ${s.user || s.mac}`} title="Disconnect">
                         <Unplug className="w-3.5 h-3.5" />

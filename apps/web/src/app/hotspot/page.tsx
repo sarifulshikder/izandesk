@@ -6,6 +6,11 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { formatMoney, useCurrencySymbol } from '@/lib/hotspot';
 import { Wifi, Activity, Users, Ticket, CreditCard, Smartphone, Package, Server, Settings, Database, RefreshCw, AlertTriangle, CircleDollarSign, Radio, Clock3, ArrowRight } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type StatTone = 'primary' | 'success' | 'warning' | 'danger' | 'info' | 'teal' | 'purple';
 
@@ -15,18 +20,24 @@ export default function HotspotOverview() {
   const [s, setS] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const currency = useCurrencySymbol();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setErr(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setErr(null);
     try {
       const r = await apiFetch<any>('/api/hotspot/stats', {}, token);
       setS(r);
+      setUpdatedAt(new Date());
     } catch (e: any) { setErr(e?.message || 'Could not load hotspot stats'); }
-    finally { setLoading(false); }
+    finally { if (silent) setRefreshing(false); else setLoading(false); }
   }, [token]);
   useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 30000, enabled: !!token && !livePaused });
 
   const money = (v: any) => formatMoney(v, currency);
   const statsErrors: string[] = Array.isArray(s?.stats_errors) ? s.stats_errors : [];
@@ -67,20 +78,31 @@ export default function HotspotOverview() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Network · Hotspot</span>
-          <h1 className="page-title"><span className="page-title-icon"><Wifi /></span>Wi-Fi Hotspot</h1>
-          <p className="page-subtitle">Operational view for captive portal, hotspot users, vouchers, online sales, and router-side hotspot setup.</p>
-        </div>
-        <div className="page-actions">
-          <button type="button" onClick={load} disabled={loading} className="btn btn-outline">
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Network · Hotspot"
+        icon={<Wifi />}
+        title="Wi-Fi Hotspot"
+        subtitle="Operational view for captive portal, hotspot users, vouchers, online sales, and router-side hotspot setup. Auto-refreshes every 30 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator
+              updatedAt={updatedAt}
+              polling={!livePaused}
+              onToggle={() => setLivePaused((v) => !v)}
+              onRefresh={() => void load(true)}
+              refreshing={refreshing}
+              staleAfterMs={90000}
+            />
+            <AutomationShortcut compact label="Automation" category="network" />
+            <button type="button" onClick={() => void load(true)} disabled={refreshing} className="btn btn-outline">
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
+            </button>
+          </>
+        )}
+      />
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && !s && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
+      {err && s && <div className="alert alert-warning" role="status">Latest refresh failed ({err}). Showing the most recent data from {updatedAt ? updatedAt.toLocaleTimeString() : 'earlier'}.</div>}
       {statsErrors.length > 0 && (
         <div className="alert alert-warning text-xs" role="status">
           Some statistics could not be loaded: {statsErrors.join(', ')}. Showing available data.

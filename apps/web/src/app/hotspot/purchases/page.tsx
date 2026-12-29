@@ -5,6 +5,8 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { formatMoney, useCurrencySymbol, useDebouncedValue } from '@/lib/hotspot';
 import { CreditCard, RefreshCw, Search } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 /** Online bKash voucher purchases made from the Wi-Fi sign-in page. */
 export default function HotspotPurchases() {
@@ -39,13 +41,7 @@ export default function HotspotPurchases() {
   useEffect(() => { setPage(1); }, [dq, status]);
 
   const hasPending = rows.some((r) => r.status === 'PENDING') || Number(stat?.pending || 0) > 0;
-  useEffect(() => {
-    if (!hasPending || !token) return;
-    const iv = window.setInterval(() => {
-      if (!document.hidden) void load(true);
-    }, 10_000);
-    return () => window.clearInterval(iv);
-  }, [hasPending, token, load]);
+  useLiveRefresh(() => load(true), { intervalMs: 10000, enabled: !!token && hasPending });
 
   const money = (v: any) => formatMoney(v, currency);
   const badge = (s: string) => s === 'PAID' ? 'badge-success' : s === 'PENDING' ? 'badge-warning' : s === 'EXPIRED' ? 'badge-secondary' : 'badge-danger';
@@ -74,7 +70,7 @@ export default function HotspotPurchases() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {hasPending && <div className="text-xs text-muted-foreground">Pending purchases refresh automatically every 10 seconds.</div>}
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -102,7 +98,7 @@ export default function HotspotPurchases() {
           <span className="ml-auto text-xs text-muted-foreground">{rows.length} row(s)</span>
         </div>
         <div className="table-wrap overflow-auto max-h-[620px]">
-          <table className="table table-hover text-[10px]">
+          <table className="table table-hover text-[10px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 <th className="text-left px-2 py-1.5">When</th><th className="text-left px-2 py-1.5">MAC</th><th className="text-left px-2 py-1.5">Package</th>
@@ -114,14 +110,14 @@ export default function HotspotPurchases() {
               {loading && !rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">Loading purchases…</td></tr>}
               {pageRows.map((r) => (
                 <tr key={r.id} className="border-b border-border/50">
-                  <td className="px-2.5 py-1.5 text-muted-foreground whitespace-nowrap">{new Date(r.created_at).toLocaleString()}</td>
-                  <td className="px-2.5 py-1.5 font-mono">{r.mac_address}</td>
-                  <td className="px-2.5 py-1.5">{r.package_name || '—'}</td>
-                  <td className="px-2.5 py-1.5 text-right tabular-nums font-semibold">{money(r.amount)}</td>
-                  <td className="px-2.5 py-1.5"><span className={`badge ${badge(String(r.status || ''))}`}>{r.status}</span></td>
-                  <td className="px-2.5 py-1.5 font-mono">{r.voucher_code || '—'}{r.voucher_expires_at ? <div className="text-muted-foreground">exp {new Date(r.voucher_expires_at).toLocaleDateString()}</div> : null}</td>
-                  <td className="px-2.5 py-1.5 text-muted-foreground">{r.trx_id || '—'}{r.payer_number ? <div>{r.payer_number}</div> : null}</td>
-                  <td className="px-2.5 py-1.5 text-right"><button type="button" onClick={() => void showDetail(r.id)} disabled={detailLoading === r.id} className="btn btn-outline btn-sm" aria-label={`Details for purchase ${r.payment_ref}`}>{detailLoading === r.id ? 'Loading…' : 'Details'}</button></td>
+                  <td data-label="When" className="px-2.5 py-1.5 text-muted-foreground whitespace-nowrap">{new Date(r.created_at).toLocaleString()}</td>
+                  <td data-label="MAC" className="px-2.5 py-1.5 font-mono">{r.mac_address}</td>
+                  <td data-label="Package" className="px-2.5 py-1.5">{r.package_name || '—'}</td>
+                  <td data-label="Amount" className="px-2.5 py-1.5 text-right tabular-nums font-semibold">{money(r.amount)}</td>
+                  <td data-label="Status" className="px-2.5 py-1.5"><span className={`badge ${badge(String(r.status || ''))}`}>{r.status}</span></td>
+                  <td data-label="Voucher" className="px-2.5 py-1.5 font-mono">{r.voucher_code || '—'}{r.voucher_expires_at ? <div className="text-muted-foreground">exp {new Date(r.voucher_expires_at).toLocaleDateString()}</div> : null}</td>
+                  <td data-label="Trx / Payer" className="px-2.5 py-1.5 text-muted-foreground">{r.trx_id || '—'}{r.payer_number ? <div>{r.payer_number}</div> : null}</td>
+                  <td data-label="Details" className="px-2.5 py-1.5 text-right"><button type="button" onClick={() => void showDetail(r.id)} disabled={detailLoading === r.id} className="btn btn-outline btn-sm" aria-label={`Details for purchase ${r.payment_ref}`}>{detailLoading === r.id ? 'Loading…' : 'Details'}</button></td>
                 </tr>
               ))}
               {!loading && !rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">{dq || status ? 'No purchases match these filters.' : 'No purchases yet.'}</td></tr>}

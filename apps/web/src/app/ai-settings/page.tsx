@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { ErrorState } from '@/components/ui/state-panels';
 
 const SECRET_FIELDS = ['ai.nim_api_key', 'ai.gemini_api_key', 'ai.openai_api_key'];
 const PROVIDERS = [
@@ -123,7 +124,7 @@ export default function AiSettingsPage() {
       </div>
 
       {msg && <div className="alert alert-success">{msg}</div>}
-      {err && <div className="alert alert-danger">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {loading && <div className="card p-6 text-center text-sm text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin inline mr-2" /> Loading settings…</div>}
 
       {!loading && (

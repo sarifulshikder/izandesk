@@ -5,6 +5,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Plus, ShoppingCart } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 function money(v:any){ const n=Number(v||0); return `৳${n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
 
@@ -44,12 +47,22 @@ export default function ProcurementPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div><span className="page-eyebrow">Supply chain · Procurement &amp; assets</span><h1 className="page-title"><span className="page-title-icon"><ShoppingCart /></span>Procurement &amp; Assets</h1><p className="page-subtitle">Vendors, purchases/GRN stock-in, assets and depreciation.</p></div>
-        <div className="page-actions"><button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading?'animate-spin':''}`}/>Refresh</button></div>
-      </div>
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      <PageHeader
+        eyebrow="Supply chain · Procurement & assets"
+        icon={<ShoppingCart />}
+        title="Procurement &amp; Assets"
+        subtitle="Vendors, purchases/GRN stock-in, assets and depreciation."
+        actions={(
+          <>
+            <AutomationShortcut compact label="Stock automation" category="inventory" />
+            <button onClick={() => void load()} disabled={loading} className="btn btn-outline">
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>Refresh
+            </button>
+          </>
+        )}
+      />
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-icon"><ShoppingCart /></span><span className="dash-stat-body"><span className="dash-stat-label">Vendors</span><span className="dash-stat-value">{vendors.length}</span></span></div>
@@ -61,19 +74,19 @@ export default function ProcurementPage() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 space-y-3.5">
           <Panel title="Purchases / GRN">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">No</th><th className="px-2 py-1.5">Vendor</th><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Total</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Action</th></tr></thead>
-              <tbody>{purchases.map(p=>(<tr key={p.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-mono">{p.purchase_no}</td><td className="px-2 py-1.5 text-[11px]">{p.vendor_name||'-'}</td><td className="px-2 py-1.5 text-[11px]">{String(p.purchase_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(p.total)}</td><td className="px-2 py-1.5 text-[11px]">{p.status}</td><td className="px-2 py-1.5 text-[11px]">{canManage && p.status!=='RECEIVED' && <button onClick={()=>receive(p.id)} className="btn btn-primary btn-sm">Receive (GRN)</button>}</td></tr>))}{!purchases.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No purchases.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">No</th><th className="px-2 py-1.5">Vendor</th><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Total</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Action</th></tr></thead>
+              <tbody>{purchases.map(p=>(<tr key={p.id} className="border-b border-border/50"><td data-label="No" className="px-2 py-1.5 text-[11px] font-mono">{p.purchase_no}</td><td data-label="Vendor" className="px-2 py-1.5 text-[11px]">{p.vendor_name||'-'}</td><td data-label="Date" className="px-2 py-1.5 text-[11px]">{String(p.purchase_date).slice(0,10)}</td><td data-label="Total" className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(p.total)}</td><td data-label="Status" className="px-2 py-1.5 text-[11px]">{p.status}</td><td data-label="Action" className="px-2 py-1.5 text-[11px]">{canManage && p.status!=='RECEIVED' && <button onClick={()=>receive(p.id)} className="btn btn-primary btn-sm">Receive (GRN)</button>}</td></tr>))}{!purchases.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No purchases.</td></tr>}</tbody>
             </table>
           </Panel>
           <Panel title="Assets & Depreciation">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Tag</th><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Cost</th><th className="px-2 py-1.5">Current</th><th className="px-2 py-1.5">Acc. Dep</th><th className="px-2 py-1.5">Rate%</th><th className="px-2 py-1.5">Status</th></tr></thead>
-              <tbody>{assets.map(a=>(<tr key={a.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-mono">{a.asset_tag}</td><td className="px-2 py-1.5 text-[11px] font-medium">{a.name}<div className="text-muted-foreground">{a.category||''}</div></td><td className="px-2 py-1.5 text-[11px] tabular-nums">{money(a.cost)}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{money(a.current_value)}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{money(a.accumulated_depreciation||0)}</td><td className="px-2 py-1.5 text-[11px] tabular-nums">{Number(a.depreciation_rate||0)}</td><td className="px-2 py-1.5 text-[11px]">{a.status}</td></tr>))}{!assets.length && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No assets.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Tag</th><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Cost</th><th className="px-2 py-1.5">Current</th><th className="px-2 py-1.5">Acc. Dep</th><th className="px-2 py-1.5">Rate%</th><th className="px-2 py-1.5">Status</th></tr></thead>
+              <tbody>{assets.map(a=>(<tr key={a.id} className="border-b border-border/50"><td data-label="Tag" className="px-2 py-1.5 text-[11px] font-mono">{a.asset_tag}</td><td data-label="Name" className="px-2 py-1.5 text-[11px] font-medium">{a.name}<div className="text-muted-foreground">{a.category||''}</div></td><td data-label="Cost" className="px-2 py-1.5 text-[11px] tabular-nums">{money(a.cost)}</td><td data-label="Current" className="px-2 py-1.5 text-[11px] tabular-nums">{money(a.current_value)}</td><td data-label="Acc. Dep" className="px-2 py-1.5 text-[11px] tabular-nums">{money(a.accumulated_depreciation||0)}</td><td data-label="Rate%" className="px-2 py-1.5 text-[11px] tabular-nums">{Number(a.depreciation_rate||0)}</td><td data-label="Status" className="px-2 py-1.5 text-[11px]">{a.status}</td></tr>))}{!assets.length && <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No assets.</td></tr>}</tbody>
             </table>
             <div className="toolbar-strip mt-3 text-sm"><input type="month" className="form-control w-auto" value={depPeriod} onChange={e=>setDepPeriod(e.target.value)} /><button onClick={runDep} disabled={!isAdmin} className="btn btn-primary">Run Monthly Depreciation</button><span className="text-[11px] text-muted-foreground">Applies straight-line monthly rate to active assets and records expense.</span></div>
           </Panel>
           <Panel title="Vendors">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Company</th><th className="px-2 py-1.5">Phone</th><th className="px-2 py-1.5">Category</th><th className="px-2 py-1.5">Status</th></tr></thead>
-              <tbody>{vendors.map(v=>(<tr key={v.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-medium">{v.name}</td><td className="px-2 py-1.5 text-[11px]">{v.company_name||'-'}</td><td className="px-2 py-1.5 text-[11px]">{v.phone||'-'}</td><td className="px-2 py-1.5 text-[11px]">{v.category||'-'}</td><td className="px-2 py-1.5 text-[11px]">{v.status}</td></tr>))}{!vendors.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No vendors.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Company</th><th className="px-2 py-1.5">Phone</th><th className="px-2 py-1.5">Category</th><th className="px-2 py-1.5">Status</th></tr></thead>
+              <tbody>{vendors.map(v=>(<tr key={v.id} className="border-b border-border/50"><td data-label="Name" className="px-2 py-1.5 text-[11px] font-medium">{v.name}</td><td data-label="Company" className="px-2 py-1.5 text-[11px]">{v.company_name||'-'}</td><td data-label="Phone" className="px-2 py-1.5 text-[11px]">{v.phone||'-'}</td><td data-label="Category" className="px-2 py-1.5 text-[11px]">{v.category||'-'}</td><td data-label="Status" className="px-2 py-1.5 text-[11px]">{v.status}</td></tr>))}{!vendors.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No vendors.</td></tr>}</tbody>
             </table>
           </Panel>
         </div>

@@ -6,6 +6,10 @@ import { apiFetch } from '@/lib/api';
 import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Router, Search, Server, Trash2, UserPlus, XCircle, Download } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LiveIndicator } from '@/components/ui/live-indicator';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type AnyObj = Record<string, any>;
 
@@ -24,6 +28,7 @@ export default function IpamPage() {
   const [routers, setRouters] = useState<AnyObj[]>([]);
   const [conflicts, setConflicts] = useState<AnyObj | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -102,9 +107,10 @@ export default function IpamPage() {
     return () => clearTimeout(t);
   }, [qInput]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setError(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setError(null);
     try {
       const [p, a, s, r, c] = await Promise.all([
         apiFetch<any>('/api/ipam/pools', {}, token),
@@ -120,10 +126,11 @@ export default function IpamPage() {
       setRouters(r.data || []);
       setConflicts(c);
       setLastUpdatedAt(new Date());
-    } catch (e: any) { setError(e.message); } finally { setLoading(false); }
+    } catch (e: any) { setError(e.message); } finally { setLoading(false); setRefreshing(false); }
   }, [token, filter, page]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 30000, enabled: !!token && polling && !busy && !historyFor });
 
   const savePool = async () => {
     if (!token) return;
@@ -233,19 +240,22 @@ export default function IpamPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Network · IP address management</span>
-          <h1 className="page-title"><span className="page-title-icon"><Network /></span>IP addresses</h1>
-          <p className="page-subtitle">Ranges of internet addresses (pools): assign one to each customer and spot duplicates. Assigned addresses are used automatically for the customer’s login.</p>
-        </div>
-        <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Network · IP address management"
+        icon={<Network />}
+        title="IP addresses"
+        subtitle="Ranges of internet addresses (pools): assign one to each customer and spot duplicates. Assigned addresses are used automatically for the customer’s login. Auto-refreshes every 30 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={() => setPolling((v) => !v)} onRefresh={() => void load(true)} refreshing={refreshing} staleAfterMs={90000} />
+            <AutomationShortcut compact label="Automation" category="network" />
+            <button onClick={() => void load(true)} disabled={loading || refreshing} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading || refreshing ? 'animate-spin' : ''}`} />Refresh</button>
+          </>
+        )}
+      />
 
-      {error && <div className="alert alert-danger">{error}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-body"><span className="dash-stat-label">Pools</span><span className="dash-stat-value">{pools.length}</span><span className="dash-stat-hint">IPv4 ranges</span></span></div>
@@ -318,18 +328,18 @@ export default function IpamPage() {
       <div className="card overflow-hidden">
         <div className="p-4 flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />Pools</h2></div>
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover text-sm w-full min-w-[860px]">
+          <table className="table table-hover text-sm w-full min-w-[860px] mobile-card-table">
             <thead><tr><th>Pool</th><th>CIDR / range</th><th>Gateway</th><th>VLAN</th><th>Router</th><th>Used / Total</th><th>Actions</th></tr></thead>
             <tbody>
               {pools.map(p => (
                 <tr key={p.id}>
-                  <td className="font-medium">{p.name}<div className="text-[11px] text-muted-foreground">{p.mikrotik_pool_name ? `MikroTik: ${p.mikrotik_pool_name}` : ''}{p.pool_type && p.pool_type !== 'GENERIC' ? ` · ${p.pool_type}` : ''}{p.description ? ` · ${p.description}` : ''}</div></td>
-                  <td className="font-mono text-xs">{p.cidr}</td>
-                  <td className="font-mono text-xs">{p.gateway || '-'}</td>
-                  <td>{p.vlan ?? '-'}</td>
-                  <td>{p.router_name || '-'}</td>
-                  <td className="tabular-nums">{p.address_allocated || 0} static / {p.address_in_use || 0} dynamic / {p.address_total || 0} total <span className="text-muted-foreground">({p.address_free || 0} free)</span></td>
-                  <td>
+                  <td data-label="Pool" className="font-medium">{p.name}<div className="text-[11px] text-muted-foreground">{p.mikrotik_pool_name ? `MikroTik: ${p.mikrotik_pool_name}` : ''}{p.pool_type && p.pool_type !== 'GENERIC' ? ` · ${p.pool_type}` : ''}{p.description ? ` · ${p.description}` : ''}</div></td>
+                  <td data-label="CIDR / range" className="font-mono text-xs">{p.cidr}</td>
+                  <td data-label="Gateway" className="font-mono text-xs">{p.gateway || '-'}</td>
+                  <td data-label="VLAN">{p.vlan ?? '-'}</td>
+                  <td data-label="Router">{p.router_name || '-'}</td>
+                  <td data-label="Used / Total" className="tabular-nums">{p.address_allocated || 0} static / {p.address_in_use || 0} dynamic / {p.address_total || 0} total <span className="text-muted-foreground">({p.address_free || 0} free)</span></td>
+                  <td data-label="Actions">
                     <div className="flex flex-wrap gap-1.5">
                       <button onClick={() => generate(p)} disabled={busy === 'gen-' + p.id} className="btn btn-outline btn-sm" title="Generate">Create addresses</button>
                       <button onClick={() => editPool(p)} className="btn btn-outline btn-sm">Edit</button>
@@ -377,17 +387,17 @@ export default function IpamPage() {
         </div>
         {!!mtPools.length && (
           <div className="table-wrap overflow-auto">
-            <table className="table table-hover text-sm w-full min-w-[720px]">
+            <table className="table table-hover text-sm w-full min-w-[720px] mobile-card-table">
               <thead><tr><th className="w-8"></th><th>MikroTik pool</th><th>Ranges</th><th>Gateway hint</th><th>In use there</th><th>Already in IzanDesk?</th></tr></thead>
               <tbody>
                 {mtPools.map((p: AnyObj) => (
                   <tr key={p.name}>
-                    <td><input type="checkbox" checked={mtSelected.includes(p.name)} disabled={!!p.matched_pool} onChange={e => setMtSelected(sel => e.target.checked ? [...sel, p.name] : sel.filter(x => x !== p.name))} aria-label={`Import ${p.name}`} /></td>
-                    <td className="font-medium">{p.name}{p.disabled && <span className="badge badge-secondary ml-2">Disabled</span>}<div className="text-[11px] text-muted-foreground">{p.comment || ''}</div></td>
-                    <td className="font-mono text-xs">{(p.ranges || []).join(', ')}</td>
-                    <td className="font-mono text-xs">{p.gateway_hint || '-'}</td>
-                    <td className="tabular-nums">{p.used_count} address(es)</td>
-                    <td>{p.matched_pool ? <span className="badge badge-success">Matched: {p.matched_pool}</span> : <span className="badge badge-warning">New — will import</span>}</td>
+                    <td data-label="Select"><input type="checkbox" checked={mtSelected.includes(p.name)} disabled={!!p.matched_pool} onChange={e => setMtSelected(sel => e.target.checked ? [...sel, p.name] : sel.filter(x => x !== p.name))} aria-label={`Import ${p.name}`} /></td>
+                    <td data-label="MikroTik pool" className="font-medium">{p.name}{p.disabled && <span className="badge badge-secondary ml-2">Disabled</span>}<div className="text-[11px] text-muted-foreground">{p.comment || ''}</div></td>
+                    <td data-label="Ranges" className="font-mono text-xs">{(p.ranges || []).join(', ')}</td>
+                    <td data-label="Gateway hint" className="font-mono text-xs">{p.gateway_hint || '-'}</td>
+                    <td data-label="In use there" className="tabular-nums">{p.used_count} address(es)</td>
+                    <td data-label="Already in IzanDesk?">{p.matched_pool ? <span className="badge badge-success">Matched: {p.matched_pool}</span> : <span className="badge badge-warning">New — will import</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -441,24 +451,24 @@ export default function IpamPage() {
           </div>
         </div>
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover text-sm w-full min-w-[980px]">
+          <table className="table table-hover text-sm w-full min-w-[980px] mobile-card-table">
             <thead><tr><th className="w-8"><input type="checkbox" checked={addresses.length>0 && selected.length===addresses.length} onChange={e=>setSelected(e.target.checked?addresses.map(a=>a.id):[])} /></th><th>IP</th><th>Pool</th><th>Status</th><th>Subscriber</th><th>Source / Last seen</th><th>Actions</th></tr></thead>
             <tbody>
               {addresses.map(a => (
                 <tr key={a.id}>
-                  <td><input type="checkbox" checked={selected.includes(a.id)} onChange={e=>setSelected(s=>e.target.checked?[...s,a.id]:s.filter(x=>x!==a.id))} /></td>
-                  <td className="font-mono text-xs">{a.ip}</td>
-                  <td>{a.pool_name}<div className="text-[10px] text-muted-foreground">{a.mikrotik_pool_name || a.pool_type || ''}</div></td>
-                  <td>
+                  <td data-label="Select"><input type="checkbox" checked={selected.includes(a.id)} onChange={e=>setSelected(s=>e.target.checked?[...s,a.id]:s.filter(x=>x!==a.id))} /></td>
+                  <td data-label="IP" className="font-mono text-xs">{a.ip}</td>
+                  <td data-label="Pool">{a.pool_name}<div className="text-[10px] text-muted-foreground">{a.mikrotik_pool_name || a.pool_type || ''}</div></td>
+                  <td data-label="Status">
                     {a.status === 'ALLOCATED' ? <span className="badge badge-success">Allocated</span>
                       : a.status === 'IN_USE_DYNAMIC' ? <span className="badge badge-info">In use (dynamic)</span>
                       : a.status === 'RESERVED' ? <span className="badge badge-warning">Reserved</span>
                       : a.status === 'BLOCKED' ? <span className="badge badge-danger">Blocked</span>
                       : <span className="badge badge-secondary">Free</span>}
                   </td>
-                  <td>{a.subscriber_name ? `${a.client_code || ''} · ${a.subscriber_name}` : (a.hostname || '-')}</td>
-                  <td className="text-xs text-muted-foreground">{a.source || '-'}{a.last_seen_at ? <div>{new Date(a.last_seen_at).toLocaleString()}</div> : null}</td>
-                  <td>
+                  <td data-label="Subscriber">{a.subscriber_name ? `${a.client_code || ''} · ${a.subscriber_name}` : (a.hostname || '-')}</td>
+                  <td data-label="Source / Last seen" className="text-xs text-muted-foreground">{a.source || '-'}{a.last_seen_at ? <div>{new Date(a.last_seen_at).toLocaleString()}</div> : null}</td>
+                  <td data-label="Actions">
                     <div className="flex flex-wrap gap-1">
                       <button onClick={() => openHistory(a)} className="btn btn-outline btn-xs">History</button>
                       {a.status !== 'FREE' && <button onClick={() => setConfirmReleaseAddr(a)} disabled={busy === 'rel-' + a.id} className="btn btn-outline btn-xs">Free</button>}

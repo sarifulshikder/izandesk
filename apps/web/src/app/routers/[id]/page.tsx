@@ -14,6 +14,7 @@ import { RouterStatusBadge, modeBadge, fmtBps, fmtUptime, downloadCsv } from '@/
 import { RouterFormModal } from '@/components/routers/router-form-modal';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 
 function Stat({ label, value, sub, tone = 'primary' }: { label: string; value: React.ReactNode; sub?: string; tone?: string }) {
   return (
@@ -316,7 +317,7 @@ export default function RouterDetailPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
       {router.last_error && String(displayStatus).toUpperCase() === 'OFFLINE' && (
         <div className="alert alert-danger flex items-start gap-2 text-xs">
@@ -450,7 +451,7 @@ export default function RouterDetailPage() {
               </div>
             </div>
             <div className="table-wrap overflow-auto max-h-[520px]">
-              <table className="table table-hover text-[11px]">
+              <table className="table table-hover text-[11px] mobile-card-table">
                 <thead className="sticky top-0 z-10">
                   <tr>
                     <th className="px-2 py-1.5">Subscriber</th>
@@ -464,15 +465,15 @@ export default function RouterDetailPage() {
                 <tbody>
                   {filteredSessions.map((s: any, i: number) => (
                     <tr key={s.id || `${s.username}-${i}`} className="border-t border-border/70">
-                      <td className="px-2 py-1.5">
+                      <td data-label="Subscriber" className="px-2 py-1.5">
                         {s.subscriber_id ? <Link href={`/subscribers/${s.subscriber_id}`} className="font-medium hover:text-primary">{s.full_name || s.username}</Link> : <div className="font-medium">{s.full_name || s.username}</div>}
                         <div className="text-muted-foreground font-mono">{s.username}</div>
                       </td>
-                      <td className="px-2 py-1.5"><div>{s.ip_address || '-'}</div><div className="text-muted-foreground font-mono">{s.mac_address || '-'}</div></td>
-                      <td className="px-2 py-1.5 tabular-nums"><div className="text-info">↓ {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ {fmtBps(Number(s.tx_bps || 0))}</div></td>
-                      <td className="px-2 py-1.5 tabular-nums text-muted-foreground">{s.uptime || '-'}</td>
-                      <td className="px-2 py-1.5"><span className="badge badge-outline">{s.provisioning_mode || '-'}</span></td>
-                      <td className="px-2 py-1.5"><span className={`badge ${s.status === 'ONLINE' ? 'badge-success' : 'badge-secondary'}`}>{s.status}</span></td>
+                      <td data-label="IP / MAC" className="px-2 py-1.5"><div>{s.ip_address || '-'}</div><div className="text-muted-foreground font-mono">{s.mac_address || '-'}</div></td>
+                      <td data-label="Throughput" className="px-2 py-1.5 tabular-nums"><div className="text-info">↓ {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ {fmtBps(Number(s.tx_bps || 0))}</div></td>
+                      <td data-label="Uptime" className="px-2 py-1.5 tabular-nums text-muted-foreground">{s.uptime || '-'}</td>
+                      <td data-label="Mode" className="px-2 py-1.5"><span className="badge badge-outline">{s.provisioning_mode || '-'}</span></td>
+                      <td data-label="Status" className="px-2 py-1.5"><span className={`badge ${s.status === 'ONLINE' ? 'badge-success' : 'badge-secondary'}`}>{s.status}</span></td>
                     </tr>
                   ))}
                   {!filteredSessions.length && (
@@ -528,7 +529,7 @@ export default function RouterDetailPage() {
                 ))}
               </div>
               <div className="table-wrap overflow-auto max-h-[520px]">
-                <table className="table table-hover text-[11px]">
+                <table className="table table-hover text-[11px] mobile-card-table">
                   <thead className="sticky top-0 z-10">
                     <tr>
                       <th className="px-2 py-1.5">Username / Subscriber</th>
@@ -541,13 +542,13 @@ export default function RouterDetailPage() {
                   <tbody>
                     {filteredAuditRows.map((r: any) => (
                       <tr key={r.username} className="border-t border-border/70">
-                        <td className="px-2 py-1.5">
+                        <td data-label="Username / Subscriber" className="px-2 py-1.5">
                           <div className="font-mono font-medium">{r.username}</div>
                           {r.subscriber_id ? (
                             <Link href={`/subscribers/${r.subscriber_id}`} className="text-muted-foreground hover:text-primary">{r.full_name} · {r.client_code}</Link>
                           ) : <span className="text-warning">Not in IzanDesk</span>}
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td data-label="Issues" className="px-2 py-1.5">
                           {(r.issues || []).map((i: any) => (
                             <div key={i.type} className="flex items-start gap-1">
                               <AlertTriangle className="w-3 h-3 mt-0.5 text-warning shrink-0" />
@@ -555,7 +556,7 @@ export default function RouterDetailPage() {
                             </div>
                           ))}
                         </td>
-                        <td className="px-2 py-1.5 font-mono">
+                        <td data-label="Router state" className="px-2 py-1.5 font-mono">
                           {r.router ? (
                             <>
                               <div>prof: {r.router.profile || '-'}</div>
@@ -565,7 +566,7 @@ export default function RouterDetailPage() {
                             </>
                           ) : <span className="text-muted-foreground">Missing</span>}
                         </td>
-                        <td className="px-2 py-1.5 font-mono">
+                        <td data-label="IzanDesk state" className="px-2 py-1.5 font-mono">
                           {r.app ? (
                             <>
                               <div>pkg: {r.app.profile || r.app.package_name || '-'}</div>
@@ -575,7 +576,7 @@ export default function RouterDetailPage() {
                             </>
                           ) : <span className="text-muted-foreground">Missing</span>}
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td data-label="Fixes" className="px-2 py-1.5">
                           <div className="flex flex-wrap gap-1">
                             {r.subscriber_id && <button onClick={() => fixPpp(r, 'PUSH_TO_ROUTER')} disabled={!!auditBusy} className="btn btn-outline btn-xs"><Wrench className="w-3 h-3" />Push</button>}
                             {!r.subscriber_id && <button onClick={() => importPpp(r)} disabled={!!auditBusy} className="btn btn-outline btn-xs">Import</button>}

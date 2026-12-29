@@ -5,6 +5,10 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, downloadAuthenticatedFile } from '@/lib/api';
 import { RefreshCw, BarChart3, Download, Users, Wallet, CreditCard, Ticket, Store } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 function money(v: any) { const n = Number(v || 0); return `৳${n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
 
@@ -21,6 +25,9 @@ export default function ReportsPage() {
   const [invAssets, setInvAssets] = useState<any>(null);
   const [schedules, setSchedules] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const [err, setErr] = useState<string|null>(null);
   const [sched, setSched] = useState<any>({ name:'Daily Collections', report_key:'collections', format:'CSV', interval_minutes: 1440, recipients: [] as any[] });
   const [rcpt, setRcpt] = useState<any>({ channel_type: 'SMS', to: '' });
@@ -34,8 +41,10 @@ export default function ReportsPage() {
     setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
   }, [searchParams, loading]);
 
-  const load = useCallback(async () => {
-    if (!token) return; setLoading(true); setErr(null);
+  const load = useCallback(async (silent = false) => {
+    if (!token) return;
+    if (silent) setRefreshing(true); else setLoading(true);
+    setErr(null);
     try {
       const [o,c,a,r,t,p,e,pr,ia,sc] = await Promise.all([
         apiFetch<any>('/api/reports/overview', {}, token),
@@ -51,9 +60,11 @@ export default function ReportsPage() {
       ]);
       setOverview(o.data||null); setCollections(c.data||[]); setAging(a.data||null); setResellers(r.data||[]); setTickets(t.data||[]);
       setPnl(p.data||null); setExpenses(e.data||[]); setPayroll(pr.data||null); setInvAssets(ia.data||null); setSchedules(sc.data||[]);
-    } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
+      setUpdatedAt(new Date());
+    } catch(e:any){ setErr(e.message); } finally { setLoading(false); setRefreshing(false); }
   }, [token]);
-  useEffect(()=>{ load(); }, [load]);
+  useEffect(()=>{ void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 60000, enabled: !!token && !livePaused });
 
   const exportJson = (name:string, data:any) => { const blob = new Blob([JSON.stringify(data, null, 2)], { type:'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download=`${name}.json`; a.click(); URL.revokeObjectURL(url); };
   const dlCsv = async (path:string, name:string) => {
@@ -65,21 +76,33 @@ export default function ReportsPage() {
   const ov = overview || {};
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Business intelligence · Reporting</span>
-          <h1 className="page-title"><span className="page-title-icon"><BarChart3 /></span>Reports &amp; Analytics</h1>
-          <p className="page-subtitle">Financial summaries, aging buckets, CSV exports, and scheduled delivery.</p>
-        </div>
-        <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-3.5 h-3.5 ${loading?'animate-spin':''}`}/>Refresh</button>
-          <button onClick={()=>dlCsv('/api/reports/collections','collections.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Collections</button>
-          <button onClick={()=>dlCsv('/api/reports/dues-aging','dues-aging.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Aging</button>
-          <button onClick={()=>dlCsv('/api/reports/profit-loss','profit-loss.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>P&amp;L</button>
-          <button onClick={()=>exportJson('reports-overview', overview)} className="btn btn-outline btn-icon" title="Export overview as JSON"><Download className="w-3.5 h-3.5"/></button>
-        </div>
+      <PageHeader
+        eyebrow="Business intelligence · Reporting"
+        icon={<BarChart3 />}
+        title="Reports &amp; Analytics"
+        subtitle="Financial summaries, aging buckets, CSV exports, and scheduled delivery. Auto-refreshes every 60 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={updatedAt} polling={!livePaused} onToggle={() => setLivePaused((v) => !v)} onRefresh={() => void load(true)} refreshing={refreshing} staleAfterMs={180000} />
+            <button onClick={() => void load(true)} disabled={loading || refreshing} className="btn btn-outline"><RefreshCw className={`w-3.5 h-3.5 ${loading || refreshing?'animate-spin':''}`}/>Refresh</button>
+            <button onClick={()=>dlCsv('/api/reports/collections','collections.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Collections</button>
+            <button onClick={()=>dlCsv('/api/reports/dues-aging','dues-aging.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Aging</button>
+            <button onClick={()=>dlCsv('/api/reports/profit-loss','profit-loss.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>P&amp;L</button>
+            <button onClick={()=>exportJson('reports-overview', overview)} className="btn btn-outline btn-icon" title="Export overview as JSON"><Download className="w-3.5 h-3.5"/></button>
+          </>
+        )}
+      />
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
+
+      <div className="page-tabbar" role="navigation" aria-label="Report sections">
+        {[
+          ['#dues-aging', 'Dues Aging'],
+          ['#collections-report', 'Collections'],
+          ['#report-schedules', 'Schedules'],
+        ].map(([anchor, label]) => (
+          <a key={anchor} href={anchor} className="page-tab"><span>{label}</span></a>
+        ))}
       </div>
-      {err && <div className="alert alert-danger">{err}</div>}
 
       <div className="stat-grid-5">
         <Kpi label="Subscribers" value={ov.subscribers?.total||0} sub={`${ov.subscribers?.active||0} active`} tone="primary" icon={Users} />
@@ -125,7 +148,7 @@ export default function ReportsPage() {
         </Panel>
       </div>
 
-      <div className="card p-3">
+      <div className="card p-3 scroll-mt-24" id="report-schedules">
         <h2 className="card-title mb-3">Report Schedules (delivery hook)</h2>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 table-wrap overflow-auto max-h-[260px]"><Table cols={['Name','Report','Format','Interval','Recipients','Enabled']} rows={schedules.map((s:any)=>[s.name,s.report_key,s.format,s.interval_minutes ? `${s.interval_minutes} min` : (s.schedule_cron || '-'), Array.isArray(s.recipients)?s.recipients.length:0, s.enabled?'Yes':'No'])} empty="No schedules configured." /></div>
@@ -159,4 +182,4 @@ export default function ReportsPage() {
 function Kpi({label,value,sub,tone='primary',icon:Icon}:any){ return <div className={`dash-stat dash-stat-${tone}`}><span className="dash-stat-icon"><Icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span>{sub && <span className="dash-stat-hint">{sub}</span>}</span></div>; }
 function Bucket({label,count,amount,max=1}:any){ const pct=Math.max(4, Math.min(100, (Number(amount||0)/Math.max(1,Number(max||1)))*100)); return <div className="rounded-lg border border-border bg-card-cap/60 p-3"><div className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-muted-foreground">{label}</div><div className="text-lg font-extrabold tabular-nums mt-0.5">{count}</div><div className="text-[11px] font-mono text-muted-foreground tabular-nums">{money(amount)}</div><div className="mt-2 h-1.5 rounded-full bg-muted overflow-hidden"><div className="h-full rounded-full bg-warning" style={{width:`${pct}%`}} /></div></div>; }
 function Panel({title,children,id}:any){ return <div id={id} className="card overflow-hidden scroll-mt-24"><div className="card-header"><h2 className="card-title">{title}</h2></div><div className="card-body"><div className="table-wrap overflow-auto max-h-[300px]">{children}</div></div></div>; }
-function Table({cols,rows,empty}:any){ return <table className="table table-hover"><thead><tr>{cols.map((c:string)=><th key={c}>{c}</th>)}</tr></thead><tbody>{(rows||[]).map((r:any,i:number)=>(<tr key={i}>{r.map((c:any,j:number)=><td key={j}>{c}</td>)}</tr>))}{!(rows||[]).length && <tr><td colSpan={cols.length} className="py-6 text-center text-muted-foreground">{empty||'No data.'}</td></tr>}</tbody></table>; }
+function Table({cols,rows,empty}:any){ return <table className="table table-hover mobile-card-table"><thead><tr>{cols.map((c:string)=><th key={c}>{c}</th>)}</tr></thead><tbody>{(rows||[]).map((r:any,i:number)=>(<tr key={i} className="border-t border-border/60">{r.map((c:any,j:number)=><td key={j} data-label={cols[j]}>{c}</td>)}</tr>))}{!(rows||[]).length && <tr><td colSpan={cols.length} className="py-6 text-center text-muted-foreground">{empty||'No data.'}</td></tr>}</tbody></table>; }

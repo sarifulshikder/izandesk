@@ -1414,16 +1414,16 @@ export default function CustomerPortalPage() {
                   <span className="badge badge-secondary">{t('portal.ledger.advance')}: {fmtMoney(ledgerData?.excess_amount ?? sub.excess_amount ?? 0)}</span>
                 </div>
                 <div className="table-wrap overflow-auto max-h-[520px]">
-                  <table className="table table-hover min-w-[640px]">
+                  <table className="table table-hover min-w-[640px] mobile-card-table">
                     <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-left">{t('portal.ledger.date')}</th><th className="px-2 py-1.5 text-left">{t('portal.ledger.description')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.debit')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.credit')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.balance')}</th></tr></thead>
                     <tbody>
                       {(ledgerData?.entries || []).map((e: any, i: number) => (
                         <tr key={i} className="border-b border-border/50 text-[12px]">
-                          <td className="px-3 py-2 whitespace-nowrap">{fmtDate(e.date, language)}</td>
-                          <td className="px-3 py-2">{e.description}<div className="text-muted-foreground text-[10px] font-mono">{e.ref}</div></td>
-                          <td className="px-3 py-2 text-right tabular-nums">{Number(e.debit) ? fmtMoney(e.debit) : '-'}</td>
-                          <td className="px-3 py-2 text-right tabular-nums text-success">{Number(e.credit) ? fmtMoney(e.credit) : '-'}</td>
-                          <td className="px-3 py-2 text-right tabular-nums font-medium">{fmtMoney(e.balance)}</td>
+                          <td data-label={t('portal.ledger.date')} className="px-3 py-2 whitespace-nowrap">{fmtDate(e.date, language)}</td>
+                          <td data-label={t('portal.ledger.description')} className="px-3 py-2">{e.description}<div className="text-muted-foreground text-[10px] font-mono">{e.ref}</div></td>
+                          <td data-label={t('portal.ledger.debit')} className="px-3 py-2 text-right tabular-nums">{Number(e.debit) ? fmtMoney(e.debit) : '-'}</td>
+                          <td data-label={t('portal.ledger.credit')} className="px-3 py-2 text-right tabular-nums text-success">{Number(e.credit) ? fmtMoney(e.credit) : '-'}</td>
+                          <td data-label={t('portal.ledger.balance')} className="px-3 py-2 text-right tabular-nums font-medium">{fmtMoney(e.balance)}</td>
                         </tr>
                       ))}
                       {(!ledgerData?.entries || ledgerData.entries.length === 0) && <tr><td colSpan={5} className="px-3 py-8 text-center text-muted-foreground text-[12px]">{t('portal.ledger.none')}</td></tr>}

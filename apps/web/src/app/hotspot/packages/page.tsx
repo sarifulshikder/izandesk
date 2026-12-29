@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { formatMoney, useCurrencySymbol } from '@/lib/hotspot';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 import { Package, RefreshCw, Plus, Pencil, Trash2 } from 'lucide-react';
 
 /** Sellable Wi-Fi passes shown on the captive-portal "Buy" tab. These are
@@ -103,13 +104,13 @@ export default function HotspotPackages() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {!canManage && <div className="text-xs text-muted-foreground">Package changes require a Super Admin or Network Engineer account.</div>}
 
       <div className="card p-3">
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover text-[11px]">
+          <table className="table table-hover text-[11px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 <th className="text-left px-2 py-1.5">Name</th><th className="text-left px-2 py-1.5">Profile</th>
@@ -122,15 +123,15 @@ export default function HotspotPackages() {
               {loading && !all.length && <tr><td colSpan={9} className="px-3 py-10 text-center text-muted-foreground">Loading packages…</td></tr>}
               {rows.map((p) => (
                 <tr key={p.id} className="border-b border-border/50">
-                  <td className="px-3 py-2 font-semibold">{p.name}</td>
-                  <td className="px-3 py-2 font-mono text-muted-foreground">{p.profile_name || '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">{p.download_mbps || p.upload_mbps ? `${p.download_mbps ?? '—'}/${p.upload_mbps ?? '—'} Mbps` : '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">{p.data_cap_gb != null ? `${p.data_cap_gb} GB` : '—'}</td>
-                  <td className="px-3 py-2 text-right tabular-nums font-semibold">{formatMoney(p.price, currency)}</td>
-                  <td className="px-3 py-2">{p.validity_value ? `${p.validity_value} ${p.validity_unit || 'DAYS'}` : '—'}</td>
-                  <td className="px-3 py-2">{p.is_active ? <span className="badge badge-success">yes</span> : <span className="badge badge-secondary">no</span>}</td>
-                  <td className="px-3 py-2 text-muted-foreground max-w-[260px] truncate" title={p.description}>{p.description || '—'}</td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                  <td data-label="Name" className="px-3 py-2 font-semibold">{p.name}</td>
+                  <td data-label="Profile" className="px-3 py-2 font-mono text-muted-foreground">{p.profile_name || '—'}</td>
+                  <td data-label="Speed ↓/↑" className="px-3 py-2 tabular-nums">{p.download_mbps || p.upload_mbps ? `${p.download_mbps ?? '—'}/${p.upload_mbps ?? '—'} Mbps` : '—'}</td>
+                  <td data-label="Data cap" className="px-3 py-2 tabular-nums">{p.data_cap_gb != null ? `${p.data_cap_gb} GB` : '—'}</td>
+                  <td data-label="Price" className="px-3 py-2 text-right tabular-nums font-semibold">{formatMoney(p.price, currency)}</td>
+                  <td data-label="Validity" className="px-3 py-2">{p.validity_value ? `${p.validity_value} ${p.validity_unit || 'DAYS'}` : '—'}</td>
+                  <td data-label="Active" className="px-3 py-2">{p.is_active ? <span className="badge badge-success">yes</span> : <span className="badge badge-secondary">no</span>}</td>
+                  <td data-label="Description" className="px-3 py-2 text-muted-foreground max-w-[260px] truncate" title={p.description}>{p.description || '—'}</td>
+                  <td data-label="Actions" className="px-3 py-2 text-right whitespace-nowrap">
                     {canManage && <>
                       <button type="button" onClick={() => setForm({ ...p })} className="btn btn-outline btn-sm mr-1" aria-label={`Edit ${p.name}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>
                       <button type="button" onClick={() => setRemoving(p)} className="btn btn-outline btn-sm text-danger" aria-label={`Delete ${p.name}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>

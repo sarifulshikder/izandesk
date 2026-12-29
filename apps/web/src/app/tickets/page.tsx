@@ -8,6 +8,11 @@ import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-pan
 import { RefreshCw, Plus, Ticket, UserCog, Navigation, Clock, MessageSquare, CheckCircle2, AlertTriangle, Inbox, Send, Lock } from 'lucide-react';
 import { PromptDialog } from '@/components/ui/prompt-dialog';
 import { useToast } from '@/components/ui/toast';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { SavedViewsBar } from '@/components/ui/saved-views-bar';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type AnyObj = Record<string, any>;
 
@@ -29,6 +34,9 @@ export default function TicketsPage() {
   const [tickets, setTickets] = useState<AnyObj[]>([]);
   const [selected, setSelected] = useState<AnyObj|null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date|null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const [err, setErr] = useState<string|null>(null);
   const [msg, setMsg] = useState<string|null>(null);
   const [showNew, setShowNew] = useState(false);
@@ -57,24 +65,27 @@ export default function TicketsPage() {
     }
   }, [searchParams]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setErr(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setErr(null);
     try {
       const [t, s] = await Promise.all([
         apiFetch<any>(`/api/tickets${statusFilter?`?status=${encodeURIComponent(statusFilter)}`:''}`, {}, token),
         apiFetch<any>('/api/subscribers?limit=200', {}, token).catch(()=>({data:[]})),
       ]);
       setTickets(t.data || []); setSubscribers(s.data || []);
+      setUpdatedAt(new Date());
       if (selected) {
         const d = await apiFetch<any>(`/api/tickets/${selected.id}`, {}, token).catch(()=>null);
         if (d?.data) setSelected(d.data);
       }
-    } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
+    } catch(e:any){ setErr(e.message); } finally { setLoading(false); setRefreshing(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only track selected id to avoid refetch loop
   }, [token, statusFilter, selected?.id]);
 
-  useEffect(()=>{ load(); }, [load]);
+  useEffect(()=>{ void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 30000, enabled: !!token && !livePaused && !showNew && !assignOpen && !comment.trim() });
 
   const flushTicketQueue = useCallback(async () => {
     if (!token || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
@@ -184,19 +195,22 @@ export default function TicketsPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Field operations · Service desk</span>
-          <h1 className="page-title"><span className="page-title-icon"><Ticket /></span>CRM &amp; Trouble Tickets</h1>
-          <p className="page-subtitle">SLA-driven ticketing, technician dispatch, GPS navigation and mobile-friendly resolution.</p>
-        </div>
-        <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
-          <button onClick={()=>setShowNew(true)} className="btn btn-primary"><Plus className="w-4 h-4"/>New Ticket</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Field operations · Service desk"
+        icon={<Ticket />}
+        title="CRM &amp; Trouble Tickets"
+        subtitle="SLA-driven ticketing, technician dispatch, GPS navigation and mobile-friendly resolution. Auto-refreshes every 30 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={updatedAt} polling={!livePaused} onToggle={() => setLivePaused((v) => !v)} onRefresh={() => void load(true)} refreshing={refreshing} staleAfterMs={90000} />
+            <AutomationShortcut compact label="SLA automation" category="support" />
+            <button onClick={() => void load(true)} disabled={refreshing} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}/>Refresh</button>
+            <button onClick={()=>setShowNew(true)} className="btn btn-primary"><Plus className="w-4 h-4"/>New Ticket</button>
+          </>
+        )}
+      />
       {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {queuedCount > 0 && <div className="alert alert-warning">{queuedCount} ticket{queuedCount > 1 ? 's' : ''} waiting to send — automatically submitted when you are back online.</div>}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -206,16 +220,22 @@ export default function TicketsPage() {
         <button type="button" onClick={()=>setStatusFilter('')} className="dash-stat dash-stat-primary text-left" title="Show all tickets"><span className="dash-stat-icon"><Ticket /></span><span className="dash-stat-body"><span className="dash-stat-label">Total Tickets</span><span className="dash-stat-value">{stats.total}</span><span className="dash-stat-hint">in this view — tap to show all</span></span></button>
       </div>
 
-      <div className="toolbar-strip">
+      <div className="toolbar-strip flex-wrap gap-2">
         {[['', 'All'], ['OPEN', 'Open'], ['IN_PROGRESS', 'In progress'], ['DISPATCHED', 'Dispatched'], ['RESOLVED', 'Resolved'], ['CLOSED', 'Closed']].map(([k, label]) => (
           <button key={k || 'all'} onClick={()=>setStatusFilter(k)} className={`filter-chip ${statusFilter === k ? 'active' : ''}`}>{label}</button>
         ))}
+        <span className="flex-1" />
+        <SavedViewsBar
+          scope="tickets"
+          currentFilters={{ status: statusFilter }}
+          onApply={(f) => setStatusFilter(String(f.status ?? ''))}
+        />
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
           <div className="table-wrap overflow-auto max-h-[620px]">
-            <table className="table table-hover min-w-[720px]">
+            <table className="table table-hover min-w-[720px] mobile-card-table">
               <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-1.5">Ticket</th><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">SLA / Priority</th><th className="text-left px-2 py-1.5">Assigned</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
               <tbody>
                 {tickets.map(t => (
@@ -228,11 +248,11 @@ export default function TicketsPage() {
                     role="button"
                     aria-label={`Open ticket ${t.ticket_no || ''}`}
                   >
-                    <td className="px-2 py-1.5"><div className="font-semibold font-mono text-[11px]">{t.ticket_no}</div><div className="text-[11px] text-muted-foreground truncate max-w-[230px]" title={t.subject}>{t.subject}</div><div className="text-[9.5px] text-muted-foreground">{t.category}</div></td>
-                    <td className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.subscriber_name || '-'}</div><div className="text-muted-foreground font-mono text-[9.5px]">{t.client_code || ''}</div></td>
-                    <td className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-1.5 flex-wrap"><span className={`badge ${priorityBadge(t.priority)}`}>{t.priority}</span>{slaPill(t)}</div><div className={`text-[9.5px] mt-1 whitespace-nowrap ${t.sla_breached ? 'text-danger' : 'text-muted-foreground'}`}>Due {fmt(t.sla_due_at)}</div></td>
-                    <td className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.assigned_technician_name || 'Unassigned'}</div><div className="text-muted-foreground text-[9.5px]">{t.dispatch_status || ''}</div></td>
-                    <td className="px-2 py-1.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
+                    <td data-label="Ticket" className="px-2 py-1.5"><div className="font-semibold font-mono text-[11px]">{t.ticket_no}</div><div className="text-[11px] text-muted-foreground truncate max-w-[230px]" title={t.subject}>{t.subject}</div><div className="text-[9.5px] text-muted-foreground">{t.category}</div></td>
+                    <td data-label="Subscriber" className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.subscriber_name || '-'}</div><div className="text-muted-foreground font-mono text-[9.5px]">{t.client_code || ''}</div></td>
+                    <td data-label="SLA / Priority" className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-1.5 flex-wrap"><span className={`badge ${priorityBadge(t.priority)}`}>{t.priority}</span>{slaPill(t)}</div><div className={`text-[9.5px] mt-1 whitespace-nowrap ${t.sla_breached ? 'text-danger' : 'text-muted-foreground'}`}>Due {fmt(t.sla_due_at)}</div></td>
+                    <td data-label="Assigned" className="px-2 py-1.5 text-[11px]"><div className="truncate max-w-[130px]">{t.assigned_technician_name || 'Unassigned'}</div><div className="text-muted-foreground text-[9.5px]">{t.dispatch_status || ''}</div></td>
+                    <td data-label="Status" className="px-2 py-1.5"><span className={statusBadge(t.status)}>{t.status}</span></td>
                   </tr>
                 ))}
                 {loading ? (

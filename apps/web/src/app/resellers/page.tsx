@@ -6,6 +6,9 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ResellerPortal } from '@/components/resellers/reseller-portal';
 import { RefreshCw, Wallet, Users, Building2, Plus, ChevronRight, Pencil, X, Save, Store } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -88,18 +91,20 @@ export default function ResellersOverviewPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Partner network · Reseller management</span>
-          <h1 className="page-title"><span className="page-title-icon"><Store /></span>Reseller Portal</h1>
-          <p className="page-subtitle">Open a reseller to access the full partner portal: dashboard, users, online sessions, balance/sharing reports, payments, and ONU list.</p>
-        </div>
-        <div className="page-actions">
-          {canManage && <Link href="/resellers/add" className="btn btn-primary"><Plus className="w-4 h-4" />Add Reseller</Link>}
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
-        </div>
-      </div>
-      {err && <div className="alert alert-danger">{err}</div>}
+      <PageHeader
+        eyebrow="Partner network · Reseller management"
+        icon={<Store />}
+        title="Reseller Portal"
+        subtitle="Open a reseller to access the full partner portal: dashboard, users, online sessions, balance/sharing reports, payments, and ONU list."
+        actions={(
+          <>
+            <AutomationShortcut compact label="Partner automation" category="resellers" />
+            {canManage && <Link href="/resellers/add" className="btn btn-primary"><Plus className="w-4 h-4" />Add Reseller</Link>}
+            <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
+          </>
+        )}
+      />
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {resellers.map(r => (
@@ -144,8 +149,8 @@ export default function ResellersOverviewPage() {
 
       {canManage && <div className="card p-4 space-y-3">
         <div className="flex items-center justify-between"><h2 className="card-title"><Wallet className="w-4 h-4 text-primary" />Pending Wallet Top-ups <span className="text-xs text-muted-foreground font-normal">({topups.length})</span></h2><button onClick={loadTopups} className="btn btn-outline btn-sm"><RefreshCw className="w-3.5 h-3.5" />Refresh</button></div>
-        <div className="table-wrap overflow-auto"><table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Reseller</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Gateway</th><th className="px-2 py-1.5">Trx ID</th><th className="px-2 py-1.5">Payer</th><th className="px-2 py-1.5">Notes</th><th className="px-2 py-1.5">Action</th></tr></thead><tbody>
-          {topups.map(t => <tr key={t.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] whitespace-nowrap text-muted-foreground">{new Date(t.created_at).toLocaleString()}</td><td className="px-2 py-1.5 text-[11px] font-semibold">{t.reseller_name}</td><td className="px-2 py-1.5 text-[11px] font-bold tabular-nums text-success">{money(t.amount)}</td><td className="px-2 py-1.5 text-[11px]">{t.gateway}{t.method ? ` / ${t.method}` : ''}</td><td className="px-2 py-1.5 text-[11px] font-mono">{t.trx_id || '-'}</td><td className="px-2 py-1.5 text-[11px]">{t.payer_number || '-'}</td><td className="px-2 py-1.5 text-[11px] max-w-[180px] truncate" title={t.notes || ''}>{t.notes || '-'}</td><td className="px-2 py-1.5 text-[11px]"><div className="flex gap-1.5"><button disabled={!!topupBusy} onClick={()=>decideTopup(t.reseller_id, t.id, true)} className="btn btn-primary btn-sm">{topupBusy===t.id?'…':'Approve'}</button><button disabled={!!topupBusy} onClick={()=>decideTopup(t.reseller_id, t.id, false)} className="btn btn-outline btn-sm">Reject</button></div></td></tr>)}
+        <div className="table-wrap overflow-auto"><table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Reseller</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Gateway</th><th className="px-2 py-1.5">Trx ID</th><th className="px-2 py-1.5">Payer</th><th className="px-2 py-1.5">Notes</th><th className="px-2 py-1.5">Action</th></tr></thead><tbody>
+          {topups.map(t => <tr key={t.id} className="border-b border-border/50"><td data-label="Date" className="px-2 py-1.5 text-[11px] whitespace-nowrap text-muted-foreground">{new Date(t.created_at).toLocaleString()}</td><td data-label="Reseller" className="px-2 py-1.5 text-[11px] font-semibold">{t.reseller_name}</td><td data-label="Amount" className="px-2 py-1.5 text-[11px] font-bold tabular-nums text-success">{money(t.amount)}</td><td data-label="Gateway" className="px-2 py-1.5 text-[11px]">{t.gateway}{t.method ? ` / ${t.method}` : ''}</td><td data-label="Trx ID" className="px-2 py-1.5 text-[11px] font-mono">{t.trx_id || '-'}</td><td data-label="Payer" className="px-2 py-1.5 text-[11px]">{t.payer_number || '-'}</td><td data-label="Notes" className="px-2 py-1.5 text-[11px] max-w-[180px] truncate" title={t.notes || ''}>{t.notes || '-'}</td><td data-label="Action" className="px-2 py-1.5 text-[11px]"><div className="flex gap-1.5"><button disabled={!!topupBusy} onClick={()=>decideTopup(t.reseller_id, t.id, true)} className="btn btn-primary btn-sm">{topupBusy===t.id?'…':'Approve'}</button><button disabled={!!topupBusy} onClick={()=>decideTopup(t.reseller_id, t.id, false)} className="btn btn-outline btn-sm">Reject</button></div></td></tr>)}
           {!topups.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No pending top-up requests.</td></tr>}
         </tbody></table></div>
       </div>}

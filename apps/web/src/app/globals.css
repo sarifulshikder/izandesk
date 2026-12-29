@@ -2795,3 +2795,206 @@ a.watch-vital:hover .watch-vital-label { color: var(--deck-text); }
 .deck--compact .card-header { padding-top: .7rem; padding-bottom: .55rem; }
 .deck--compact .card-body, .deck--compact .rev-body, .deck--compact .q-body, .deck--compact .action-queue-body { padding-top: .6rem; padding-bottom: .6rem; }
 .deck--compact .deck-ops, .deck--compact .deck-action-grid, .deck--compact .deck-queues { gap: .65rem; }
+
+/* ============================== PHASE 0.5: READABILITY, RESPONSIVE & WORKFLOW POLISH ============================== */
+/* Raise the legibility floor without changing layout primitives. Operational
+   tables previously drifted down to 9.5–11px; keep metadata compact but make
+   values and actions comfortable to read in both densities. */
+.text-\[9px\],
+.text-\[9\.5px\] { font-size: 10.5px !important; line-height: 1.35; }
+.text-\[10px\] { font-size: 11px !important; line-height: 1.35; }
+.text-\[10\.5px\] { font-size: 11.5px !important; line-height: 1.35; }
+.text-\[11px\] { font-size: 12px !important; line-height: 1.4; }
+.text-\[11\.5px\] { font-size: 12px !important; line-height: 1.4; }
+
+.page-header { align-items: flex-start; gap: .75rem 1.25rem; padding-bottom: .85rem; margin-bottom: .45rem; }
+.page-header > div:first-child { min-width: 0; }
+.page-title { font-size: 1.38rem; font-weight: 780; }
+.page-title-icon { width: 36px; height: 36px; border-radius: 10px; }
+.page-title-icon svg { width: 18px; height: 18px; }
+.page-eyebrow { font-size: 10.5px; letter-spacing: .085em; }
+.page-subtitle { font-size: .84rem; line-height: 1.5; max-width: 74ch; color: color-mix(in srgb, var(--muted-foreground) 94%, var(--foreground)); }
+.page-actions { align-items: center; }
+
+.card-header { min-height: 50px; padding: .72rem 1rem; }
+.card-title { font-size: .92rem; font-weight: 720; }
+.card-subtitle { font-size: .78rem; line-height: 1.45; }
+.card-body { padding: 1.05rem; }
+.card-footer { padding: .78rem 1rem; }
+
+.table { font-size: .84rem; }
+.table thead th { padding: .6rem .82rem; font-size: 10.5px; letter-spacing: .06em; }
+.table tbody td { padding: .66rem .82rem; line-height: 1.45; }
+.table-hover tbody tr:hover { background: color-mix(in srgb, var(--primary) 5.5%, transparent); }
+.table-wrap { scrollbar-color: color-mix(in srgb, var(--muted-foreground) 35%, transparent) transparent; }
+
+.badge { padding: .2rem .5rem; font-size: 11px; line-height: 1.3; }
+.btn { height: 35px; font-size: .8rem; padding-inline: .86rem; }
+.btn-sm { height: 30px; padding-inline: .66rem; font-size: .76rem; }
+.btn-icon { width: 34px; height: 34px; padding: 0; }
+.form-label { margin-bottom: .34rem; font-size: .78rem; }
+.form-control, .form-select { height: 36px; font-size: .84rem; }
+textarea.form-control { padding: .6rem .7rem; }
+.form-hint { margin-top: .32rem; font-size: 12px; line-height: 1.45; }
+.form-check { font-size: .82rem; }
+.filter-chip { height: 30px; padding-inline: .7rem; font-size: .76rem; }
+.page-tabbar { padding: .3rem; border-radius: 11px; }
+.page-tab { height: 32px; padding-inline: .74rem; font-size: .8rem; }
+.toolbar-strip { padding: .5rem .62rem; border-radius: 11px; }
+.alert { padding: .68rem .86rem; font-size: .82rem; border-radius: 10px; }
+
+/* Shared workflow affordances */
+.automation-shortcut {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-width: 0;
+  padding: .62rem .72rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 20%, var(--border));
+  border-radius: 11px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--primary-soft) 78%, var(--card)), var(--card));
+  color: var(--foreground);
+  text-decoration: none;
+  transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease;
+}
+.automation-shortcut:hover {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.automation-shortcut-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 20%, transparent);
+  flex: none;
+}
+.automation-shortcut-title { display: block; font-size: 12px; font-weight: 700; line-height: 1.3; }
+.automation-shortcut-desc { display: block; margin-top: .1rem; font-size: 11px; line-height: 1.4; color: var(--muted-foreground); }
+
+.sandbox-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .18rem .5rem;
+  border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--warning) 55%, var(--border));
+  background: color-mix(in srgb, var(--warning) 11%, transparent);
+  color: color-mix(in srgb, var(--warning) 82%, var(--foreground));
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.unsaved-dock {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 1.1rem;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  max-width: calc(100vw - 1.5rem);
+  padding: .55rem .65rem .55rem .85rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 32%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: dock-rise .18s ease-out;
+}
+@keyframes dock-rise { from { opacity: 0; transform: translate(-50%, .45rem); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (min-width: 1024px) { .unsaved-dock { left: calc(50% + 116px); } }
+.sidebar-collapsed .unsaved-dock { left: 50%; }
+@media (max-width: 1023px) { .unsaved-dock { bottom: calc(4.6rem + env(safe-area-inset-bottom)); } }
+
+.live-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+  padding: .45rem .7rem;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card-cap) 70%, transparent);
+}
+
+.shortcut-hint-row {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 .35rem;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Card-styled tables on small screens: add `mobile-card-table` + data-label */
+@media (max-width: 767px) {
+  .mobile-card-table { min-width: 0 !important; }
+  .mobile-card-table td { font-size: 12px !important; overflow-wrap: anywhere; }
+  .mobile-card-table td[data-label]::before { flex: 0 0 38%; }
+  .mobile-card-table td[colspan] { display: block !important; }
+  .mobile-card-table td[colspan]::before { display: none; }
+  .mobile-card-table tr[role="button"] { cursor: pointer; }
+}
+
+/* Bigger tap targets for touch devices without bloating desktop density */
+@media (pointer: coarse) {
+  .btn { min-height: 40px; }
+  .btn-sm { min-height: 34px; }
+  .btn-icon, .topbar-icon-btn { min-width: 38px; min-height: 38px; }
+  .form-control, .form-select { min-height: 42px; }
+  .filter-chip { min-height: 36px; }
+  .page-tab { min-height: 38px; }
+  .table tbody td { padding-top: .7rem; padding-bottom: .7rem; }
+}
+
+/* Respect browser font scaling and clipped headers on narrow viewports */
+@media (max-width: 639px) {
+  .page-title { font-size: 1.24rem; align-items: flex-start; }
+  .page-title > span:last-child { overflow-wrap: anywhere; }
+  .page-subtitle { font-size: .82rem; }
+  .page-actions .btn { flex: 1 1 auto; min-height: 40px; }
+  .page-tabbar { margin-inline: -.15rem; }
+  .page-header { padding-bottom: .7rem; }
+  .table thead th { font-size: 10px; }
+  .card-header { min-height: 46px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .automation-shortcut, .unsaved-dock { transition: none !important; animation: none !important; }
+  .automation-shortcut:hover { transform: none !important; }
+}
+
+/* Dark-mode contrast polish */
+html.dark .table thead th { background: color-mix(in srgb, var(--card-cap) 94%, transparent); }
+html.dark .automation-shortcut { background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 10%, var(--card)), var(--card)); }
+html.dark .unsaved-dock { background: color-mix(in srgb, var(--card) 96%, transparent); }

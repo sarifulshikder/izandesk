@@ -494,16 +494,16 @@ export default function Subscriber360Page() {
           <span className="badge badge-secondary">Advance credit: ৳{Number(ledger?.excess_amount ?? d.excess_amount ?? 0).toLocaleString()}</span>
         </div>
         <div className="max-h-[300px] overflow-auto">
-          <table className="table table-hover min-w-[620px]">
+          <table className="table table-hover min-w-[620px] mobile-card-table">
             <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-left">Date</th><th className="px-2 py-1.5 text-left">Description</th><th className="px-2 py-1.5 text-right">Debit</th><th className="px-2 py-1.5 text-right">Credit</th><th className="px-2 py-1.5 text-right">Balance</th></tr></thead>
             <tbody>
               {(ledger?.entries || []).slice().reverse().map((e: any, i: number) => (
                 <tr key={i} className="border-b border-border/50 text-[11px]">
-                  <td className="px-2 py-1.5 whitespace-nowrap">{e.date ? new Date(e.date).toLocaleDateString() : '-'}</td>
-                  <td className="px-2 py-1.5">{e.description}<div className="text-muted-foreground font-mono text-[10px]">{e.ref}</div></td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{Number(e.debit) ? `৳${Number(e.debit).toLocaleString()}` : '-'}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-success">{Number(e.credit) ? `৳${Number(e.credit).toLocaleString()}` : '-'}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums font-medium">{`৳${Number(e.balance).toLocaleString()}`}</td>
+                  <td data-label="Date" className="px-2 py-1.5 whitespace-nowrap">{e.date ? new Date(e.date).toLocaleDateString() : '-'}</td>
+                  <td data-label="Description" className="px-2 py-1.5">{e.description}<div className="text-muted-foreground font-mono text-[10px]">{e.ref}</div></td>
+                  <td data-label="Debit" className="px-2 py-1.5 text-right tabular-nums">{Number(e.debit) ? `৳${Number(e.debit).toLocaleString()}` : '-'}</td>
+                  <td data-label="Credit" className="px-2 py-1.5 text-right tabular-nums text-success">{Number(e.credit) ? `৳${Number(e.credit).toLocaleString()}` : '-'}</td>
+                  <td data-label="Balance" className="px-2 py-1.5 text-right tabular-nums font-medium">{`৳${Number(e.balance).toLocaleString()}`}</td>
                 </tr>
               ))}
               {(!ledger?.entries || ledger.entries.length === 0) && <tr><td colSpan={5} className="px-2 py-6 text-center text-muted-foreground text-[11px]">No ledger entries yet.</td></tr>}

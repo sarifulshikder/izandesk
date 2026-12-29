@@ -6,6 +6,9 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Activity, Wifi, ArrowDown, ArrowUp, Search, Router } from 'lucide-react';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type AnyObj = Record<string, any>;
 
@@ -33,6 +36,8 @@ export default function LiveSubscribersPage() {
   const [sessions, setSessions] = useState<AnyObj[]>([]);
   const [summary, setSummary] = useState<AnyObj>({ online: 0, total: 0, aggRxBps: 0, aggTxBps: 0 });
   const [loading, setLoading] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [polling, setPolling] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('ONLINE');
@@ -53,6 +58,8 @@ export default function LiveSubscribersPage() {
       setSummary(sum);
       const rx = Number(sum.aggRxBps || 0); const tx = Number(sum.aggTxBps || 0);
       setThroughputHist((h) => [...h.slice(-59), { t: Date.now(), rx, tx }]);
+      setError(null);
+      setUpdatedAt(new Date());
     } catch (e: any) {
       if (!opts?.silent) setError(e.message);
     } finally {
@@ -61,15 +68,8 @@ export default function LiveSubscribersPage() {
     }
   }, [token]);
 
-  useEffect(() => {
-    void load();
-    const t = setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
-        void load({ silent: true });
-      }
-    }, 5000);
-    return () => clearInterval(t);
-  }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(() => load({ silent: true }), { intervalMs: 5000, enabled: !!token && polling });
 
   const routers = useMemo(() => Array.from(new Set(sessions.map((s:any) => String(s.router_name || '').trim()).filter(Boolean))).sort(), [sessions]);
   const filtered = useMemo(() => {
@@ -120,6 +120,7 @@ export default function LiveSubscribersPage() {
           <p className="page-subtitle">PPPoE/RADIUS subscriber sessions, router/NAS binding and provisioning mode from last known state (auto-refreshing, no router polling).</p>
         </div>
         <div className="page-actions">
+          <LiveIndicator updatedAt={updatedAt} polling={polling} onToggle={() => setPolling((v) => !v)} onRefresh={() => void load()} refreshing={loading} staleAfterMs={20000} />
           <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>Refresh</button>
         </div>
       </div>
@@ -148,7 +149,7 @@ export default function LiveSubscribersPage() {
         )}
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
 
       <div className="stat-grid">
         <div className="dash-stat dash-stat-success"><span className="dash-stat-icon"><Wifi className="w-4 h-4"/></span><span className="dash-stat-body"><span className="dash-stat-label">Online Sessions</span><span className="dash-stat-value">{summary.online || 0}</span><span className="dash-stat-hint">active PPPoE sessions</span></span></div>
@@ -191,15 +192,15 @@ export default function LiveSubscribersPage() {
       <div className="card overflow-hidden">
         <div className="card-header text-xs text-muted-foreground">Live snapshot from session store · auto-refreshes every 5s when tab is active (no router login polling).</div>
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover min-w-[720px]">
+          <table className="table table-hover min-w-[720px] mobile-card-table">
             <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-center">Sel</th><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">Router / NAS</th><th className="text-left px-2 py-1.5">Session / IP</th><th className="text-left px-2 py-1.5">Throughput</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
             <tbody>
               {filtered.map((s: AnyObj, i: number) => {
                 const rowKey = String(s.id || s.session_id || s.username || i);
                 return (
                 <tr key={rowKey} className="border-t border-border/70 hover:bg-muted/20">
-                  <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!selected[rowKey]} onChange={() => toggleSelect(rowKey)} /></td>
-                  <td className="px-2 py-1.5 text-[11px]">
+                  <td data-label="Select" className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!selected[rowKey]} onChange={() => toggleSelect(rowKey)} /></td>
+                  <td data-label="Subscriber" className="px-2 py-1.5 text-[11px]">
                     {s.subscriber_id ? (
                       <Link href={`/subscribers/${s.subscriber_id}/live`} className="block group">
                         <div className="font-semibold text-foreground group-hover:text-primary group-hover:underline underline-offset-2 truncate max-w-[210px]" title={s.full_name || s.username || ''}>{s.full_name || s.username || '-'}</div>
@@ -214,10 +215,10 @@ export default function LiveSubscribersPage() {
                       </>
                     )}
                   </td>
-                  <td className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-2"><Router className="w-3.5 h-3.5 text-muted-foreground"/><span className="truncate max-w-[130px]">{s.router_name || '-'}</span></div><div className="text-[10px] text-muted-foreground">{s.integration_mode || ''}</div></td>
-                  <td className="px-2 py-1.5 text-[11px] tabular-nums"><div className="font-mono">{s.ip_address || '-'}</div><div className="text-[10px] text-muted-foreground">Uptime: {s.uptime || fmtUptime(s.uptime_sec)}</div></td>
-                  <td className="px-2 py-1.5 text-[11px] tabular-nums whitespace-nowrap"><div className="text-info">↓ RX {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ TX {fmtBps(Number(s.tx_bps || 0))}</div></td>
-                  <td className="px-2 py-1.5"><span className={`badge ${String(s.status).toUpperCase()==='ONLINE' ? 'badge-success' : 'badge-secondary'}`}>{s.status || 'UNKNOWN'}</span></td>
+                  <td data-label="Router / NAS" className="px-2 py-1.5 text-[11px]"><div className="flex items-center gap-2"><Router className="w-3.5 h-3.5 text-muted-foreground"/><span className="truncate max-w-[130px]">{s.router_name || '-'}</span></div><div className="text-[10px] text-muted-foreground">{s.integration_mode || ''}</div></td>
+                  <td data-label="Session / IP" className="px-2 py-1.5 text-[11px] tabular-nums"><div className="font-mono">{s.ip_address || '-'}</div><div className="text-[10px] text-muted-foreground">Uptime: {s.uptime || fmtUptime(s.uptime_sec)}</div></td>
+                  <td data-label="Throughput" className="px-2 py-1.5 text-[11px] tabular-nums whitespace-nowrap"><div className="text-info">↓ RX {fmtBps(Number(s.rx_bps || 0))}</div><div className="text-indigo">↑ TX {fmtBps(Number(s.tx_bps || 0))}</div></td>
+                  <td data-label="Status" className="px-2 py-1.5"><span className={`badge ${String(s.status).toUpperCase()==='ONLINE' ? 'badge-success' : 'badge-secondary'}`}>{s.status || 'UNKNOWN'}</span></td>
                 </tr>
                 );
               })}

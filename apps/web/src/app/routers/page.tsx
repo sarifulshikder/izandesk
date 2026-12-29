@@ -13,6 +13,12 @@ import {
 import { RouterStatusBadge, modeBadge, fmtBps, fmtUptime } from '@/components/routers/friendly';
 import { RouterFormModal } from '@/components/routers/router-form-modal';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { SavedViewsBar } from '@/components/ui/saved-views-bar';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 export default function RoutersPage() {
   const { token } = useAuth();
@@ -21,6 +27,9 @@ export default function RoutersPage() {
   const [summary, setSummary] = useState<any>({ online: 0, total: 0, aggRxBps: 0, aggTxBps: 0 });
   const [loading, setLoading] = useState(false);
   const [livePolling, setLivePolling] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -76,29 +85,28 @@ export default function RoutersPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [importRouter, importing]);
 
-  const load = useCallback(async (live = false) => {
+  const load = useCallback(async (live = false, silent = false) => {
     if (!token) return;
-    if (live) setLivePolling(true); else setLoading(true);
+    if (live) setLivePolling(true); else if (silent) setRefreshing(true); else setLoading(true);
     setError(null);
     try {
       const url = live ? '/api/network/routers' : '/api/network/routers?nopoll=1';
       const r = await apiFetch<{ data: any[]; summary?: any }>(url, {}, token);
       setRouters(r.data || []);
       if (r.summary) setSummary(r.summary);
+      setUpdatedAt(new Date());
       if (live) setMsg('Live telemetry refreshed from enabled routers.');
     } catch (e: any) {
       setError(e?.message || 'Failed to load routers');
     } finally {
       setLoading(false);
+      setRefreshing(false);
       setLivePolling(false);
     }
   }, [token]);
 
-  useEffect(() => {
-    load(false);
-    const t = setInterval(() => load(false), 15000);
-    return () => clearInterval(t);
-  }, [load]);
+  useEffect(() => { void load(false); }, [load]);
+  useLiveRefresh(() => load(false, true), { intervalMs: 15000, enabled: !!token && !livePaused && !livePolling && !modal });
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     if (busyKey) return;
@@ -299,26 +307,29 @@ export default function RoutersPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Network operations · Access layer</span>
-          <h1 className="page-title"><span className="page-title-icon"><Router /></span>Routers &amp; NAS gateways</h1>
-          <p className="page-subtitle">Direct MikroTik API/REST routers and FreeRADIUS NAS clients — live health, sessions, drift audits, and bulk provisioning.</p>
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <Link href="/radius" className="btn btn-outline inline-flex items-center gap-1.5"><KeyRound className="w-4 h-4" />RADIUS &amp; NAS</Link>
-          <button onClick={() => load(true)} disabled={livePolling} className="btn btn-outline inline-flex items-center gap-1.5" title="Poll routers live for fresh CPU, memory, and traffic">
-            <Activity className={`w-4 h-4 ${livePolling ? 'animate-pulse text-primary' : ''}`} />{livePolling ? 'Polling...' : 'Live poll'}
-          </button>
-          <button onClick={() => load(false)} disabled={loading} className="btn btn-outline inline-flex items-center gap-1.5">
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh
-          </button>
-          <button onClick={openNew} className="btn btn-primary inline-flex items-center gap-1.5"><Plus className="w-4 h-4" />Add router</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Network operations · Access layer"
+        icon={<Router />}
+        title="Routers &amp; NAS gateways"
+        subtitle="Direct MikroTik API/REST routers and FreeRADIUS NAS clients — live health, sessions, drift audits, and bulk provisioning. Auto-refreshes every 15 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={updatedAt} polling={!livePaused} onToggle={() => setLivePaused((v) => !v)} onRefresh={() => void load(false, true)} refreshing={refreshing} staleAfterMs={60000} />
+            <AutomationShortcut compact label="Automation" category="network" />
+            <Link href="/radius" className="btn btn-outline inline-flex items-center gap-1.5"><KeyRound className="w-4 h-4" />RADIUS &amp; NAS</Link>
+            <button onClick={() => load(true)} disabled={livePolling} className="btn btn-outline inline-flex items-center gap-1.5" title="Poll routers live for fresh CPU, memory, and traffic">
+              <Activity className={`w-4 h-4 ${livePolling ? 'animate-pulse text-primary' : ''}`} />{livePolling ? 'Polling...' : 'Live poll'}
+            </button>
+            <button onClick={() => load(false)} disabled={loading} className="btn btn-outline inline-flex items-center gap-1.5">
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh
+            </button>
+            <button onClick={openNew} className="btn btn-primary inline-flex items-center gap-1.5"><Plus className="w-4 h-4" />Add router</button>
+          </>
+        )}
+      />
 
-      {error && <div className="alert alert-danger flex items-center justify-between gap-2"><span>{error}</span><button onClick={() => setError(null)} className="text-xs underline">Dismiss</button></div>}
-      {msg && <div className="alert alert-success flex items-center justify-between gap-2"><span>{msg}</span><button onClick={() => setMsg(null)} className="text-xs underline">Dismiss</button></div>}
+      {error && <ErrorState message={error} onRetry={() => void load(false)} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success flex items-center justify-between gap-2" role="status"><span>{msg}</span><button onClick={() => setMsg(null)} className="text-xs underline">Dismiss</button></div>}
 
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         <Stat label="Routers online" value={`${stats.online}/${stats.total}`} icon={Server} tone={stats.offline > 0 ? 'warning' : 'success'} />
@@ -374,6 +385,18 @@ export default function RoutersPage() {
               </button>
             ))}
           </div>
+          <span className="flex-1" />
+          <SavedViewsBar
+            scope="routers"
+            currentFilters={{ search, mode: modeFilter, status: statusFilter }}
+            onApply={(f) => {
+              setSearch(String(f.search ?? ''));
+              const m = String(f.mode ?? 'ALL').toUpperCase();
+              setModeFilter((['ALL', 'API', 'REST', 'RADIUS'].includes(m) ? m : 'ALL') as any);
+              const s = String(f.status ?? 'ALL').toUpperCase();
+              setStatusFilter((['ALL', 'ONLINE', 'OFFLINE', 'DISABLED'].includes(s) ? s : 'ALL') as any);
+            }}
+          />
         </div>
 
         {driftRows.length > 0 && (
@@ -595,7 +618,7 @@ export default function RoutersPage() {
                   </div>
                 </div>
                 <div className="max-h-[420px] overflow-auto">
-                  <table className="table table-hover text-xs">
+                  <table className="table table-hover text-xs mobile-card-table">
                     <thead className="sticky top-0 bg-card text-muted-foreground uppercase border-b border-border">
                       <tr>
                         <th className="text-left py-2 px-3 w-10"></th>
@@ -608,15 +631,15 @@ export default function RoutersPage() {
                     <tbody>
                       {visibleImportItems.map((it: any) => (
                         <tr key={it.name} className="border-b border-border/50 hover:bg-muted/20">
-                          <td className="py-2 px-3"><input type="checkbox" checked={!!importSelected[it.name]} onChange={() => toggleImportItem(it.name)} /></td>
-                          <td className="py-2 px-3"><div className="font-mono font-medium text-foreground">{it.name}</div>{it.comment ? <div className="text-muted-foreground truncate max-w-[220px]">{it.comment}</div> : null}</td>
-                          <td className="py-2 px-3">{it.profile || '-'} {it.service ? <span className="text-muted-foreground">({it.service})</span> : null}{it.rate_limit ? <div className="text-teal">{it.rate_limit}</div> : null}</td>
-                          <td className="py-2 px-3 text-muted-foreground">
+                          <td data-label="Select" className="py-2 px-3"><input type="checkbox" checked={!!importSelected[it.name]} onChange={() => toggleImportItem(it.name)} /></td>
+                          <td data-label="Name / Username" className="py-2 px-3"><div className="font-mono font-medium text-foreground">{it.name}</div>{it.comment ? <div className="text-muted-foreground truncate max-w-[220px]">{it.comment}</div> : null}</td>
+                          <td data-label="Profile / Service" className="py-2 px-3">{it.profile || '-'} {it.service ? <span className="text-muted-foreground">({it.service})</span> : null}{it.rate_limit ? <div className="text-teal">{it.rate_limit}</div> : null}</td>
+                          <td data-label="Details" className="py-2 px-3 text-muted-foreground">
                             {it.remote_address ? <div>remote: {it.remote_address}</div> : null}
                             {it.caller_id || it.mac_address ? <div>mac/caller: {it.caller_id || it.mac_address}</div> : null}
                             {it.address_pool ? <div>pool: {it.address_pool}</div> : null}
                           </td>
-                          <td className="py-2 px-3">
+                          <td data-label="State" className="py-2 px-3">
                             <div className="flex flex-wrap gap-1">
                               {it.disabled ? <span className="badge badge-warning">disabled</span> : <span className="badge badge-success">enabled</span>}
                               {it.exists ? <span className="badge badge-info">exists</span> : <span className="badge badge-secondary">new</span>}

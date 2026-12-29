@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { formatMoney, fromLocalDateTimeInput, toLocalDateTimeInput, useCurrencySymbol, useDebouncedValue } from '@/lib/hotspot';
 import { Database, RefreshCw, CloudDownload, Search, Pencil } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -117,7 +118,7 @@ export default function HotspotSubscriptions() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {!canManage && <div className="text-xs text-muted-foreground">Legacy sync and subscription edits require a Super Admin or Network Engineer account.</div>}
 
@@ -141,7 +142,7 @@ export default function HotspotSubscriptions() {
           </select>
         </div>
         <div className="table-wrap overflow-auto max-h-[620px]">
-          <table className="table table-hover text-[11px]">
+          <table className="table table-hover text-[11px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 <th className="text-left px-2 py-1.5">Username</th><th className="text-left px-2 py-1.5">Name</th><th className="text-left px-2 py-1.5">Plan</th>
@@ -155,14 +156,14 @@ export default function HotspotSubscriptions() {
                 const expired = r.expires_at && new Date(r.expires_at).getTime() <= Date.now();
                 return (
                   <tr key={r.id} className="border-b border-border/50">
-                    <td className="px-3 py-2 font-mono font-semibold">{r.username}</td>
-                    <td className="px-3 py-2">{r.full_name || '—'}</td>
-                    <td className="px-3 py-2">{r.plan_name || '—'}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{r.price != null ? formatMoney(r.price, currency) : '—'}</td>
-                    <td className={`px-3 py-2 ${expired ? 'text-danger' : ''}`}>{r.expires_at ? new Date(r.expires_at).toLocaleDateString() : '—'}{r.expires_at ? <span className="text-muted-foreground"> {new Date(r.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}</td>
-                    <td className="px-3 py-2"><span className={`badge ${r.account_status === 'Active' ? 'badge-success' : 'badge-secondary'}`}>{r.account_status || '?'}</span></td>
-                    <td className="px-3 py-2">{r.on_router ? <span className="badge badge-info">yes</span> : <span className="text-muted-foreground">no</span>}</td>
-                    <td className="px-3 py-2 text-right">{canManage && <button type="button" onClick={() => openEdit(r)} className="btn btn-outline btn-sm" aria-label={`Edit ${r.username}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}</td>
+                    <td data-label="Username" className="px-3 py-2 font-mono font-semibold">{r.username}</td>
+                    <td data-label="Name" className="px-3 py-2">{r.full_name || '—'}</td>
+                    <td data-label="Plan" className="px-3 py-2">{r.plan_name || '—'}</td>
+                    <td data-label="Price" className="px-3 py-2 text-right tabular-nums">{r.price != null ? formatMoney(r.price, currency) : '—'}</td>
+                    <td data-label="Expires" className={`px-3 py-2 ${expired ? 'text-danger' : ''}`}>{r.expires_at ? new Date(r.expires_at).toLocaleDateString() : '—'}{r.expires_at ? <span className="text-muted-foreground"> {new Date(r.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> : null}</td>
+                    <td data-label="Status" className="px-3 py-2"><span className={`badge ${r.account_status === 'Active' ? 'badge-success' : 'badge-secondary'}`}>{r.account_status || '?'}</span></td>
+                    <td data-label="On router" className="px-3 py-2">{r.on_router ? <span className="badge badge-info">yes</span> : <span className="text-muted-foreground">no</span>}</td>
+                    <td data-label="Actions" className="px-3 py-2 text-right">{canManage && <button type="button" onClick={() => openEdit(r)} className="btn btn-outline btn-sm" aria-label={`Edit ${r.username}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}</td>
                   </tr>
                 );
               })}

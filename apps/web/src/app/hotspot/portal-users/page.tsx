@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { fromLocalDateTimeInput, toLocalDateTimeInput, useDebouncedValue } from '@/lib/hotspot';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 import { Smartphone, RefreshCw, Plus, Trash2, Pencil, KeyRound, Search, X, RotateCw } from 'lucide-react';
 
 /** Hotspot portal registry: staff-issued mobile number + static PIN accounts
@@ -177,7 +178,7 @@ export default function HotspotPortalUsers() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="card p-3">
@@ -193,7 +194,7 @@ export default function HotspotPortalUsers() {
           </select>
         </div>
         <div className="table-wrap overflow-auto max-h-[620px]">
-          <table className="table table-hover text-[10px]">
+          <table className="table table-hover text-[10px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
                 <th className="text-left px-2 py-1.5">Phone</th><th className="text-left px-2 py-1.5">Name</th><th className="text-left px-2 py-1.5">Profile</th>
@@ -205,15 +206,15 @@ export default function HotspotPortalUsers() {
               {loading && !rows.length && <tr><td colSpan={9} className="px-3 py-10 text-center text-muted-foreground">Loading portal users…</td></tr>}
               {rows.map((u) => (
                 <tr key={u.id} className="border-b border-border/50">
-                  <td className="px-2.5 py-1.5 font-mono font-semibold">{u.phone}</td>
-                  <td className="px-2.5 py-1.5">{u.name || '—'}</td>
-                  <td className="px-2.5 py-1.5">{u.profile}</td>
-                  <td className="px-2.5 py-1.5">{u.plan_name || '—'}</td>
-                  <td className="px-2.5 py-1.5"><span className={`badge ${String(u.status).toUpperCase() === 'ACTIVE' ? 'badge-success' : 'badge-secondary'}`}>{u.status}</span></td>
-                  <td className="px-2.5 py-1.5 text-muted-foreground">{u.valid_until ? new Date(u.valid_until).toLocaleString() : '—'}</td>
-                  <td className="px-2.5 py-1.5 text-muted-foreground">{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'never'}</td>
-                  <td className="px-2.5 py-1.5 text-right tabular-nums">{u.active_sessions || 0}</td>
-                  <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
+                  <td data-label="Phone" className="px-2.5 py-1.5 font-mono font-semibold">{u.phone}</td>
+                  <td data-label="Name" className="px-2.5 py-1.5">{u.name || '—'}</td>
+                  <td data-label="Profile" className="px-2.5 py-1.5">{u.profile}</td>
+                  <td data-label="Plan" className="px-2.5 py-1.5">{u.plan_name || '—'}</td>
+                  <td data-label="Status" className="px-2.5 py-1.5"><span className={`badge ${String(u.status).toUpperCase() === 'ACTIVE' ? 'badge-success' : 'badge-secondary'}`}>{u.status}</span></td>
+                  <td data-label="Valid until" className="px-2.5 py-1.5 text-muted-foreground">{u.valid_until ? new Date(u.valid_until).toLocaleString() : '—'}</td>
+                  <td data-label="Last login" className="px-2.5 py-1.5 text-muted-foreground">{u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'never'}</td>
+                  <td data-label="Sessions" className="px-2.5 py-1.5 text-right tabular-nums">{u.active_sessions || 0}</td>
+                  <td data-label="Actions" className="px-2.5 py-1.5 text-right whitespace-nowrap">
                     {canEdit && <button type="button" onClick={() => openRenew(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Renew portal user ${u.phone}`} title="Renew"><RotateCw className="w-3.5 h-3.5" /></button>}
                     {canEdit && <button type="button" onClick={() => openEdit(u)} className="btn btn-outline btn-sm mr-1" aria-label={`Edit portal user ${u.phone}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}
                     {canManage && <button type="button" onClick={() => setRemoving(u)} className="btn btn-outline btn-sm text-danger" aria-label={`Delete portal user ${u.phone}`} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>}

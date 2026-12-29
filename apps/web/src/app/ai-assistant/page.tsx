@@ -10,6 +10,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import ChatMessage, { speakReply, type AiMessage } from '@/components/ai/chat-message';
 import { useAiActions } from '@/components/ai/use-ai-actions';
+import { ErrorState } from '@/components/ui/state-panels';
 
 type Msg = AiMessage;
 
@@ -191,7 +192,7 @@ export default function AiAssistantPage() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {status?.available === false && <div className="alert alert-warning">The AI Copilot is disabled by an administrator.</div>}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">

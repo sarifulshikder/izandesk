@@ -14,6 +14,7 @@ import { SlideOver } from '@/components/ui/slide-over';
 import { SavedViewsBar } from '@/components/ui/saved-views-bar';
 import { LiveIndicator } from '@/components/ui/live-indicator';
 import { useToast } from '@/components/ui/toast';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, MessageCircle, Smartphone, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX, Inbox, BookOpen, RotateCcw, LogOut, ChevronLeft, ChevronRight, Copy, Eye, ArrowUpDown } from 'lucide-react';
 
 const EMPTY_EQUIP_FORM = {
@@ -264,13 +265,7 @@ export default function SubscribersPage() {
 
   useEffect(() => { void loadRefs(); void loadSummary(); }, [loadRefs, loadSummary]);
   useEffect(() => { const t = setTimeout(() => { void load(); }, 250); return () => clearTimeout(t); }, [load]);
-  useEffect(() => {
-    if (!polling) return;
-    const timer = window.setInterval(() => { if (!document.hidden) { void load(); void loadSummary(); } }, 15000);
-    const onVis = () => { if (!document.hidden && polling) { void load(); void loadSummary(); } };
-    document.addEventListener('visibilitychange', onVis);
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
-  }, [polling, load, loadSummary]);
+  useLiveRefresh(() => { void load(); void loadSummary(); }, { intervalMs: 15000, enabled: !!token && polling });
 
   const openCreate = () => { setEditing(null); setShowForm(true); };
   useEffect(() => {
@@ -1045,7 +1040,7 @@ export default function SubscribersPage() {
       <div className={`grid grid-cols-1 ${clientView === 'detailed' ? '' : 'xl:grid-cols-3'} gap-3`}>
         <div className={`${clientView === 'detailed' ? '' : 'xl:col-span-2'} card overflow-hidden`}>
           <div className="table-wrap">
-            <table className="table table-hover text-[12px] min-w-[780px]">
+            <table className="table table-hover text-[12px] min-w-[780px] mobile-card-table">
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th className="text-center px-2 py-2 w-9"><input type="checkbox" checked={selectedIds.length === rows.length && rows.length > 0} onChange={selectedIds.length === rows.length ? clearSelection : selectAll} className="w-4 h-4"/></th>
@@ -1073,8 +1068,8 @@ export default function SubscribersPage() {
                     className="border-t border-border/70 hover:bg-muted/30 cursor-pointer"
                     onClick={(e)=>{ if(!(e.target as HTMLElement).closest('button,input,a')) { void openQuickPreview(r); void openDetail(r.id); } }}
                   >
-                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={selectedIds.includes(r.id)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(r.id); }} aria-label={`Select ${r.full_name || r.client_code || 'subscriber'}`} className="w-4 h-4"/></td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Select" className="px-2 py-1.5 text-center"><input type="checkbox" checked={selectedIds.includes(r.id)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(r.id); }} aria-label={`Select ${r.full_name || r.client_code || 'subscriber'}`} className="w-4 h-4"/></td>
+                    <td data-label="Client" className="px-2 py-1.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="avatar avatar-sm avatar-primary">{String(r.full_name || '?').charAt(0).toUpperCase()}</span>
                         <div className="min-w-0">
@@ -1084,27 +1079,27 @@ export default function SubscribersPage() {
                         </div>
                       </div>
                     </td>
-                    {clientView === 'detailed' && <td className="px-2 py-1.5">
+                    {clientView === 'detailed' && <td data-label="Contact" className="px-2 py-1.5">
                       <div className="text-xs">{r.phone || '-'}</div>
                       <div className="text-xs text-muted-foreground truncate max-w-[150px]" title={r.email || ''}>{r.email || '-'}</div>
                     </td>}
                     {clientView === 'detailed' && (
-                      <td className="px-2 py-1.5">
+                      <td data-label="Address" className="px-2 py-1.5">
                         <div className="text-xs max-w-[180px] truncate" title={r.address || ''}>{r.address || '-'}</div>
                         <div className="text-[10px] text-muted-foreground truncate max-w-[180px]">{[r.village, r.thana || r.upazila, r.district].filter(Boolean).join(', ') || '-'}</div>
                       </td>
                     )}
-                    <td className="px-2 py-1.5">
+                    <td data-label="Connection" className="px-2 py-1.5">
                       <div className="text-xs font-medium">{r.connection_type}</div>
                       <div className="text-[10px] text-muted-foreground truncate max-w-[140px]" title={r.username || ''}>{r.username ? `PPPoE: ${r.username}` : (r.subscriber_type || 'HOME')}</div>
                       <div className="text-[9.5px] mt-0.5 truncate max-w-[140px]">{r.provisioning_mode === 'ROUTER' ? <span className="text-teal">Router: {r.router_name || 'selected'}</span> : <span className="text-purple">RADIUS pool</span>}</div>
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Package" className="px-2 py-1.5">
                       <div className="text-xs truncate max-w-[140px]">{r.package_name || '-'}</div>
                       <div className="text-[10px] text-muted-foreground tabular-nums">{r.bandwidth_mbps ? `${r.bandwidth_mbps} Mbps` : ''} {r.monthly_bill ? `• ৳${r.monthly_bill}` : ''}</div>
                     </td>
                     {clientView === 'detailed' && (
-                      <td className="px-2 py-1.5">
+                      <td data-label="Billing" className="px-2 py-1.5">
                         <div className="text-xs tabular-nums">Bill: {r.monthly_bill != null ? `৳${Number(r.monthly_bill).toLocaleString()}` : '-'}</div>
                         <div className={`text-[10px] font-medium tabular-nums ${Number(r.current_due || 0) > 0 ? 'text-warning' : 'text-muted-foreground'}`}>Due: ৳{Number(r.current_due || 0).toLocaleString()}</div>
                         <div className={`text-[10px] tabular-nums ${Number(r.current_due || 0) - Number(r.excess_amount || 0) < 0 ? 'text-success' : 'text-muted-foreground'}`}>Balance: ৳{(Number(r.current_due || 0) - Number(r.excess_amount || 0)).toLocaleString()}{Number(r.excess_amount || 0) > 0 ? ` (adv ৳${Number(r.excess_amount).toLocaleString()})` : ''}</div>
@@ -1112,11 +1107,11 @@ export default function SubscribersPage() {
                         {String(r.status || '').toUpperCase() === 'LEFT' && <div className="text-[10px] font-semibold text-warning">LEFT</div>}
                       </td>
                     )}
-                    <td className="px-2 py-1.5">
+                    <td data-label="Location / Topology" className="px-2 py-1.5">
                       <div className="text-[11px] truncate max-w-[175px]" title={[r.area_name, r.village, r.thana || r.upazila, r.district].filter(Boolean).join(', ')}>{[r.area_name, r.village, r.thana || r.upazila, r.district].filter(Boolean).join(', ') || `${r.area_name_db || r.area_name || '-'}`}</div>
                       <div className="text-[9.5px] text-muted-foreground truncate max-w-[175px]">{r.distribution_box_name || r.distribution_box_code || '-'} {r.latitude ? '• 📍' : ''}</div>
                     </td>
-                    <td className="px-2 py-1.5"><div className="flex flex-col gap-1 items-start">
+                    <td data-label="Status" className="px-2 py-1.5"><div className="flex flex-col gap-1 items-start">
                       <span className={`badge ${statusBadge(r.status)}`}>{r.status}</span>
                       {onlineIds.has(String(r.id)) ? <span className="badge badge-success" title="Connected in MikroTik (/ppp/active)">Online</span> : <span className="badge badge-secondary" title="Not connected in MikroTik">Offline</span>}
                       {(r.walled_garden || String(r.suspension_stage || '').toUpperCase() === 'WALLED_GARDEN') && <span className="badge badge-warning" title="Restricted: portal-only; pay online to restore">Walled</span>}
@@ -1126,7 +1121,7 @@ export default function SubscribersPage() {
                       {r.fup_exceeded && <span className="badge badge-warning">FUP Throttled</span>}
                       {r.auto_discovered && <span className="badge badge-warning" title="Found automatically on a router — confirm before normal billing applies">Auto-found</span>}
                     </div></td>
-                    <td className="px-2 py-1.5 text-right" onClick={e=>e.stopPropagation()}>
+                    <td data-label="Actions" className="px-2 py-1.5 text-right" onClick={e=>e.stopPropagation()}>
                       <div className="inline-flex items-center gap-0.5">
                         <button onClick={(e)=>{e.stopPropagation(); void copyText('Client code', r.client_code);}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Copy client code"><Copy className="w-3.5 h-3.5"/></button>
                         <button onClick={(e)=>{e.stopPropagation(); void copyText('Username', r.username);}} className="topbar-icon-btn !w-7 !h-7 !rounded-lg" title="Copy PPPoE username"><User className="w-3.5 h-3.5"/></button>
@@ -1436,16 +1431,16 @@ export default function SubscribersPage() {
                     <span className="badge badge-secondary">Advance credit: ৳{Number(ledger?.excess_amount ?? detail.excess_amount ?? 0).toLocaleString()}</span>
                   </div>
                   <div className="max-h-[320px] overflow-auto">
-                    <table className="table table-hover min-w-[520px]">
+                    <table className="table table-hover min-w-[520px] mobile-card-table">
                       <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-left">Date</th><th className="px-2 py-1.5 text-left">Description</th><th className="px-2 py-1.5 text-right">Debit</th><th className="px-2 py-1.5 text-right">Credit</th><th className="px-2 py-1.5 text-right">Balance</th></tr></thead>
                       <tbody>
                         {(ledger?.entries || []).slice().reverse().map((e: any, i: number) => (
                           <tr key={i} className="border-b border-border/50 text-[11px]">
-                            <td className="px-2 py-1.5 whitespace-nowrap">{e.date ? new Date(e.date).toLocaleDateString() : '-'}</td>
-                            <td className="px-2 py-1.5">{e.description}<div className="text-muted-foreground font-mono text-[10px]">{e.ref}</div></td>
-                            <td className="px-2 py-1.5 text-right tabular-nums">{Number(e.debit) ? `৳${Number(e.debit).toLocaleString()}` : '-'}</td>
-                            <td className="px-2 py-1.5 text-right tabular-nums text-success">{Number(e.credit) ? `৳${Number(e.credit).toLocaleString()}` : '-'}</td>
-                            <td className="px-2 py-1.5 text-right tabular-nums font-medium">{`৳${Number(e.balance).toLocaleString()}`}</td>
+                            <td data-label="Date" className="px-2 py-1.5 whitespace-nowrap">{e.date ? new Date(e.date).toLocaleDateString() : '-'}</td>
+                            <td data-label="Description" className="px-2 py-1.5">{e.description}<div className="text-muted-foreground font-mono text-[10px]">{e.ref}</div></td>
+                            <td data-label="Debit" className="px-2 py-1.5 text-right tabular-nums">{Number(e.debit) ? `৳${Number(e.debit).toLocaleString()}` : '-'}</td>
+                            <td data-label="Credit" className="px-2 py-1.5 text-right tabular-nums text-success">{Number(e.credit) ? `৳${Number(e.credit).toLocaleString()}` : '-'}</td>
+                            <td data-label="Balance" className="px-2 py-1.5 text-right tabular-nums font-medium">{`৳${Number(e.balance).toLocaleString()}`}</td>
                           </tr>
                         ))}
                         {(!ledger?.entries || ledger.entries.length === 0) && <tr><td colSpan={5} className="px-2 py-6 text-center text-muted-foreground text-[11px]">No ledger entries yet.</td></tr>}

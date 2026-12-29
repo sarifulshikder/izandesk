@@ -7,6 +7,11 @@ import { apiFetch } from '@/lib/api';
 import { RefreshCw, ShieldCheck, Unplug, Zap, Send, UserCheck, KeyRound, Server, Trash2, Play, Search, AlertTriangle } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { RouterStatusBadge } from '@/components/routers/friendly';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 function nasStateBadge(state: string) {
   if (state === 'SYNCED') return { label: 'Synced', cls: 'badge badge-success' };
@@ -43,6 +48,9 @@ export default function RadiusPage() {
   const [routers, setRouters] = useState<any[]>([]);
 
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -59,9 +67,9 @@ export default function RadiusPage() {
     attributes: '{"Mikrotik-Rate-Limit":"50M/50M"}',
   });
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true);
+    if (silent) setRefreshing(true); else setLoading(true);
     setError(null);
     try {
       const [u, c, n, s, r] = await Promise.all([
@@ -79,14 +87,17 @@ export default function RadiusPage() {
       if (n.summary) setNasSummary(n.summary);
       setSubscribers(s.data || []);
       setRouters(r.data || []);
+      setUpdatedAt(new Date());
     } catch (e: any) {
       setError(e?.message || 'Failed to load RADIUS data');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [token]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 30000, enabled: !!token && !livePaused && !busyKey });
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(null), 5000); return () => clearTimeout(t); }, [msg]);
 
   const syncUsers = async () => {
@@ -217,22 +228,25 @@ export default function RadiusPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Network · AAA</span>
-          <h1 className="page-title"><span className="page-title-icon"><KeyRound /></span>RADIUS &amp; NAS</h1>
-          <p className="page-subtitle">FreeRADIUS clients (<span className="font-mono">nas</span>), synced subscriber logins (<span className="font-mono">radcheck/radreply</span>), and RFC 3576 CoA/PoD actions.</p>
-        </div>
-        <div className="page-actions flex-wrap">
-          <Link href="/routers" className="btn btn-outline"><Server className="w-4 h-4" />Routers</Link>
-          <button onClick={load} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
-          <button onClick={syncNas} disabled={!!busyKey} className="btn btn-outline"><ShieldCheck className="w-4 h-4" />{busyKey === 'sync-nas' ? 'Syncing NAS...' : 'Sync all NAS'}</button>
-          <button onClick={syncUsers} disabled={!!busyKey} className="btn btn-primary"><UserCheck className="w-4 h-4" />{busyKey === 'sync-users' ? 'Syncing...' : 'Sync subscriber logins'}</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Network · AAA"
+        icon={<KeyRound />}
+        title="RADIUS &amp; NAS"
+        subtitle="FreeRADIUS clients (nas), synced subscriber logins (radcheck/radreply), and RFC 3576 CoA/PoD actions. Auto-refreshes every 30 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={updatedAt} polling={!livePaused} onToggle={() => setLivePaused((v) => !v)} onRefresh={() => void load(true)} refreshing={refreshing} staleAfterMs={90000} />
+            <AutomationShortcut compact label="Automation" category="network" />
+            <Link href="/routers" className="btn btn-outline"><Server className="w-4 h-4" />Routers</Link>
+            <button onClick={() => void load(true)} disabled={loading || refreshing} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading || refreshing ? 'animate-spin' : ''}`} />Refresh</button>
+            <button onClick={syncNas} disabled={!!busyKey} className="btn btn-outline"><ShieldCheck className="w-4 h-4" />{busyKey === 'sync-nas' ? 'Syncing NAS...' : 'Sync all NAS'}</button>
+            <button onClick={syncUsers} disabled={!!busyKey} className="btn btn-primary"><UserCheck className="w-4 h-4" />{busyKey === 'sync-users' ? 'Syncing...' : 'Sync subscriber logins'}</button>
+          </>
+        )}
+      />
 
-      {error && <div className="alert alert-danger flex items-center justify-between gap-2"><span>{error}</span><button onClick={() => setError(null)} className="text-xs underline">Dismiss</button></div>}
-      {msg && <div className="alert alert-success flex items-center justify-between gap-2"><span>{msg}</span><button onClick={() => setMsg(null)} className="text-xs underline">Dismiss</button></div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success flex items-center justify-between gap-2" role="status"><span>{msg}</span><button onClick={() => setMsg(null)} className="text-xs underline">Dismiss</button></div>}
 
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
         <Kpi label="NAS clients" value={nasSummary.total || 0} tone="purple" />
@@ -259,7 +273,7 @@ export default function RadiusPage() {
           </div>
         )}
         <div className="table-wrap overflow-auto max-h-[320px]">
-          <table className="table table-hover text-xs">
+          <table className="table table-hover text-xs mobile-card-table">
             <thead>
               <tr>
                 <th>NAS Host</th>
@@ -276,19 +290,19 @@ export default function RadiusPage() {
                 const st = nasStateBadge(n.state);
                 return (
                   <tr key={n.id}>
-                    <td className="font-mono font-medium">{n.nasname}</td>
-                    <td>
+                    <td data-label="NAS host" className="font-mono font-medium">{n.nasname}</td>
+                    <td data-label="Router">
                       {n.router_id ? <Link href={`/routers/${n.router_id}`} className="font-medium hover:text-primary">{n.router_name || n.shortname || '-'}</Link> : <span>{n.shortname || '-'}</span>}
                       {n.description ? <div className="text-[10.5px] text-muted-foreground">{n.description}</div> : null}
                     </td>
-                    <td className="tabular-nums">{n.ports || 3799}</td>
-                    <td><span className={`badge ${n.has_secret ? 'badge-success' : 'badge-danger'}`}>{n.has_secret ? 'Set' : 'Missing'}</span></td>
-                    <td><span className={st.cls}>{st.label}</span></td>
-                    <td>
+                    <td data-label="CoA port" className="tabular-nums">{n.ports || 3799}</td>
+                    <td data-label="Secret"><span className={`badge ${n.has_secret ? 'badge-success' : 'badge-danger'}`}>{n.has_secret ? 'Set' : 'Missing'}</span></td>
+                    <td data-label="Sync state"><span className={st.cls}>{st.label}</span></td>
+                    <td data-label="Reachability">
                       {n.router_id ? <RouterStatusBadge status={n.router_enabled === false ? 'DISABLED' : n.router_status} title={n.last_error || ''} /> : <span className="text-muted-foreground">—</span>}
                       {n.last_error && n.router_status === 'OFFLINE' && <div className="text-[10px] text-danger max-w-[200px] truncate" title={n.last_error}>{n.last_error}</div>}
                     </td>
-                    <td className="text-right">
+                    <td data-label="Actions" className="text-right">
                       <div className="inline-flex gap-1">
                         {n.router_id && (
                           <button onClick={() => probeNas(n)} disabled={!!busyKey} className="btn btn-outline btn-xs" title="Probe CoA reachability">
@@ -329,21 +343,21 @@ export default function RadiusPage() {
             </div>
           </div>
           <div className="table-wrap overflow-auto max-h-[520px]">
-            <table className="table table-hover">
+            <table className="table table-hover mobile-card-table">
               <thead><tr><th>User</th><th>Profile / IP</th><th>Status</th><th>Synced</th></tr></thead>
               <tbody>
                 {filteredUsers.map((u: any) => {
                   const st = userStatusBadge(u.status);
                   return (
                     <tr key={u.id}>
-                      <td>
+                      <td data-label="User">
                         {u.subscriber_id ? <Link href={`/subscribers/${u.subscriber_id}`} className="font-semibold hover:text-primary">{u.full_name || u.username}</Link> : <div className="font-semibold">{u.full_name || u.username}</div>}
                         <div className="text-[11px] text-muted-foreground font-mono">{u.username} {u.client_code ? `• ${u.client_code}` : ''}</div>
                         {u.last_error && <div className="text-[10.5px] text-danger mt-0.5 break-all">{u.last_error}</div>}
                       </td>
-                      <td className="text-[11.5px]"><div>{u.profile || '-'}</div><div className="text-muted-foreground font-mono text-[10.5px]">{u.framed_ip_address || 'dynamic'}</div></td>
-                      <td><span className={st.cls} title={u.status}>{st.label}</span></td>
-                      <td className="text-[11px] text-muted-foreground font-mono tabular-nums">{u.last_synced_at ? new Date(u.last_synced_at).toLocaleString() : '-'}</td>
+                      <td data-label="Profile / IP" className="text-[11.5px]"><div>{u.profile || '-'}</div><div className="text-muted-foreground font-mono text-[10.5px]">{u.framed_ip_address || 'dynamic'}</div></td>
+                      <td data-label="Status"><span className={st.cls} title={u.status}>{st.label}</span></td>
+                      <td data-label="Synced" className="text-[11px] text-muted-foreground font-mono tabular-nums">{u.last_synced_at ? new Date(u.last_synced_at).toLocaleString() : '-'}</td>
                     </tr>
                   );
                 })}
@@ -412,16 +426,16 @@ export default function RadiusPage() {
           </div>
         </div>
         <div className="table-wrap overflow-auto max-h-[360px]">
-          <table className="table table-hover">
+          <table className="table table-hover mobile-card-table">
             <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Router</th><th>Status / Response</th></tr></thead>
             <tbody>
               {filteredCoa.map((c: any) => (
                 <tr key={c.id}>
-                  <td className="text-muted-foreground font-mono text-[11px] tabular-nums">{c.created_at ? new Date(c.created_at).toLocaleString() : '-'}</td>
-                  <td><div className="font-medium font-mono">{c.username}</div><div className="text-[11px] text-muted-foreground">{c.full_name || c.client_code || ''}</div></td>
-                  <td className="font-semibold text-[11.5px]">{c.action}</td>
-                  <td>{c.router_name || '-'}</td>
-                  <td><span className={coaStatusBadge(c.status)}>{c.status}</span> <span className="text-[11px] text-muted-foreground">{c.response_message || ''}</span></td>
+                  <td data-label="Time" className="text-muted-foreground font-mono text-[11px] tabular-nums">{c.created_at ? new Date(c.created_at).toLocaleString() : '-'}</td>
+                  <td data-label="User"><div className="font-medium font-mono">{c.username}</div><div className="text-[11px] text-muted-foreground">{c.full_name || c.client_code || ''}</div></td>
+                  <td data-label="Action" className="font-semibold text-[11.5px]">{c.action}</td>
+                  <td data-label="Router">{c.router_name || '-'}</td>
+                  <td data-label="Status / Response"><span className={coaStatusBadge(c.status)}>{c.status}</span> <span className="text-[11px] text-muted-foreground">{c.response_message || ''}</span></td>
                 </tr>
               ))}
               {!filteredCoa.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">{coa.length ? 'No history rows match your filter.' : 'No CoA/PoD requests yet.'}</td></tr>}

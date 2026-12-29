@@ -5,6 +5,7 @@ import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { RefreshCw, Download, RotateCcw, ShieldCheck, ExternalLink, AlertTriangle } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 
 function fmtDateTime(v: any) {
   if (!v) return '-';
@@ -234,7 +235,7 @@ export default function SystemUpdatePage() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
       {status?.can_self_update === false && (
         <div className="alert alert-warning text-xs flex items-center gap-2">

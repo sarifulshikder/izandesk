@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { AlertTriangle, ArrowRight, Database, FileSpreadsheet, Play, RefreshCw, RotateCcw, Upload, XCircle } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 
 type AnyObj = Record<string, any>;
 
@@ -146,7 +147,7 @@ export default function MigrationPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => { void loadBatches(); void loadRefs(); }} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="card p-4 space-y-4">
@@ -228,24 +229,24 @@ export default function MigrationPage() {
             </div>
           </div>
           <div className="table-wrap overflow-auto max-h-[560px]">
-            <table className="table table-hover text-xs w-full min-w-[980px]">
+            <table className="table table-hover text-xs w-full min-w-[980px] mobile-card-table">
               <thead className="sticky top-0 z-10"><tr><th>Row</th><th>Username</th><th>Name</th><th>Package</th><th>Status / Expiry</th><th>Action</th><th>Issues</th><th>Rollback</th></tr></thead>
               <tbody>
                 {rows.map((r: AnyObj, i: number) => {
                   const m = r.mapped || {};
                   return (
                     <tr key={r.id || `${r.row || r.row_no}-${i}`}>
-                      <td className="tabular-nums">{r.row_no ?? r.row}</td>
-                      <td className="font-mono">{m.username || r.username || '-'}</td>
-                      <td>{m.full_name || '-'}</td>
-                      <td>{m.package_name || '-'}</td>
-                      <td><div>{m.status || '-'}</div><div className="text-muted-foreground">{m.expiry_date || '-'}</div></td>
-                      <td><span className={actionBadge[r.action] || 'badge badge-secondary'}>{r.action}</span></td>
-                      <td className="max-w-[320px]">
+                      <td data-label="Row" className="tabular-nums">{r.row_no ?? r.row}</td>
+                      <td data-label="Username" className="font-mono">{m.username || r.username || '-'}</td>
+                      <td data-label="Name">{m.full_name || '-'}</td>
+                      <td data-label="Package">{m.package_name || '-'}</td>
+                      <td data-label="Status / Expiry"><div>{m.status || '-'}</div><div className="text-muted-foreground">{m.expiry_date || '-'}</div></td>
+                      <td data-label="Action"><span className={actionBadge[r.action] || 'badge badge-secondary'}>{r.action}</span></td>
+                      <td data-label="Issues" className="max-w-[320px]">
                         {(r.errors || []).map((e: string, j: number) => <div key={j} className="text-danger flex items-start gap-1"><XCircle className="w-3 h-3 mt-0.5 shrink-0" />{e}</div>)}
                         {(r.warnings || []).map((w: string, j: number) => <div key={j} className="text-warning flex items-start gap-1"><AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />{w}</div>)}
                       </td>
-                      <td>{r.rollback_status ? <span className={r.rollback_status === 'DELETED' ? 'badge badge-secondary' : 'badge badge-warning'}>{r.rollback_status}</span> : '-'}{r.rollback_reason && <div className="text-muted-foreground">{r.rollback_reason}</div>}</td>
+                      <td data-label="Rollback">{r.rollback_status ? <span className={r.rollback_status === 'DELETED' ? 'badge badge-secondary' : 'badge badge-warning'}>{r.rollback_status}</span> : '-'}{r.rollback_reason && <div className="text-muted-foreground">{r.rollback_reason}</div>}</td>
                     </tr>
                   );
                 })}
@@ -259,19 +260,19 @@ export default function MigrationPage() {
       <div className="card overflow-hidden">
         <div className="p-4 border-b border-border"><h2 className="font-bold flex items-center gap-2"><Database className="w-4 h-4 text-primary" />Batches</h2></div>
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover text-sm w-full min-w-[860px]">
+          <table className="table table-hover text-sm w-full min-w-[860px] mobile-card-table">
             <thead><tr><th>Batch</th><th>Source</th><th>File</th><th>Status</th><th>Rows</th><th>Summary</th><th>Created</th><th>Actions</th></tr></thead>
             <tbody>
               {batches.map(b => (
                 <tr key={b.id}>
-                  <td className="font-mono text-xs">{String(b.id).slice(0, 8)}…</td>
-                  <td>{b.source}</td>
-                  <td className="text-muted-foreground">{b.file_name || '-'}</td>
-                  <td><span className={`badge ${b.status === 'COMMITTED' ? 'badge-success' : b.status === 'PREVIEWED' ? 'badge-info' : b.status === 'ROLLED_BACK' ? 'badge-secondary' : 'badge-warning'}`}>{b.status}</span></td>
-                  <td className="tabular-nums">{b.applied_count}/{b.row_count}</td>
-                  <td className="text-xs text-muted-foreground">{typeof b.summary === 'string' ? b.summary : JSON.stringify(b.summary)}</td>
-                  <td className="text-xs text-muted-foreground">{b.created_at ? new Date(b.created_at).toLocaleString() : '-'}</td>
-                  <td><button onClick={() => openBatch(b.id)} disabled={busy === 'open-' + b.id} className="btn btn-outline btn-sm">Open</button></td>
+                  <td data-label="Batch" className="font-mono text-xs">{String(b.id).slice(0, 8)}…</td>
+                  <td data-label="Source">{b.source}</td>
+                  <td data-label="File" className="text-muted-foreground">{b.file_name || '-'}</td>
+                  <td data-label="Status"><span className={`badge ${b.status === 'COMMITTED' ? 'badge-success' : b.status === 'PREVIEWED' ? 'badge-info' : b.status === 'ROLLED_BACK' ? 'badge-secondary' : 'badge-warning'}`}>{b.status}</span></td>
+                  <td data-label="Rows" className="tabular-nums">{b.applied_count}/{b.row_count}</td>
+                  <td data-label="Summary" className="text-xs text-muted-foreground">{typeof b.summary === 'string' ? b.summary : JSON.stringify(b.summary)}</td>
+                  <td data-label="Created" className="text-xs text-muted-foreground">{b.created_at ? new Date(b.created_at).toLocaleString() : '-'}</td>
+                  <td data-label="Actions"><button onClick={() => openBatch(b.id)} disabled={busy === 'open-' + b.id} className="btn btn-outline btn-sm">Open</button></td>
                 </tr>
               ))}
               {!batches.length && <tr><td colSpan={8} className="text-center text-muted-foreground py-10">No migration batches yet.</td></tr>}

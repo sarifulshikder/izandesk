@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Search, Plus, Pencil, Trash2, X, Calendar, Clock, Wrench, AlertTriangle, CheckCircle, Package, Truck, ArrowRight, ClipboardList } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
 
 const ORDER_TYPES = ['INSTALLATION', 'REPAIR', 'RELOCATION', 'UPGRADE', 'DISCONNECTION', 'EQUIPMENT_SWAP'];
 const ORDER_STATUSES = ['PENDING', 'SCHEDULED', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'ON_HOLD'];
@@ -171,7 +172,7 @@ export default function InstallationOrdersPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
 
       {summary && (
         <div className="stat-grid">
@@ -240,7 +241,7 @@ export default function InstallationOrdersPage() {
             </div>
           ) : (
           <div className="table-wrap overflow-auto">
-            <table className="table table-hover min-w-[720px]">
+            <table className="table table-hover min-w-[720px] mobile-card-table">
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th className="text-left px-2 py-1.5">Order</th>
@@ -257,30 +258,30 @@ export default function InstallationOrdersPage() {
                  rows.length === 0 ? <tr><td colSpan={7} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No orders found. Create one with the form.</td></tr> :
                  rows.map(r => (
                   <tr key={r.id} className="border-t border-border/70 hover:bg-muted/30 cursor-pointer" onClick={()=>openDetail(r.id)}>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Order" className="px-2 py-1.5 text-[11px]">
                       <div className="font-semibold text-foreground">{r.order_no}</div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Type" className="px-2 py-1.5 text-[11px]">
                       <div className="flex items-center gap-2 text-xs">{typeIcon(r.order_type)}<span>{r.order_type}</span></div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Subscriber / Site" className="px-2 py-1.5 text-[11px]">
                       <div className="text-xs font-medium">{r.subscriber_name || r.lead_id ? 'Lead' : 'Direct Order'}</div>
                       <div className="text-xs text-muted-foreground">{r.site_address || '-'}</div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Schedule" className="px-2 py-1.5 text-[11px]">
                       <div className="text-xs flex items-center gap-1"><Calendar className="w-3.5 h-3.5"/> {r.scheduled_date ? new Date(r.scheduled_date).toLocaleDateString() : 'Unscheduled'}</div>
                       {r.scheduled_time_start && <div className="text-xs flex items-center gap-1"><Clock className="w-3.5 h-3.5"/> {r.scheduled_time_start} - {r.scheduled_time_end || ''}</div>}
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Technician" className="px-2 py-1.5 text-[11px]">
                       <div className="text-xs">{r.technician_name_full || r.assigned_technician_name || 'Unassigned'}</div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Status / Priority" className="px-2 py-1.5 text-[11px]">
                       <div className="flex flex-col gap-1">
                         <span className={`badge ${statusBadge(r.status)}`}>{r.status}</span>
                         <span className={`badge font-semibold ${priorityBadge(r.priority)}`}>{r.priority}</span>
                       </div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px] text-right" onClick={e=>e.stopPropagation()}>
+                    <td data-label="Actions" className="px-2 py-1.5 text-[11px] text-right" onClick={e=>e.stopPropagation()}>
                       <button onClick={()=>openEdit(r)} className="btn btn-ghost btn-icon btn-sm"><Pencil className="w-4 h-4"/></button>
                       <button onClick={()=>remove(r.id)} className="btn btn-ghost btn-icon btn-sm text-danger"><Trash2 className="w-4 h-4"/></button>
                     </td>

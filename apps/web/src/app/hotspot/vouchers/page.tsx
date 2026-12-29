@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { formatMoney, useCurrencySymbol } from '@/lib/hotspot';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 import { RefreshCw, Ticket, Plus, X } from 'lucide-react';
 
 function VoucherStat({ label, value, tone = 'primary' }: { label: string; value: React.ReactNode; tone?: string }) {
@@ -111,7 +112,7 @@ export default function HotspotVouchers() {
           <button type="button" onClick={() => void load()} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
         </div>
       </div>
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
@@ -131,18 +132,18 @@ export default function HotspotVouchers() {
             {canGenerate && <button type="button" onClick={() => setShowGen(true)} className="btn btn-primary btn-sm"><Plus className="w-4 h-4" /> Generate</button>}
           </div>
           <div className="table-wrap overflow-auto max-h-[460px]">
-            <table className="table table-hover text-[10px]">
+            <table className="table table-hover text-[10px] mobile-card-table">
               <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="px-2 py-1.5">Code</th><th className="px-2 py-1.5">Plan</th><th className="px-2 py-1.5">Price</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Batch</th><th className="px-2 py-1.5">Actions</th></tr></thead>
               <tbody>
                 {loading && !vouchers.length && <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">Loading vouchers…</td></tr>}
                 {vouchers.map((v) => (
                   <tr key={v.id} className="border-b border-border/50">
-                    <td className="px-2 py-1.5 font-mono font-semibold">{v.code}</td>
-                    <td className="px-2 py-1.5">{v.plan_name || '-'}<div className="text-muted-foreground">{v.duration_hours ? `${v.duration_hours}h` : ''}{v.data_limit_mb ? ` • ${v.data_limit_mb}MB` : ''}</div></td>
-                    <td className="px-2 py-1.5 tabular-nums">{money(v.price)}</td>
-                    <td className="px-2 py-1.5"><span className={`badge ${v.status === 'AVAILABLE' ? 'badge-success' : v.status === 'SOLD' ? 'badge-warning' : v.status === 'ACTIVE' ? 'badge-info' : 'badge-secondary'}`}>{v.status}</span></td>
-                    <td className="px-2 py-1.5 text-muted-foreground">{v.batch_no || '-'}</td>
-                    <td className="px-2 py-1.5 space-x-1">
+                    <td data-label="Code" className="px-2 py-1.5 font-mono font-semibold">{v.code}</td>
+                    <td data-label="Plan" className="px-2 py-1.5">{v.plan_name || '-'}<div className="text-muted-foreground">{v.duration_hours ? `${v.duration_hours}h` : ''}{v.data_limit_mb ? ` • ${v.data_limit_mb}MB` : ''}</div></td>
+                    <td data-label="Price" className="px-2 py-1.5 tabular-nums">{money(v.price)}</td>
+                    <td data-label="Status" className="px-2 py-1.5"><span className={`badge ${v.status === 'AVAILABLE' ? 'badge-success' : v.status === 'SOLD' ? 'badge-warning' : v.status === 'ACTIVE' ? 'badge-info' : 'badge-secondary'}`}>{v.status}</span></td>
+                    <td data-label="Batch" className="px-2 py-1.5 text-muted-foreground">{v.batch_no || '-'}</td>
+                    <td data-label="Actions" className="px-2 py-1.5 space-x-1">
                       {canSell && v.status === 'AVAILABLE' && <button type="button" disabled={busyId === v.id} onClick={() => sell(v)} className="btn btn-outline btn-sm">Sell</button>}
                       {canActivate && ['AVAILABLE', 'SOLD'].includes(v.status) && <button type="button" disabled={busyId === v.id} onClick={() => activate(v)} className="btn btn-primary btn-sm">{busyId === v.id ? 'Working…' : 'Activate'}</button>}
                       {canExpire && v.status === 'ACTIVE' && <button type="button" disabled={busyId === v.id} onClick={() => expire(v)} className="btn btn-outline btn-sm">Expire</button>}

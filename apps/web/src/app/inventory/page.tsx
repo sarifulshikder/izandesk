@@ -6,6 +6,10 @@ import { apiFetch } from '@/lib/api';
 import { Plus, Pencil, Trash2, RefreshCw, Warehouse, Package, Barcode, X, Radio, ScanBarcode, AlertTriangle } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { SavedViewsBar } from '@/components/ui/saved-views-bar';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 type Tab = 'warehouses' | 'items' | 'serials';
 
@@ -26,6 +30,19 @@ export default function InventoryPage() {
   const [confirmDelete, setConfirmDelete] = useState<{path:string; label:string} | null>(null);
   const [barcode, setBarcode] = useState('');
   const toast = useToast();
+
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested === 'warehouses' || requested === 'items' || requested === 'serials') setTab(requested);
+  }, []);
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === 'warehouses') url.searchParams.delete('tab'); else url.searchParams.set('tab', next);
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch { /* ignore */ }
+  };
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -88,18 +105,20 @@ export default function InventoryPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Asset management · Fulfilment</span>
-          <h1 className="page-title"><span className="page-title-icon"><Package /></span>Inventory &amp; Serial Tracking</h1>
-          <p className="page-subtitle">Warehouses, hardware items and serial-number lifecycle — stock, assigned, faulty and RMA.</p>
-        </div>
-        <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
-          <button onClick={()=>openNew(tab)} className="btn btn-primary"><Plus className="w-4 h-4"/>Add {tab==='warehouses'?'Warehouse':tab==='items'?'Item':'Serial'}</button>
-        </div>
-      </div>
-      {error && <div className="alert alert-danger">{error}</div>}
+      <PageHeader
+        eyebrow="Asset management · Fulfilment"
+        icon={<Package />}
+        title="Inventory &amp; Serial Tracking"
+        subtitle="Warehouses, hardware items and serial-number lifecycle — stock, assigned, faulty and RMA."
+        actions={(
+          <>
+            <AutomationShortcut compact label="Stock automation" category="inventory" />
+            <button onClick={() => void load()} disabled={loading} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>Refresh</button>
+            <button onClick={()=>openNew(tab)} className="btn btn-primary"><Plus className="w-4 h-4"/>Add {tab==='warehouses'?'Warehouse':tab==='items'?'Item':'Serial'}</button>
+          </>
+        )}
+      />
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-icon"><Warehouse /></span><span className="dash-stat-body"><span className="dash-stat-label">Warehouses</span><span className="dash-stat-value">{warehouses.length}</span></span></div>
@@ -108,9 +127,9 @@ export default function InventoryPage() {
         <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><AlertTriangle /></span><span className="dash-stat-body"><span className="dash-stat-label">Low stock items</span><span className="dash-stat-value">{items.filter((i:any)=>Number(i.in_stock||0) <= Number(i.reorder_level||0) && Number(i.reorder_level||0) > 0).length}</span></span></div>
       </div>
 
-      <div className="page-tabbar">
+      <div className="page-tabbar" role="tablist" aria-label="Inventory sections">
         {([['warehouses','Warehouses',Warehouse],['items','Items',Package],['serials','Serial Numbers',Barcode]] as any[]).map(([k,label,Icon]) => (
-          <button key={k} onClick={()=>setTab(k)} className={`page-tab ${tab===k?'active':''}`}><Icon className="w-3.5 h-3.5"/>{label}</button>
+          <button key={k} role="tab" aria-selected={tab===k} onClick={()=>selectTab(k)} className={`page-tab ${tab===k?'active':''}`}><Icon className="w-3.5 h-3.5"/>{label}</button>
         ))}
       </div>
 
@@ -169,7 +188,12 @@ export default function InventoryPage() {
           )}
           <div className="flex items-center gap-2 flex-wrap">
             <button onClick={syncOnus} className="btn btn-primary"><Radio className="w-4 h-4"/>Sync ONUs from OLT</button>
-            {syncMsg && <span className="text-xs text-muted-foreground">{syncMsg}</span>}
+            <SavedViewsBar
+              scope="inventory-serials"
+              currentFilters={serialFilter}
+              onApply={(f) => setSerialFilter({ q: String(f.q ?? ''), status: String(f.status ?? ''), item_id: String(f.item_id ?? ''), warehouse_id: String(f.warehouse_id ?? ''), source: String(f.source ?? '') })}
+            />
+            {syncMsg && <span className="text-xs text-muted-foreground" role="status">{syncMsg}</span>}
           </div>
           <CardTable loading={loading} headers={['Serial / MAC','Item','Source','Warehouse','Status','Assigned To','Actions']} rows={serials.map(s => [
             <div key="n"><div className="font-mono text-xs font-semibold">{s.serial_number}</div><div className="text-xs text-muted-foreground">{s.mac_address||'-'}</div></div>,
@@ -230,12 +254,12 @@ function Field({label, children}: any) { return <label className="block"><div cl
 function Actions({onEdit, onDelete}: any) { return <div className="flex justify-end gap-1"><button onClick={onEdit} className="p-2 rounded-lg hover:bg-muted"><Pencil className="w-4 h-4"/></button><button onClick={onDelete} className="p-2 rounded-lg hover:bg-danger/10 text-danger"><Trash2 className="w-4 h-4"/></button></div>; }
 function CardTable({headers, rows, loading, empty}: any) {
   return (
-    <div className="card overflow-hidden"><div className="overflow-auto"><table className="table table-hover text-sm">
+    <div className="card overflow-hidden"><div className="overflow-auto"><table className="table table-hover text-sm mobile-card-table">
       <thead className="bg-muted/40 text-xs uppercase text-muted-foreground"><tr>{headers.map((h:string,i:number)=><th key={i} className={`px-3 py-2 ${i===headers.length-1?'text-right':'text-left'}`}>{h}</th>)}</tr></thead>
       <tbody>
         {loading ? <tr><td colSpan={headers.length} className="px-4 py-6"><div aria-hidden="true" className="space-y-2.5">{[0,1,2,3].map(i=>(<div key={i} className="skeleton h-9" />))}</div></td></tr> :
          rows.length===0 ? <tr><td colSpan={headers.length} className="px-4 py-8 text-center text-muted-foreground">{empty}</td></tr> :
-         rows.map((r:any,i:number)=><tr key={i} className="border-t border-border/70 hover:bg-muted/20">{r.map((c:any,j:number)=><td key={j} className={`px-3 py-2 ${j===r.length-1?'text-right':''}`}>{c}</td>)}</tr>)}
+         rows.map((r:any,i:number)=><tr key={i} className="border-t border-border/70 hover:bg-muted/20">{r.map((c:any,j:number)=><td key={j} data-label={headers[j]} className={`px-3 py-2 ${j===r.length-1?'text-right':''}`}>{c}</td>)}</tr>)}
       </tbody>
     </table></div></div>
   );

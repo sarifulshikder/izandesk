@@ -10,6 +10,10 @@ import {
 } from 'lucide-react';
 import { PromptDialog } from '@/components/ui/prompt-dialog';
 import { LiveIndicator } from '@/components/ui/live-indicator';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type AnyObj = Record<string, any>;
 const money = (v: any) => `৳${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -37,6 +41,7 @@ export default function MfsReconciliationPage() {
   const [events, setEvents] = useState<AnyObj[]>([]);
   const [summary, setSummary] = useState<AnyObj[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -65,9 +70,10 @@ export default function MfsReconciliationPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [matching]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setError(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setError(null);
     try {
       const params = new URLSearchParams();
       if (status) params.set('status', status);
@@ -75,11 +81,13 @@ export default function MfsReconciliationPage() {
       const r = await apiFetch<any>(`/api/billing/payments/sms${params.toString() ? `?${params}` : ''}`, {}, token);
       setEvents(r.data || []);
       setSummary(r.summary || []);
+      setLastUpdatedAt(new Date());
     } catch (e: any) { setError(e.message); }
-    finally { setLoading(false); }
+    finally { setLoading(false); setRefreshing(false); }
   }, [token, status, debouncedQ]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 30000, enabled: !!token && polling && !busy && !matching });
 
   const counts = useMemo(() => {
     const out: Record<string, { count: number; amount: number }> = {};
@@ -146,19 +154,21 @@ export default function MfsReconciliationPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">{t('Collections · MFS reconciliation')}</span>
-          <h1 className="page-title"><span className="page-title-icon"><Smartphone /></span>{t('MFS Reconciliation Inbox')}</h1>
-          <p className="page-subtitle">Match bKash, Nagad and Rocket SMS receipts to open invoices, ignore non-customer transfers, and keep the ledger clean.</p>
-        </div>
-        <div className="page-actions">
-          <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={() => setPolling(p=>!p)} onRefresh={() => void load()} />
-          <Link href="/billing" className="btn btn-outline">{t('Billing overview')}</Link>
-          <button onClick={async()=>{ for (const ev of events.filter((x:any)=>['UNMATCHED','MATCH_FOUND','RECEIVED'].includes(String(x.status||'').toUpperCase())).slice(0,20)) { await rematch(ev); } }} className="btn btn-outline">Auto-match</button>
-          <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />{t('Refresh')}</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow={t('Collections · MFS reconciliation')}
+        icon={<Smartphone />}
+        title={t('MFS Reconciliation Inbox')}
+        subtitle="Match bKash, Nagad and Rocket SMS receipts to open invoices, ignore non-customer transfers, and keep the ledger clean. Auto-refreshes every 30 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={() => setPolling(p=>!p)} onRefresh={() => void load(true)} refreshing={refreshing} staleAfterMs={90000} />
+            <AutomationShortcut compact label="Automation" category="billing" />
+            <Link href="/billing" className="btn btn-outline">{t('Billing overview')}</Link>
+            <button onClick={async()=>{ for (const ev of events.filter((x:any)=>['UNMATCHED','MATCH_FOUND','RECEIVED'].includes(String(x.status||'').toUpperCase())).slice(0,20)) { await rematch(ev); } }} className="btn btn-outline">Auto-match</button>
+            <button onClick={() => void load(true)} disabled={loading || refreshing} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading || refreshing ? 'animate-spin' : ''}`} />{t('Refresh')}</button>
+          </>
+        )}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div className="dash-stat dash-stat-warning"><span className="dash-stat-icon"><AlertTriangle /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('Unmatched')}</span><span className="dash-stat-value">{unmatched}</span><span className="dash-stat-hint">{money(counts.UNMATCHED?.amount)} awaiting reconciliation</span></span></div>
@@ -167,8 +177,8 @@ export default function MfsReconciliationPage() {
         <div className="dash-stat dash-stat-secondary"><span className="dash-stat-icon"><Smartphone /></span><span className="dash-stat-body"><span className="dash-stat-label">{t('Ignored')}</span><span className="dash-stat-value">{counts.IGNORED?.count || 0}</span><span className="dash-stat-hint">non-customer / duplicate</span></span></div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="flex flex-wrap items-center gap-2">
         {FILTERS.map(f => (
@@ -182,22 +192,22 @@ export default function MfsReconciliationPage() {
 
       <div className="card overflow-hidden">
         <div className="table-wrap overflow-auto">
-          <table className="table table-hover text-sm w-full min-w-[1000px]">
+          <table className="table table-hover text-sm w-full min-w-[1000px] mobile-card-table">
             <thead><tr><th>{t('Received')}</th><th>{t('Gateway')}</th><th>{t('Transaction')}</th><th>{t('Payer')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th>{t('Match')}</th><th>{t('Actions')}</th></tr></thead>
             <tbody>{events.map(ev => (
               <tr key={ev.id}>
-                <td className="whitespace-nowrap text-muted-foreground">{dt(ev.created_at)}</td>
-                <td className="uppercase font-semibold text-xs">{ev.gateway}</td>
-                <td><div className="font-mono text-xs">{ev.trx_id || '-'}</div><div className="text-[10px] text-muted-foreground max-w-[260px] truncate" title={ev.message || ''}>{ev.message || ''}</div></td>
-                <td className="font-mono text-xs">{ev.payer_number || ev.sender || '-'}</td>
-                <td className="font-semibold">{money(ev.amount)}</td>
-                <td><Status value={ev.status} /></td>
-                <td className="text-xs text-muted-foreground">
+                <td data-label={t('Received')} className="whitespace-nowrap text-muted-foreground">{dt(ev.created_at)}</td>
+                <td data-label={t('Gateway')} className="uppercase font-semibold text-xs">{ev.gateway}</td>
+                <td data-label={t('Transaction')}><div className="font-mono text-xs">{ev.trx_id || '-'}</div><div className="text-[10px] text-muted-foreground max-w-[260px] truncate" title={ev.message || ''}>{ev.message || ''}</div></td>
+                <td data-label={t('Payer')} className="font-mono text-xs">{ev.payer_number || ev.sender || '-'}</td>
+                <td data-label={t('Amount')} className="font-semibold">{money(ev.amount)}</td>
+                <td data-label={t('Status')}><Status value={ev.status} /></td>
+                <td data-label={t('Match')} className="text-xs text-muted-foreground">
                   {ev.matched_invoice_id ? <div>Invoice <span className="font-mono">{String(ev.matched_invoice_id).slice(0, 8)}…</span></div> : null}
                   {ev.match_note ? <div className="max-w-[220px] truncate" title={ev.match_note}>{ev.match_note}</div> : null}
                   {ev.matched_by ? <div>by {ev.matched_by}</div> : null}
                 </td>
-                <td className="whitespace-nowrap">
+                <td data-label={t('Actions')} className="whitespace-nowrap">
                   {['UNMATCHED', 'MATCH_FOUND', 'RECEIVED'].includes(String(ev.status)) && (
                     <button onClick={() => openMatch(ev)} disabled={!!busy} className="btn btn-primary btn-sm"><Link2 className="w-3.5 h-3.5" />{t('Match')}</button>
                   )}
@@ -232,15 +242,15 @@ export default function MfsReconciliationPage() {
           </div>
 
           <div className="table-wrap overflow-auto max-h-[340px]">
-            <table className="table text-sm w-full min-w-[720px]">
+            <table className="table text-sm w-full min-w-[720px] mobile-card-table">
               <thead><tr><th></th><th>Invoice</th><th>Subscriber</th><th>Due date</th><th>Total</th><th>Due</th><th>Status</th></tr></thead>
               <tbody>{candidates.map(c => (
                 <tr key={c.id} className={selectedInvoice === c.id ? 'bg-primary/5' : ''} onClick={() => setSelectedInvoice(c.id)} style={{ cursor: 'pointer' }}>
-                  <td><input type="radio" checked={selectedInvoice === c.id} onChange={() => setSelectedInvoice(c.id)} /></td>
-                  <td className="font-mono text-xs">{c.invoice_no}</td>
-                  <td><div className="font-medium">{c.full_name}</div><div className="text-[11px] text-muted-foreground">{c.client_code || c.username} · {c.phone || ''}</div></td>
-                  <td>{dt(c.due_date)}</td><td>{money(c.total_amount)}</td><td className="font-semibold text-warning">{money(c.due_amount)}</td>
-                  <td><Status value={c.status} /></td>
+                  <td data-label="Select"><input type="radio" checked={selectedInvoice === c.id} onChange={() => setSelectedInvoice(c.id)} /></td>
+                  <td data-label="Invoice" className="font-mono text-xs">{c.invoice_no}</td>
+                  <td data-label="Subscriber"><div className="font-medium">{c.full_name}</div><div className="text-[11px] text-muted-foreground">{c.client_code || c.username} · {c.phone || ''}</div></td>
+                  <td data-label="Due date">{dt(c.due_date)}</td><td data-label="Total">{money(c.total_amount)}</td><td data-label="Due" className="font-semibold text-warning">{money(c.due_amount)}</td>
+                  <td data-label="Status"><Status value={c.status} /></td>
                 </tr>
               ))}{!candidates.length && <tr><td colSpan={7} className="text-center text-muted-foreground py-8">{candidateBusy ? 'Searching…' : 'No open invoice matches. Try a broader search or a different SMS amount.'}</td></tr>}</tbody>
             </table>

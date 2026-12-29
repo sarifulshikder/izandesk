@@ -7,12 +7,13 @@ import McpAdmin from '@/components/settings/mcp-admin';
 import { SecurityAdmin } from '@/components/settings/security-admin';
 import { StaffAdmin } from '@/components/settings/staff-admin';
 import { AppearanceControls } from '@/components/settings/appearance-controls';
-import { CardSkeleton } from '@/components/ui/state-panels';
+import { CardSkeleton, ErrorState } from '@/components/ui/state-panels';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
+import { PageHeader } from '@/components/ui/page-header';
 import {
   Settings as SettingsIcon, Shield, Bell, Palette, Receipt, Network as NetworkIcon,
-  Save, RotateCcw, KeyRound, Send, AlertTriangle, CheckCircle2, Building2, Bot, ClipboardCheck, Users, Search,
+  Save, RotateCcw, KeyRound, Send, AlertTriangle, CheckCircle2, Building2, Bot, ClipboardCheck, Users, Search, Workflow,
 } from 'lucide-react';
 
 type Field = {
@@ -43,6 +44,7 @@ export default function SettingsPage() {
   const [smtpTestTo, setSmtpTestTo] = useState('');
   const [search, setSearch] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const searchRef = React.useRef<HTMLInputElement | null>(null);
   const toast = useToast();
 
   const load = useCallback(async () => {
@@ -56,7 +58,8 @@ export default function SettingsPage() {
       setValues(v.data || {});
       const cat = Object.keys(v.data || {})[0] || 'general';
       const requested = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
-      setTab((t) => (requested && s.categories?.[requested] ? requested : (v.data[t] ? t : cat)));
+      const specialTabs = ['appearance', 'staff', 'mcp'];
+      setTab((t) => (requested && (s.categories?.[requested] || specialTabs.includes(requested)) ? requested : (v.data[t] ? t : cat)));
     } catch (e: any) { setErr(e.message); }
   }, [token]);
 
@@ -83,16 +86,49 @@ export default function SettingsPage() {
 
   const setF = (field: string, val: any) => setForm((f) => ({ ...f, [field]: val }));
 
-  const dirty = useMemo(() => {
+  const changedFields = useMemo(() => {
     const v = values[tab] || {};
+    const changed: { field: Field; from: string; to: string }[] = [];
     for (const field of allCategoryFields) {
       const cur = v[field.field];
       const base = field.secret ? '' : (Array.isArray(cur) ? cur.join(', ') : (cur?.masked !== undefined ? '' : cur ?? ''));
       const now = form[field.field] ?? '';
-      if (String(now) !== String(base ?? '')) return true;
+      if (String(now) !== String(base ?? '')) {
+        changed.push({ field, from: field.secret ? (cur?.has_value ? '••••••••' : '') : String(base ?? ''), to: field.secret ? '••••••••' : String(now) });
+      }
     }
-    return false;
+    return changed;
   }, [allCategoryFields, form, tab, values]);
+  const dirty = changedFields.length > 0;
+
+  // "/" focuses the settings search, Escape clears it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+      if (e.key === '/' && !typing) { e.preventDefault(); searchRef.current?.focus(); }
+      if (e.key === 'Escape' && document.activeElement === searchRef.current) { setSearch(''); searchRef.current?.blur(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Warn before closing/reloading the tab with unsaved settings edits.
+  useEffect(() => {
+    if (!dirty || !isAdmin) return;
+    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty, isAdmin]);
+
+  const selectTab = (next: string) => {
+    setTab(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === 'general') url.searchParams.delete('tab'); else url.searchParams.set('tab', next);
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch { /* ignore */ }
+  };
 
   const save = async () => {
     if (!token) return;
@@ -193,45 +229,50 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Workspace administration · Control plane</span>
-          <h1 className="page-title"><span className="page-title-icon"><SettingsIcon /></span>Settings &amp; Security</h1>
-          <p className="page-subtitle">Company profile, security policy, notifications, branding, billing defaults and network parameters — every change audited.</p>
-        </div>
-        {!isAdmin && <span className="badge badge-warning">Read-only · SUPER_ADMIN can edit</span>}
-      </div>
+      <PageHeader
+        eyebrow="Workspace administration · Control plane"
+        icon={<SettingsIcon />}
+        title="Settings &amp; Security"
+        subtitle="Company profile, security policy, notifications, branding, billing defaults and network parameters — every change audited."
+        actions={(
+          <>
+            {!isAdmin && <span className="badge badge-warning">Read-only · SUPER_ADMIN can edit</span>}
+            <a href="/system/health?tab=automation" className="btn btn-outline btn-sm"><Workflow className="w-3.5 h-3.5" />Automation rules</a>
+          </>
+        )}
+      />
 
       {maint === true && (
         <div className="alert alert-warning">
           <AlertTriangle className="w-4 h-4"/> Maintenance mode is ON — non-admin API access is blocked with 503. ({values.security?.maintenance_message || ''})
         </div>
       )}
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success"><CheckCircle2 className="w-4 h-4"/>{msg}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success" role="status"><CheckCircle2 className="w-4 h-4"/>{msg}</div>}
 
       <div className="flex flex-col gap-2">
         <div className="relative max-w-md">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input className="form-control pl-9" placeholder="Search settings (name, key, description)..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <input ref={searchRef} className="form-control pl-9 pr-12" placeholder="Search settings (name, key, description)..." value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search settings" />
+          <span className="kbd absolute right-2.5 top-1/2 -translate-y-1/2" aria-hidden="true">/</span>
         </div>
-        <div className="page-tabbar">
+        <div className="page-tabbar" role="tablist" aria-label="Settings categories">
           {Object.entries(schema?.categories || {}).map(([k, meta]) => {
             const Icon = TAB_ICONS[k] || SettingsIcon;
             const catValues = values[k] || {};
             const configured = Object.values(catValues).some((v: any) => v !== null && v !== undefined && v !== '' && !(typeof v === 'object' && v?.masked) ? true : (typeof v === 'object' && v?.has_value));
             return (
-              <button key={k} onClick={() => setTab(k)} className={`page-tab ${tab === k ? 'active' : ''}`}>
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => selectTab(k)} className={`page-tab ${tab === k ? 'active' : ''}`}>
                 <Icon className="w-3.5 h-3.5"/>{meta.label}
                 {configured && <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-success" title="Configured" />}
               </button>
             );
           })}
-          <button onClick={() => setTab('appearance')} className={`page-tab ${tab === 'appearance' ? 'active' : ''}`}>
+          <button role="tab" aria-selected={tab === 'appearance'} onClick={() => selectTab('appearance')} className={`page-tab ${tab === 'appearance' ? 'active' : ''}`}>
             <Palette className="w-3.5 h-3.5"/>Appearance
           </button>
           {isAdmin && (
-            <button onClick={() => setTab('staff')} className={`page-tab ${tab === 'staff' ? 'active' : ''}`}>
+            <button role="tab" aria-selected={tab === 'staff'} onClick={() => selectTab('staff')} className={`page-tab ${tab === 'staff' ? 'active' : ''}`}>
               <Users className="w-3.5 h-3.5"/>Staff &amp; Access
             </button>
           )}
@@ -329,15 +370,16 @@ export default function SettingsPage() {
       {tab === 'security' && <SecurityAdmin token={token} isSuperAdmin={isAdmin} />}
 
       {dirty && isAdmin && tab !== 'staff' && tab !== 'appearance' && tab !== 'mcp' && (
-        <div className="sticky bottom-3 z-20">
-          <div className="card border-primary/30 shadow-lg">
-            <div className="card-body flex items-center justify-between gap-3 flex-wrap">
-              <div className="text-sm"><span className="font-semibold">Unsaved changes</span> <span className="text-muted-foreground">in {schema?.categories?.[tab]?.label || tab}. Save before leaving this tab.</span></div>
-              <div className="flex items-center gap-2">
-                <button onClick={() => { const v = values[tab] || {}; const f: Record<string, any> = {}; for (const field of allCategoryFields) { const cur = v[field.field]; f[field.field] = field.secret ? '' : (Array.isArray(cur) ? cur.join(', ') : (cur?.masked !== undefined ? '' : cur ?? '')); } setForm(f); }} className="btn btn-outline btn-sm">Discard</button>
-                <button onClick={save} disabled={busy} className="btn btn-primary btn-sm"><Save className="w-4 h-4"/>{busy ? 'Saving…' : 'Save changes'}</button>
-              </div>
+        <div className="unsaved-dock" role="status" aria-live="polite">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold whitespace-nowrap">{changedFields.length} unsaved change{changedFields.length === 1 ? '' : 's'}</div>
+            <div className="text-[11px] text-muted-foreground truncate max-w-[42vw]">
+              {schema?.categories?.[tab]?.label || tab}: {changedFields.slice(0, 3).map((c) => c.field.label).join(', ')}{changedFields.length > 3 ? ` +${changedFields.length - 3} more` : ''}
             </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={() => { const v = values[tab] || {}; const f: Record<string, any> = {}; for (const field of allCategoryFields) { const cur = v[field.field]; f[field.field] = field.secret ? '' : (Array.isArray(cur) ? cur.join(', ') : (cur?.masked !== undefined ? '' : cur ?? '')); } setForm(f); }} className="btn btn-outline btn-sm">Discard</button>
+            <button onClick={save} disabled={busy} className="btn btn-primary btn-sm"><Save className="w-4 h-4"/>{busy ? 'Saving…' : 'Save changes'}</button>
           </div>
         </div>
       )}

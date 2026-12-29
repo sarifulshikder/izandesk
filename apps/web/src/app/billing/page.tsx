@@ -7,8 +7,12 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ErrorState } from '@/components/ui/state-panels';
-import { RefreshCw, FileText, Play, AlertTriangle, ShieldAlert, CheckCircle2, CreditCard, Wallet, Send, RotateCcw, Ban, Clock3, CalendarX } from 'lucide-react';
+import { RefreshCw, FileText, Play, AlertTriangle, ShieldAlert, CheckCircle2, CreditCard, Wallet, Send, RotateCcw, Ban, Clock3, CalendarX, FlaskConical } from 'lucide-react';
 import { PromptDialog } from '@/components/ui/prompt-dialog';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type AnyObj = Record<string, any>;
 
@@ -35,6 +39,9 @@ export default function BillingPage() {
   const [gatewayPlugins, setGatewayPlugins] = useState<AnyObj[]>([]);
   const [logs, setLogs] = useState<AnyObj[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [expireTarget, setExpireTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,9 +70,10 @@ export default function BillingPage() {
     }
   }, [searchParams]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setError(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setError(null);
     try {
       const [m, inv, pays, subs, gws, lg] = await Promise.all([
         apiFetch<any>('/api/billing/metrics', {}, token),
@@ -82,6 +90,7 @@ export default function BillingPage() {
       setGateways(gws.data || []);
       setGatewayPlugins(gws.plugins || []);
       setLogs(lg.data || []);
+      setUpdatedAt(new Date());
       if ((inv.data || []).length) {
         setPayForm(f => {
           if (f.invoice_id) return f;
@@ -89,10 +98,11 @@ export default function BillingPage() {
           return first ? { ...f, invoice_id: first.id, amount: String(first.due_amount || first.total_amount || '') } : f;
         });
       }
-    } catch (e: any) { setError(e.message); } finally { setLoading(false); }
+    } catch (e: any) { setError(e.message); } finally { if (silent) setRefreshing(false); else setLoading(false); }
   }, [token]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 45000, enabled: !!token && !livePaused && !working });
 
   const runBatch = async () => {
     if (!token) return; setWorking('batch'); setError(null); setMsg(null);
@@ -177,22 +187,32 @@ export default function BillingPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Revenue operations · Billing core</span>
-          <h1 className="page-title"><span className="page-title-icon"><CreditCard /></span>Billing &amp; Payments</h1>
-          <p className="page-subtitle">Invoicing, collections, due enforcement and gateway settlement in one workspace.</p>
-        </div>
-        <div className="page-actions">
-          <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
-          <button onClick={evaluate} disabled={!!working} className="btn btn-warning"><AlertTriangle className="w-3.5 h-3.5"/>{working==='eval'?'Evaluating…':'Run Due Policy'}</button>
-          <input type="date" className="form-control !w-[138px]" value={cycleDate} onChange={e=>setCycleDate(e.target.value)} title="Billing cycle date" />
-          <button onClick={runBatch} disabled={!!working} className="btn btn-primary"><Play className="w-3.5 h-3.5"/>{working==='batch'?'Generating…':'Generate Batch'}</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Revenue operations · Billing core"
+        icon={<CreditCard />}
+        title="Billing &amp; Payments"
+        subtitle="Invoicing, collections, due enforcement and gateway settlement in one workspace. Auto-refreshes every 45 seconds while visible and idle."
+        actions={(
+          <>
+            <LiveIndicator
+              updatedAt={updatedAt}
+              polling={!livePaused}
+              onToggle={() => setLivePaused((v) => !v)}
+              onRefresh={() => void load(true)}
+              refreshing={refreshing}
+              staleAfterMs={120000}
+            />
+            <AutomationShortcut compact label="Billing automation" category="billing" />
+            <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
+            <button onClick={evaluate} disabled={!!working} className="btn btn-warning"><AlertTriangle className="w-3.5 h-3.5"/>{working==='eval'?'Evaluating…':'Run Due Policy'}</button>
+            <input type="date" className="form-control !w-[138px]" value={cycleDate} onChange={e=>setCycleDate(e.target.value)} title="Billing cycle date" aria-label="Billing cycle date" />
+            <button onClick={runBatch} disabled={!!working} className="btn btn-primary"><Play className="w-3.5 h-3.5"/>{working==='batch'?'Generating…':'Generate Batch'}</button>
+          </>
+        )}
+      />
 
       {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       {loading && !metrics ? (
         <div aria-hidden="true" className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -234,16 +254,16 @@ export default function BillingPage() {
             </div>
           </div>
           <div className="table-wrap overflow-auto max-h-[360px]">
-            <table className="table table-hover w-full text-[12px] min-w-[680px]">
+            <table className="table table-hover w-full text-[12px] min-w-[680px] mobile-card-table">
               <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-2">Invoice</th><th className="text-left px-2 py-2">Subscriber</th><th className="text-left px-2 py-2">Period</th><th className="text-left px-2 py-2">Amounts</th><th className="text-left px-2 py-2">Status</th></tr></thead>
               <tbody>
                 {filteredInvoices.map((inv:any) => (
-                  <tr key={inv.id} className={`border-t border-border/70 cursor-pointer hover:bg-muted/30 transition-colors ${payForm.invoice_id===inv.id?'bg-primary/5':''}`} onClick={()=>setPayForm(f=>({...f, invoice_id: inv.id, amount: String(inv.due_amount || inv.total_amount || '')}))}>
-                    <td className="px-2 py-1.5"><div className="font-semibold font-mono text-[11px] whitespace-nowrap">{inv.invoice_number}</div><div className="text-[10px] text-muted-foreground">{inv.bill_month || '-'} {inv.prorated ? <span className="text-teal font-medium">• prorated</span> : null}</div></td>
-                    <td className="px-2 py-1.5"><div className="font-medium text-[12px] truncate max-w-[150px]">{inv.subscriber_name || '-'}</div><div className="text-[10px] text-muted-foreground font-mono truncate max-w-[150px]">{inv.client_code || ''} {inv.username ? `• ${inv.username}`:''}</div></td>
-                    <td className="px-2 py-1.5 text-[11px] whitespace-nowrap"><div>{fmtDate(inv.period_start)} → {fmtDate(inv.period_end)}</div><div className="text-[10px] text-muted-foreground">Due {fmtDate(inv.due_date)}</div></td>
-                    <td className="px-2 py-1.5 text-[11px] tabular-nums whitespace-nowrap"><div>Total <span className="font-semibold">{money(inv.total_amount||inv.amount)}</span></div><div className="text-[10px] text-muted-foreground">Paid <span className="text-success">{money(inv.paid_amount)}</span> · Due <span className={Number(inv.due_amount||0)>0?'text-warning font-semibold':''}>{money(inv.due_amount)}</span></div></td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                  <tr key={inv.id} tabIndex={0} role="button" aria-pressed={payForm.invoice_id===inv.id} onKeyDown={(e)=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); setPayForm(f=>({...f, invoice_id: inv.id, amount: String(inv.due_amount || inv.total_amount || '')})); } }} className={`border-t border-border/70 cursor-pointer hover:bg-muted/30 transition-colors ${payForm.invoice_id===inv.id?'bg-primary/5':''}`} onClick={()=>setPayForm(f=>({...f, invoice_id: inv.id, amount: String(inv.due_amount || inv.total_amount || '')}))}>
+                    <td data-label="Invoice" className="px-2 py-1.5"><div className="font-semibold font-mono text-[11px] whitespace-nowrap">{inv.invoice_number}</div><div className="text-[10px] text-muted-foreground">{inv.bill_month || '-'} {inv.prorated ? <span className="text-teal font-medium">• prorated</span> : null}</div></td>
+                    <td data-label="Subscriber" className="px-2 py-1.5"><div className="font-medium text-[12px] truncate max-w-[150px]">{inv.subscriber_name || '-'}</div><div className="text-[10px] text-muted-foreground font-mono truncate max-w-[150px]">{inv.client_code || ''} {inv.username ? `• ${inv.username}`:''}</div></td>
+                    <td data-label="Period" className="px-2 py-1.5 text-[11px] whitespace-nowrap"><div>{fmtDate(inv.period_start)} → {fmtDate(inv.period_end)}</div><div className="text-[10px] text-muted-foreground">Due {fmtDate(inv.due_date)}</div></td>
+                    <td data-label="Amounts" className="px-2 py-1.5 text-[11px] tabular-nums whitespace-nowrap"><div>Total <span className="font-semibold">{money(inv.total_amount||inv.amount)}</span></div><div className="text-[10px] text-muted-foreground">Paid <span className="text-success">{money(inv.paid_amount)}</span> · Due <span className={Number(inv.due_amount||0)>0?'text-warning font-semibold':''}>{money(inv.due_amount)}</span></div></td>
+                    <td data-label="Status" className="px-2 py-1.5 text-[11px]">
                       <div className="flex flex-col items-start gap-1">
                         <span className={`badge ${inv.status==='PAID'?'badge-success':inv.status==='OVERDUE'?'badge-danger':inv.status==='PARTIAL'?'badge-warning':inv.status==='PENDING'?'badge-primary':'badge-secondary'}`}>{inv.status}</span>
                         {Number(inv.due_amount || 0) > 0 && String(inv.status).toUpperCase() !== 'PAID' && (
@@ -264,7 +284,10 @@ export default function BillingPage() {
 
         <div className="space-y-3">
           <div className="card p-3">
-            <h2 className="card-title mb-3 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Sandbox Payment & Instant Reactivation</h2>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="card-title flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Payment Checkout &amp; Reactivation</h2>
+              <span className="sandbox-badge"><FlaskConical className="w-3 h-3" aria-hidden="true" />Sandbox</span>
+            </div>
             <div className="space-y-3 text-sm">
               <label className="form-label"><div className="text-xs text-muted-foreground mb-1">Invoice</div>
                 <select className="form-select w-full" value={payForm.invoice_id} onChange={e=>{ const id=e.target.value; const inv=invoices.find(x=>x.id===id); setPayForm({...payForm, invoice_id:id, amount:String(inv?.due_amount||inv?.total_amount||'')}); }}>
@@ -294,6 +317,12 @@ export default function BillingPage() {
               <div className="pt-1 text-muted-foreground">Loaded payment plugins: {gatewayPlugins.length ? gatewayPlugins.map((p:any)=>p.id || p.name).join(', ') : 'bKash, Nagad, Rocket, Stripe, PayPal (on reload)'}</div>
             </div>
           </div>
+
+          <AutomationShortcut
+            label="Automate invoicing & due policy"
+            description="Schedule monthly billing, FUP sweeps, and suspension checks in System Health → Automation."
+            category="billing"
+          />
         </div>
       </div>
 
@@ -301,17 +330,17 @@ export default function BillingPage() {
         <div id="billing-due" className="card overflow-hidden scroll-mt-24">
           <div className="card-header font-semibold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning"/>Due / Suspension Control (warning → grace → isolation/walled garden)</div>
           <div className="table-wrap overflow-auto max-h-[360px]">
-            <table className="table table-hover w-full text-[11px]">
+            <table className="table table-hover w-full text-[11px] mobile-card-table">
               <thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Subscriber</th><th className="text-left px-3 py-2">Due/Stage</th><th className="text-left px-3 py-2">Status</th><th className="text-right px-3 py-2">Actions</th></tr></thead>
               <tbody>
                 {overdueCandidates.map((s:any)=> (
                   <tr key={s.id} className="border-t border-border/70">
-                    <td className="px-3 py-1.5"><div className="font-medium">{s.full_name}</div><div className="text-muted-foreground font-mono text-[10px]">{s.client_code || s.username}</div></td>
-                    <td className="px-3 py-1.5"><div className="tabular-nums">{money(s.current_due || 0)}</div><div className="text-muted-foreground">{s.suspension_stage || 'NONE'} {s.walled_garden ? '• walled garden':''} {s.grace_until ? `• grace ${String(s.grace_until).slice(0,10)}`:''}</div></td>
-                    <td className="px-3 py-1.5"><span className="badge badge-secondary">{s.status}</span></td>
-                    <td className="px-3 py-1.5 text-right space-x-1 whitespace-nowrap">
+                    <td data-label="Subscriber" className="px-3 py-1.5"><div className="font-medium">{s.full_name}</div><div className="text-muted-foreground font-mono text-[10px]">{s.client_code || s.username}</div></td>
+                    <td data-label="Due / Stage" className="px-3 py-1.5"><div className="tabular-nums">{money(s.current_due || 0)}</div><div className="text-muted-foreground">{s.suspension_stage || 'NONE'} {s.walled_garden ? '• walled garden':''} {s.grace_until ? `• grace ${String(s.grace_until).slice(0,10)}`:''}</div></td>
+                    <td data-label="Status" className="px-3 py-1.5"><span className="badge badge-secondary">{s.status}</span></td>
+                    <td data-label="Actions" className="px-3 py-1.5 text-right space-x-1 whitespace-nowrap">
                       <button onClick={()=>suspendSubscriber(s.id)} disabled={!!working} className="btn btn-danger btn-sm"><Ban className="w-3 h-3"/>Suspend</button>
-                      <button onClick={()=>expireSubscriber(s.id)} disabled={!!working} className="btn btn-warning btn-sm" title="Mark expired (portal mode) — keeps connectable and redirects to expired/pay page"><CalendarX className="w-3 h-3"/>Expire</button>
+                      <button onClick={()=>setExpireTarget(s.id)} disabled={!!working} className="btn btn-warning btn-sm" title="Mark expired (portal mode) — keeps connectable and redirects to expired/pay page"><CalendarX className="w-3 h-3"/>Expire</button>
                       <button onClick={()=>reactivateSubscriber(s.id)} disabled={!!working} className="btn btn-success btn-sm"><RotateCcw className="w-3 h-3"/>Reactivate</button>
                     </td>
                   </tr>
@@ -329,17 +358,17 @@ export default function BillingPage() {
           </div>
           <div className="grid grid-rows-2 h-[320px]">
             <div className="table-wrap overflow-auto border-b border-border/70">
-              <table className="table table-hover w-full text-[11px]"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Ref/Invoice</th><th className="text-left px-3 py-2">Gateway</th><th className="text-left px-3 py-2">Amount</th><th className="text-left px-3 py-2">Status</th></tr></thead>
+              <table className="table table-hover w-full text-[11px] mobile-card-table"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Ref/Invoice</th><th className="text-left px-3 py-2">Gateway</th><th className="text-left px-3 py-2">Amount</th><th className="text-left px-3 py-2">Status</th></tr></thead>
                 <tbody>
-                  {filteredPayments.slice(0,30).map((p:any)=>(<tr key={p.id} className="border-t border-border/70"><td className="px-3 py-1.5 text-muted-foreground">{p.created_at?new Date(p.created_at).toLocaleString():'-'}</td><td className="px-3 py-1.5"><div className="font-medium">{p.payment_ref}</div><div className="text-muted-foreground">{p.invoice_number || ''} {p.full_name?`• ${p.full_name}`:''}</div></td><td className="px-3 py-1.5 uppercase">{p.gateway}</td><td className="px-3 py-1.5">{money(p.amount, p.currency==='USD'?'$':'৳')}</td><td className="px-3 py-1.5"><span className={p.status==='COMPLETED'?'text-success':p.status==='FAILED'?'text-danger':'text-warning'}>{p.status}</span></td></tr>))}
+                  {filteredPayments.slice(0,30).map((p:any)=>(<tr key={p.id} className="border-t border-border/70"><td data-label="Time" className="px-3 py-1.5 text-muted-foreground">{p.created_at?new Date(p.created_at).toLocaleString():'-'}</td><td data-label="Ref / Invoice" className="px-3 py-1.5"><div className="font-medium">{p.payment_ref}</div><div className="text-muted-foreground">{p.invoice_number || ''} {p.full_name?`• ${p.full_name}`:''}</div></td><td data-label="Gateway" className="px-3 py-1.5 uppercase">{p.gateway}</td><td data-label="Amount" className="px-3 py-1.5">{money(p.amount, p.currency==='USD'?'$':'৳')}</td><td data-label="Status" className="px-3 py-1.5"><span className={p.status==='COMPLETED'?'text-success':p.status==='FAILED'?'text-danger':'text-warning'}>{p.status}</span></td></tr>))}
                   {!filteredPayments.length && <tr><td colSpan={5} className="px-3 py-3 text-center text-muted-foreground">{payments.length ? 'No payments match the current filter.' : 'No payments yet.'}</td></tr>}
                 </tbody>
               </table>
             </div>
             <div className="table-wrap overflow-auto">
-              <table className="table table-hover w-full text-[11px]"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Subscriber</th><th className="text-left px-3 py-2">Action/Stage</th><th className="text-left px-3 py-2">Reason</th></tr></thead>
+              <table className="table table-hover w-full text-[11px] mobile-card-table"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Subscriber</th><th className="text-left px-3 py-2">Action/Stage</th><th className="text-left px-3 py-2">Reason</th></tr></thead>
                 <tbody>
-                  {logs.slice(0,30).map((l:any)=>(<tr key={l.id} className="border-t border-border/70"><td className="px-3 py-1.5 text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td className="px-3 py-1.5"><div className="font-medium">{l.full_name || l.username || l.subscriber_id || '-'}</div><div className="text-muted-foreground">{l.client_code || ''}</div></td><td className="px-3 py-1.5">{l.action} {l.stage?`• ${l.stage}`:''}</td><td className="px-3 py-1.5 text-muted-foreground">{l.reason || ''}</td></tr>))}
+                  {logs.slice(0,30).map((l:any)=>(<tr key={l.id} className="border-t border-border/70"><td data-label="Time" className="px-3 py-1.5 text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td data-label="Subscriber" className="px-3 py-1.5"><div className="font-medium">{l.full_name || l.username || l.subscriber_id || '-'}</div><div className="text-muted-foreground">{l.client_code || ''}</div></td><td data-label="Action / Stage" className="px-3 py-1.5">{l.action} {l.stage?`• ${l.stage}`:''}</td><td data-label="Reason" className="px-3 py-1.5 text-muted-foreground">{l.reason || ''}</td></tr>))}
                   {!logs.length && <tr><td colSpan={4} className="px-3 py-3 text-center text-muted-foreground">No suspension/reactivation logs yet.</td></tr>}
                 </tbody>
               </table>

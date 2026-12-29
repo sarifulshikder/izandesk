@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Plug, CreditCard, MessageSquare, Cpu, Puzzle, RotateCcw, Settings, CheckCircle2, XCircle } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
 
 type AnyObj = Record<string, any>;
 
@@ -76,7 +77,7 @@ export default function PluginsPage() {
           {canReload && <button onClick={() => reload()} disabled={!!reloading} className="btn btn-primary"><RotateCcw className="w-4 h-4"/>{reloading==='all'?'Reloading...':'Reload All'}</button>}
         </div>
       </div>
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="stat-grid">

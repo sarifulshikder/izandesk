@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Server, RefreshCw, Pencil, Shield, CreditCard } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
 
 /** Hotspot servers, rate-limit profiles and the payment pass-through state. */
 export default function HotspotServers() {
@@ -79,7 +80,7 @@ export default function HotspotServers() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {!canManage && <div className="text-xs text-muted-foreground">Profile edits require a Super Admin or Network Engineer account.</div>}
 
@@ -90,13 +91,13 @@ export default function HotspotServers() {
             <div className="text-sm text-muted-foreground py-4">Loading servers…</div>
           ) : servers.length ? (
             <div className="table-wrap overflow-auto">
-              <table className="table text-[11px]">
+              <table className="table text-[11px] mobile-card-table">
                 <thead className="bg-muted/40 uppercase text-muted-foreground"><tr><th className="text-left px-3 py-2">Name</th><th className="text-left px-3 py-2">DNS</th><th className="text-left px-3 py-2">Profile</th><th className="text-left px-3 py-2">HTML dir</th><th className="text-left px-3 py-2">Login by</th></tr></thead>
                 <tbody>{servers.map((s) => (
                   <tr key={s.name} className="border-b border-border/50">
-                    <td className="px-3 py-2 font-mono font-semibold">{s.name}</td><td className="px-3 py-2">{s.dns_name || '—'}</td>
-                    <td className="px-3 py-2">{s.profile || '—'}</td><td className="px-3 py-2 font-mono text-muted-foreground">{s.html_directory || '—'}</td>
-                    <td className="px-3 py-2 text-muted-foreground">{s.login_by || '—'}</td>
+                    <td data-label="Name" className="px-3 py-2 font-mono font-semibold">{s.name}</td><td data-label="DNS" className="px-3 py-2">{s.dns_name || '—'}</td>
+                    <td data-label="Profile" className="px-3 py-2">{s.profile || '—'}</td><td data-label="HTML dir" className="px-3 py-2 font-mono text-muted-foreground">{s.html_directory || '—'}</td>
+                    <td data-label="Login by" className="px-3 py-2 text-muted-foreground">{s.login_by || '—'}</td>
                   </tr>
                 ))}</tbody>
               </table>

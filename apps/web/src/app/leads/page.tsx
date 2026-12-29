@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Search, Plus, Pencil, Trash2, X, MessageSquare, MapPin, User, ChevronLeft, ChevronRight, CheckCircle2, ArrowRight, Filter, Filter as FunnelIcon, UserPlus } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
 
 // Same MapLibre picker the subscriber wizard uses (free hybrid basemap, no key).
 const LocationPicker = dynamic(() => import('@/app/subscribers/location-picker'), {
@@ -245,7 +246,7 @@ export default function LeadsPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
 
       {summary && (
         <div className="stat-grid">
@@ -322,7 +323,7 @@ export default function LeadsPage() {
             </div>
           ) : (
           <div className="table-wrap overflow-auto">
-            <table className="table table-hover min-w-[720px]">
+            <table className="table table-hover min-w-[720px] mobile-card-table">
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th className="text-left px-2 py-1.5">Lead</th>
@@ -338,28 +339,28 @@ export default function LeadsPage() {
                  rows.length === 0 ? <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No leads found. Use “Add Lead” to create one.</td></tr> :
                  rows.map(r => (
                   <tr key={r.id} className="border-t border-border/70 hover:bg-muted/30 cursor-pointer" onClick={()=>openDetail(r.id)}>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Lead" className="px-2 py-1.5 text-[11px]">
                       <div className="font-semibold text-foreground">{r.full_name}</div>
                       <div className="text-xs text-primary font-mono">{r.lead_no}</div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Contact" className="px-2 py-1.5 text-[11px]">
                       <div className="text-xs">{r.phone || '-'}</div>
                       <div className="text-xs text-muted-foreground">{r.email || '-'}</div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Interest" className="px-2 py-1.5 text-[11px]">
                       <div className="text-xs">{r.interested_package || '-'}</div>
                       <div className="text-xs text-muted-foreground">{[r.area_name, r.village, r.thana || r.upazila].filter(Boolean).join(', ') || '-'}</div>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Source" className="px-2 py-1.5 text-[11px]">
                       <span className="badge badge-secondary">{r.source || 'OTHER'}</span>
                     </td>
-                    <td className="px-2 py-1.5 text-[11px]">
+                    <td data-label="Status / Priority" className="px-2 py-1.5 text-[11px]">
                       <div className="flex flex-col gap-1">
                         <span className={`badge ${statusBadge(r.status)}`}>{r.status}</span>
                         <span className={`badge ${priorityBadge(r.priority)}`}>{r.priority}</span>
                       </div>
                     </td>
-                    <td className="px-2 py-1.5 text-right" onClick={e=>e.stopPropagation()}>
+                    <td data-label="Actions" className="px-2 py-1.5 text-right" onClick={e=>e.stopPropagation()}>
                        {r.status !== 'WON' && r.status !== 'LOST' && !r.converted_subscriber_id && (
                         <button onClick={()=>void convertLead(r)} className="btn btn-ghost btn-icon btn-sm text-success" title="Convert to Subscriber" disabled={busyId===r.id}><ArrowRight className="w-4 h-4"/></button>
                       )}

@@ -6,6 +6,10 @@ import { apiFetch } from '@/lib/api';
 import { RefreshCw, Plus, Pencil, Trash2, Server, KeyRound, Copy, Play, Network, Activity, X, Globe, Cable } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 function fmtBytes(n: number) {
   if (!n) return '0 B';
@@ -22,6 +26,9 @@ export default function WireGuardPage() {
   const [peers, setPeers] = useState<any[]>([]);
   const [routers, setRouters] = useState<any[]>([]);
   const [, setLoading] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hubForm, setHubForm] = useState<any>({});
   const [hubModal, setHubModal] = useState(false);
@@ -31,9 +38,11 @@ export default function WireGuardPage() {
   const [confirmDeletePeer, setConfirmDeletePeer] = useState<any>(null);
   const toast = useToast();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setError(null);
+    if (!silent) setLoading(true);
+    if (silent) setRefreshing(true);
+    setError(null);
     try {
       const [h, p, r] = await Promise.all([
         apiFetch<any>('/api/wireguard/hub', {}, token),
@@ -42,11 +51,13 @@ export default function WireGuardPage() {
       ]);
       setHub(h.hub || null); setRuntime(h.runtime || null);
       setPeers(p.data || []); setRouters(r.data || []);
+      setUpdatedAt(new Date());
     } catch (e: any) { setError(e.message); }
-    finally { setLoading(false); }
+    finally { setLoading(false); setRefreshing(false); }
   }, [token]);
 
-  useEffect(() => { load(); const t = setInterval(load, 7000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 10000, enabled: !!token && !livePaused && !hubModal && !peerModal });
 
   const initHub = async () => {
     if (!token) return;
@@ -89,18 +100,20 @@ export default function WireGuardPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Network · Overlay VPN</span>
-          <h1 className="page-title"><span className="page-title-icon"><Cable /></span>Private tunnels to faraway sites</h1>
-          <p className="page-subtitle">A private tunnel (WireGuard) lets IzanDesk reach routers that have no public internet address — including the <b>fiber cabinets behind them</b> (NAT/CGNAT sites).</p>
-        </div>
-        <div className="page-actions">
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
-          <button onClick={()=>{ setPeerForm({name:'', site_name:'', router_id:'', tunnel_ip:'', allowed_ips:'', olt_mgmt_cidrs:'', keepalive_sec:25, provision_mode:'AUTO'}); setPeerModal('new'); }} className="btn btn-primary"><Plus className="w-4 h-4"/>Add site</button>
-        </div>
-      </div>
-      {error && <div className="alert alert-danger">{error}</div>}
+      <PageHeader
+        eyebrow="Network · Overlay VPN"
+        icon={<Cable />}
+        title="Private tunnels to faraway sites"
+        subtitle="A private tunnel (WireGuard) lets IzanDesk reach routers that have no public internet address — including the fiber cabinets behind them (NAT/CGNAT sites)."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={updatedAt} polling={!livePaused} onToggle={() => setLivePaused((v) => !v)} onRefresh={() => void load(true)} refreshing={refreshing} staleAfterMs={45000} />
+            <button onClick={() => void load(true)} disabled={refreshing} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}/>Refresh</button>
+            <button onClick={()=>{ setPeerForm({name:'', site_name:'', router_id:'', tunnel_ip:'', allowed_ips:'', olt_mgmt_cidrs:'', keepalive_sec:25, provision_mode:'AUTO'}); setPeerModal('new'); }} className="btn btn-primary"><Plus className="w-4 h-4"/>Add site</button>
+          </>
+        )}
+      />
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
 
       <div className="stat-grid">
         <Stat label="Sites connected" value={`${onlineCount}/${peers.length}`} icon={Activity} tone="success" />

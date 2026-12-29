@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { formatMoney, useCurrencySymbol } from '@/lib/hotspot';
 import { Settings, RefreshCw, CloudDownload, Globe2, ExternalLink } from 'lucide-react';
+import { ErrorState } from '@/components/ui/state-panels';
 
 /** Captive-portal info + hotspot template provisioning.
  *  The template files (login/rlogin/status/...) live in izandesk and are pushed
@@ -77,7 +78,7 @@ export default function HotspotPortal() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success" role="status">{msg}</div>}
       {syncFailures.length > 0 && (
         <div className="alert alert-danger text-xs" role="alert">
@@ -127,16 +128,16 @@ export default function HotspotPortal() {
             {tpl?.router_error ? <span className="text-danger"> · router read error: {tpl.router_error}</span> : null}
           </div>
           <div className="table-wrap overflow-auto max-h-[420px]">
-            <table className="table table-hover text-[11px]">
+            <table className="table table-hover text-[11px] mobile-card-table">
               <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="text-left px-3 py-2">File</th><th className="text-right px-3 py-2">Local</th><th className="text-right px-3 py-2">Router</th><th className="text-left px-3 py-2">State</th></tr></thead>
               <tbody>
                 {loading && !tpl && <tr><td colSpan={4} className="px-3 py-8 text-center text-muted-foreground">Loading template files…</td></tr>}
                 {files.map((f) => (
                   <tr key={f.name} className="border-b border-border/50">
-                    <td className="px-3 py-1.5 font-mono">{f.name}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{f.local_size}B</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{f.router_size === null ? '—' : f.router_size + 'B'}</td>
-                    <td className="px-3 py-1.5">{f.in_sync ? <span className="badge badge-success">ok</span> : <span className="badge badge-warning">{f.router_size === null ? 'missing' : 'stale'}</span>}</td>
+                    <td data-label="File" className="px-3 py-1.5 font-mono">{f.name}</td>
+                    <td data-label="Local" className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{f.local_size}B</td>
+                    <td data-label="Router" className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{f.router_size === null ? '—' : f.router_size + 'B'}</td>
+                    <td data-label="State" className="px-3 py-1.5">{f.in_sync ? <span className="badge badge-success">ok</span> : <span className="badge badge-warning">{f.router_size === null ? 'missing' : 'stale'}</span>}</td>
                   </tr>
                 ))}
                 {!loading && !files.length && <tr><td colSpan={4} className="px-3 py-8 text-center text-muted-foreground">No template files found on the izandesk server.</td></tr>}

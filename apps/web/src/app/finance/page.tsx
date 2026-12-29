@@ -5,6 +5,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, downloadAuthenticatedFile } from '@/lib/api';
 import { RefreshCw, Plus, Landmark, ArrowDownCircle, ArrowUpCircle, Wallet, Download } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { LiveIndicator } from '@/components/ui/live-indicator';
+import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
+import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 function money(v: any) { const n = Number(v || 0); return `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
 
@@ -17,6 +22,9 @@ export default function FinancePage() {
   const [journals, setJournals] = useState<any[]>([]);
   const [recon, setRecon] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const canManage = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role));
@@ -28,9 +36,10 @@ export default function FinancePage() {
   const [acctBusy, setAcctBusy] = useState<string | null>(null);
   const [tab, setTab] = useState<'overview'|'transactions'|'vouchers'|'reconciliation'|'export'>('overview');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!token) return;
-    setLoading(true); setErr(null);
+    if (silent) setRefreshing(true); else setLoading(true);
+    setErr(null);
     try {
       const [s,a,t,v,j,r] = await Promise.all([
         apiFetch<any>('/api/finance/summary', {}, token),
@@ -41,9 +50,24 @@ export default function FinancePage() {
         apiFetch<any>('/api/finance/reconciliation', {}, token).catch(()=>({data:null})),
       ]);
       setSummary(s); setAccounts(a.data||[]); setTxns(t.data||[]); setVouchers(v.data||[]); setJournals(j.data||[]); setRecon(r.data||null);
-    } catch(e:any){ setErr(e.message); } finally { setLoading(false); }
+      setUpdatedAt(new Date());
+    } catch(e:any){ setErr(e.message); } finally { setLoading(false); setRefreshing(false); }
   }, [token]);
-  useEffect(()=>{ load(); }, [load]);
+  useEffect(()=>{ void load(); }, [load]);
+  useLiveRefresh(() => load(true), { intervalMs: 60000, enabled: !!token && !livePaused });
+
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested && ['overview','transactions','vouchers','reconciliation','export'].includes(requested)) setTab(requested as any);
+  }, []);
+  const selectTab = (next: typeof tab) => {
+    setTab(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === 'overview') url.searchParams.delete('tab'); else url.searchParams.set('tab', next);
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch { /* ignore */ }
+  };
 
   const addTxn = async () => { if (!token) return; setErr(null); setMsg(null); try { await apiFetch('/api/finance/transactions', { method:'POST', body: JSON.stringify({ ...txnForm, amount: Number(txnForm.amount), account_id: txnForm.account_id || null, counter_account_id: txnForm.counter_account_id || null }) }, token); setMsg('Transaction recorded (journal auto-posted when debit/credit accounts provided)'); setTxnForm((f:any)=>({ ...f, amount:'', description:'', reference_id:'' })); await load(); } catch(e:any){ setErr(e.message); } };
   const addVoucher = async () => { if (!token) return; setErr(null); setMsg(null); try { await apiFetch('/api/finance/vouchers', { method:'POST', body: JSON.stringify({ ...voucherForm, amount: Number(voucherForm.amount) }) }, token); setMsg('Voucher posted (transaction + journal created)'); setVoucherForm((f:any)=>({ ...f, amount:'', narration:'' })); await load(); } catch(e:any){ setErr(e.message); } };
@@ -72,18 +96,25 @@ export default function FinancePage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div><span className="page-eyebrow">Finance operations · Ledger &amp; controls</span><h1 className="page-title"><span className="page-title-icon"><Landmark /></span>Finance &amp; Accounts</h1><p className="page-subtitle">Income, expenses, double-entry journals, reconciliation, and Tally/QuickBooks exports.</p></div>
-        <div className="page-actions">
-          <button onClick={()=>exportCsv('/api/finance/transactions/export.csv','finance-transactions.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Txns CSV</button>
-          <button onClick={()=>exportCsv('/api/finance/ledger/export.csv','finance-ledger.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Ledger CSV</button>
-          <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-3.5 h-3.5 ${loading?'animate-spin':''}`}/>Refresh</button>
-        </div>
-      </div>
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      <PageHeader
+        eyebrow="Finance operations · Ledger & controls"
+        icon={<Landmark />}
+        title="Finance &amp; Accounts"
+        subtitle="Income, expenses, double-entry journals, reconciliation, and Tally/QuickBooks exports. Auto-refreshes every 60 seconds while visible."
+        actions={(
+          <>
+            <LiveIndicator updatedAt={updatedAt} polling={!livePaused} onToggle={() => setLivePaused((v) => !v)} onRefresh={() => void load(true)} refreshing={refreshing} staleAfterMs={180000} />
+            <AutomationShortcut compact label="Automation" category="billing" />
+            <button onClick={()=>exportCsv('/api/finance/transactions/export.csv','finance-transactions.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Txns CSV</button>
+            <button onClick={()=>exportCsv('/api/finance/ledger/export.csv','finance-ledger.csv')} className="btn btn-outline"><Download className="w-3.5 h-3.5"/>Ledger CSV</button>
+            <button onClick={()=>void load(true)} disabled={loading || refreshing} className="btn btn-outline"><RefreshCw className={`w-3.5 h-3.5 ${loading || refreshing?'animate-spin':''}`}/>Refresh</button>
+          </>
+        )}
+      />
+      {err && <ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" />}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="page-tabbar" role="tablist" aria-label="Finance sections">
         {([
           ['overview','Overview & Cashflow'],
           ['transactions','Transactions'],
@@ -91,7 +122,7 @@ export default function FinancePage() {
           ['reconciliation','Reconciliation'],
           ['export','Tally / QuickBooks Export'],
         ] as const).map(([k,l]) => (
-          <button key={k} type="button" className={`filter-chip ${tab===k?'active':''}`} onClick={()=>setTab(k)}>{l}</button>
+          <button key={k} type="button" role="tab" aria-selected={tab===k} className={`page-tab ${tab===k?'active':''}`} onClick={()=>selectTab(k)}>{l}</button>
         ))}
       </div>
 
@@ -135,16 +166,16 @@ export default function FinancePage() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 space-y-3.5">
           {(tab === 'overview' || tab === 'transactions') && <Panel title="Transactions">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Account</th><th className="px-2 py-1.5">Method</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Description</th></tr></thead>
-              <tbody>{txns.map(t=>(<tr key={t.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] whitespace-nowrap">{String(t.txn_date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px]"><span className={`badge ${['INCOME','COLLECTION'].includes(t.txn_type)?'badge-success':'badge-danger'}`}>{t.txn_type}</span></td><td className="px-2 py-1.5 text-[11px]">{t.account_name||'-'}</td><td className="px-2 py-1.5 text-[11px]">{t.method||'-'}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(t.amount)}</td><td className="px-2 py-1.5 text-[11px] text-muted-foreground truncate max-w-[260px]" title={t.description||''}>{t.description||t.reference_id||'-'}</td></tr>))}{!txns.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No transactions yet.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Account</th><th className="px-2 py-1.5">Method</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Description</th></tr></thead>
+              <tbody>{txns.map(t=>(<tr key={t.id} className="border-b border-border/50"><td data-label="Date" className="px-2 py-1.5 text-[11px] whitespace-nowrap">{String(t.txn_date).slice(0,10)}</td><td data-label="Type" className="px-2 py-1.5 text-[11px]"><span className={`badge ${['INCOME','COLLECTION'].includes(t.txn_type)?'badge-success':'badge-danger'}`}>{t.txn_type}</span></td><td data-label="Account" className="px-2 py-1.5 text-[11px]">{t.account_name||'-'}</td><td data-label="Method" className="px-2 py-1.5 text-[11px]">{t.method||'-'}</td><td data-label="Amount" className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(t.amount)}</td><td data-label="Description" className="px-2 py-1.5 text-[11px] text-muted-foreground truncate max-w-[260px]" title={t.description||''}>{t.description||t.reference_id||'-'}</td></tr>))}{!txns.length && <tr><td colSpan={6} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No transactions yet.</td></tr>}</tbody>
             </table>
           </Panel>}
           {(tab === 'overview' || tab === 'vouchers') && <Panel title="Journal Entries (Double-entry-lite)">
             <div className="space-y-3">{journals.slice(0,30).map((j:any)=>(<div key={j.id} className="card card-body-sm"><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><div><b>{j.entry_no}</b> • {String(j.entry_date).slice(0,10)} • {j.source_type||'MANUAL'} {j.source_id||''}</div><div className="text-muted-foreground">{j.description||''}</div></div><table className="table table-hover mt-2"><tbody>{(j.lines||[]).map((l:any,i:number)=>(<tr key={i} className="border-t border-border/40"><td className="px-3 py-2 text-[11px]">{l.account_code} {l.account_name||''}</td><td className="px-3 py-2 text-[11px] text-right tabular-nums">{Number(l.debit)>0?money(l.debit):''}</td><td className="px-3 py-2 text-[11px] text-right tabular-nums">{Number(l.credit)>0?money(l.credit):''}</td></tr>))}</tbody></table></div>))}{!journals.length && <div className="py-6 text-center text-muted-foreground text-sm">No journal entries yet (post vouchers or transactions with debit/credit accounts).</div>}</div>
           </Panel>}
           {(tab === 'overview' || tab === 'vouchers') && <Panel title="Vouchers">
-            <table className="table table-hover min-w-[720px]"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">No</th><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Narration</th></tr></thead>
-              <tbody>{vouchers.map(v=>(<tr key={v.id} className="border-b border-border/50"><td className="px-2 py-1.5 text-[11px] font-mono">{v.voucher_no}</td><td className="px-2 py-1.5 text-[11px]">{v.voucher_type}</td><td className="px-2 py-1.5 text-[11px]">{String(v.date).slice(0,10)}</td><td className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(v.amount)}</td><td className="px-2 py-1.5 text-[11px] text-muted-foreground">{v.narration||'-'}</td></tr>))}{!vouchers.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No vouchers.</td></tr>}</tbody>
+            <table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">No</th><th className="px-2 py-1.5">Type</th><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5">Amount</th><th className="px-2 py-1.5">Narration</th></tr></thead>
+              <tbody>{vouchers.map(v=>(<tr key={v.id} className="border-b border-border/50"><td data-label="Voucher" className="px-2 py-1.5 text-[11px] font-mono">{v.voucher_no}</td><td data-label="Type" className="px-2 py-1.5 text-[11px]">{v.voucher_type}</td><td data-label="Date" className="px-2 py-1.5 text-[11px]">{String(v.date).slice(0,10)}</td><td data-label="Amount" className="px-2 py-1.5 text-[11px] font-semibold tabular-nums">{money(v.amount)}</td><td data-label="Narration" className="px-2 py-1.5 text-[11px] text-muted-foreground">{v.narration||'-'}</td></tr>))}{!vouchers.length && <tr><td colSpan={5} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No vouchers.</td></tr>}</tbody>
             </table>
           </Panel>}
         </div>

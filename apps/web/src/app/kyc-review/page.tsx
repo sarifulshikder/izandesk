@@ -8,6 +8,10 @@ import {
   AlertTriangle, BadgeCheck, Building2, CheckCircle2, ClipboardCheck, Clock3,
   Download, ExternalLink, FileText, Filter, Landmark, RefreshCw, ShieldCheck,
   ShieldAlert } from 'lucide-react';
+import { PageHeader } from '@/components/ui/page-header';
+import { ErrorState } from '@/components/ui/state-panels';
+import { SavedViewsBar } from '@/components/ui/saved-views-bar';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 const REVIEW_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'TECHNICIAN'];
 const DOC_TYPES = ['NID', 'PASSPORT', 'CONTRACT', 'PHOTO', 'UTILITY_BILL', 'TRADE_LICENSE', 'OTHER'];
@@ -212,20 +216,22 @@ export default function KycReviewPage() {
 
   return (
     <div className="space-y-3">
-      <div className="page-header items-start">
-        <div>
-          <span className="page-eyebrow">Governance · BTRC / PDPA subscriber identity</span>
-          <h1 className="page-title"><span className="page-title-icon"><ClipboardCheck /></span>KYC Review Queue</h1>
-          <p className="page-subtitle">Scoped review of ISP broadband identity documents, re-verification and filing evidence. Resellers never review identity.</p>
-        </div>
-        <div className="page-actions">
-          <Link href="/audit?entity_type=kyc_document" className="btn btn-outline"><ExternalLink className="w-4 h-4"/>Audit trail</Link>
-          <button onClick={() => void exportCsv()} className="btn btn-outline" data-testid="kyc-export"><Download className="w-4 h-4"/>Redacted CSV</button>
-          <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`}/>Refresh</button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Governance · BTRC / PDPA subscriber identity"
+        icon={<ClipboardCheck />}
+        title="KYC Review Queue"
+        subtitle="Scoped review of ISP broadband identity documents, re-verification and filing evidence. Resellers never review identity."
+        actions={(
+          <>
+            <AutomationShortcut compact label="Compliance rules" category="kyc" />
+            <Link href="/audit?entity_type=kyc_document" className="btn btn-outline"><ExternalLink className="w-4 h-4"/>Audit trail</Link>
+            <button onClick={() => void exportCsv()} className="btn btn-outline" data-testid="kyc-export"><Download className="w-4 h-4"/>Redacted CSV</button>
+            <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`}/>Refresh</button>
+          </>
+        )}
+      />
 
-      {error && <div className="alert alert-danger" role="alert">{error}</div>}
+      {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {notice && <div className="alert alert-success" role="status">{notice}</div>}
 
       <div className="stat-grid-5">
@@ -265,11 +271,21 @@ export default function KycReviewPage() {
               <option value="90">Expiring in 90 days</option>
             </select>
           </div>
+          <SavedViewsBar
+            scope="kyc-review"
+            currentFilters={{ status, doc_type: docType, expiring_days: expiring, q }}
+            onApply={(f) => {
+              setStatus(String(f.status ?? ''));
+              setDocType(String(f.doc_type ?? ''));
+              setExpiring(String(f.expiring_days ?? ''));
+              setQ(String(f.q ?? ''));
+            }}
+          />
           <span className="text-xs text-muted-foreground tabular-nums">{rows.length} document{rows.length === 1 ? '' : 's'}</span>
         </div>
 
         <div className="table-wrap overflow-auto max-h-[520px]">
-          <table className="table table-hover min-w-[960px]" data-testid="kyc-queue-table">
+          <table className="table table-hover min-w-[960px] mobile-card-table" data-testid="kyc-queue-table">
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-border">
                 <th className="px-2 py-1.5">Subscriber</th><th className="px-2 py-1.5">Document</th>
@@ -281,18 +297,18 @@ export default function KycReviewPage() {
             <tbody>
               {rows.map((d) => (
                 <tr key={d.id} className={`border-b border-border/50 ${selected === d.id ? 'bg-muted/30' : ''}`}>
-                  <td className="px-2 py-1.5 text-[11px]">
+                  <td data-label="Subscriber" className="px-2 py-1.5 text-[11px]">
                     <div className="font-semibold">{d.subscriber_name || d.client_code || '—'}</div>
                     <div className="text-muted-foreground">{d.client_code || ''} · {String(d.service_type || '').replaceAll('_', ' ')}</div>
                     {d.rejection_reason && <div className="text-danger mt-0.5" title={d.rejection_reason}>Reason: {d.rejection_reason.slice(0, 60)}</div>}
                   </td>
-                  <td className="px-2 py-1.5 text-[11px]"><div className="font-medium">{d.doc_type}</div><div className="text-muted-foreground truncate max-w-[180px]" title={d.file_name}>{d.file_name}</div></td>
-                  <td className="px-2 py-1.5 text-[11px]"><span className={`badge ${STATUS_TONE[d.status] || 'badge-secondary'}`}>{String(d.status || '').replaceAll('_', ' ')}</span></td>
-                  <td className="px-2 py-1.5 text-[11px] mono">{d.document_number_masked || '—'}</td>
-                  <td className="px-2 py-1.5 text-[11px] tabular-nums">{dateLabel(d.expires_at)}</td>
-                  <td className="px-2 py-1.5 text-[11px] tabular-nums">{timeLabel(d.uploaded_at)}</td>
-                  <td className="px-2 py-1.5 text-[11px]">{d.reviewed_by_name || '—'}<div className="text-muted-foreground">{timeLabel(d.reviewed_at)}</div></td>
-                  <td className="px-2 py-1.5 text-[11px]"><button className="btn btn-outline btn-sm" onClick={() => void loadDetail(d.id)} data-testid={`kyc-review-${d.id}`}>Review</button></td>
+                  <td data-label="Document" className="px-2 py-1.5 text-[11px]"><div className="font-medium">{d.doc_type}</div><div className="text-muted-foreground truncate max-w-[180px]" title={d.file_name}>{d.file_name}</div></td>
+                  <td data-label="Status" className="px-2 py-1.5 text-[11px]"><span className={`badge ${STATUS_TONE[d.status] || 'badge-secondary'}`}>{String(d.status || '').replaceAll('_', ' ')}</span></td>
+                  <td data-label="Identity no." className="px-2 py-1.5 text-[11px] mono">{d.document_number_masked || '—'}</td>
+                  <td data-label="Expires" className="px-2 py-1.5 text-[11px] tabular-nums">{dateLabel(d.expires_at)}</td>
+                  <td data-label="Uploaded" className="px-2 py-1.5 text-[11px] tabular-nums">{timeLabel(d.uploaded_at)}</td>
+                  <td data-label="Reviewer" className="px-2 py-1.5 text-[11px]">{d.reviewed_by_name || '—'}<div className="text-muted-foreground">{timeLabel(d.reviewed_at)}</div></td>
+                  <td data-label="Action" className="px-2 py-1.5 text-[11px]"><button className="btn btn-outline btn-sm" onClick={() => void loadDetail(d.id)} data-testid={`kyc-review-${d.id}`}>Review</button></td>
                 </tr>
               ))}
               {!rows.length && <tr><td colSpan={8} className="px-3 py-10 text-center text-muted-foreground text-[11px]">No KYC documents match these filters.</td></tr>}
