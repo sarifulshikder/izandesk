@@ -78,7 +78,7 @@ export default function ResellersOverviewPage() {
 
   if (isResellerUser) {
     if (loading && !resellers.length) return <div className="p-6 text-sm text-muted-foreground">Loading reseller portal...</div>;
-    if (err) return <div className="alert alert-danger">{err}</div>;
+    if (err) return <div className="p-4"><ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" /></div>;
     if (resellers[0]?.id) return <ResellerPortal resellerId={resellers[0].id} />;
     return <div className="p-4"><div className="empty-panel">
       <span className="empty-panel-icon"><Building2 className="w-5 h-5" /></span>

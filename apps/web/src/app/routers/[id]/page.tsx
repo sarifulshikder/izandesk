@@ -15,6 +15,7 @@ import { RouterFormModal } from '@/components/routers/router-form-modal';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 function Stat({ label, value, sub, tone = 'primary' }: { label: string; value: React.ReactNode; sub?: string; tone?: string }) {
   return (
@@ -294,6 +295,7 @@ export default function RouterDetailPage() {
           </div>
         </div>
         <div className="page-actions flex-wrap">
+          <AutomationShortcut compact category="network" label="Automation" />
           <button onClick={() => setAutoRefresh((v) => !v)} className={`btn btn-sm ${autoRefresh ? 'btn-primary' : 'btn-outline'}`} title="Auto-refresh every 15 seconds">
             <Activity className={`w-3.5 h-3.5 ${autoRefresh ? 'animate-pulse' : ''}`} />{autoRefresh ? 'Live 15s' : 'Auto'}
           </button>
@@ -320,7 +322,7 @@ export default function RouterDetailPage() {
       {error && <ErrorState message={error} onRetry={() => void load()} retryLabel="Retry" />}
       {msg && <div className="alert alert-success">{msg}</div>}
       {router.last_error && String(displayStatus).toUpperCase() === 'OFFLINE' && (
-        <div className="alert alert-danger flex items-start gap-2 text-xs">
+        <div className="alert alert-danger flex items-start gap-2 text-xs" role="alert">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <div><b>Last connection error:</b> <span className="break-all">{router.last_error}</span></div>
         </div>

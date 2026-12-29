@@ -7,6 +7,7 @@ import { apiFetch } from '@/lib/api';
 import { Percent, Plus, RefreshCw, Save, Trash2, Star } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 type TaxProfile = {
   id: string; name: string; rate: number; description?: string | null;
@@ -91,6 +92,7 @@ export default function TaxProfilesPage() {
           <p className="page-subtitle">Reusable tax rates assigned per subscriber. A profile rate overrides the subscriber&apos;s own tax percentage on future invoices.</p>
         </div>
         <div className="page-actions">
+          <AutomationShortcut compact category="billing" label="Automation" />
           <Link href="/billing" className="btn btn-outline">Billing overview</Link>
           <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
         </div>

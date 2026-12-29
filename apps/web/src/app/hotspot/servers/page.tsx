@@ -150,7 +150,7 @@ export default function HotspotServers() {
       <div className="card p-3">
         <h2 className="font-bold mb-3">User profiles (rate limits)</h2>
         <div className="table-wrap overflow-auto max-h-[420px]">
-          <table className="table table-hover text-[11px]">
+          <table className="table table-hover text-[11px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr><th className="text-left px-2 py-1.5">Profile</th><th className="text-left px-2 py-1.5">Rate limit</th><th className="text-left px-2 py-1.5">↓ Mbps</th><th className="text-left px-2 py-1.5">Session timeout</th><th className="text-left px-2 py-1.5">Idle timeout</th><th className="text-left px-2 py-1.5">Address pool</th><th className="text-right px-2 py-1.5"><span className="sr-only">Actions</span></th></tr>
             </thead>
@@ -158,13 +158,13 @@ export default function HotspotServers() {
               {loading && !data && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">Loading profiles…</td></tr>}
               {profiles.map((p) => (
                 <tr key={p.name} className="border-b border-border/50">
-                  <td className="px-3 py-2 font-mono font-semibold">{p.name}</td>
-                  <td className="px-3 py-2 font-mono">{p.rate_limit || '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">{p.download_mbps || '—'}</td>
-                  <td className="px-3 py-2">{p.session_timeout || '—'}</td>
-                  <td className="px-3 py-2">{p.idle_timeout || '—'}</td>
-                  <td className="px-3 py-2 text-muted-foreground">{p.address_pool || '—'}</td>
-                  <td className="px-3 py-2 text-right">{canManage && <button type="button" onClick={() => setEditing({ ...p })} className="btn btn-outline btn-sm" aria-label={`Edit profile ${p.name}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}</td>
+                  <td data-label="Profile" className="px-3 py-2 font-mono font-semibold">{p.name}</td>
+                  <td data-label="Rate limit" className="px-3 py-2 font-mono">{p.rate_limit || '—'}</td>
+                  <td data-label="Download Mbps" className="px-3 py-2 tabular-nums">{p.download_mbps || '—'}</td>
+                  <td data-label="Session timeout" className="px-3 py-2">{p.session_timeout || '—'}</td>
+                  <td data-label="Idle timeout" className="px-3 py-2">{p.idle_timeout || '—'}</td>
+                  <td data-label="Address pool" className="px-3 py-2 text-muted-foreground">{p.address_pool || '—'}</td>
+                  <td data-label="Actions" className="px-3 py-2 text-right">{canManage && <button type="button" onClick={() => setEditing({ ...p })} className="btn btn-outline btn-sm" aria-label={`Edit profile ${p.name}`} title="Edit"><Pencil className="w-3.5 h-3.5" /></button>}</td>
                 </tr>
               ))}
               {!loading && !profiles.length && <tr><td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">{data?.profiles_error ? `Could not read profiles: ${data.profiles_error}` : 'No hotspot profiles readable.'}</td></tr>}

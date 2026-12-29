@@ -6,6 +6,8 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Search, Plus, Pencil, Trash2, X, Calendar, Clock, Wrench, AlertTriangle, CheckCircle, Package, Truck, ArrowRight, ClipboardList } from 'lucide-react';
 import { ErrorState } from '@/components/ui/state-panels';
+import { SavedViewsBar } from '@/components/ui/saved-views-bar';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 const ORDER_TYPES = ['INSTALLATION', 'REPAIR', 'RELOCATION', 'UPGRADE', 'DISCONNECTION', 'EQUIPMENT_SWAP'];
 const ORDER_STATUSES = ['PENDING', 'SCHEDULED', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'ON_HOLD'];
@@ -167,6 +169,7 @@ export default function InstallationOrdersPage() {
           <p className="page-subtitle">Schedule, dispatch, and track field work — {total} total</p>
         </div>
         <div className="page-actions">
+          <AutomationShortcut compact category="support" label="Automation" />
           <button onClick={load} className="btn btn-outline">Refresh</button>
           <button onClick={openCreate} className="btn btn-primary"><Plus className="w-4 h-4"/>Create Order</button>
         </div>
@@ -205,6 +208,12 @@ export default function InstallationOrdersPage() {
           <button type="button" className={`btn btn-sm ${viewMode==='day'?'btn-primary':'btn-outline'}`} onClick={()=>setViewMode('day')}>Day view</button>
         </div>
       </div>
+
+      <SavedViewsBar
+        scope="installation-orders"
+        currentFilters={{ q, status, type, from, to }}
+        onApply={(f) => { setQ(String(f.q ?? '')); setStatus(String(f.status ?? '')); setType(String(f.type ?? '')); setFrom(String(f.from ?? '')); setTo(String(f.to ?? '')); }}
+      />
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">

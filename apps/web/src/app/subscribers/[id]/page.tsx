@@ -9,6 +9,7 @@ import { displayDate, displayDateTime } from '@/lib/timezone';
 import { ArrowLeft, RefreshCw, User, Activity, Package, MessageSquare, History, Wifi, ShieldCheck, CreditCard } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/state-panels';
 
 function badge(status: string) {
   const s = String(status || '').toUpperCase();
@@ -216,7 +217,7 @@ export default function Subscriber360Page() {
   };
 
   if (loading) return <div className="card p-6"><div className="flex items-center gap-2.5 text-xs text-muted-foreground" role="status"><span className="w-4 h-4 rounded-full border-2 border-primary/25 border-t-primary animate-spin" />Loading subscriber profile…</div></div>;
-  if (err) return <div className="space-y-3"><div className="alert alert-danger">{err}</div><Link href="/subscribers" className="btn btn-outline btn-sm"><ArrowLeft className="w-3.5 h-3.5"/>Back to subscribers</Link></div>;
+  if (err) return <div className="space-y-3"><ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" /><Link href="/subscribers" className="btn btn-outline btn-sm"><ArrowLeft className="w-3.5 h-3.5"/>Back to subscribers</Link></div>;
   if (!d) return <div className="empty-state">Subscriber not found.</div>;
 
   const liveSession = diag?.session || null;
@@ -328,8 +329,8 @@ export default function Subscriber360Page() {
           </div>
         </div>
       )}
-      {actionErr && <div className="alert alert-danger text-xs">{actionErr}</div>}
-      {rechargeMsg && <div className="alert alert-success text-xs">{rechargeMsg}</div>}
+      {actionErr && <div className="alert alert-danger text-xs" role="alert">{actionErr}</div>}
+      {rechargeMsg && <div className="alert alert-success text-xs" role="status">{rechargeMsg}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><User className="w-4 h-4 text-primary"/>Profile</h2>
@@ -483,7 +484,7 @@ export default function Subscriber360Page() {
         emptyText="No bandwidth samples found for the last 24 hours."
       />
 
-      {d.deleted_at && <div className="alert alert-danger text-xs">This subscriber is in Trash{ d.deleted_by ? ` (by ${d.deleted_by})` : '' }. Restore it from the subscribers list to use it again.</div>}
+      {d.deleted_at && <div className="alert alert-danger text-xs" role="alert">This subscriber is in Trash{ d.deleted_by ? ` (by ${d.deleted_by})` : '' }. Restore it from the subscribers list to use it again.</div>}
       {String(d.status || '').toUpperCase() === 'LEFT' && <div className="alert alert-warning text-xs">This subscriber is marked LEFT (left the service) — excluded from invoicing and enforcement until undo-left.</div>}
 
       <div className="card p-3">

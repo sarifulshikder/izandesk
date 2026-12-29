@@ -407,8 +407,8 @@ export default function ExpiredNoticePage() {
               </div>
             )}
 
-            {err && <div className="alert alert-danger text-[12px]">{err}</div>}
-            {msg && <div className="alert alert-primary text-[12px]">{msg}</div>}
+            {err && <div className="alert alert-danger text-[12px]" role="alert">{err}</div>}
+            {msg && <div className="alert alert-primary text-[12px]" role="status">{msg}</div>}
 
             {checkoutRef && (
               <div className="rounded-2xl border border-border bg-muted/20 p-4 space-y-2 text-[12px]" data-testid="captive-payment-status">

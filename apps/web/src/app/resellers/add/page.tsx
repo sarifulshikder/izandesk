@@ -61,8 +61,8 @@ export default function AddResellerPage() {
         </div>
       </div>
 
-      {err && <div className="alert alert-danger">{err}</div>}
-      {msg && <div className="alert alert-success">{msg}</div>}
+      {err && <div className="alert alert-danger" role="alert">{err}</div>}
+      {msg && <div className="alert alert-success" role="status">{msg}</div>}
 
       <div className="card overflow-hidden">
         <div className="px-3 py-2 border-b border-border bg-card-cap/60 flex items-center gap-2">

@@ -293,12 +293,12 @@ export default function BwPage() {
             <div className="card overflow-hidden">
               <div className="card-header"><div className="card-title"><Building2 className="w-4 h-4 text-primary" />Top BW clients</div></div>
               <div className="table-wrap overflow-auto max-h-[340px]">
-                <table className="table table-hover text-sm w-full min-w-[520px]">
+                <table className="table table-hover text-sm w-full min-w-[520px] mobile-card-table">
                   <thead><tr><th>Client</th><th>Lines</th><th>Monthly</th><th>Due</th></tr></thead>
                   <tbody>{clients.slice(0, 8).map((c: any) => (
                     <tr key={c.id} className="cursor-pointer" onClick={() => { setTab('clients'); openClient(c.id); }}>
-                      <td><div className="font-medium">{c.company_name}</div><div className="text-[11px] text-muted-foreground font-mono">{c.client_code}</div></td>
-                      <td>{c.line_count}</td><td className="font-semibold">{money(c.monthly_value)}</td><td className={Number(c.open_due || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(c.open_due)}</td>
+                      <td data-label="Client"><div className="font-medium">{c.company_name}</div><div className="text-[11px] text-muted-foreground font-mono">{c.client_code}</div></td>
+                      <td data-label="Lines">{c.line_count}</td><td data-label="Monthly" className="font-semibold">{money(c.monthly_value)}</td><td data-label="Due" className={Number(c.open_due || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(c.open_due)}</td>
                     </tr>
                   ))}{!clients.length && <tr><td colSpan={4} className="text-center text-muted-foreground py-8">No BW clients yet.</td></tr>}</tbody>
                 </table>
@@ -308,11 +308,11 @@ export default function BwPage() {
             <div className="card overflow-hidden">
               <div className="card-header"><div className="card-title"><Globe2 className="w-4 h-4 text-primary" />Upstream bills</div><div className="text-xs text-muted-foreground">Outstanding {money(upSummary?.outstanding)}</div></div>
               <div className="table-wrap overflow-auto max-h-[340px]">
-                <table className="table table-hover text-sm w-full min-w-[520px]">
+                <table className="table table-hover text-sm w-full min-w-[520px] mobile-card-table">
                   <thead><tr><th>Bill</th><th>Provider</th><th>Period</th><th>Amount</th><th>Status</th></tr></thead>
                   <tbody>{bills.slice(0, 8).map((b: any) => (
                     <tr key={b.id}>
-                      <td className="font-mono text-xs">{b.bill_no}</td><td>{b.provider_name}</td><td>{dt(b.period_start)}</td><td>{money(b.amount)}</td><td><Status value={b.status} /></td>
+                      <td data-label="Bill" className="font-mono text-xs">{b.bill_no}</td><td data-label="Provider">{b.provider_name}</td><td data-label="Period">{dt(b.period_start)}</td><td data-label="Amount">{money(b.amount)}</td><td data-label="Status"><Status value={b.status} /></td>
                     </tr>
                   ))}{!bills.length && <tr><td colSpan={5} className="text-center text-muted-foreground py-8">No upstream bills yet.</td></tr>}</tbody>
                 </table>
@@ -349,16 +349,16 @@ export default function BwPage() {
 
           <div className="card overflow-hidden">
             <div className="table-wrap overflow-auto">
-              <table className="table table-hover text-sm w-full min-w-[820px]">
+              <table className="table table-hover text-sm w-full min-w-[820px] mobile-card-table">
                 <thead><tr><th>Client</th><th>Contact</th><th>Lines</th><th>Monthly value</th><th>Open due</th><th>Status</th><th></th></tr></thead>
                 <tbody>{clients.map((c: any) => (
                   <tr key={c.id}>
-                    <td><div className="font-semibold">{c.company_name}</div><div className="text-[11px] text-muted-foreground font-mono">{c.client_code}</div></td>
-                    <td><div>{c.contact_name || '-'}</div><div className="text-[11px] text-muted-foreground">{c.phone || c.email || ''}</div></td>
-                    <td>{c.line_count}</td><td className="font-semibold">{money(c.monthly_value)}</td>
-                    <td className={Number(c.open_due || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(c.open_due)}</td>
-                    <td><Status value={c.status} /></td>
-                    <td className="whitespace-nowrap">
+                    <td data-label="Client"><div className="font-semibold">{c.company_name}</div><div className="text-[11px] text-muted-foreground font-mono">{c.client_code}</div></td>
+                    <td data-label="Contact"><div>{c.contact_name || '-'}</div><div className="text-[11px] text-muted-foreground">{c.phone || c.email || ''}</div></td>
+                    <td data-label="Lines">{c.line_count}</td><td data-label="Monthly value" className="font-semibold">{money(c.monthly_value)}</td>
+                    <td data-label="Open due" className={Number(c.open_due || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(c.open_due)}</td>
+                    <td data-label="Status"><Status value={c.status} /></td>
+                    <td data-label="Actions" className="whitespace-nowrap">
                       <button onClick={() => openClient(c.id)} className="btn btn-outline btn-sm">{busy === 'client-' + c.id ? '…' : 'Open'}</button>
                       {canWrite && <button onClick={() => deleteClient(c.id)} className="btn btn-ghost btn-sm ml-1 text-danger"><Trash2 className="w-3.5 h-3.5" /></button>}
                     </td>
@@ -382,15 +382,15 @@ export default function BwPage() {
                 <div className="xl:col-span-2 space-y-3">
                   <div className="font-semibold text-sm flex items-center gap-2"><Gauge className="w-4 h-4 text-primary" />Bandwidth lines</div>
                   <div className="table-wrap overflow-auto">
-                    <table className="table text-xs w-full min-w-[600px]">
+                    <table className="table text-xs w-full min-w-[600px] mobile-card-table">
                       <thead><tr><th>Source</th><th>Mbps</th><th>Rate</th><th>Discount</th><th>Monthly</th><th>Validity</th><th></th></tr></thead>
                       <tbody>{(detail.items || []).map((i: any) => (
                         <tr key={i.id}>
-                          <td><div className="font-medium">{i.source_name || i.label || 'BW'}</div><div className="text-muted-foreground">{i.label || i.source_kind || ''}</div></td>
-                          <td>{Number(i.mbps)}</td><td>{money(i.price_per_mbps)}</td><td>{money(i.discount)}</td>
-                          <td className="font-semibold">{money(Number(i.mbps) * Number(i.price_per_mbps) - Number(i.discount || 0))}</td>
-                          <td>{dt(i.effective_from)} → {i.effective_to ? dt(i.effective_to) : 'open'}</td>
-                          <td>{canWrite && <button onClick={() => deleteItem(i.id)} className="text-danger"><Trash2 className="w-3.5 h-3.5" /></button>}</td>
+                          <td data-label="Source"><div className="font-medium">{i.source_name || i.label || 'BW'}</div><div className="text-muted-foreground">{i.label || i.source_kind || ''}</div></td>
+                          <td data-label="Mbps">{Number(i.mbps)}</td><td data-label="Rate">{money(i.price_per_mbps)}</td><td data-label="Discount">{money(i.discount)}</td>
+                          <td data-label="Monthly" className="font-semibold">{money(Number(i.mbps) * Number(i.price_per_mbps) - Number(i.discount || 0))}</td>
+                          <td data-label="Validity">{dt(i.effective_from)} → {i.effective_to ? dt(i.effective_to) : 'open'}</td>
+                          <td data-label="Delete">{canWrite && <button onClick={() => deleteItem(i.id)} className="text-danger"><Trash2 className="w-3.5 h-3.5" /></button>}</td>
                         </tr>
                       ))}{!(detail.items || []).length && <tr><td colSpan={7} className="text-center text-muted-foreground py-6">No bandwidth lines. Add one below.</td></tr>}</tbody>
                     </table>
@@ -408,14 +408,14 @@ export default function BwPage() {
 
                   <div className="font-semibold text-sm flex items-center gap-2 pt-2"><Receipt className="w-4 h-4 text-primary" />Invoices</div>
                   <div className="table-wrap overflow-auto">
-                    <table className="table text-xs w-full min-w-[620px]">
+                    <table className="table text-xs w-full min-w-[620px] mobile-card-table">
                       <thead><tr><th>Invoice</th><th>Period</th><th>Total</th><th>Paid</th><th>Due</th><th>Status</th><th></th></tr></thead>
                       <tbody>{(detail.invoices || []).map((i: any) => (
                         <tr key={i.id}>
-                          <td className="font-mono">{i.invoice_no}</td><td>{dt(i.period_start)} → {dt(i.period_end)}</td>
-                          <td>{money(i.total)}</td><td className="text-success">{money(i.paid_amount)}</td><td className={Number(i.due_amount || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(i.due_amount)}</td>
-                          <td><Status value={i.status} /></td>
-                          <td className="whitespace-nowrap">
+                          <td data-label="Invoice" className="font-mono">{i.invoice_no}</td><td data-label="Period">{dt(i.period_start)} → {dt(i.period_end)}</td>
+                          <td data-label="Total">{money(i.total)}</td><td data-label="Paid" className="text-success">{money(i.paid_amount)}</td><td data-label="Due" className={Number(i.due_amount || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(i.due_amount)}</td>
+                          <td data-label="Status"><Status value={i.status} /></td>
+                          <td data-label="Actions" className="whitespace-nowrap">
                             {canWrite && ['UNPAID', 'PARTIAL', 'OVERDUE'].includes(String(i.status)) && (
                               <button onClick={() => { setPayForm(f => ({ ...f, amount: String(i.due_amount || '') })); }} className="btn btn-outline btn-sm">Pay</button>
                             )}
@@ -451,10 +451,10 @@ export default function BwPage() {
                 <div className="space-y-3">
                   <div className="font-semibold text-sm flex items-center gap-2"><Wallet className="w-4 h-4 text-primary" />Recent payments</div>
                   <div className="table-wrap overflow-auto max-h-[320px]">
-                    <table className="table text-xs w-full min-w-[280px]">
+                    <table className="table text-xs w-full min-w-[280px] mobile-card-table">
                       <thead><tr><th>Date</th><th>Method</th><th>Amount</th></tr></thead>
                       <tbody>{(detail.payments || []).map((p: any) => (
-                        <tr key={p.id}><td>{dt(p.paid_at)}</td><td>{p.method}{p.reference ? <div className="text-muted-foreground font-mono">{p.reference}</div> : null}</td><td className="font-semibold text-success">{money(p.amount)}</td></tr>
+                        <tr key={p.id}><td data-label="Date">{dt(p.paid_at)}</td><td data-label="Method">{p.method}{p.reference ? <div className="text-muted-foreground font-mono">{p.reference}</div> : null}</td><td data-label="Amount" className="font-semibold text-success">{money(p.amount)}</td></tr>
                       ))}{!(detail.payments || []).length && <tr><td colSpan={3} className="text-center text-muted-foreground py-6">No payments.</td></tr>}</tbody>
                     </table>
                   </div>
@@ -475,15 +475,15 @@ export default function BwPage() {
           </div>
           <div className="card overflow-hidden">
             <div className="table-wrap overflow-auto">
-              <table className="table table-hover text-sm w-full min-w-[900px]">
+              <table className="table table-hover text-sm w-full min-w-[900px] mobile-card-table">
                 <thead><tr><th>Invoice</th><th>Client</th><th>Period</th><th>Subtotal</th><th>Tax</th><th>Total</th><th>Due</th><th>Status</th><th></th></tr></thead>
                 <tbody>{filteredInvoices.map((i: any) => (
                   <tr key={i.id}>
-                    <td className="font-mono text-xs">{i.invoice_no}</td><td><div className="font-medium">{i.company_name}</div><div className="text-[11px] text-muted-foreground font-mono">{i.client_code}</div></td>
-                    <td>{dt(i.period_start)} → {dt(i.period_end)}</td><td>{money(i.subtotal)}</td><td>{money(i.tax)}</td><td className="font-semibold">{money(i.total)}</td>
-                    <td className={Number(i.due_amount || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(i.due_amount)}</td>
-                    <td><Status value={i.status} /></td>
-                    <td><button onClick={() => { setTab('clients'); openClient(i.bw_client_id); }} className="btn btn-outline btn-sm">Open client</button></td>
+                    <td data-label="Invoice" className="font-mono text-xs">{i.invoice_no}</td><td data-label="Client"><div className="font-medium">{i.company_name}</div><div className="text-[11px] text-muted-foreground font-mono">{i.client_code}</div></td>
+                    <td data-label="Period">{dt(i.period_start)} → {dt(i.period_end)}</td><td data-label="Subtotal">{money(i.subtotal)}</td><td data-label="Tax">{money(i.tax)}</td><td data-label="Total" className="font-semibold">{money(i.total)}</td>
+                    <td data-label="Due" className={Number(i.due_amount || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(i.due_amount)}</td>
+                    <td data-label="Status"><Status value={i.status} /></td>
+                    <td data-label="Actions"><button onClick={() => { setTab('clients'); openClient(i.bw_client_id); }} className="btn btn-outline btn-sm">Open client</button></td>
                   </tr>
                 ))}{!filteredInvoices.length && <tr><td colSpan={9} className="text-center text-muted-foreground py-10">No BW invoices.</td></tr>}</tbody>
               </table>
@@ -517,10 +517,10 @@ export default function BwPage() {
           <div className="card overflow-hidden">
             <div className="card-header"><div className="card-title"><Globe2 className="w-4 h-4 text-primary" />Providers</div></div>
             <div className="table-wrap overflow-auto">
-              <table className="table text-sm w-full min-w-[640px]">
+              <table className="table text-sm w-full min-w-[640px] mobile-card-table">
                 <thead><tr><th>Provider</th><th>Kind</th><th>Contact</th><th>Open due</th><th>Bills</th><th>Status</th></tr></thead>
                 <tbody>{providers.map((p: any) => (
-                  <tr key={p.id}><td className="font-medium">{p.name}</td><td>{p.kind}</td><td>{p.contact_name || p.phone || '-'}</td><td className={Number(p.open_due || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(p.open_due)}</td><td>{p.bill_count}</td><td><Status value={p.status} /></td></tr>
+                  <tr key={p.id}><td data-label="Provider" className="font-medium">{p.name}</td><td data-label="Kind">{p.kind}</td><td data-label="Contact">{p.contact_name || p.phone || '-'}</td><td data-label="Open due" className={Number(p.open_due || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(p.open_due)}</td><td data-label="Bills">{p.bill_count}</td><td data-label="Status"><Status value={p.status} /></td></tr>
                 ))}{!providers.length && <tr><td colSpan={6} className="text-center text-muted-foreground py-8">No upstream providers.</td></tr>}</tbody>
               </table>
             </div>
@@ -544,14 +544,14 @@ export default function BwPage() {
           <div className="card overflow-hidden">
             <div className="card-header"><div className="card-title"><Receipt className="w-4 h-4 text-primary" />Upstream bills</div></div>
             <div className="table-wrap overflow-auto">
-              <table className="table table-hover text-sm w-full min-w-[900px]">
+              <table className="table table-hover text-sm w-full min-w-[900px] mobile-card-table">
                 <thead><tr><th>Bill</th><th>Provider</th><th>Period</th><th>Mbps</th><th>Amount</th><th>Paid</th><th>Due</th><th>Status</th><th>Payment</th></tr></thead>
                 <tbody>{bills.map((b: any) => (
                   <tr key={b.id}>
-                    <td className="font-mono text-xs">{b.bill_no}</td><td>{b.provider_name}</td><td>{dt(b.period_start)} → {dt(b.period_end)}</td>
-                    <td>{Number(b.mbps)}</td><td>{money(b.amount)}</td><td className="text-success">{money(b.paid_amount)}</td><td className={Number(b.due_amount || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(b.due_amount)}</td>
-                    <td><Status value={b.status} /></td>
-                    <td>
+                    <td data-label="Bill" className="font-mono text-xs">{b.bill_no}</td><td data-label="Provider">{b.provider_name}</td><td data-label="Period">{dt(b.period_start)} → {dt(b.period_end)}</td>
+                    <td data-label="Mbps">{Number(b.mbps)}</td><td data-label="Amount">{money(b.amount)}</td><td data-label="Paid" className="text-success">{money(b.paid_amount)}</td><td data-label="Due" className={Number(b.due_amount || 0) > 0 ? 'text-warning font-semibold' : ''}>{money(b.due_amount)}</td>
+                    <td data-label="Status"><Status value={b.status} /></td>
+                    <td data-label="Payment">
                       {canWrite && Number(b.due_amount || 0) > 0 && (
                         <div className="flex items-center gap-1">
                           <input type="number" className="form-control !h-8 !w-[100px]" placeholder={String(b.due_amount)} value={upPayForm.billId === b.id ? upPayForm.amount : ''} onChange={e => setUpPayForm({ billId: b.id, amount: e.target.value, method: upPayForm.method, reference: upPayForm.billId === b.id ? upPayForm.reference : '' })} />
@@ -584,12 +584,12 @@ export default function BwPage() {
           )}
           <div className="card overflow-hidden">
             <div className="table-wrap overflow-auto">
-              <table className="table text-sm w-full min-w-[620px]">
+              <table className="table text-sm w-full min-w-[620px] mobile-card-table">
                 <thead><tr><th>Source</th><th>Kind</th><th>Default rate</th><th>Status</th><th></th></tr></thead>
                 <tbody>{sources.map((s: any) => (
                   <tr key={s.id}>
-                    <td className="font-medium">{s.name}</td><td>{s.kind}</td>
-                    <td>
+                    <td data-label="Source" className="font-medium">{s.name}</td><td data-label="Kind">{s.kind}</td>
+                    <td data-label="Default rate">
                       {canWrite ? (
                         <div className="flex items-center gap-1">
                           <input type="number" className="form-control !h-8 !w-[120px]" value={sourceEdit[s.id] ?? String(s.price_per_mbps ?? '')} onChange={e => setSourceEdit(prev => ({ ...prev, [s.id]: e.target.value }))} />
@@ -597,8 +597,8 @@ export default function BwPage() {
                         </div>
                       ) : money(s.price_per_mbps)}
                     </td>
-                    <td><Status value={s.is_active ? 'ACTIVE' : 'INACTIVE'} /></td>
-                    <td>{canWrite && <button onClick={() => run('source-toggle-' + s.id, async () => { if (!token) return; await apiFetch<any>(`/api/bw/sources/${s.id}`, { method: 'PUT', body: JSON.stringify({ is_active: !s.is_active }) }, token); await load(); })} className="btn btn-ghost btn-sm">{s.is_active ? 'Disable' : 'Enable'}</button>}</td>
+                    <td data-label="Status"><Status value={s.is_active ? 'ACTIVE' : 'INACTIVE'} /></td>
+                    <td data-label="Actions">{canWrite && <button onClick={() => run('source-toggle-' + s.id, async () => { if (!token) return; await apiFetch<any>(`/api/bw/sources/${s.id}`, { method: 'PUT', body: JSON.stringify({ is_active: !s.is_active }) }, token); await load(); })} className="btn btn-ghost btn-sm">{s.is_active ? 'Disable' : 'Enable'}</button>}</td>
                   </tr>
                 ))}</tbody>
               </table>

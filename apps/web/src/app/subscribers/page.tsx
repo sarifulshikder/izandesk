@@ -13,6 +13,7 @@ import { PromptDialog } from '@/components/ui/prompt-dialog';
 import { SlideOver } from '@/components/ui/slide-over';
 import { SavedViewsBar } from '@/components/ui/saved-views-bar';
 import { LiveIndicator } from '@/components/ui/live-indicator';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 import { useToast } from '@/components/ui/toast';
 import { useLiveRefresh } from '@/lib/use-live-refresh';
 import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, MessageCircle, Smartphone, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX, Inbox, BookOpen, RotateCcw, LogOut, ChevronLeft, ChevronRight, Copy, Eye, ArrowUpDown } from 'lucide-react';
@@ -837,6 +838,7 @@ export default function SubscribersPage() {
         </div>
         <div className="page-actions">
           <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={() => setPolling((p) => !p)} onRefresh={() => { void load(); void loadSummary(); }} />
+          <AutomationShortcut compact category="subscribers" label="Automation" />
           <button onClick={() => void load()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>{loading ? 'Refreshing…' : 'Refresh'}</button>
           <button onClick={exportCsv} className="btn btn-outline"><Download className="w-4 h-4"/>Export CSV</button>
           <button onClick={()=>{ setShowImport(true); setImportMode('file'); resetMtImport(); }} className="btn btn-outline btn-icon" title="Import subscribers" aria-label="Import subscribers"><UploadIcon className="w-4 h-4"/></button>
@@ -1204,7 +1206,7 @@ export default function SubscribersPage() {
                 </div>
               </div>
 
-              {detail.deleted_at && <div className="alert alert-danger text-xs !mb-0">This subscriber is in Trash (deleted {detail.deleted_at ? new Date(detail.deleted_at).toLocaleString() : ''}{detail.deleted_by ? ` by ${detail.deleted_by}` : ''}). Restore it to use it again.</div>}
+              {detail.deleted_at && <div className="alert alert-danger text-xs !mb-0" role="alert">This subscriber is in Trash (deleted {detail.deleted_at ? new Date(detail.deleted_at).toLocaleString() : ''}{detail.deleted_by ? ` by ${detail.deleted_by}` : ''}). Restore it to use it again.</div>}
 
               {/* Detail Tabs */}
               <div className="border-b border-border">
@@ -1528,7 +1530,7 @@ export default function SubscribersPage() {
                     <div className="p-3 rounded-xl border border-border bg-muted/20">
                       <div className="text-xs font-semibold mb-2">Preview (first 100 rows)</div>
                       <div className="table-wrap max-h-80 overflow-auto">
-                        <table className="table table-hover text-xs">
+                        <table className="table table-hover text-xs mobile-card-table">
                           <thead className="bg-muted/40 text-muted-foreground">
                             <tr>
                               <th className="text-left px-2 py-1">Row</th>
@@ -1544,14 +1546,14 @@ export default function SubscribersPage() {
                           <tbody>
                             {importPreview.preview.map((p: any) => (
                               <tr key={p.row} className="border-t border-border/50">
-                                <td className="px-2 py-1">{p.row}</td>
-                                <td className="px-2 py-1">{p.valid ? <CheckCircle className="w-4 h-4 text-success"/> : <AlertCircle className="w-4 h-4 text-danger"/>}</td>
-                                <td className="px-2 py-1">{p.data?.full_name || '-'}</td>
-                                <td className="px-2 py-1">{p.data?.username || '-'}</td>
-                                <td className="px-2 py-1">{p.data?.package_name || '-'}</td>
-                                <td className="px-2 py-1">{p.data?.area_id || '-'}</td>
-                                <td className="px-2 py-1">{p.data?.provisioning_mode || '-'}</td>
-                                <td className="px-2 py-1 text-danger truncate max-w-xs">{p.errors?.join('; ') || '-'}</td>
+                                <td data-label="Row" className="px-2 py-1">{p.row}</td>
+                                <td data-label="Status" className="px-2 py-1">{p.valid ? <CheckCircle className="w-4 h-4 text-success"/> : <AlertCircle className="w-4 h-4 text-danger"/>}</td>
+                                <td data-label="Name" className="px-2 py-1">{p.data?.full_name || '-'}</td>
+                                <td data-label="Username" className="px-2 py-1">{p.data?.username || '-'}</td>
+                                <td data-label="Package" className="px-2 py-1">{p.data?.package_name || '-'}</td>
+                                <td data-label="Area" className="px-2 py-1">{p.data?.area_id || '-'}</td>
+                                <td data-label="Provisioning" className="px-2 py-1">{p.data?.provisioning_mode || '-'}</td>
+                                <td data-label="Errors" className="px-2 py-1 text-danger truncate max-w-xs">{p.errors?.join('; ') || '-'}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1595,7 +1597,7 @@ export default function SubscribersPage() {
                       <span className="text-muted-foreground">{Object.values(mtImportSelected).filter(Boolean).length} selected / {mtImportItems.length} fetched</span>
                     </div>
                     <div className="max-h-[360px] overflow-auto">
-                      <table className="table table-hover text-xs">
+                      <table className="table table-hover text-xs mobile-card-table">
                         <thead className="sticky top-0 bg-card text-muted-foreground uppercase border-b border-border"><tr>
                           <th className="text-left py-2 px-3 w-10"></th>
                           <th className="text-left py-2 px-3">Username</th>
@@ -1606,15 +1608,15 @@ export default function SubscribersPage() {
                         <tbody>
                           {mtImportItems.map((it:any)=> (
                             <tr key={it.name} className="border-b border-border/50 hover:bg-muted/20">
-                              <td className="py-2 px-3"><input type="checkbox" checked={!!mtImportSelected[it.name]} onChange={()=>setMtImportSelected(s=>({...s,[it.name]:!s[it.name]}))} /></td>
-                              <td className="py-2 px-3"><div className="font-mono font-medium text-foreground">{it.name}</div>{it.comment ? <div className="text-muted-foreground truncate max-w-[220px]">{it.comment}</div> : null}</td>
-                              <td className="py-2 px-3">{it.profile || '-'} {it.service ? <span className="text-muted-foreground">({it.service})</span> : null}</td>
-                              <td className="py-2 px-3 text-muted-foreground">
+                              <td data-label="Select" className="py-2 px-3"><input type="checkbox" checked={!!mtImportSelected[it.name]} onChange={()=>setMtImportSelected(s=>({...s,[it.name]:!s[it.name]}))} /></td>
+                              <td data-label="Username" className="py-2 px-3"><div className="font-mono font-medium text-foreground">{it.name}</div>{it.comment ? <div className="text-muted-foreground truncate max-w-[220px]">{it.comment}</div> : null}</td>
+                              <td data-label="Profile / Service" className="py-2 px-3">{it.profile || '-'} {it.service ? <span className="text-muted-foreground">({it.service})</span> : null}</td>
+                              <td data-label="Details" className="py-2 px-3 text-muted-foreground">
                                 {it.remote_address ? <div>remote: {it.remote_address}</div> : null}
                                 {it.caller_id || it.mac_address ? <div>mac/caller: {it.caller_id || it.mac_address}</div> : null}
                                 {it.limit_uptime || it.limit_bytes_total ? <div>limits: {it.limit_uptime||''} {it.limit_bytes_total||''}</div> : null}
                               </td>
-                              <td className="py-2 px-3"><div className="flex flex-wrap gap-1">
+                              <td data-label="State" className="py-2 px-3"><div className="flex flex-wrap gap-1">
                                 {it.disabled ? <span className="badge badge-warning">disabled</span> : <span className="badge badge-success">enabled</span>}
                                 {it.exists ? <span className="badge badge-info">exists</span> : <span className="badge badge-secondary">new</span>}
                               </div></td>
@@ -1678,7 +1680,7 @@ export default function SubscribersPage() {
             </div>
 
             <div className="p-5 space-y-4">
-              {renewErr && <div className="alert alert-danger">{renewErr}</div>}
+              {renewErr && <div className="alert alert-danger" role="alert">{renewErr}</div>}
 
               <div className="grid grid-cols-2 gap-2 text-xs p-3 rounded-xl bg-muted/30 border border-border">
                 <Info label="Name" value={renewTarget.full_name} />

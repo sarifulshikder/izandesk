@@ -97,15 +97,13 @@ export default function HotspotPortal() {
         <div className="card p-4 space-y-2">
           <h2 className="font-bold flex items-center gap-2"><Globe2 className="w-4 h-4 text-primary" /> Portal endpoints</h2>
           {infoErr && <div className="alert alert-danger text-xs" role="alert">{infoErr}</div>}
-          <table className="table text-[11px]">
-            <tbody>
-              <tr className="border-b border-border/50"><td className="px-3 py-2 text-muted-foreground">Sign-in page</td><td className="px-3 py-2 font-mono break-all">{loading && !info ? '…' : portal.captive_login || '—'}</td></tr>
-              <tr className="border-b border-border/50"><td className="px-3 py-2 text-muted-foreground">Gateway callback</td><td className="px-3 py-2 font-mono break-all">{loading && !info ? '…' : portal.callback || '—'}</td></tr>
-              <tr className="border-b border-border/50"><td className="px-3 py-2 text-muted-foreground">Walled-garden portal</td><td className="px-3 py-2 font-mono break-all">{loading && !info ? '…' : portal.login_url || '—'}</td></tr>
-              <tr className="border-b border-border/50"><td className="px-3 py-2 text-muted-foreground">Package profile</td><td className="px-3 py-2 font-mono">{loading && !info ? '…' : portal.package_profile || '—'}</td></tr>
-              <tr><td className="px-3 py-2 text-muted-foreground">Template fetch base</td><td className="px-3 py-2 font-mono break-all">{info?.gateway?.fetch_base || '—'} <span className="text-muted-foreground">(via WireGuard hub → izandesk-web)</span></td></tr>
-            </tbody>
-          </table>
+          <div className="text-[11px]">
+            <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-1 sm:gap-3 px-3 py-2 border-b border-border/50"><span className="text-muted-foreground">Sign-in page</span><span className="font-mono break-all">{loading && !info ? '…' : portal.captive_login || '—'}</span></div>
+            <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-1 sm:gap-3 px-3 py-2 border-b border-border/50"><span className="text-muted-foreground">Gateway callback</span><span className="font-mono break-all">{loading && !info ? '…' : portal.callback || '—'}</span></div>
+            <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-1 sm:gap-3 px-3 py-2 border-b border-border/50"><span className="text-muted-foreground">Walled-garden portal</span><span className="font-mono break-all">{loading && !info ? '…' : portal.login_url || '—'}</span></div>
+            <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-1 sm:gap-3 px-3 py-2 border-b border-border/50"><span className="text-muted-foreground">Package profile</span><span className="font-mono">{loading && !info ? '…' : portal.package_profile || '—'}</span></div>
+            <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-1 sm:gap-3 px-3 py-2"><span className="text-muted-foreground">Template fetch base</span><span className="font-mono break-all">{info?.gateway?.fetch_base || '—'} <span className="text-muted-foreground">(via WireGuard hub → izandesk-web)</span></span></div>
+          </div>
           <a href="/hotspot-login" target="_blank" rel="noreferrer" className="btn btn-outline btn-sm mt-1"><ExternalLink className="w-3.5 h-3.5" /> Open sign-in page</a>
           {portal.packages_error && <div className="alert alert-warning text-xs" role="alert">{portal.packages_error}</div>}
           {(portal.packages || []).length > 0 && (

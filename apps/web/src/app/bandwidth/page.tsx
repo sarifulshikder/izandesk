@@ -6,6 +6,7 @@ import { apiFetch } from '@/lib/api';
 import { Plus, Pencil, Trash2, RefreshCw, Zap, Router, X, Download, Gauge } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 export default function BandwidthPage() {
   const { token } = useAuth();
@@ -98,6 +99,7 @@ export default function BandwidthPage() {
           <p className="page-subtitle">Internet speed packages customers can buy — set prices and speeds here, then send them to the routers (burst and queue settings are for engineers).</p>
         </div>
         <div className="page-actions">
+          <AutomationShortcut compact category="network" label="Automation" />
           <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
           <button onClick={()=>{ setShowImport(true); setImportItems([]); setImportSelected({}); setImportMsg(null); setError(null); }} className="btn btn-outline"><Download className="w-4 h-4"/>Import from Router</button>
           <button onClick={sync} disabled={syncing} className="btn btn-outline"><Router className="w-4 h-4"/>{syncing?'Sending...':'Send to routers'}</button>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 const GisMap = dynamic(() => import('./gis-map'), {
   ssr: false,
@@ -603,6 +604,7 @@ export default function GisPage() {
           </p>
         </div>
         <div className="page-actions">
+          <AutomationShortcut compact category="network" label="Automation" />
           <button onClick={() => void refreshAll()} className="btn btn-outline" disabled={loading}><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
           {canWrite && <button onClick={openNewBox} className="btn btn-primary"><Plus className="w-4 h-4" />Add distribution box</button>}
         </div>

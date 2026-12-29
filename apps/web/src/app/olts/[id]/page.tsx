@@ -15,6 +15,7 @@ import { SignalMeter, OpticalBadge, OnuStatusBadge } from '@/components/olt/frie
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LiveIndicator } from '@/components/ui/live-indicator';
 import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 function csvCell(v: any) {
   let s = String(v ?? '');
@@ -334,6 +335,7 @@ export default function OltDetailPage() {
         </div>
         <div className="page-actions flex-wrap">
           <LiveIndicator updatedAt={lastUpdatedAt} polling={polling} onToggle={()=>setPolling(p=>!p)} onRefresh={()=>void load()} />
+          <AutomationShortcut compact category="network" label="Automation" />
           <button onClick={() => void load()} disabled={loading} className="btn btn-outline btn-sm md:h-9"><RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh</button>
           <button onClick={openEditOlt} className="btn btn-outline btn-sm md:h-9"><Pencil className="w-3.5 h-3.5" />Edit</button>
           <button onClick={() => void testOlt()} disabled={!!busy} className="btn btn-outline btn-sm md:h-9"><Play className="w-3.5 h-3.5" />{busy === 'test' ? 'Testing…' : 'Test'}</button>

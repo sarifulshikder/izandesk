@@ -274,15 +274,15 @@ export default function SystemHealthPage() {
           <span className="badge badge-secondary font-mono">{(schedulers?.jobs||[]).length} jobs</span>
         </div>
         <div className="table-wrap">
-          <table className="table table-hover">
+          <table className="table table-hover mobile-card-table">
             <thead><tr><th>Job</th><th>Last Status</th><th>Last Run</th><th className="num">Duration</th><th className="num">24h Err</th></tr></thead>
             <tbody>{(schedulers?.metrics||[]).map((j:any)=>(
               <tr key={j.job_name}>
-                <td className="font-mono text-[11.5px]">{j.job_name}</td>
-                <td><span className={`badge ${j.last_status==='OK'?'badge-success':j.last_status==='ERROR'?'badge-danger':'badge-secondary'}`}>{j.last_status || '—'}</span></td>
-                <td className="font-mono text-[11px] text-muted-foreground">{j.last_run_at ? new Date(j.last_run_at).toLocaleString() : '—'}</td>
-                <td className="num font-mono text-[11px]">{j.avg_duration_ms_24h != null ? `${j.avg_duration_ms_24h}ms` : '—'}</td>
-                <td className="num font-mono text-[11px]">{Number(j.errors_24h ?? 0) > 0 ? <span className="text-danger font-bold">{j.errors_24h}</span> : (j.errors_24h ?? 0)}</td>
+                <td data-label="Job" className="font-mono text-[11.5px]">{j.job_name}</td>
+                <td data-label="Last Status"><span className={`badge ${j.last_status==='OK'?'badge-success':j.last_status==='ERROR'?'badge-danger':'badge-secondary'}`}>{j.last_status || '—'}</span></td>
+                <td data-label="Last Run" className="font-mono text-[11px] text-muted-foreground">{j.last_run_at ? new Date(j.last_run_at).toLocaleString() : '—'}</td>
+                <td data-label="Duration" className="num font-mono text-[11px]">{j.avg_duration_ms_24h != null ? `${j.avg_duration_ms_24h}ms` : '—'}</td>
+                <td data-label="24h Errors" className="num font-mono text-[11px]">{Number(j.errors_24h ?? 0) > 0 ? <span className="text-danger font-bold">{j.errors_24h}</span> : (j.errors_24h ?? 0)}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -300,17 +300,17 @@ export default function SystemHealthPage() {
             <div className="card-body text-xs text-muted-foreground">BullMQ queues are inactive (Redis disabled or LITE_MODE). Jobs run via DB-locked in-process schedulers.</div>
           ) : (
             <div className="table-wrap">
-              <table className="table table-hover">
+              <table className="table table-hover mobile-card-table">
                 <thead><tr><th>Queue</th><th className="num">Wait</th><th className="num">Active</th><th className="num">Done</th><th className="num">Failed</th><th></th></tr></thead>
                 <tbody>
                   {(queues.queues || []).map((q: any) => (
                     <tr key={q.name}>
-                      <td className="font-mono text-[11.5px]">{q.name}</td>
-                      <td className="num font-mono">{q.counts?.waiting ?? 0}</td>
-                      <td className="num font-mono">{q.counts?.active ?? 0}</td>
-                      <td className="num font-mono">{q.counts?.completed ?? 0}</td>
-                      <td className="num font-mono"><span className={Number(q.counts?.failed || 0) > 0 ? 'text-danger font-bold' : ''}>{q.counts?.failed ?? 0}</span></td>
-                      <td className="num">{Number(q.counts?.failed || 0) > 0 && <button onClick={() => retryQueue(q.name)} className="btn btn-outline btn-sm">Retry</button>}</td>
+                      <td data-label="Queue" className="font-mono text-[11.5px]">{q.name}</td>
+                      <td data-label="Waiting" className="num font-mono">{q.counts?.waiting ?? 0}</td>
+                      <td data-label="Active" className="num font-mono">{q.counts?.active ?? 0}</td>
+                      <td data-label="Done" className="num font-mono">{q.counts?.completed ?? 0}</td>
+                      <td data-label="Failed" className="num font-mono"><span className={Number(q.counts?.failed || 0) > 0 ? 'text-danger font-bold' : ''}>{q.counts?.failed ?? 0}</span></td>
+                      <td data-label="Actions" className="num">{Number(q.counts?.failed || 0) > 0 && <button onClick={() => retryQueue(q.name)} className="btn btn-outline btn-sm">Retry</button>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -389,15 +389,15 @@ export default function SystemHealthPage() {
             <span className="badge badge-secondary font-mono">{migrations.filter((m) => m.applied).length}/{migrations.length} applied</span>
           </div>
           <div className="table-wrap max-h-[240px]">
-            <table className="table table-hover">
+            <table className="table table-hover mobile-card-table">
               <thead><tr><th>Version</th><th>File</th><th>Status</th><th>Applied</th></tr></thead>
               <tbody>
                 {migrations.map((m: any) => (
                   <tr key={m.version}>
-                    <td className="font-mono text-[11.5px]">{m.version}</td>
-                    <td className="font-mono text-[11px] truncate max-w-[200px]">{m.file}</td>
-                    <td><span className={`badge ${m.applied ? 'badge-success' : 'badge-warning'}`}>{m.applied ? 'Applied' : 'Pending'}</span></td>
-                    <td className="font-mono text-[11px] text-muted-foreground">{m.applied_at ? new Date(m.applied_at).toLocaleString() : '—'}</td>
+                    <td data-label="Version" className="font-mono text-[11.5px]">{m.version}</td>
+                    <td data-label="File" className="font-mono text-[11px] truncate max-w-[200px]">{m.file}</td>
+                    <td data-label="Status"><span className={`badge ${m.applied ? 'badge-success' : 'badge-warning'}`}>{m.applied ? 'Applied' : 'Pending'}</span></td>
+                    <td data-label="Applied" className="font-mono text-[11px] text-muted-foreground">{m.applied_at ? new Date(m.applied_at).toLocaleString() : '—'}</td>
                   </tr>
                 ))}
               </tbody>

@@ -6,6 +6,7 @@ import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { AlertTriangle, ArrowRight, Database, FileSpreadsheet, Play, RefreshCw, RotateCcw, Upload, XCircle } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 type AnyObj = Record<string, any>;
 
@@ -127,6 +128,7 @@ export default function MigrationPage() {
           <p className="page-subtitle">Import subscribers from another ISP platform with a dry-run first. Previews are stored so you commit exactly what you reviewed, and created records can be rolled back.</p>
         </div>
         <div className="page-actions">
+          <AutomationShortcut compact category="subscribers" label="Automation" />
           <button onClick={loadBatches} className="btn btn-outline"><RefreshCw className="w-4 h-4" />Refresh batches</button>
         </div>
       </div>

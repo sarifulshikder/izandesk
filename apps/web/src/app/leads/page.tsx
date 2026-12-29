@@ -7,6 +7,8 @@ import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { Search, Plus, Pencil, Trash2, X, MessageSquare, MapPin, User, ChevronLeft, ChevronRight, CheckCircle2, ArrowRight, Filter, Filter as FunnelIcon, UserPlus } from 'lucide-react';
 import { ErrorState } from '@/components/ui/state-panels';
+import { SavedViewsBar } from '@/components/ui/saved-views-bar';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 // Same MapLibre picker the subscriber wizard uses (free hybrid basemap, no key).
 const LocationPicker = dynamic(() => import('@/app/subscribers/location-picker'), {
@@ -241,6 +243,7 @@ export default function LeadsPage() {
           <p className="page-subtitle">Track prospects from inquiry to subscriber — {total} total</p>
         </div>
         <div className="page-actions">
+          <AutomationShortcut compact category="crm" label="Automation" />
           <button onClick={load} className="btn btn-outline">Refresh</button>
           <button onClick={openCreate} className="btn btn-primary"><Plus className="w-4 h-4"/>Add Lead</button>
         </div>
@@ -279,6 +282,12 @@ export default function LeadsPage() {
           <button type="button" className={`btn btn-sm ${viewMode==='kanban' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewMode('kanban')}>Kanban</button>
         </div>
       </div>
+
+      <SavedViewsBar
+        scope="leads"
+        currentFilters={{ q, status, source }}
+        onApply={(f) => { setQ(String(f.q ?? '')); setStatus(String(f.status ?? '')); setSource(String(f.source ?? '')); }}
+      />
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">

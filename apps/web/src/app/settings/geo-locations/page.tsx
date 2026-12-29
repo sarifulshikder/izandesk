@@ -137,8 +137,8 @@ export default function GeoLocationsPage() {
           <button onClick={() => { loadDistricts(); loadUpazilas(); loadThanas(); loadWards(); loadVillages(); }} className="btn btn-outline btn-sm"><RefreshCw className="w-3.5 h-3.5" />Refresh</button>
         </div>
       </div>
-      {msg && <div className="alert alert-success text-sm">{msg}</div>}
-      {err && <div className="alert alert-danger text-sm">{err}</div>}
+      {msg && <div className="alert alert-success text-sm" role="status">{msg}</div>}
+      {err && <div className="alert alert-danger text-sm" role="alert">{err}</div>}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
         <GeoColumn title="District" level="districts" items={districts} selected={sel.district} onSelect={(id:string)=>setSel({ district:id, upazila:'', thana:'', ward:'' })} canAdd={true} canWrite={canWrite} busy={busy} nameValue={name.district} onNameChange={(v:string)=>setName(n=>({ ...n, district:v }))} onAdd={add} onRemove={remove} />
         <GeoColumn title="Upazila" level="upazilas" items={upazilas} selected={sel.upazila} onSelect={(id:string)=>setSel(s=>({ ...s, upazila:id, thana:'', ward:'' }))} canAdd={!!sel.district} canWrite={canWrite} busy={busy} nameValue={name.upazila} onNameChange={(v:string)=>setName(n=>({ ...n, upazila:v }))} onAdd={add} onRemove={remove} />

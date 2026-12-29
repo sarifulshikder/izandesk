@@ -579,7 +579,7 @@ export default function RoutersPage() {
               <button onClick={() => setImportRouter(null)} disabled={importing} className="p-2 rounded-lg hover:bg-muted" aria-label="Close"><X className="w-4 h-4" /></button>
             </div>
             <div className="p-5 space-y-3">
-              {importError && <div className="alert alert-danger text-xs">{importError}</div>}
+              {importError && <div className="alert alert-danger text-xs" role="alert">{importError}</div>}
               {importMsg && <div className="alert alert-success text-xs">{importMsg}</div>}
 
               <div className="flex flex-col md:flex-row gap-3 md:items-end">

@@ -8,6 +8,7 @@ import { apiFetch } from '@/lib/api';
 import { RefreshCw, Activity, Wifi, ArrowDown, ArrowUp, Search, Router } from 'lucide-react';
 import { LiveIndicator } from '@/components/ui/live-indicator';
 import { ErrorState } from '@/components/ui/state-panels';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 import { useLiveRefresh } from '@/lib/use-live-refresh';
 
 type AnyObj = Record<string, any>;
@@ -121,6 +122,7 @@ export default function LiveSubscribersPage() {
         </div>
         <div className="page-actions">
           <LiveIndicator updatedAt={updatedAt} polling={polling} onToggle={() => setPolling((v) => !v)} onRefresh={() => void load()} refreshing={loading} staleAfterMs={20000} />
+          <AutomationShortcut compact category="network" label="Automation" />
           <button onClick={() => void load()} className="btn btn-outline"><RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}/>Refresh</button>
         </div>
       </div>

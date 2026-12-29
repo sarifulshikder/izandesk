@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { RefreshCw, Receipt, BadgePercent } from 'lucide-react';
+import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 
 function money(v: any) { const n = Number(v || 0); return `৳${n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
 
@@ -68,12 +69,13 @@ export default function WaiversPage() {
           <p className="page-subtitle">Record late-fee or due concessions as audited adjustment transactions linked to invoices.</p>
         </div>
         <div className="page-actions">
+          <AutomationShortcut compact category="billing" label="Automation" />
           <button onClick={load} className="btn btn-outline"><RefreshCw className={`w-3.5 h-3.5 ${loading?'animate-spin':''}`}/>Refresh</button>
           <Link href="/billing?status=unpaid" className="btn btn-outline">Unpaid Bills</Link>
         </div>
       </div>
 
-      {err && <div className="alert alert-danger">{err}</div>}
+      {err && <div className="alert alert-danger" role="alert">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
