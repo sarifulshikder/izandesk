@@ -43,6 +43,7 @@ check('detect: suspend rasel', ai.detectIntent('suspend rasel').intent === 'set_
 check('detect: pay rasel 500 → record_payment', ai.detectIntent('pay rasel 500').intent === 'record_payment');
 check('detect: assign addon plan to rasel → assign_package', (() => { const d = ai.detectIntent('assign addon plan to rasel'); return d.intent === 'assign_package' && d.action.payload.identifier === 'rasel' && d.action.payload.package_name === 'addon'; })());
 check('detect: close ticket TKT-000123 → close_ticket', (() => { const d = ai.detectIntent('close ticket TKT-000123'); return d.intent === 'close_ticket' && d.action.payload.ticket_no === 'TKT-000123'; })());
+check('detect: explicit ticket about slow internet → create_ticket', (() => { const d = ai.detectIntent('create a ticket for isa about slow internet'); return d.intent === 'create_ticket' && d.action.payload.subject === 'slow internet' && d.action.payload.identifier === 'isa'; })());
 check('detect: approve kyc of rasel → approve_kyc', ai.detectIntent('approve kyc of rasel').intent === 'approve_kyc');
 check('detect: reject kyc of rasel → reject_kyc', ai.detectIntent('reject kyc of rasel').intent === 'reject_kyc');
 check('detect: top up wallet of cybernet with 500 → topup_reseller_wallet', ai.detectIntent('top up wallet of cybernet with 500').intent === 'topup_reseller_wallet');

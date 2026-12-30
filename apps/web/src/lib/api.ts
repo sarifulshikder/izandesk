@@ -1,5 +1,16 @@
 const configuredBase = process.env.NEXT_PUBLIC_API_URL || '';
 
+/** Error thrown by apiFetch for non-2xx API responses. Keeps the HTTP status
+ *  so callers can distinguish invalid sessions (401/403) from transport errors. */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 export function getApiBaseUrl() {
   // Prefer same-origin /api proxy (works for remote access without exposing port 4000)
   if (!configuredBase || configuredBase === 'same-origin') return '';
@@ -21,7 +32,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}, token?: 
   const res = await fetch(`${base}${path}`, { ...init, headers, cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as any)?.message || `Request failed: ${res.status}`);
+    throw new ApiError((data as any)?.message || `Request failed: ${res.status}`, res.status);
   }
   return data as T;
 }

@@ -11,6 +11,7 @@ async function login(page: Page) {
   await page.locator('#login-username').fill(admin.email);
   await page.locator('#login-password').fill(admin.password);
   await page.locator('button[type="submit"]').click();
+  await page.waitForFunction(() => Boolean(localStorage.getItem('izandesk_token')), null, { timeout: 30_000 });
   await expect(page.locator('#login-username')).toHaveCount(0, { timeout: 30_000 });
   await page.waitForTimeout(500);
 }
@@ -26,7 +27,7 @@ async function loginToken(request: APIRequestContext) {
 test('security settings expose MFA and revocable sessions', async ({ page, request }) => {
   await login(page);
   await page.goto('/settings');
-  const tab = page.getByRole('button', { name: /Security/ }).first();
+  const tab = page.getByRole('tab', { name: /Security/ }).first();
   await expect(tab).toBeVisible();
   await tab.click();
   await expect(page.getByTestId('security-admin')).toBeVisible();

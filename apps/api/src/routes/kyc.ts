@@ -159,6 +159,9 @@ router.post('/documents/:docId/decision', reviewGuard, asyncHandler(async (req, 
   const b = req.body || {};
   const decision = String(b.decision || '').toUpperCase();
   if (!(KYC_DECISIONS as readonly string[]).includes(decision)) throw new ValidationError(`decision must be one of ${KYC_DECISIONS.join(', ')}`);
+  if (['REJECT', 'REQUEST_RESUBMISSION'].includes(decision) && !String(b.reason || '').trim()) {
+    throw new ValidationError('A reason is required to reject or request resubmission');
+  }
   // Scope check before the decision is applied: reviewer roles alone must not
   // approve/reject KYC for a subscriber outside the reviewer's scope (the
   // document GET already asserts ownership; the decision path did not).

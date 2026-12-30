@@ -16,6 +16,7 @@ async function login(page: Page) {
   await page.locator('#login-username').fill(admin.email);
   await page.locator('#login-password').fill(admin.password);
   await page.locator('button[type="submit"]').click();
+  await page.waitForFunction(() => Boolean(localStorage.getItem('izandesk_token')), null, { timeout: 30_000 });
   await expect(page.locator('#login-username')).toHaveCount(0, { timeout: 30_000 });
   await page.waitForTimeout(400);
 }
@@ -31,7 +32,7 @@ async function apiLogin(request: APIRequestContext, creds: { email: string; pass
 test('settings Staff & Access tab renders DB-backed staff directory', async ({ page }) => {
   await login(page);
   await page.goto('/settings');
-  const staffTab = page.getByRole('button', { name: /Staff & Access/ });
+  const staffTab = page.getByRole('tab', { name: /Staff & Access/ });
   await expect(staffTab).toBeVisible();
   await staffTab.click();
   const panel = page.getByTestId('staff-admin');
@@ -44,7 +45,12 @@ test('settings Staff & Access tab renders DB-backed staff directory', async ({ p
 test('system health shows BullMQ queues and applied SQL migrations', async ({ page }) => {
   await login(page);
   await page.goto('/system/health');
+  const automationTab = page.getByRole('tab', { name: /Automation & Schedulers/ });
+  await expect(automationTab).toBeVisible();
+  await automationTab.click();
   await expect(page.getByText('BullMQ Job Queues')).toBeVisible();
+  const storageTab = page.getByRole('tab', { name: /Backups & Storage/ });
+  await storageTab.click();
   await expect(page.getByText('Database Migrations')).toBeVisible();
   await expect(page.getByText('001_staff_users_and_security.sql')).toBeVisible();
   await expect(page.getByText('002_telemetry_history.sql')).toBeVisible();

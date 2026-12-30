@@ -12,6 +12,7 @@ async function login(page: Page) {
   await page.locator('#login-username').fill(admin.email);
   await page.locator('#login-password').fill(admin.password);
   await page.locator('button[type="submit"]').click();
+  await page.waitForFunction(() => Boolean(localStorage.getItem('izandesk_token')), null, { timeout: 30_000 });
   await expect(page.locator('#login-username')).toHaveCount(0, { timeout: 30_000 });
   await page.waitForTimeout(500);
 }

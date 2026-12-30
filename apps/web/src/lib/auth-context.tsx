@@ -159,27 +159,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const init = async () => {
+      const saved = typeof window !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
+      if (!saved) {
+        setLoading(false);
+        return;
+      }
+      setToken(saved);
       try {
-        const saved = typeof window !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
-        if (!saved) {
-          setLoading(false);
-          return;
-        }
-        setToken(saved);
         const res = await apiFetch<{ user: UserSession }>('/api/auth/me', {}, saved);
+        if (cancelled) return;
         setUser(res.user);
         setActiveRole(res.user.role);
-      } catch {
-        if (typeof window !== 'undefined') localStorage.removeItem(TOKEN_KEY);
-        setToken(null);
-        setUser(null);
-        setActiveRole(null);
+      } catch (e: any) {
+        // A navigation or unmount can abort the session check mid-flight; do
+        // not wipe a valid stored token on transport errors or aborted fetches.
+        if (cancelled) return;
+        if (e?.status === 401 || e?.status === 403) {
+          if (typeof window !== 'undefined') localStorage.removeItem(TOKEN_KEY);
+          setToken(null);
+          setUser(null);
+          setActiveRole(null);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     init();
+    return () => { cancelled = true; };
   }, []);
 
   const applySession = (nextToken: string, nextUser: UserSession, remember: boolean) => {

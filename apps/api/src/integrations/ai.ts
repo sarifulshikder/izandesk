@@ -271,6 +271,11 @@ export function detectIntent(message: string): Detection {
   if (/(daily briefing|morning briefing|shift handover|briefing|আজকের সারাংশ|ব্রিফিং)/i.test(text)) return { intent: 'daily_briefing', lang };
   if (/(churn|at risk|likely to leave|risk customer|ঝুঁকিপূর্ণ|হারাবে)/i.test(text)) return { intent: 'churn_risk', lang };
   if (/(area performance|compare areas|best area|worst area|area wise|area-wise|এলাকাভিত্তিক)/i.test(text)) return { intent: 'area_performance', lang };
+  // Explicit ticket creation wins over the slow-check intent even when the
+  // complaint subject mentions "slow internet"; the slow-check diagnostic only
+  // applies when the user is asking us to diagnose a slow connection.
+  const explicitTicket = ticketCommand(text);
+  if (explicitTicket) return { intent: 'create_ticket', lang, action: explicitTicket };
   if (/(slow|diagnos|speed problem|why.{0,24}slow)/i.test(text)) {
     const ent = extractEntity(text) || commandTarget(text, ['slow', 'diagnose', 'diagnosis', 'connection', 'very', 'is', 'it', 'the', 'problem', 'speed']);
     if (ent) return { intent: 'slow_check', lang, entity: ent };
@@ -286,8 +291,6 @@ export function detectIntent(message: string): Detection {
   if (status) return { intent: 'set_subscriber_status', lang, action: status };
   const topup = topupCommand(text);
   if (topup) return { intent: 'topup_reseller_wallet', lang, action: topup };
-  const ticket = ticketCommand(text);
-  if (ticket) return { intent: 'create_ticket', lang, action: ticket };
   // Mutation commands with server-generated payloads (never free-form model input).
   const payment = recordPaymentCommand(text);
   if (payment) return { intent: 'record_payment', lang, action: payment };

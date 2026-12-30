@@ -22,6 +22,7 @@ async function login(page: Page, creds: { email: string; password: string }) {
   await page.locator('#login-username').fill(creds.email);
   await page.locator('#login-password').fill(creds.password);
   await page.locator('button[type="submit"]').click();
+  await page.waitForFunction(() => Boolean(localStorage.getItem('izandesk_token')), null, { timeout: 30_000 });
   await expect(page.locator('#login-username')).toHaveCount(0, { timeout: 30_000 });
   await page.waitForTimeout(500);
 }
@@ -147,7 +148,7 @@ test.describe('KYC compliance UI', () => {
   test('KYC settings tab and audit deep link are reachable', async ({ page }) => {
     await login(page, admin);
     await page.goto('/settings?tab=kyc');
-    await expect(page.getByRole('button', { name: 'KYC & Compliance' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'KYC & Compliance' })).toBeVisible();
     await expect(page.getByText('Document retention (days, 0=manual)')).toBeVisible();
 
     await page.goto('/audit?entity_type=kyc_document');
