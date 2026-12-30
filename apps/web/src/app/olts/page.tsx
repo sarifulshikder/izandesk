@@ -488,7 +488,7 @@ export default function OltsPage() {
             </div>
           </div>
 
-          <div className="table-wrap overflow-auto max-h-[580px] flex-1">
+          <div className="table-wrap overflow-auto max-h-[580px] flex-1" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover text-[11px] w-full min-w-[740px] mobile-card-table">
               <thead className="sticky top-0 z-10">
                 <tr>

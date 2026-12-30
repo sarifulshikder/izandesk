@@ -5,11 +5,17 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Weekly disposable opt-in mutation + production-profile readiness checks.
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
 
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     # Dedicated service containers for the migration + unit-test stages. They
     # use non-default host ports so the docker-compose stack below can still
@@ -64,10 +70,21 @@ jobs:
           pnpm --filter api exec tsc --noEmit
           pnpm --filter web exec tsc --noEmit
 
-      - name: Build API and smoke-test security primitives
+      - name: Lint web
+        run: pnpm --filter web lint
+
+      - name: OpenAPI drift check
         run: |
-          pnpm --filter api build
-          node scripts/smoke-security.mjs
+          pnpm docs:openapi
+          git diff --exit-code -- docs/openapi.json apps/api/src/openapi.generated.ts
+
+      - name: Build production API and web bundles
+        run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+
+      - name: Smoke-test security primitives
+        run: node scripts/smoke-security.mjs
 
       - name: Verify Redis client dependency (ioredis)
         run: |
@@ -88,6 +105,15 @@ jobs:
           REDIS_PORT: '56379'
           JWT_SECRET: ci-only-jwt-secret-for-migrations
 
+      - name: Run database preflight checks
+        run: pnpm test:preflight
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '55432'
+          DB_NAME: izandesk_ci
+          DB_USER: izandesk_user
+          DB_PASSWORD: izandesk_secret_password
+
       - name: Run API unit tests
         run: pnpm --filter api test
 
@@ -102,6 +128,7 @@ jobs:
           # Compose now requires explicit secrets (no baked-in defaults).
           JWT_SECRET: ci-only-jwt-secret-for-e2e-stack
           POSTGRES_PASSWORD: izandesk_secret_password
+          REDIS_PASSWORD: ci-only-redis-password-for-e2e
           GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-e2e
 
       - name: Wait for web and API
@@ -120,6 +147,14 @@ jobs:
           docker compose -f docker/docker-compose.yml logs --tail=200 api web postgres
           exit 1
 
+      - name: Production-readiness smoke
+        run: pnpm test:readiness
+        env:
+          API_URL: http://localhost:4000
+          WEB_URL: http://localhost:3000
+          E2E_ADMIN_EMAIL: admin@izandesk.com
+          E2E_ADMIN_PASSWORD: admin123
+
       - name: Seed disposable E2E fixtures
         run: pnpm seed:e2e
         env:
@@ -136,7 +171,7 @@ jobs:
           DEMO_EMAIL: admin@izandesk.com
           DEMO_PASSWORD: admin123
 
-      - name: Run smoke suite
+      - name: Run smoke + accessibility + mobile suite
         run: pnpm test:e2e
         env:
           E2E_BASE_URL: http://localhost:3000
@@ -160,5 +195,165 @@ jobs:
         run: docker compose -f docker/docker-compose.yml logs --tail=300 api web postgres
 
       - name: Stop the app stack
+        if: always()
+        run: docker compose -f docker/docker-compose.yml down -v --remove-orphans
+
+  # Disposable-stack opt-in mutation suite (weekly schedule or manual dispatch).
+  mutations:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Start disposable demo stack
+        run: docker compose -f docker/docker-compose.yml up -d postgres redis api web
+        env:
+          MIGRATE_ON_START: 'true'
+          DISABLE_DEMO_ACCOUNTS: 'false'
+          SECURITY_ALLOW_INSECURE_DEMO: 'true'
+          JWT_SECRET: ci-only-jwt-secret-for-mutation-stack
+          POSTGRES_PASSWORD: izandesk_secret_password
+          REDIS_PASSWORD: ci-only-redis-password-for-mutations
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-mutations
+
+      - name: Wait for web and API
+        run: |
+          set -e
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:4000/api/health >/dev/null 2>&1 \
+               && curl -fsS http://localhost:3000/ >/dev/null 2>&1; then
+              echo "Mutation stack is ready after ${i} checks."
+              exit 0
+            fi
+            sleep 5
+          done
+          docker compose -f docker/docker-compose.yml logs --tail=200 api web postgres
+          exit 1
+
+      - name: Seed disposable E2E fixtures
+        run: pnpm seed:e2e
+        env:
+          API_URL: http://localhost:4000
+          E2E_ADMIN_EMAIL: admin@izandesk.com
+          E2E_ADMIN_PASSWORD: admin123
+          E2E_RESELLER_EMAIL: reseller@cybernet.bd
+
+      - name: Run opt-in mutation suite
+        run: pnpm test:e2e:mutations
+        env:
+          E2E_BASE_URL: http://localhost:3000
+          E2E_ADMIN_EMAIL: admin@izandesk.com
+          E2E_ADMIN_PASSWORD: admin123
+          E2E_RESELLER_EMAIL: reseller@cybernet.bd
+          E2E_RESELLER_PASSWORD: reseller123
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-mutations-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose -f docker/docker-compose.yml logs --tail=300 api web postgres
+
+      - name: Stop the disposable stack
+        if: always()
+        run: docker compose -f docker/docker-compose.yml down -v --remove-orphans
+
+  # Production-profile readiness gate (strict security guards, demo accounts
+  # disabled, bootstrap admin, encrypted KYC/secrets). Weekly/manual only.
+  production-readiness:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Start production-profile disposable stack
+        run: docker compose -f docker/docker-compose.yml up -d postgres redis api web
+        env:
+          NODE_ENV: production
+          MIGRATE_ON_START: 'true'
+          DISABLE_DEMO_ACCOUNTS: 'true'
+          SECURITY_STRICT_MODE: 'true'
+          SECURITY_ALLOW_INSECURE_DEMO: 'false'
+          WEB_ORIGIN: http://localhost:3000
+          ALLOW_LAN_ORIGINS: 'false'
+          JWT_SECRET: ci-production-readiness-jwt-secret-0123456789abcdef
+          POSTGRES_PASSWORD: ci-production-readiness-db-password-0123456789
+          REDIS_PASSWORD: ci-production-readiness-redis-password-0123456789
+          GENIEACS_UI_JWT_SECRET: ci-production-readiness-genieacs-secret-0123456789
+          KYC_ENCRYPTION_KEYS: v1:CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws=
+          KYC_ENCRYPTION_ACTIVE_KEY_ID: v1
+          SECRETS_ENCRYPTION_KEY: CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws=
+          BACKUP_SCHEDULE_ENABLED: 'true'
+          BACKUP_ENCRYPTION_PASSPHRASE: ci-production-readiness-backup-passphrase
+          BOOTSTRAP_ADMIN_EMAIL: production-smoke@izandesk.test
+          BOOTSTRAP_ADMIN_PASSWORD: ProductionSmoke123!
+
+      - name: Wait for production-profile stack
+        run: |
+          set -e
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:4000/api/ready >/dev/null 2>&1 \
+               && curl -fsS http://localhost:3000/ >/dev/null 2>&1; then
+              echo "Production-profile stack is ready after ${i} checks."
+              exit 0
+            fi
+            sleep 5
+          done
+          docker compose -f docker/docker-compose.yml logs --tail=200 api web postgres
+          exit 1
+
+      - name: Production-profile readiness checks
+        run: pnpm test:readiness
+        env:
+          API_URL: http://localhost:4000
+          WEB_URL: http://localhost:3000
+          EXPECT_PRODUCTION_PROFILE: '1'
+          EXPECT_DEMO_DISABLED: '1'
+          ADMIN_EMAIL: production-smoke@izandesk.test
+          ADMIN_PASSWORD: ProductionSmoke123!
+
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose -f docker/docker-compose.yml logs --tail=300 api web postgres
+
+      - name: Stop the disposable stack
         if: always()
         run: docker compose -f docker/docker-compose.yml down -v --remove-orphans

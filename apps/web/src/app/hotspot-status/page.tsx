@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { getApiBaseUrl } from '@/lib/api';
 import { safeLoginTarget, loadPortalToken, clearPortalToken } from '@/lib/hotspot';
 import { Wifi, Loader2, CheckCircle2, AlertCircle, CreditCard, LogOut, ArrowRight, Clock3, ArrowDownToLine, ArrowUpFromLine, CalendarClock, ShieldCheck, PhoneCall } from 'lucide-react';
@@ -66,6 +67,7 @@ function remainingLabel(expiresAt: string | undefined, nowMs: number): string | 
 }
 
 export default function HotspotStatusPage() {
+  const router = useRouter();
   const [brand, setBrand] = useState<any>(null);
   const [mac, setMac] = useState('');
   const [dst, setDst] = useState('');
@@ -143,7 +145,7 @@ export default function HotspotStatusPage() {
       setLogoutBusy(false);
       return;
     }
-    window.location.href = `/hotspot-login?mac=${encodeURIComponent(mac)}`;
+    router.push(`/hotspot-login?mac=${encodeURIComponent(mac)}`);
   };
 
   const brandName = brand?.company_name || 'IzanDesk';
@@ -174,7 +176,10 @@ export default function HotspotStatusPage() {
         <div className="px-6 pt-6 pb-5 sm:px-7 text-center relative overflow-hidden" style={{ background: `linear-gradient(135deg, ${primary}, color-mix(in srgb, ${primary} 72%, #041d19))` }}>
           <div className="mx-auto mb-2.5 w-12 h-12 rounded-xl flex items-center justify-center bg-white/18 border border-white/20 backdrop-blur">
             {brand?.logo_url
-              ? <img src={brand.logo_url} alt={brandName} className="h-8 object-contain" />
+              ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={brand.logo_url} alt={brandName} className="h-8 object-contain" />
+              )
               : <Wifi className="w-6 h-6 text-white" />}
           </div>
           <div className="font-mono text-[10px] font-bold tracking-[0.14em] text-white/80 uppercase">{brandName} · Wi-Fi</div>

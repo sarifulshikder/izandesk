@@ -244,7 +244,6 @@ export function Header() {
         onClick={() => setCommandPaletteOpen(true)}
         className="topbar-search w-8 h-8 justify-center !p-0 sm:!px-2.5 sm:w-auto sm:flex-1 sm:justify-start md:flex-none md:w-[270px] lg:w-[310px] min-w-0 shrink-0 sm:shrink"
         title={t('Search (Ctrl/⌘ + K)')}
-        aria-label={t('Search pages, clients, routers…')}
       >
         <Search className="w-3.5 h-3.5 shrink-0" />
         <span className="hidden sm:block flex-1 truncate text-left">{t('Search pages, clients, routers…')}</span>
@@ -375,12 +374,12 @@ export function Header() {
           onClick={() => { setNotifOpen(!notifOpen); setRoleOpen(false); setUserOpen(false); setAppearanceOpen(false); setQuickOpen(false); }}
           className="topbar-icon-btn relative"
           title={t('Notifications')}
-          aria-label={t('Notifications')}
+          aria-label={unread > 0 ? `${unread} ${t('Notifications')}` : t('Notifications')}
           aria-expanded={notifOpen}
         >
-          <Bell className="w-3.5 h-3.5" />
+          <Bell className="w-3.5 h-3.5" aria-hidden="true" />
           {unread > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 rounded-full bg-danger text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[var(--card)]">
+            <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-4 h-4 rounded-full bg-danger text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[var(--card)]">
               {unread}
             </span>
           )}

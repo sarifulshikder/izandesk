@@ -177,8 +177,8 @@ export function LoginScreen() {
 
       <main className="auth-form-side relative">
         <div className="absolute top-4 right-4 flex items-center gap-2">
-          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-mono ${apiStatus === 'ok' ? 'border-emerald-500/30 text-emerald-600 bg-emerald-500/5' : apiStatus === 'down' ? 'border-red-500/30 text-red-500 bg-red-500/5' : 'border-border text-muted-foreground bg-card'}`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${apiStatus === 'ok' ? 'bg-emerald-500 animate-pulse' : apiStatus === 'down' ? 'bg-red-500' : 'bg-muted-foreground/50'}`} />
+          <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-mono ${apiStatus === 'ok' ? 'border-success/30 text-success bg-success/5' : apiStatus === 'down' ? 'border-danger/30 text-danger bg-danger/5' : 'border-border text-muted-foreground bg-card'}`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${apiStatus === 'ok' ? 'bg-success animate-pulse' : apiStatus === 'down' ? 'bg-danger' : 'bg-muted-foreground/50'}`} />
             {apiStatus === 'ok' ? 'API online' : apiStatus === 'down' ? 'API offline' : 'Checking API'}
           </span>
           <LanguageToggle />

@@ -7,9 +7,13 @@ dev containers) first.
 ## Run
 
 ```bash
-pnpm test:e2e                 # safe, read-only smoke checks
-pnpm test:e2e:mutations       # also runs the opt-in create/edit/delete/drag flows
-                              # (subscriber, GIS box, GIS area, MCP key lifecycle)
+pnpm test:e2e                 # safe, read-only smoke + desktop/mobile regression
+pnpm test:e2e:a11y            # axe WCAG A/AA + keyboard accessibility checks
+pnpm test:e2e:mobile          # Pixel 7 viewport, bottom nav, overflow, wizard checks
+pnpm test:e2e:mutations       # opt-in create/edit/delete/money flows
+                              # (billing, reseller top-up, lifecycle, GIS, MCP)
+pnpm test:readiness           # read-only production-readiness probe (API+web)
+pnpm test:preflight           # payment-idempotency duplicate/orphan preflight
 pnpm test:mcp                 # standalone MCP JSON-RPC protocol smoke test
 pnpm test:snmp                # router/NAS SNMP config CRUD smoke (disposable router)
 pnpm test:diagnostics         # per-subscriber live diagnostics/snapshots/probes smoke
@@ -47,13 +51,29 @@ their own disposable subscriber. GIS checks still expect seeded topology, so run
 automatically.
 
 CI (`.github/workflows/e2e-smoke.yml`) boots `postgres`, `redis`, `api` and `web`
-from `docker/docker-compose.yml`, waits for `/api/health` (readiness) and the web root, then
-runs the default (non-mutating) suite against `http://localhost:3000` on every
-push to `master`, pull request and manual dispatch. CI also typechecks both apps
-and runs the standalone `pnpm test:mcp` protocol smoke plus `scripts/smoke-security.mjs`.
-The opt-in mutating Playwright tests are not run in CI. CI opts into the demo
-security profile (`DISABLE_DEMO_ACCOUNTS=false`, `SECURITY_ALLOW_INSECURE_DEMO=true`);
-real deployments must leave that flag unset.
+from `docker/docker-compose.yml`, waits for `/api/health` (readiness) and the web
+root, then runs the default (non-mutating) desktop + mobile suite against
+`http://localhost:3000` on every push to `master`, pull request and manual
+dispatch. The main gate also runs typecheck, web lint, OpenAPI drift, production
+builds, database preflight, API unit/regression tests, the readiness probe, the
+standalone `pnpm test:mcp` protocol smoke and `scripts/smoke-security.mjs`.
+
+Two additional jobs run on the weekly schedule and manual dispatch against fresh
+disposable stacks:
+
+- **mutations** — `pnpm test:e2e:mutations` (`E2E_MUTATIONS=1`), covering billing
+  adjustment/waiver/payment idempotency, reseller top-up approval binding and
+  single-credit, subscriber mark-left/undo-left/trash/restore/RBAC, and the
+  existing GIS/MCP/CRM/OLT mutation flows.
+- **production-readiness** — boots the stack with `NODE_ENV=production`,
+  `SECURITY_STRICT_MODE=true`, `DISABLE_DEMO_ACCOUNTS=true`, disabled LAN origins,
+  encrypted KYC/secrets, scheduled backups and a bootstrap admin, then runs
+  `EXPECT_PRODUCTION_PROFILE=1 EXPECT_DEMO_DISABLED=1 pnpm test:readiness`.
+
+The demo/CI smoke job opts into the demo security profile
+(`DISABLE_DEMO_ACCOUNTS=false`, `SECURITY_ALLOW_INSECURE_DEMO=true`); real
+deployments must leave that flag unset. Never run `test:e2e:mutations` against a
+live customer stack.
 
 ## Configuration
 
@@ -64,7 +84,13 @@ real deployments must leave that flag unset.
 | `E2E_ADMIN_EMAIL` / `E2E_ADMIN_PASSWORD` | `admin@izandesk.com` / `admin123` | Admin login |
 | `E2E_RESELLER_EMAIL` / `E2E_RESELLER_PASSWORD` | `reseller@cybernet.bd` / `reseller123` | Partner login |
 | `E2E_RESELLER_ID` | resolved from `/api/resellers` | Partner id for scoping assertions |
-| `E2E_MUTATIONS` | unset | Enables the create/delete test |
+| `E2E_MUTATIONS` | unset | Enables the opt-in mutating checks (disposable stack only) |
+| `E2E_NOC_EMAIL` / `E2E_NOC_PASSWORD` | `noc@izandesk.com` / `noc123` | Read-only NOC identity for RBAC denial checks |
+| `E2E_BILLING_EMAIL` / `E2E_BILLING_PASSWORD` | `billing@izandesk.com` / `billing123` | Billing-operator identity for lifecycle checks |
+| `API_URL` / `WEB_URL` | `http://localhost:4000` / `http://localhost:3000` | Targets for `test:readiness` |
+| `EXPECT_PRODUCTION_PROFILE` | unset | Strict readiness assertions (production security flags, zero warnings, backups) |
+| `EXPECT_DEMO_DISABLED` | unset | Assert demo logins are rejected |
+| `ALLOW_FAILED_ENFORCEMENT` | unset | Demo-only warning escape hatch for legacy terminal enforcement rows (never production) |
 | `BKASH_WEBHOOK_SECRET` | required for `test:billing-webhook` | bKash webhook signing secret (never commit) |
 | `E2E_API_URL` | `http://localhost:4000` | API used by the standalone billing webhook smoke |
 | `E2E_PACKAGE_ID` | `profile-v777` package id | Package used by the billing webhook smoke |
@@ -102,6 +128,29 @@ real deployments must leave that flag unset.
   toggle. The selected language persists in `localStorage`, updates `<html lang>`,
   and switches the shared header/sidebar/portal labels. Every portal label has a
   reviewed English/বাংলা dictionary entry.
+- Accessibility: login, staff dashboard, subscribers, billing, tickets and the
+  reseller portal are scanned with axe against WCAG 2.0/2.1 A + AA; the staff
+  workspace skip link, primary navigation landmark and keyboard command palette
+  (open with Ctrl/⌘+K, Escape to close) are verified.
+- Mobile (Pixel 7): login, dashboard bottom nav, subscribers list and wizard,
+  billing/tickets layouts and ticket modal, and the reseller portal bottom nav
+  switch without horizontal overflow; the wizard and ticket modal stay inside
+  the viewport.
+- Readiness probe: `/api/live`, `/api/ready`, `/api/health`, browser hardening
+  headers on API and web (nosniff, SAMEORIGIN, referrer policy, permissions
+  policy, frame-ancestors CSP, no X-Powered-By), authenticated-only OpenAPI
+  spec, strict security status (production profile), applied migration
+  checksums, active BullMQ queues, system health, billing convergence health
+  and scheduled/encrypted backups (production profile).
+- (Opt-in) Invoice adjustments/waivers are bounded, recorded payments are
+  idempotent per gateway transaction id, and waived dues are not recreated by a
+  later payment (it becomes advance credit once).
+- (Opt-in) Reseller wallet top-up approval is bound to the reseller path,
+  restricted to billing roles, credits the wallet/ledger exactly once, and
+  cannot be replayed.
+- (Opt-in) Subscriber `mark-left` / `undo-left` transitions and soft-delete
+  Trash → restore → permanent delete are audited and guarded by role (NOC and
+  resellers denied; permanent delete Super Admin only).
 - The customer portal is a task-focused control room: subscription banner with
   validity countdown, proactive alerts, quick actions, one-click pay/renew,
   usage charts, authenticated speed test, device picker, session revocation and

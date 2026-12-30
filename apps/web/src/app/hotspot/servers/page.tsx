@@ -90,7 +90,7 @@ export default function HotspotServers() {
           {loading && !data ? (
             <div className="text-sm text-muted-foreground py-4">Loading servers…</div>
           ) : servers.length ? (
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table text-[11px] mobile-card-table">
                 <thead className="bg-muted/40 uppercase text-muted-foreground"><tr><th className="text-left px-3 py-2">Name</th><th className="text-left px-3 py-2">DNS</th><th className="text-left px-3 py-2">Profile</th><th className="text-left px-3 py-2">HTML dir</th><th className="text-left px-3 py-2">Login by</th></tr></thead>
                 <tbody>{servers.map((s) => (
@@ -149,7 +149,7 @@ export default function HotspotServers() {
 
       <div className="card p-3">
         <h2 className="font-bold mb-3">User profiles (rate limits)</h2>
-        <div className="table-wrap overflow-auto max-h-[420px]">
+        <div className="table-wrap overflow-auto max-h-[420px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-[11px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr><th className="text-left px-2 py-1.5">Profile</th><th className="text-left px-2 py-1.5">Rate limit</th><th className="text-left px-2 py-1.5">↓ Mbps</th><th className="text-left px-2 py-1.5">Session timeout</th><th className="text-left px-2 py-1.5">Idle timeout</th><th className="text-left px-2 py-1.5">Address pool</th><th className="text-right px-2 py-1.5"><span className="sr-only">Actions</span></th></tr>

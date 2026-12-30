@@ -193,7 +193,7 @@ export default function LiveSubscribersPage() {
 
       <div className="card overflow-hidden">
         <div className="card-header text-xs text-muted-foreground">Live snapshot from session store · auto-refreshes every 5s when tab is active (no router login polling).</div>
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover min-w-[720px] mobile-card-table">
             <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-center">Sel</th><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">Router / NAS</th><th className="text-left px-2 py-1.5">Session / IP</th><th className="text-left px-2 py-1.5">Throughput</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
             <tbody>

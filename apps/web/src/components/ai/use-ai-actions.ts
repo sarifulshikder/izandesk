@@ -144,5 +144,5 @@ export function useAiActions(onResult: (message: AiMessage) => void) {
     };
     queue.current = queue.current.then(run, run);
     return queue.current;
-  }, [token, onResult]);
+  }, [token, onResult, toast]);
 }

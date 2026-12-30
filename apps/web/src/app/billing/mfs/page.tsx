@@ -191,7 +191,7 @@ export default function MfsReconciliationPage() {
       </div>
 
       <div className="card overflow-hidden">
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-sm w-full min-w-[1000px] mobile-card-table">
             <thead><tr><th>{t('Received')}</th><th>{t('Gateway')}</th><th>{t('Transaction')}</th><th>{t('Payer')}</th><th>{t('Amount')}</th><th>{t('Status')}</th><th>{t('Match')}</th><th>{t('Actions')}</th></tr></thead>
             <tbody>{events.map(ev => (
@@ -241,7 +241,7 @@ export default function MfsReconciliationPage() {
             <span className="text-[11px] text-muted-foreground">Showing open invoices sorted with exact amount matches first.</span>
           </div>
 
-          <div className="table-wrap overflow-auto max-h-[340px]">
+          <div className="table-wrap overflow-auto max-h-[340px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table text-sm w-full min-w-[720px] mobile-card-table">
               <thead><tr><th></th><th>Invoice</th><th>Subscriber</th><th>Due date</th><th>Total</th><th>Due</th><th>Status</th></tr></thead>
               <tbody>{candidates.map(c => (

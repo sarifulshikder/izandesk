@@ -213,7 +213,7 @@ export function SecurityAdmin({ token, isSuperAdmin }: { token: string | null; i
             <button onClick={() => void revoke(null)} disabled={busy} className="btn btn-danger btn-sm"><Trash2 className="w-3.5 h-3.5" />Log out all devices</button>
           </div>
         </div>
-        <div className="table-wrap overflow-auto max-h-[280px]">
+        <div className="table-wrap overflow-auto max-h-[280px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover min-w-[640px]">
             <thead className="sticky top-0 z-10"><tr className="border-b border-border">
               <th className="px-3 py-2.5">User</th><th className="px-3 py-2.5">IP address</th><th className="px-3 py-2.5">Device</th><th className="px-3 py-2.5">Last seen</th><th className="px-3 py-2.5">Action</th>

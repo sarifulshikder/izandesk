@@ -266,7 +266,7 @@ export default function MessagingPage() {
 
           <div className="card p-3">
             <h2 className="card-title mb-3 flex items-center gap-2"><FileText className="w-4 h-4 text-primary"/>Message Templates</h2>
-            <div className="table-wrap overflow-auto max-h-[320px]">
+            <div className="table-wrap overflow-auto max-h-[320px]" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover min-w-[720px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Channel</th><th className="px-2 py-1.5">Purpose</th><th className="px-2 py-1.5">Preview</th></tr></thead>
                 <tbody>{templates.map(t=>(
                   <tr key={t.id} className="border-b border-border/50 align-top"><td data-label="Name" className="px-2 py-1.5 text-[11px] font-medium">{t.name}</td><td data-label="Channel" className="px-2 py-1.5 text-[11px]">{t.channel_type}</td><td data-label="Purpose" className="px-2 py-1.5 text-[11px]">{t.purpose||'-'}</td><td data-label="Preview" className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[420px] truncate">{t.subject ? `[${t.subject}] ` : ''}{t.body}</td></tr>
@@ -292,7 +292,7 @@ export default function MessagingPage() {
               <span className="badge badge-secondary">Simulated: {Number(queueStats.SIMULATED || 0)}</span>
               <span className="text-muted-foreground">(last 30 days; failed messages auto-retry up to 3 attempts)</span>
             </div>
-            <div className="table-wrap overflow-auto max-h-[320px]">
+            <div className="table-wrap overflow-auto max-h-[320px]" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover min-w-[820px] mobile-card-table"><thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Time</th><th className="px-2 py-1.5">Channel</th><th className="px-2 py-1.5">Recipient</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Attempts</th><th className="px-2 py-1.5">Message</th><th className="px-2 py-1.5"></th></tr></thead>
                 <tbody>{logs.map(l=>(
                   <tr key={l.id} className="border-b border-border/50 align-top"><td data-label="Time" className="px-2 py-1.5 text-[11px] text-muted-foreground whitespace-nowrap">{l.created_at ? new Date(l.created_at).toLocaleString() : '-'}</td><td data-label="Channel" className="px-2 py-1.5 text-[11px]">{l.channel_type}<div className="text-muted-foreground">{l.provider}</div></td><td data-label="Recipient" className="px-2 py-1.5 text-[11px]">{l.recipient || '-'}</td><td data-label="Status" className="px-2 py-1.5 text-[11px]"><span className={`badge ${['SENT','SIMULATED'].includes(String(l.status))?'badge-success':String(l.status)==='FAILED'?'badge-danger':'badge-secondary'}`}>{l.status}</span>{l.error_message && <div className="text-danger text-[10px] max-w-[180px] truncate" title={l.error_message}>{l.error_message}</div>}</td><td data-label="Attempts" className="px-2 py-1.5 text-[11px] tabular-nums">{Number(l.attempts || 1)}</td><td data-label="Message" className="px-2 py-1.5 text-[11px] text-muted-foreground max-w-[320px] truncate" title={l.body||''}>{l.body}</td><td data-label="Action" className="px-2 py-1.5 text-[11px]">{(String(l.status) === 'FAILED' || String(l.status) === 'QUEUED') && <button onClick={()=>requeue(l.id)} disabled={!canManage} className="btn btn-outline btn-sm">Requeue</button>}</td></tr>
@@ -423,7 +423,7 @@ export default function MessagingPage() {
         </div>
 
         {/* Table of existing announcements */}
-        <div className="table-wrap overflow-auto max-h-[280px]">
+        <div className="table-wrap overflow-auto max-h-[280px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover min-w-[640px] mobile-card-table">
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-border">
@@ -512,7 +512,7 @@ export default function MessagingPage() {
           <h2 className="card-title flex items-center gap-2"><Clapperboard className="w-4 h-4 text-primary"/>Portal Movie Servers</h2>
           <span className="text-xs text-muted-foreground">Streaming links shown to subscribers in the portal “Movies” tab</span>
         </div>
-        <div className="table-wrap overflow-auto max-h-[220px]">
+        <div className="table-wrap overflow-auto max-h-[220px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover min-w-[640px] mobile-card-table">
             <thead className="sticky top-0 z-10"><tr className="border-b border-border"><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Category</th><th className="px-2 py-1.5">URL</th><th className="px-2 py-1.5">Order</th><th className="px-2 py-1.5">Active</th><th className="px-2 py-1.5"></th></tr></thead>
             <tbody>

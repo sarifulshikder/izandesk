@@ -230,7 +230,7 @@ export default function MigrationPage() {
               {canRollback && <button onClick={() => rollback(preview.batch.id)} disabled={!!busy} className="btn btn-outline text-danger"><RotateCcw className="w-4 h-4" />{busy === 'rollback-' + preview.batch.id ? 'Rolling back…' : 'Rollback created'}</button>}
             </div>
           </div>
-          <div className="table-wrap overflow-auto max-h-[560px]">
+          <div className="table-wrap overflow-auto max-h-[560px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover text-xs w-full min-w-[980px] mobile-card-table">
               <thead className="sticky top-0 z-10"><tr><th>Row</th><th>Username</th><th>Name</th><th>Package</th><th>Status / Expiry</th><th>Action</th><th>Issues</th><th>Rollback</th></tr></thead>
               <tbody>
@@ -261,7 +261,7 @@ export default function MigrationPage() {
 
       <div className="card overflow-hidden">
         <div className="p-4 border-b border-border"><h2 className="font-bold flex items-center gap-2"><Database className="w-4 h-4 text-primary" />Batches</h2></div>
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-sm w-full min-w-[860px] mobile-card-table">
             <thead><tr><th>Batch</th><th>Source</th><th>File</th><th>Status</th><th>Rows</th><th>Summary</th><th>Created</th><th>Actions</th></tr></thead>
             <tbody>

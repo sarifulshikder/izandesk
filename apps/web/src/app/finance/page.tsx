@@ -261,5 +261,5 @@ export default function FinancePage() {
   );
 }
 
-function Panel({title,children}:any){ return <div className="card p-3"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[360px]">{children}</div></div>; }
+function Panel({title,children}:any){ return <div className="card p-3"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[360px]" tabIndex={0} role="region" aria-label="Scrollable table">{children}</div></div>; }
 function Card({ label, value, sub, tone = 'primary', icon: Icon }: any) { return (<div className={`dash-stat dash-stat-${tone}`}><span className="dash-stat-icon"><Icon /></span><span className="dash-stat-body"><span className="dash-stat-label">{label}</span><span className="dash-stat-value">{value}</span>{sub && <span className="dash-stat-hint">{sub}</span>}</span></div>); }

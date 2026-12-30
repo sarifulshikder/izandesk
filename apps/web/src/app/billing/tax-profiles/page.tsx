@@ -141,7 +141,7 @@ export default function TaxProfilesPage() {
       </div>
 
       <div className="card overflow-hidden">
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-sm w-full min-w-[720px] mobile-card-table">
             <thead><tr><th>Name</th><th>Rate</th><th>Description</th><th>Subscribers</th><th>Est. monthly VAT</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>

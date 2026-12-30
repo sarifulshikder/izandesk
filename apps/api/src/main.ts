@@ -284,6 +284,20 @@ async function bootstrap() {
   const app = express();
   // Don't advertise the framework in the X-Powered-By response header.
   app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    // Baseline browser hardening for every JSON/API surface. Route-specific
+    // handlers still override Content-Security-Policy for HTML/PDF/CSV output.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    if (req.secure || proto === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
   app.use(requestLogger());
   // A wildcard origin must never be reflected together with credentials:
   // drop '*' entries (set explicit origins in WEB_ORIGIN instead).

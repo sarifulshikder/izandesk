@@ -16,7 +16,7 @@ import { LiveIndicator } from '@/components/ui/live-indicator';
 import { AutomationShortcut } from '@/components/ui/automation-shortcut';
 import { useToast } from '@/components/ui/toast';
 import { useLiveRefresh } from '@/lib/use-live-refresh';
-import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, MessageCircle, Smartphone, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX, Inbox, BookOpen, RotateCcw, LogOut, ChevronLeft, ChevronRight, Copy, Eye, ArrowUpDown } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, X, Upload, FileText, User, RefreshCw, MapPin, Download, Upload as UploadIcon, History, FileSpreadsheet, AlertCircle, CheckCircle, Package, MessageSquare, MessageCircle, Smartphone, Phone, Mail, Activity, Users, UserCheck, UserX, Clock3, ExternalLink, CreditCard, CalendarPlus, CalendarX, Inbox, BookOpen, RotateCcw, LogOut, ChevronLeft, ChevronRight, Copy, ArrowUpDown } from 'lucide-react';
 
 const EMPTY_EQUIP_FORM = {
   equipment_type: 'CPE', serial_number: '', mac_address: '', inventory_serial_id: '', onu_id: '',
@@ -1045,7 +1045,7 @@ export default function SubscribersPage() {
             <table className="table table-hover text-[12px] min-w-[780px] mobile-card-table">
               <thead className="sticky top-0 z-10">
                 <tr>
-                  <th className="text-center px-2 py-2 w-9"><input type="checkbox" checked={selectedIds.length === rows.length && rows.length > 0} onChange={selectedIds.length === rows.length ? clearSelection : selectAll} className="w-4 h-4"/></th>
+                  <th className="text-center px-2 py-2 w-9"><input type="checkbox" aria-label="Select all subscribers on this page" checked={selectedIds.length === rows.length && rows.length > 0} onChange={selectedIds.length === rows.length ? clearSelection : selectAll} className="w-4 h-4"/></th>
                   <th className="text-left px-2 py-2"><button type="button" className="inline-flex items-center gap-1 hover:text-primary" onClick={() => toggleSort('full_name')}>Client <ArrowUpDown className="w-3 h-3 opacity-60"/></button></th>
                   {clientView === 'detailed' && <th className="text-left px-2 py-2">Contact</th>}
                   {clientView === 'detailed' && <th className="text-left px-2 py-2">Address</th>}
@@ -1529,7 +1529,7 @@ export default function SubscribersPage() {
 
                     <div className="p-3 rounded-xl border border-border bg-muted/20">
                       <div className="text-xs font-semibold mb-2">Preview (first 100 rows)</div>
-                      <div className="table-wrap max-h-80 overflow-auto">
+                      <div className="table-wrap max-h-80 overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
                         <table className="table table-hover text-xs mobile-card-table">
                           <thead className="bg-muted/40 text-muted-foreground">
                             <tr>

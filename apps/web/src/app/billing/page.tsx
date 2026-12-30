@@ -253,7 +253,7 @@ export default function BillingPage() {
               ))}
             </div>
           </div>
-          <div className="table-wrap overflow-auto max-h-[360px]">
+          <div className="table-wrap overflow-auto max-h-[360px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover w-full text-[12px] min-w-[680px] mobile-card-table">
               <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-2">Invoice</th><th className="text-left px-2 py-2">Subscriber</th><th className="text-left px-2 py-2">Period</th><th className="text-left px-2 py-2">Amounts</th><th className="text-left px-2 py-2">Status</th></tr></thead>
               <tbody>
@@ -329,7 +329,7 @@ export default function BillingPage() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
         <div id="billing-due" className="card overflow-hidden scroll-mt-24">
           <div className="card-header font-semibold flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-warning"/>Due / Suspension Control (warning → grace → isolation/walled garden)</div>
-          <div className="table-wrap overflow-auto max-h-[360px]">
+          <div className="table-wrap overflow-auto max-h-[360px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover w-full text-[11px] mobile-card-table">
               <thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Subscriber</th><th className="text-left px-3 py-2">Due/Stage</th><th className="text-left px-3 py-2">Status</th><th className="text-right px-3 py-2">Actions</th></tr></thead>
               <tbody>
@@ -357,7 +357,7 @@ export default function BillingPage() {
             <button onClick={() => setPaymentsTodayOnly(v => !v)} className={`filter-chip ${paymentsTodayOnly ? 'active' : ''}`}>{paymentsTodayOnly ? "Showing: Today" : "Filter: Today"}</button>
           </div>
           <div className="grid grid-rows-2 h-[320px]">
-            <div className="table-wrap overflow-auto border-b border-border/70">
+            <div className="table-wrap overflow-auto border-b border-border/70" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover w-full text-[11px] mobile-card-table"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Ref/Invoice</th><th className="text-left px-3 py-2">Gateway</th><th className="text-left px-3 py-2">Amount</th><th className="text-left px-3 py-2">Status</th></tr></thead>
                 <tbody>
                   {filteredPayments.slice(0,30).map((p:any)=>(<tr key={p.id} className="border-t border-border/70"><td data-label="Time" className="px-3 py-1.5 text-muted-foreground">{p.created_at?new Date(p.created_at).toLocaleString():'-'}</td><td data-label="Ref / Invoice" className="px-3 py-1.5"><div className="font-medium">{p.payment_ref}</div><div className="text-muted-foreground">{p.invoice_number || ''} {p.full_name?`• ${p.full_name}`:''}</div></td><td data-label="Gateway" className="px-3 py-1.5 uppercase">{p.gateway}</td><td data-label="Amount" className="px-3 py-1.5">{money(p.amount, p.currency==='USD'?'$':'৳')}</td><td data-label="Status" className="px-3 py-1.5"><span className={p.status==='COMPLETED'?'text-success':p.status==='FAILED'?'text-danger':'text-warning'}>{p.status}</span></td></tr>))}
@@ -365,7 +365,7 @@ export default function BillingPage() {
                 </tbody>
               </table>
             </div>
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover w-full text-[11px] mobile-card-table"><thead className="bg-muted/40 uppercase text-muted-foreground sticky top-0"><tr><th className="text-left px-3 py-2">Time</th><th className="text-left px-3 py-2">Subscriber</th><th className="text-left px-3 py-2">Action/Stage</th><th className="text-left px-3 py-2">Reason</th></tr></thead>
                 <tbody>
                   {logs.slice(0,30).map((l:any)=>(<tr key={l.id} className="border-t border-border/70"><td data-label="Time" className="px-3 py-1.5 text-muted-foreground">{l.created_at?new Date(l.created_at).toLocaleString():'-'}</td><td data-label="Subscriber" className="px-3 py-1.5"><div className="font-medium">{l.full_name || l.username || l.subscriber_id || '-'}</div><div className="text-muted-foreground">{l.client_code || ''}</div></td><td data-label="Action / Stage" className="px-3 py-1.5">{l.action} {l.stage?`• ${l.stage}`:''}</td><td data-label="Reason" className="px-3 py-1.5 text-muted-foreground">{l.reason || ''}</td></tr>))}

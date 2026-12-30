@@ -66,6 +66,10 @@ export async function proxy(req: NextRequest) {
 
   const res = NextResponse.next();
   res.headers.set('x-izandesk-host', host);
+  const proto = String(req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  if (req.nextUrl.protocol === 'https:' || proto === 'https') {
+    res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   if (host && !['localhost', '127.0.0.1'].includes(host)) {
     res.cookies.set('iz_host', host, { path: '/', sameSite: 'lax', secure: true, httpOnly: true });
   }

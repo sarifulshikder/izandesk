@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { getApiBaseUrl } from '@/lib/api';
 import { safeLoginTarget, savePortalToken } from '@/lib/hotspot';
 import { Wifi, Ticket, Smartphone, Loader2, CheckCircle2, AlertCircle, CreditCard, ShieldCheck } from 'lucide-react';
@@ -35,6 +36,7 @@ type Pkg = {
 };
 
 export default function HotspotLoginPage() {
+  const router = useRouter();
   const [brand, setBrand] = useState<any>(null);
   const [mode, setMode] = useState<Mode>('voucher');
   const [code, setCode] = useState('');
@@ -112,8 +114,8 @@ export default function HotspotLoginPage() {
     if (mac) params.set('mac', mac);
     if (dst) params.set('dst', dst);
     const qs = params.toString();
-    window.location.href = `/hotspot-status${qs ? `?${qs}` : ''}`;
-  }, [mac, dst]);
+    router.push(`/hotspot-status${qs ? `?${qs}` : ''}`);
+  }, [router, mac, dst]);
 
   /** Complete the MikroTik HTTP login by auto-submitting the provisioned credentials. */
   const completeRouterLogin = useCallback((login: { username: string; password: string }) => {
@@ -354,7 +356,10 @@ export default function HotspotLoginPage() {
       <div className="card w-full max-w-md overflow-hidden shadow-lg">
         <div className="px-6 pt-6 pb-5 sm:px-7 text-center border-b border-border/70" style={{ background: `radial-gradient(420px 180px at 50% -20%, ${primary}22, transparent 70%)` }}>
           {brand?.logo_url
-            ? <img src={brand.logo_url} alt={brandName} className="h-11 mx-auto mb-2.5 object-contain" />
+            ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={brand.logo_url} alt={brandName} className="h-11 mx-auto mb-2.5 object-contain" />
+            )
             : <div className="mx-auto mb-2.5 w-11 h-11 rounded-xl flex items-center justify-center shadow-sm" style={{ background: primary }}><Wifi className="w-5 h-5 text-white" /></div>}
           <span className="page-eyebrow justify-center">{brandName} · Wi-Fi</span>
           <h1 className="text-lg font-extrabold tracking-tight mt-0.5">Connect to {brandName}</h1>

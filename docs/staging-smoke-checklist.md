@@ -57,15 +57,53 @@ recent database backup; mutation tests must never target a live customer stack.
    The API performs a live `SELECT 1` probe and keeps an `error` listener on the
    pg pool, so a DB restart must produce 503 on readiness/health without crashing the process.
 
+6. Run the duplicate/orphan checks in the preflight script (it accepts the same
+   `DB_*` variables as the API):
+
+   ```bash
+   pnpm test:preflight
+   ```
+
+7. Confirm browser hardening headers on both API and web responses:
+   `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`,
+   `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`,
+   `Content-Security-Policy: frame-ancestors 'self'`, and no `X-Powered-By`.
+   HTTPS requests (direct or via `X-Forwarded-Proto: https`) must also carry
+   `Strict-Transport-Security`. The readiness probe asserts these automatically.
+
 ## 2. Deploy to staging
 
 ```bash
 pnpm build
 pnpm --filter api test
 pnpm --filter web lint
+pnpm docs:openapi && git diff --exit-code -- docs/openapi.json apps/api/src/openapi.generated.ts
 docker compose -f docker/docker-compose.yml config
 docker compose -f docker/docker-compose.yml up -d --build
 ```
+
+For a production-profile checkout (strict security, demo accounts off,
+bootstrap admin, encrypted KYC/secrets and scheduled backups), run the
+readiness probe with the strict expectations:
+
+```bash
+EXPECT_PRODUCTION_PROFILE=1 EXPECT_DEMO_DISABLED=1 \
+  ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm test:readiness
+```
+
+Against the disposable **demo** stack, run the read-only smoke, accessibility,
+mobile and opt-in mutation gates:
+
+```bash
+pnpm test:readiness
+pnpm test:e2e:a11y
+pnpm test:e2e:mobile
+pnpm test:e2e:mutations   # disposable stack only — mutates billing/wallet/lifecycle rows
+```
+
+`ALLOW_FAILED_ENFORCEMENT=1` may be set for demo/CI readiness checks only when
+legacy terminal enforcement rows are expected; the production profile never
+allows it and requires zero billing-health issues.
 
 For a **fresh disposable** local/CI stack only, seed the smoke fixtures once:
 
@@ -82,6 +120,16 @@ Review startup logs for:
 - no production security bootstrap failure
 
 ## 3. Smoke tests
+
+### Readiness, accessibility & mobile
+
+- [ ] `pnpm test:readiness` passes (probes, headers, auth-only OpenAPI,
+      migration checksums, Redis queues, system and billing health, backups).
+- [ ] Accessibility scan passes on login, staff dashboard, subscribers, billing,
+      tickets and reseller portal (WCAG 2.0/2.1 A + AA, skip link, keyboard
+      command palette).
+- [ ] Phone-width regression suite passes (no horizontal overflow; bottom nav,
+      subscriber wizard and ticket modal fit the viewport).
 
 ### Auth & session security
 
@@ -109,7 +157,15 @@ Review startup logs for:
 - [ ] Duplicate webhook/SMS deliveries with the same transaction ID are
       idempotent (one payment, one finance entry).
 - [ ] Overpayment is credited to `excess_amount` and consumed by the next invoice.
-- [ ] A `due_amount` waiver is not recreated as debt by a later payment.
+- [ ] A `due_amount` waiver is not recreated as debt by a later payment (the
+      unallocated tender becomes advance credit once, even on replay).
+- [ ] Invoice adjustment/waiver amounts cannot exceed the remaining due, and
+      replayed payment transaction ids return the original payment without
+      reallocating or double-crediting.
+- [ ] Reseller wallet top-up approval is bound to the reseller in the path,
+      denied to NOC, credits once, and a second approval returns 400.
+- [ ] Subscriber `mark-left` / `undo-left` and Trash → restore → permanent
+      delete are audited, role-guarded and reject non-lifecycle roles.
 - [ ] Paying an auto-suspended subscriber reactivates them; a
       `suspension_source=MANUAL` subscriber stays suspended unless explicitly
       reactivated.

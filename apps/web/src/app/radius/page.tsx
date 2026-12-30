@@ -272,7 +272,7 @@ export default function RadiusPage() {
             <button onClick={syncNas} disabled={!!busyKey} className="btn btn-outline btn-xs">Sync now</button>
           </div>
         )}
-        <div className="table-wrap overflow-auto max-h-[320px]">
+        <div className="table-wrap overflow-auto max-h-[320px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-xs mobile-card-table">
             <thead>
               <tr>
@@ -342,7 +342,7 @@ export default function RadiusPage() {
               ))}
             </div>
           </div>
-          <div className="table-wrap overflow-auto max-h-[520px]">
+          <div className="table-wrap overflow-auto max-h-[520px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover mobile-card-table">
               <thead><tr><th>User</th><th>Profile / IP</th><th>Status</th><th>Synced</th></tr></thead>
               <tbody>
@@ -425,7 +425,7 @@ export default function RadiusPage() {
             <input className="form-control pl-6 py-1 text-xs w-[180px]" placeholder="Filter history..." value={coaSearch} onChange={(e) => setCoaSearch(e.target.value)} />
           </div>
         </div>
-        <div className="table-wrap overflow-auto max-h-[360px]">
+        <div className="table-wrap overflow-auto max-h-[360px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover mobile-card-table">
             <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Router</th><th>Status / Response</th></tr></thead>
             <tbody>

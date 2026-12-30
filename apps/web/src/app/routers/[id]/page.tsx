@@ -452,7 +452,7 @@ export default function RouterDetailPage() {
                 <Link href="/subscribers/live" className="btn btn-outline btn-xs">Global Live</Link>
               </div>
             </div>
-            <div className="table-wrap overflow-auto max-h-[520px]">
+            <div className="table-wrap overflow-auto max-h-[520px]" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover text-[11px] mobile-card-table">
                 <thead className="sticky top-0 z-10">
                   <tr>
@@ -530,7 +530,7 @@ export default function RouterDetailPage() {
                   </button>
                 ))}
               </div>
-              <div className="table-wrap overflow-auto max-h-[520px]">
+              <div className="table-wrap overflow-auto max-h-[520px]" tabIndex={0} role="region" aria-label="Scrollable table">
                 <table className="table table-hover text-[11px] mobile-card-table">
                   <thead className="sticky top-0 z-10">
                     <tr>

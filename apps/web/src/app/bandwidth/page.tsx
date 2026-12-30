@@ -111,7 +111,7 @@ export default function BandwidthPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
-          <div className="table-wrap overflow-auto">
+          <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover min-w-[740px] mobile-card-table">
               <thead><tr><th>Package</th><th>Speed</th><th>Burst / Queue</th><th>Validity</th><th>Cap / FUP</th><th className="num">Price</th><th className="num">Actions</th></tr></thead>
               <tbody>

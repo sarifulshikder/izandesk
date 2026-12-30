@@ -135,7 +135,7 @@ export default function DashboardPage() {
     const onVis = () => { if (!document.hidden && polling) void load(); };
     document.addEventListener('visibilitychange', onVis);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
-  }, [load]);
+  }, [load, polling]);
 
   const actionItems = useMemo(() => buildActionItems(d, canBilling, canNetwork), [d, canBilling, canNetwork]);
 

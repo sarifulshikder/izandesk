@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import {
-  Activity, ArrowLeft, Building2, CheckCircle2, CreditCard, Gauge, Globe2,
+  Activity, Building2, CheckCircle2, CreditCard, Gauge, Globe2,
   Plus, Receipt, RefreshCw, Save, Server, Trash2, Wallet, X, Globe } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/state-panels';
@@ -292,7 +292,7 @@ export default function BwPage() {
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
             <div className="card overflow-hidden">
               <div className="card-header"><div className="card-title"><Building2 className="w-4 h-4 text-primary" />Top BW clients</div></div>
-              <div className="table-wrap overflow-auto max-h-[340px]">
+              <div className="table-wrap overflow-auto max-h-[340px]" tabIndex={0} role="region" aria-label="Scrollable table">
                 <table className="table table-hover text-sm w-full min-w-[520px] mobile-card-table">
                   <thead><tr><th>Client</th><th>Lines</th><th>Monthly</th><th>Due</th></tr></thead>
                   <tbody>{clients.slice(0, 8).map((c: any) => (
@@ -307,7 +307,7 @@ export default function BwPage() {
 
             <div className="card overflow-hidden">
               <div className="card-header"><div className="card-title"><Globe2 className="w-4 h-4 text-primary" />Upstream bills</div><div className="text-xs text-muted-foreground">Outstanding {money(upSummary?.outstanding)}</div></div>
-              <div className="table-wrap overflow-auto max-h-[340px]">
+              <div className="table-wrap overflow-auto max-h-[340px]" tabIndex={0} role="region" aria-label="Scrollable table">
                 <table className="table table-hover text-sm w-full min-w-[520px] mobile-card-table">
                   <thead><tr><th>Bill</th><th>Provider</th><th>Period</th><th>Amount</th><th>Status</th></tr></thead>
                   <tbody>{bills.slice(0, 8).map((b: any) => (
@@ -348,7 +348,7 @@ export default function BwPage() {
           )}
 
           <div className="card overflow-hidden">
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover text-sm w-full min-w-[820px] mobile-card-table">
                 <thead><tr><th>Client</th><th>Contact</th><th>Lines</th><th>Monthly value</th><th>Open due</th><th>Status</th><th></th></tr></thead>
                 <tbody>{clients.map((c: any) => (
@@ -381,7 +381,7 @@ export default function BwPage() {
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
                 <div className="xl:col-span-2 space-y-3">
                   <div className="font-semibold text-sm flex items-center gap-2"><Gauge className="w-4 h-4 text-primary" />Bandwidth lines</div>
-                  <div className="table-wrap overflow-auto">
+                  <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
                     <table className="table text-xs w-full min-w-[600px] mobile-card-table">
                       <thead><tr><th>Source</th><th>Mbps</th><th>Rate</th><th>Discount</th><th>Monthly</th><th>Validity</th><th></th></tr></thead>
                       <tbody>{(detail.items || []).map((i: any) => (
@@ -407,7 +407,7 @@ export default function BwPage() {
                   )}
 
                   <div className="font-semibold text-sm flex items-center gap-2 pt-2"><Receipt className="w-4 h-4 text-primary" />Invoices</div>
-                  <div className="table-wrap overflow-auto">
+                  <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
                     <table className="table text-xs w-full min-w-[620px] mobile-card-table">
                       <thead><tr><th>Invoice</th><th>Period</th><th>Total</th><th>Paid</th><th>Due</th><th>Status</th><th></th></tr></thead>
                       <tbody>{(detail.invoices || []).map((i: any) => (
@@ -450,7 +450,7 @@ export default function BwPage() {
 
                 <div className="space-y-3">
                   <div className="font-semibold text-sm flex items-center gap-2"><Wallet className="w-4 h-4 text-primary" />Recent payments</div>
-                  <div className="table-wrap overflow-auto max-h-[320px]">
+                  <div className="table-wrap overflow-auto max-h-[320px]" tabIndex={0} role="region" aria-label="Scrollable table">
                     <table className="table text-xs w-full min-w-[280px] mobile-card-table">
                       <thead><tr><th>Date</th><th>Method</th><th>Amount</th></tr></thead>
                       <tbody>{(detail.payments || []).map((p: any) => (
@@ -474,7 +474,7 @@ export default function BwPage() {
             <div className="text-xs text-muted-foreground">Showing {filteredInvoices.length} of {invoices.length}</div>
           </div>
           <div className="card overflow-hidden">
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover text-sm w-full min-w-[900px] mobile-card-table">
                 <thead><tr><th>Invoice</th><th>Client</th><th>Period</th><th>Subtotal</th><th>Tax</th><th>Total</th><th>Due</th><th>Status</th><th></th></tr></thead>
                 <tbody>{filteredInvoices.map((i: any) => (
@@ -516,7 +516,7 @@ export default function BwPage() {
 
           <div className="card overflow-hidden">
             <div className="card-header"><div className="card-title"><Globe2 className="w-4 h-4 text-primary" />Providers</div></div>
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table text-sm w-full min-w-[640px] mobile-card-table">
                 <thead><tr><th>Provider</th><th>Kind</th><th>Contact</th><th>Open due</th><th>Bills</th><th>Status</th></tr></thead>
                 <tbody>{providers.map((p: any) => (
@@ -543,7 +543,7 @@ export default function BwPage() {
 
           <div className="card overflow-hidden">
             <div className="card-header"><div className="card-title"><Receipt className="w-4 h-4 text-primary" />Upstream bills</div></div>
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover text-sm w-full min-w-[900px] mobile-card-table">
                 <thead><tr><th>Bill</th><th>Provider</th><th>Period</th><th>Mbps</th><th>Amount</th><th>Paid</th><th>Due</th><th>Status</th><th>Payment</th></tr></thead>
                 <tbody>{bills.map((b: any) => (
@@ -583,7 +583,7 @@ export default function BwPage() {
             </div>
           )}
           <div className="card overflow-hidden">
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table text-sm w-full min-w-[620px] mobile-card-table">
                 <thead><tr><th>Source</th><th>Kind</th><th>Default rate</th><th>Status</th><th></th></tr></thead>
                 <tbody>{sources.map((s: any) => (

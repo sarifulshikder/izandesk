@@ -238,7 +238,7 @@ export function StaffAdmin({ token, currentUserId }: { token: string | null; cur
             <Users className="w-4 h-4" /> Staff &amp; RBAC Directory ({rows.length})
           </div>
         </div>
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-xs">
             <thead>
               <tr>

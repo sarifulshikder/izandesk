@@ -83,6 +83,17 @@ instead of trusting restored ciphertext.
 - [x] Admin renew (recorded payment = package price) → `ACTIVE`, expiry extended
 - [x] Encrypted backup run → `.sql.enc` + offsite copy in staging volume
 - [x] Web (production build) serves 200 on the staging port
+- [x] Browser hardening headers on API and web (nosniff, SAMEORIGIN, referrer,
+      permissions, frame-ancestors CSP, no X-Powered-By)
+- [x] Strict readiness profile (`EXPECT_PRODUCTION_PROFILE=1 EXPECT_DEMO_DISABLED=1
+      pnpm test:readiness`): zero security warnings, migrations/checksums,
+      queues, system health, billing health and scheduled encrypted backups
+- [x] Accessibility (axe WCAG A/AA on login/dashboard/subscribers/billing/tickets/
+      reseller + keyboard skip link/command palette) and Pixel 7 mobile
+      regression checks in the desktop/mobile Playwright projects
+- [x] Opt-in mutation suite against disposable stacks (invoice adjustment/waiver
+      and payment idempotency, reseller top-up single-credit/binding, subscriber
+      mark-left/undo-left/trash/restore/RBAC, plus existing GIS/CRM/OLT/MCP flows)
 
 ## Known remaining manual steps for a real pilot
 

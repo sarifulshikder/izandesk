@@ -124,5 +124,5 @@ export default function ProcurementPage() {
   );
 }
 
-function Panel({title,children}:any){ return <div className="card p-3"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[360px]">{children}</div></div>; }
+function Panel({title,children}:any){ return <div className="card p-3"><h2 className="card-title mb-3">{title}</h2><div className="table-wrap overflow-auto max-h-[360px]" tabIndex={0} role="region" aria-label="Scrollable table">{children}</div></div>; }
 function FormCard({title,onSubmit,disabled,children}:any){ return <div className="card p-4 space-y-3"><h2 className="card-title"><Plus className="w-4 h-4 text-primary"/>{title}</h2><div className="space-y-2 text-sm">{children}</div><button onClick={onSubmit} disabled={disabled} className="btn btn-primary w-full">Save</button></div>; }

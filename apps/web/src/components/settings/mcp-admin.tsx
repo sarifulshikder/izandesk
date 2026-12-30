@@ -311,7 +311,7 @@ export default function McpAdmin({ token, isAdmin }: { token: string | null; isA
               <h3 className="text-[13px] font-bold text-foreground">Dedicated API keys</h3>
               <p className="mt-0.5 text-[11px] text-muted-foreground">Revoked keys remain listed for audit history. Secrets are never shown again.</p>
             </div>
-            <div className="table-wrap overflow-auto">
+            <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
               <table className="table table-hover min-w-[860px]">
                 <thead className="sticky top-0 z-10">
                   <tr>

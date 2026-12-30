@@ -12,7 +12,6 @@ import Link from 'next/link';
 import { fmtMoney, fmtBytes, fmtBps, fmtDate, fmtDateTime, enumLabel, sessionStatusLabel, quotaPeriodLabel, validityLabel, SECTION_COPY } from '@/components/portal/portal-utils';
 import { PortalNotices } from '@/components/portal/PortalNotices';
 import { PortalMovies } from '@/components/portal/PortalMovies';
-import type { Translator } from '@/components/portal/portal-utils';
 import {
   Wifi, Receipt, CreditCard, Gauge, LogOut, RefreshCw, Download, User, LifeBuoy,
   BarChart3, Bell, KeyRound, Send, Package, FileText, Upload, Menu, X,
@@ -394,7 +393,6 @@ export default function CustomerPortalPage() {
       setPaymentStatus(r);
       setErr(null);
       const st = String(r?.payment?.status || '').toUpperCase();
-      const ns = String(r?.subscriber?.normalized_state || '').toUpperCase();
       if (st === 'COMPLETED') {
         // The checkout card already renders the completion message.
         await load(token);
@@ -673,6 +671,7 @@ export default function CustomerPortalPage() {
           <section className={styles.loginStory} aria-label={t('portal.login.kicker')}>
             <div className={styles.loginStoryTop}>
               <div className={styles.loginBrand}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <span className={styles.loginMark}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span>
                 <span>{brandName}</span>
               </div>
@@ -869,6 +868,7 @@ export default function CustomerPortalPage() {
       <header className={styles.topbar}>
         <div className={styles.topbarInner}>
           <div className={styles.topbarBrand}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <span className={styles.mark}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span>
             <span className={styles.brandCopy}>
               <strong>{brand?.company_name ? brandName : t('portal.customerPortal')}</strong>
@@ -892,6 +892,7 @@ export default function CustomerPortalPage() {
       <div className={styles.layout}>
         <aside className={styles.rail}>
           <div className={styles.railHead}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <span className={styles.markLarge}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span>
             <div><strong>{brandName}</strong><small>{t('portal.selfCare')}</small></div>
           </div>
@@ -1413,7 +1414,7 @@ export default function CustomerPortalPage() {
                   <span className="badge badge-secondary">{t('portal.ledger.due')}: {fmtMoney(ledgerData?.current_due ?? sub.current_due ?? 0)}</span>
                   <span className="badge badge-secondary">{t('portal.ledger.advance')}: {fmtMoney(ledgerData?.excess_amount ?? sub.excess_amount ?? 0)}</span>
                 </div>
-                <div className="table-wrap overflow-auto max-h-[520px]">
+                <div className="table-wrap overflow-auto max-h-[520px]" tabIndex={0} role="region" aria-label="Scrollable table">
                   <table className="table table-hover min-w-[640px] mobile-card-table">
                     <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-left">{t('portal.ledger.date')}</th><th className="px-2 py-1.5 text-left">{t('portal.ledger.description')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.debit')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.credit')}</th><th className="px-2 py-1.5 text-right">{t('portal.ledger.balance')}</th></tr></thead>
                     <tbody>
@@ -1597,6 +1598,7 @@ export default function CustomerPortalPage() {
       {menuOpen && <div className={styles.drawerScrim} onClick={() => setMenuOpen(false)}>
         <div className={styles.drawer} onClick={e => e.stopPropagation()}>
           <div className={styles.drawerHead}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <div className={styles.brandGroup}><span className={styles.mark}>{brand?.logo_url ? <img src={brand.logo_url} alt={brandName} className="w-full h-full object-contain rounded" /> : brandInitial}</span><span className={styles.brandCopy}><strong>{brand?.company_name ? brandName : t('portal.customerPortal')}</strong><small>{sub.client_code}</small></span></div>
             <button type="button" onClick={() => setMenuOpen(false)} aria-label={t('portal.menu.close')} className={styles.iconButton}><X className="w-4 h-4" /></button>
           </div>

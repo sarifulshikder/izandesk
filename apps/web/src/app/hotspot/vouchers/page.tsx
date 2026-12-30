@@ -131,7 +131,7 @@ export default function HotspotVouchers() {
             <h2 className="font-bold flex items-center gap-2"><Ticket className="w-4 h-4 text-primary" /> Vouchers</h2>
             {canGenerate && <button type="button" onClick={() => setShowGen(true)} className="btn btn-primary btn-sm"><Plus className="w-4 h-4" /> Generate</button>}
           </div>
-          <div className="table-wrap overflow-auto max-h-[460px]">
+          <div className="table-wrap overflow-auto max-h-[460px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover text-[10px] mobile-card-table">
               <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="px-2 py-1.5">Code</th><th className="px-2 py-1.5">Plan</th><th className="px-2 py-1.5">Price</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5">Batch</th><th className="px-2 py-1.5">Actions</th></tr></thead>
               <tbody>

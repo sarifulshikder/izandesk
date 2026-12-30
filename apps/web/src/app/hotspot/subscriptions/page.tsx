@@ -141,7 +141,7 @@ export default function HotspotSubscriptions() {
             <option value="expired">Expired</option>
           </select>
         </div>
-        <div className="table-wrap overflow-auto max-h-[620px]">
+        <div className="table-wrap overflow-auto max-h-[620px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-[11px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>

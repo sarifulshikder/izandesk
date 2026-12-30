@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Router, Search, Server, Trash2, UserPlus, XCircle, Download } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Globe2, Network, Plus, RefreshCw, Router, Search, Server, Trash2, UserPlus } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LiveIndicator } from '@/components/ui/live-indicator';
 import { PageHeader } from '@/components/ui/page-header';
@@ -298,7 +298,6 @@ export default function IpamPage() {
             const used = Number(p.address_in_use || 0);
             const allocd = Number(p.address_allocated || 0);
             const free = Math.max(0, Number(p.address_free || 0));
-            const conflict = 0;
             const pct = (n:number) => `${Math.max(0, Math.min(100, (n/total)*100))}%`;
             const util = Math.round(((used+allocd)/total)*100);
             const tone = util >= 85 ? 'text-danger' : util >= 60 ? 'text-warning' : 'text-success';
@@ -327,7 +326,7 @@ export default function IpamPage() {
 
       <div className="card overflow-hidden">
         <div className="p-4 flex items-center justify-between"><h2 className="font-bold flex items-center gap-2"><Server className="w-4 h-4 text-primary" />Pools</h2></div>
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-sm w-full min-w-[860px] mobile-card-table">
             <thead><tr><th>Pool</th><th>CIDR / range</th><th>Gateway</th><th>VLAN</th><th>Router</th><th>Used / Total</th><th>Actions</th></tr></thead>
             <tbody>
@@ -386,7 +385,7 @@ export default function IpamPage() {
           }} disabled={!mtRouterId || mtBusy === 'reconcile'} className="btn btn-outline" title="Map addresses currently in use on the router to IzanDesk allocations">{mtBusy === 'reconcile' ? 'Reconciling…' : 'Sync used addresses'}</button>
         </div>
         {!!mtPools.length && (
-          <div className="table-wrap overflow-auto">
+          <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover text-sm w-full min-w-[720px] mobile-card-table">
               <thead><tr><th className="w-8"></th><th>MikroTik pool</th><th>Ranges</th><th>Gateway hint</th><th>In use there</th><th>Already in IzanDesk?</th></tr></thead>
               <tbody>
@@ -450,7 +449,7 @@ export default function IpamPage() {
             <input className="form-control !pl-8 max-w-[240px]" placeholder="IP, name, code…" value={qInput} onChange={e => setQInput(e.target.value)} />
           </div>
         </div>
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-sm w-full min-w-[980px] mobile-card-table">
             <thead><tr><th className="w-8"><input type="checkbox" checked={addresses.length>0 && selected.length===addresses.length} onChange={e=>setSelected(e.target.checked?addresses.map(a=>a.id):[])} /></th><th>IP</th><th>Pool</th><th>Status</th><th>Subscriber</th><th>Source / Last seen</th><th>Actions</th></tr></thead>
             <tbody>

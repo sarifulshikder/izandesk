@@ -145,13 +145,6 @@ export default function TicketsPage() {
     setAssignPhone(selected.assigned_technician_phone || '');
     setAssignOpen(true);
   };
-  const submitAssign = async () => {
-    if (!token || !selected) return;
-    await update(selected.id, { assigned_technician_name: assignName, assigned_technician_phone: assignPhone, dispatch_status: 'DISPATCHED', status: selected.status === 'OPEN' ? 'IN_PROGRESS' : selected.status });
-    setAssignOpen(false);
-    toast.push({ tone: 'success', message: 'Technician assigned/dispatched.' });
-  };
-
   const addComment = async () => {
     if (!token || !selected || !comment.trim()) return;
     try {
@@ -234,7 +227,7 @@ export default function TicketsPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
         <div className="xl:col-span-2 card overflow-hidden">
-          <div className="table-wrap overflow-auto max-h-[620px]">
+          <div className="table-wrap overflow-auto max-h-[620px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover min-w-[720px] mobile-card-table">
               <thead className="sticky top-0 z-10"><tr><th className="text-left px-2 py-1.5">Ticket</th><th className="text-left px-2 py-1.5">Subscriber</th><th className="text-left px-2 py-1.5">SLA / Priority</th><th className="text-left px-2 py-1.5">Assigned</th><th className="text-left px-2 py-1.5">Status</th></tr></thead>
               <tbody>

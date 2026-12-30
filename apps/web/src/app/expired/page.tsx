@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { getApiBaseUrl } from '@/lib/api';
-import { AlertTriangle, CreditCard, Phone, MessageCircle, Mail, Search, CheckCircle, ExternalLink, RefreshCw, Clock3, User, Package } from 'lucide-react';
+import { AlertTriangle, CreditCard, Phone, MessageCircle, Mail, Search, CheckCircle, ExternalLink, RefreshCw } from 'lucide-react';
 import { LanguageToggle } from '@/components/layout/language-toggle';
 import { useT } from '@/lib/use-translation';
 import { useAuth } from '@/lib/auth-context';
@@ -29,26 +29,6 @@ const validityLabel = (p: any) => {
   return '1 calendar month';
 };
 
-function WifiIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-      <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-      <path d="M12 20h.01" />
-    </svg>
-  );
-}
-
-function InfoRow({ icon, label, value, valueClass = '' }: { icon: React.ReactNode; label: string; value: React.ReactNode; valueClass?: string }) {
-  return (
-    <div className="rounded-xl border border-border/70 bg-background/60 px-3 py-2">
-      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mb-0.5">{icon}<span>{label}</span></div>
-      <div className={`text-[13px] font-medium break-words ${valueClass}`}>{value}</div>
-    </div>
-  );
-}
-
 export default function ExpiredNoticePage() {
   const t = useT();
   const { language, setLanguage } = useAuth();
@@ -69,8 +49,6 @@ export default function ExpiredNoticePage() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [ticket, setTicket] = useState({ subject: '', description: '', phone: '' });
-  const [ticketDone, setTicketDone] = useState<string | null>(null);
   const [checkoutRef, setCheckoutRef] = useState<string | null>(null);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<any>(null);
@@ -188,41 +166,6 @@ export default function ExpiredNoticePage() {
   };
 
 
-  const payInvoiceOrAdvance = async (gateway: string) => {
-    if (!token) { setErr(t('portal.captive.signInTitle')); return; }
-    setBusy(true); setErr(null); setMsg(null); setPaymentStatus(null); setCheckoutRef(null); setCheckoutUrl(null);
-    try {
-      const body: any = { gateway, method: 'captive', metadata: { source: 'CAPTIVE_EXPIRY_PAGE' }, return_url: `${window.location.origin}/expired` };
-      if (view?.due_invoice?.id) body.invoice_id = view.due_invoice.id;
-      else if (Number(view?.subscriber?.monthly_bill || 0) > 0) body.amount = Number(view.subscriber.monthly_bill);
-      else throw new Error(t('portal.captive.noPackages'));
-      const r = await cfetch<any>('/api/captive/checkout', { method: 'POST', body: JSON.stringify(body) }, token);
-      const ref = r.payment_ref || r.payment?.payment_ref;
-      if (!ref) throw new Error(t('portal.payment.noReference'));
-      const url = r.paymentUrl || r.url || r.checkout?.paymentUrl || r.checkout?.url || r.checkout_url || r.payment?.checkout_url || null;
-      if (url) {
-        const win = window.open(url, '_blank', 'noopener,noreferrer');
-        if (!win) setMsg(t('portal.captive.pendingPrompt'));
-        setCheckoutUrl(url);
-      }
-      setCheckoutRef(ref);
-      setMsg(r.simulated
-        ? t('portal.payment.sandbox', { label: 'invoice/advance', ref })
-        : t('portal.payment.opened', { label: 'invoice/advance', ref }));
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
-  };
-
-  const submitTicket = async () => {
-    setBusy(true); setErr(null); setMsg(null); setTicketDone(null);
-    try {
-      const body: any = { subject: ticket.subject, description: ticket.description, phone: ticket.phone, priority: 'HIGH', category: 'BILLING' };
-      if (!token) body.identifier = identifier;
-      const r = await cfetch<any>('/api/captive/ticket', { method: 'POST', body: JSON.stringify(body) }, token);
-      setTicketDone(r.data?.ticket_no || 'submitted');
-      setTicket({ subject: '', description: '', phone: '' });
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
-  };
-
   const sub = view?.subscriber;
   const state = String(view?.normalized_state || sub?.normalized_state || sub?.status || 'PENDING').toUpperCase();
   const expired = !!view?.expired || ['EXPIRED', 'GRACE', 'SUSPENDED'].includes(state);
@@ -233,12 +176,10 @@ export default function ExpiredNoticePage() {
   const email = String(brand?.company_email || '');
   const paymentState = String(paymentStatus?.payment?.status || '').toUpperCase();
   const paymentNs = String(paymentStatus?.subscriber?.normalized_state || '').toUpperCase();
-  const advanceCredit = Number(view?.advance_credit || sub?.advance_credit || 0);
   const connectionType = String(sub?.connection_type || view?.subscriber?.connection_type || '').toUpperCase();
   const isPppoe = connectionType === 'PPPOE' || (!connectionType && String(sub?.username || '').includes('@'));
   const isHotspot = connectionType === 'HOTSPOT';
   const headline = expired ? t('portal.captive.titleExpired') : t('portal.captive.titleWalledGarden');
-  const statusTone = expired ? 'text-danger bg-danger/10 border-danger/25' : 'text-warning bg-warning/10 border-warning/25';
   const visiblePackages = packages.filter((p: any) => {
     const pProfile = String(p.profile_name || '').toLowerCase();
     const hs = String(hotspotProfile || 'hs888').toLowerCase();
@@ -248,7 +189,6 @@ export default function ExpiredNoticePage() {
     // Unknown connection type: prefer non-hotspot packages (most common PPPoE/static cases)
     return !isHotspotPkg;
   });
-  const showPackages = visiblePackages.length ? visiblePackages : packages;
 
   useEffect(() => {
     const currentId = view?.package?.id ? String(view.package.id) : '';

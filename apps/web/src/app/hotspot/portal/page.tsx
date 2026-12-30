@@ -125,7 +125,7 @@ export default function HotspotPortal() {
             Router dir: <span className="font-mono">{tpl?.router_dir || '—'}</span> · server: <span className="font-mono">{tpl?.server || '—'}</span>
             {tpl?.router_error ? <span className="text-danger"> · router read error: {tpl.router_error}</span> : null}
           </div>
-          <div className="table-wrap overflow-auto max-h-[420px]">
+          <div className="table-wrap overflow-auto max-h-[420px]" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover text-[11px] mobile-card-table">
               <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground"><tr><th className="text-left px-3 py-2">File</th><th className="text-right px-3 py-2">Local</th><th className="text-right px-3 py-2">Router</th><th className="text-left px-3 py-2">State</th></tr></thead>
               <tbody>

@@ -112,6 +112,7 @@ export default function OltDetailPage() {
       setOlt(o); setOnus(on.data || []); setSubscribers(subs.data || []);
       setVendors(v.data || []); setWgPeers(w.data || []);
       setError(null);
+      setLastUpdatedAt(new Date());
     } catch (e: any) {
       setError(e.message || 'Failed to load OLT');
     } finally {

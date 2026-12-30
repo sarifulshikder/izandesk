@@ -331,7 +331,7 @@ export default function LeadsPage() {
               </div>
             </div>
           ) : (
-          <div className="table-wrap overflow-auto">
+          <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
             <table className="table table-hover min-w-[720px] mobile-card-table">
               <thead className="sticky top-0 z-10">
                 <tr>

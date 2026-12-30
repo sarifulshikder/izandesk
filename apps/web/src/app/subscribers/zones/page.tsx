@@ -2,12 +2,14 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
 import { ErrorState, TableSkeleton, EmptyState } from '@/components/ui/state-panels';
 import { MapPin, Download, ArrowLeft, RefreshCw } from 'lucide-react';
 
 export default function ZoneHealthPage() {
+  const router = useRouter();
   const { token } = useAuth();
   const [zones, setZones] = useState<any[]>([]);
   const [areas, setAreas] = useState<any[]>([]);
@@ -108,7 +110,7 @@ export default function ZoneHealthPage() {
                 if (z.area_id) qs.set('area_id', String(z.area_id));
                 if (z.zone_id) qs.set('zone_id', String(z.zone_id));
                 return (
-                  <tr key={`${z.area_id || 'none'}:${z.zone_id || 'none'}`} className="cursor-pointer hover:bg-muted/20" onClick={() => { window.location.href = `/subscribers?${qs.toString()}`; }}>
+                  <tr key={`${z.area_id || 'none'}:${z.zone_id || 'none'}`} className="cursor-pointer hover:bg-muted/20" onClick={() => { router.push(`/subscribers?${qs.toString()}`); }}>
                     <td data-label="Area" className="text-muted-foreground">{z.area_name || 'Unassigned'}</td>
                     <td data-label="Zone">
                       <div className="flex items-center gap-2">

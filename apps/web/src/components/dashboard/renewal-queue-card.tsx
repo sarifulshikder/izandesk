@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ArrowUpRight, CalendarDays, CheckCircle2, MessageSquare, Activity, CreditCard } from 'lucide-react';
 import { useT } from '@/lib/use-translation';
 import { apiFetch } from '@/lib/api';
@@ -18,6 +19,7 @@ function money(value: any) {
 }
 
 export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/Dhaka', token }: { renewals: any[]; total?: number; days?: number; timezone?: string; token?: string | null }) {
+  const router = useRouter();
   const t = useT();
   const toast = useToast();
   const [smsTarget, setSmsTarget] = useState<any | null>(null);
@@ -108,7 +110,7 @@ export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/D
         message={renewTarget ? t('Open billing collection for {name} to record payment and renew service.', { name: renewTarget.full_name || renewTarget.client_code }) : undefined}
         confirmLabel={t('Open collection')}
         tone="primary"
-        onConfirm={() => { if (renewTarget) window.location.href = `/billing?subscriber_id=${encodeURIComponent(renewTarget.id)}`; }}
+        onConfirm={() => { if (renewTarget) router.push(`/billing?subscriber_id=${encodeURIComponent(renewTarget.id)}`); }}
         onCancel={() => setRenewTarget(null)}
       />
     </div>

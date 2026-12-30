@@ -16,6 +16,20 @@ const nextConfig: NextConfig = {
   ...(allowedDevOrigins.length ? { allowedDevOrigins } : {}),
   // Allow isolated verification builds when a dev server owns the default .next dir.
   ...(process.env.IZANDESK_DIST_DIR ? { distDir: process.env.IZANDESK_DIST_DIR } : {}),
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(self)' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     const api = process.env.INTERNAL_API_URL || 'http://localhost:4000';
     return [

@@ -1,4 +1,4 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 
 // The dev stack is already running (Docker with hot reload); these tests never
 // start a server themselves. Default to a local stack so an accidental run can
@@ -16,10 +16,35 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: [['list']],
+  projects: [
+    {
+      name: 'desktop',
+      testIgnore: /mobile\.spec\.ts/,
+      use: {
+        baseURL,
+        headless: true,
+        viewport: { width: 1440, height: 900 },
+        actionTimeout: 30_000,
+        trace: 'retain-on-failure',
+      },
+    },
+    {
+      // Phone-width regression sweep (layout, bottom nav, wizard, billing,
+      // tickets, reseller portal). `pnpm test:e2e` runs both projects.
+      name: 'mobile',
+      testMatch: /mobile\.spec\.ts/,
+      use: {
+        ...devices['Pixel 7'],
+        baseURL,
+        headless: true,
+        actionTimeout: 30_000,
+        trace: 'retain-on-failure',
+      },
+    },
+  ],
   use: {
     baseURL,
     headless: true,
-    viewport: { width: 1440, height: 900 },
     actionTimeout: 30_000,
     trace: 'retain-on-failure',
   },

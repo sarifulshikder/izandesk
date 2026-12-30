@@ -11,8 +11,12 @@
     "build": "pnpm --filter @izandesk/shared-types build && pnpm --filter api build && pnpm --filter web build",
     "lint": "pnpm --recursive lint",
     "test:e2e": "playwright test",
+    "test:e2e:a11y": "playwright test tests/a11y.spec.ts --project=desktop",
+    "test:e2e:mobile": "playwright test --project=mobile",
     "test:e2e:docker": "docker compose -f docker/docker-compose.yml -f docker/docker-compose.dev.yml --profile e2e up -d web-e2e && E2E_BASE_URL=http://localhost:3100 playwright test",
     "test:e2e:mutations": "E2E_MUTATIONS=1 playwright test",
+    "test:readiness": "node scripts/smoke-readiness.mjs",
+    "test:preflight": "node scripts/preflight-db.mjs",
     "test:mcp": "node scripts/smoke-mcp.mjs",
     "test:snmp": "node scripts/smoke-snmp.mjs",
     "test:diagnostics": "node scripts/smoke-diagnostics.mjs",
@@ -21,6 +25,7 @@
     "seed:e2e": "node scripts/seed-e2e-fixtures.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.1",
     "typescript": "^5.9.3"
   }

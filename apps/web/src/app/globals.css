@@ -96,7 +96,7 @@
   --muted-foreground: #526075;
 
   /* Accent — Optical Pine */
-  --primary: #067a57;
+  --primary: #056b4c;
   --primary-foreground: #ffffff;
   --primary-hover: #056347;
   --primary-soft: #ebf7f2;
@@ -105,10 +105,10 @@
   --secondary: #152033;
   --secondary-foreground: #f8fafc;
 
-  /* Semantic tokens */
-  --success: #067a57;
-  --danger: #d0323c;
-  --warning: #c87a08;
+  /* Semantic tokens — tuned for WCAG AA on tinted surfaces */
+  --success: #056b4c;
+  --danger: #b32630;
+  --warning: #8a5200;
   --info: #1d5bd6;
   --azure: #0284c7;
   --indigo: #4640cf;
@@ -144,9 +144,9 @@
   --rail-border: #e3e7ee;
   --rail-text: #334155;
   --rail-text-strong: #0d1421;
-  --rail-muted: #66758c;
+  --rail-muted: #5f6d83;
   --rail-link: #39485d;
-  --rail-link-muted: #66758c;
+  --rail-link-muted: #5f6d83;
   --rail-hover-text: #0d1421;
   --rail-hover-icon: #067a57;
   --rail-active: rgb(6 122 87 / 0.09);
@@ -296,6 +296,7 @@ html.dark {
   --success: #34d399;
   --danger: #f87171;
   --warning: #fbbf24;
+  /* warning stays bright in dark mode, so its button ink must be dark */
   --info: #60a5fa;
   --azure: #38bdf8;
   --indigo: #818cf8;
@@ -850,7 +851,6 @@ html.dark[data-palette="sand"] {
     letter-spacing: .1em;
     text-transform: uppercase;
     color: var(--rail-muted);
-    opacity: .85;
   }
   .sidebar-section { margin-top: 1px; }
   .sidebar-section-title {
@@ -1202,7 +1202,8 @@ html.dark[data-palette="sand"] {
   .btn-success:hover:not(:disabled) { filter: brightness(1.07); }
   .btn-danger { background: var(--danger); color: #ffffff; border-color: color-mix(in srgb, var(--danger) 82%, #000); }
   .btn-danger:hover:not(:disabled) { filter: brightness(1.07); }
-  .btn-warning { background: var(--warning); color: #1c1917; border-color: color-mix(in srgb, var(--warning) 82%, #000); }
+  .btn-warning { background: var(--warning); color: #ffffff; border-color: color-mix(in srgb, var(--warning) 82%, #000); }
+  html.dark .btn-warning { color: #1c1917; }
   .btn-warning:hover:not(:disabled) { filter: brightness(1.06); }
   .btn-outline {
     background: var(--card);

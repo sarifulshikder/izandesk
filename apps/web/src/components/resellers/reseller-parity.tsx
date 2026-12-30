@@ -311,7 +311,7 @@ export function ResellerPriceBook({ resellerId, canEdit }: { resellerId: string;
       {err && <div className="alert alert-danger">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
       <div className="card overflow-hidden">
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-sm w-full min-w-[760px]">
             <thead><tr><th>Package</th><th>Retail</th><th>Wholesale</th><th>Margin</th><th>Source</th><th></th></tr></thead>
             <tbody>{rows.map(row => {

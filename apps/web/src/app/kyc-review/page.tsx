@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
-import { apiFetch, getApiBaseUrl } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import {
   AlertTriangle, BadgeCheck, Building2, CheckCircle2, ClipboardCheck, Clock3,
   Download, ExternalLink, FileText, Filter, Landmark, RefreshCw, ShieldCheck,
@@ -112,7 +112,7 @@ export default function KycReviewPage() {
     } catch (e: any) { setError(e?.message || 'Could not load document detail'); }
   }, [token]);
 
-  const decide = async (decision: string) => {
+  const decide = useCallback(async (decision: string) => {
     if (!selected || !token) return;
     if (['REJECT', 'REQUEST_RESUBMISSION'].includes(decision) && !reason.trim()) {
       setError('A reason is required for this decision'); return;
@@ -126,7 +126,7 @@ export default function KycReviewPage() {
       setNotice(`Document ${decision.toLowerCase().replaceAll('_', ' ')} and audit entry recorded`);
       await Promise.all([load(), loadDetail(selected)]);
     } catch (e: any) { setError(e?.message || 'Decision failed'); } finally { setBusy(false); }
-  };
+  }, [selected, token, reason, evidenceRef, load, loadDetail]);
 
   const saveMetadata = async () => {
     if (!selected || !token) return;
@@ -284,7 +284,7 @@ export default function KycReviewPage() {
           <span className="text-xs text-muted-foreground tabular-nums">{rows.length} document{rows.length === 1 ? '' : 's'}</span>
         </div>
 
-        <div className="table-wrap overflow-auto max-h-[520px]">
+        <div className="table-wrap overflow-auto max-h-[520px]" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover min-w-[960px] mobile-card-table" data-testid="kyc-queue-table">
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-border">

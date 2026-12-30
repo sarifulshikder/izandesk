@@ -109,7 +109,7 @@ export default function HotspotPackages() {
       {!canManage && <div className="text-xs text-muted-foreground">Package changes require a Super Admin or Network Engineer account.</div>}
 
       <div className="card p-3">
-        <div className="table-wrap overflow-auto">
+        <div className="table-wrap overflow-auto" tabIndex={0} role="region" aria-label="Scrollable table">
           <table className="table table-hover text-[11px] mobile-card-table">
             <thead className="sticky top-0 z-10 bg-muted/40 uppercase text-muted-foreground">
               <tr>
