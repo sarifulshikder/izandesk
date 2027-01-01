@@ -115,6 +115,39 @@ async function testComputeNewExpiryExactTime() {
       jan31,
     );
     check('Jan 31 + 1 month clamps to Feb 28 11:30 AM', r.newExpiry === '2027-02-28' && r.newExpiryAt === '2027-02-28T05:30:00.000Z');
+
+    // 7. Active manual GRACE_PROMISE anchors renewal to the original expiry
+    // (and wall-clock time) so promised days are not lost.
+    const withinGraceNow = new Date('2027-02-10T06:00:00.000Z'); // 12:00 PM Dhaka
+    r = await billing.computeNewExpiry(
+      {
+        expiry_date: '2027-02-01',
+        expiry_at: '2027-02-01T05:30:00.000Z',
+        status: 'EXPIRED',
+        suspension_source: 'GRACE_PROMISE',
+        grace_until: '2027-02-15T05:30:00.000Z',
+      },
+      { validity_unit: 'CALENDAR_MONTH', validity_value: 1 },
+      undefined,
+      withinGraceNow,
+    );
+    check('GRACE_PROMISE inside grace anchors to original expiry date/time', r.newExpiry === '2027-03-01' && r.newExpiryAt === '2027-03-01T05:30:00.000Z');
+
+    // After grace_until expires, renewal restarts from now instead of the stale expiry.
+    const afterGraceNow = new Date('2027-02-16T06:00:00.000Z'); // 12:00 PM Dhaka
+    r = await billing.computeNewExpiry(
+      {
+        expiry_date: '2027-02-01',
+        expiry_at: '2027-02-01T05:30:00.000Z',
+        status: 'EXPIRED',
+        suspension_source: 'GRACE_PROMISE',
+        grace_until: '2027-02-15T05:30:00.000Z',
+      },
+      { validity_unit: 'CALENDAR_MONTH', validity_value: 1 },
+      undefined,
+      afterGraceNow,
+    );
+    check('GRACE_PROMISE after grace restarts from now', r.newExpiry === '2027-03-16' && r.newExpiryAt === '2027-03-16T06:00:00.000Z');
   } finally { fake.restore(); }
 }
 

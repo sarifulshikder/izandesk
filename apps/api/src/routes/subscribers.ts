@@ -16,7 +16,7 @@ import { parseWorkbookRows } from '../integrations/excel';
 import PDFDocument = require('pdfkit');
 import { hashPassword, verifyPassword, generateNtPasswordHash, isHashed, sanitizePassword } from '../utils/password';
 import { mikrotikDisconnectPppUser, mikrotikPing, mikrotikPppPlan, mikrotikPppUserState, mikrotikRemovePppSecret } from '../integrations/mikrotik';
-import { disconnectHotspotMac, normalizeMac } from '../integrations/hotspot-portal';
+import { disconnectHotspotMacDetailed, normalizeMac } from '../integrations/hotspot-portal';
 import { ensureSubscriberStaticIp } from './ipam';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
@@ -2648,9 +2648,16 @@ router.post('/:id/disconnect', asyncHandler(async (req, res) => {
       return res.status(400).json({ message: 'No MAC address or active session found for hotspot subscriber' });
     }
     if (effectiveRouter) {
-      const ok = await disconnectHotspotMac(effectiveRouter, String(mac)).catch(() => false);
-      routerResult = { ok, mode: 'HOTSPOT', mac: normalizeMac(String(mac)), removed: ok ? 1 : 0 };
-      if (ok) disconnected = true;
+      const hotspot = await disconnectHotspotMacDetailed(effectiveRouter, String(mac))
+        .catch((e: any) => ({ ok: false, removed: 0, error: String(e?.message || e || 'Hotspot disconnect failed') }));
+      routerResult = {
+        ok: hotspot.ok,
+        mode: 'HOTSPOT',
+        mac: normalizeMac(String(mac)),
+        removed: hotspot.removed,
+        ...(hotspot.error ? { error: hotspot.error } : {}),
+      };
+      if (hotspot.ok && hotspot.removed > 0) disconnected = true;
     }
   } else if (sub.username && effectiveRouter && ['API', 'REST'].includes(String(effectiveRouter.integration_mode || '').toUpperCase())) {
     routerResult = await mikrotikDisconnectPppUser(effectiveRouter, String(sub.username)).catch((e: any) => ({ ok: false, error: e.message }));
@@ -2688,10 +2695,10 @@ router.post('/:id/disconnect', asyncHandler(async (req, res) => {
   }
 
   if (!routerResult && !coaResult) {
-    return res.status(422).json({
-      ok: false,
-      message: sub.username ? 'No router or RADIUS NAS configured for this subscriber' : 'Subscriber has no username',
-    });
+    const message = isHotspot
+      ? (effectiveRouter ? 'No active hotspot session could be checked for this subscriber' : 'No router configured for this hotspot subscriber')
+      : (sub.username ? 'No router or RADIUS NAS configured for this subscriber' : 'Subscriber has no username');
+    return res.status(422).json({ ok: false, message });
   }
   const reachable = !!(routerResult?.ok || coaResult?.ok);
   if (!reachable) {

@@ -4,8 +4,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { todayYmd, displayDate, displayDateTime, APP_TIMEZONE } from '@/lib/timezone';
+import { todayYmd, displayDate, displayDateTime } from '@/lib/timezone';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
+import { computeRenewPreview, isCreatedExpiredSubscriber } from '@/lib/renew-preview';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
 import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-panels';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -518,57 +519,45 @@ export default function SubscribersPage() {
     setRenewErr(null);
     setRenewTarget(row);
     setRenewDetail(null);
-    const eff = Number(row.price_override ?? row.monthly_bill ?? 0);
+    const createdExpired = isCreatedExpiredSubscriber(row);
+    const eff = createdExpired
+      ? Number(row.monthly_bill || 0)
+      : Number(row.price_override ?? row.monthly_bill ?? 0);
     setRenewForm({ amount: eff > 0 ? String(eff) : '', method: 'CASH', extendDays: '', noCharge: false, note: '' });
     try {
       const d = await apiFetch<any>(`/api/subscribers/${row.id}`, {}, token);
       setRenewDetail(d);
       const pkgPrice = Number(d?.package_info?.price || 0);
-      const amt = Number(row.price_override ?? row.monthly_bill ?? pkgPrice ?? 0);
+      const amt = isCreatedExpiredSubscriber(row)
+        ? (pkgPrice > 0 ? pkgPrice : Number(row.monthly_bill || 0))
+        : Number(row.price_override ?? row.monthly_bill ?? pkgPrice ?? 0);
       if (amt > 0) setRenewForm(f => ({ ...f, amount: String(amt) }));
     } catch { /* list row data is enough for the preview */ }
   };
 
-  // Preview of the new expiry, mirroring the server-side exact-time validity rule in APP_TIMEZONE.
-  const renewPreview = (() => {
-    if (!renewTarget) return null;
-    const pkg = renewDetail?.package_info || null;
-    const unit = String(pkg?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
-    const val = Math.max(1, Number(pkg?.validity_value || 1));
-    const toUtcDay = (s: string) => { const m = String(s||'').slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(Date.UTC(+m[1], +m[2]-1, +m[3])) : null; };
-    const addMonthsClamped = (d: Date, months: number) => {
-      const y = d.getUTCFullYear(), m = d.getUTCMonth(), day = d.getUTCDate();
-      const idx = m + months, ty = y + Math.floor(idx / 12), tm = ((idx % 12) + 12) % 12;
-      const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
-      return new Date(Date.UTC(ty, tm, Math.min(day, last)));
-    };
-    const now = new Date();
-    const todayStr = todayYmd(now);
-    const today = toUtcDay(todayStr)!;
-    const curAtRaw = renewTarget.expiry_at ? new Date(renewTarget.expiry_at) : null;
-    const curAt = (curAtRaw && !Number.isNaN(curAtRaw.getTime())) ? curAtRaw : null;
-    const cur = toUtcDay(String(renewTarget.expiry_date || ''));
-    const isStillValid = curAt ? curAt.getTime() > now.getTime() : !!(cur && cur.getTime() > today.getTime());
-    const base = isStillValid ? (curAt ? toUtcDay(todayYmd(curAt))! : cur!) : today;
-    const timeRef = isStillValid && curAt ? curAt : now;
-    const timeLabel = new Intl.DateTimeFormat('en-GB', { timeZone: APP_TIMEZONE, hour: '2-digit', minute: '2-digit', hour12: false }).format(timeRef);
-    const days = Math.floor(Number(renewForm.extendDays || 0));
-    let exp: Date;
-    let label: string;
-    if (days > 0) { exp = new Date(base); exp.setUTCDate(exp.getUTCDate() + days); label = `+${days} day(s)`; }
-    else if (unit === 'DAYS') { exp = new Date(base); exp.setUTCDate(exp.getUTCDate() + val); label = `+${val} day(s)`; }
-    else if (unit === 'MONTHS') { exp = addMonthsClamped(base, val); label = `+${val} month(s)`; }
-    else { exp = addMonthsClamped(base, 1); label = '+1 calendar month'; }
-    const ddmmyyyy = `${String(exp.getUTCDate()).padStart(2,'0')}-${String(exp.getUTCMonth()+1).padStart(2,'0')}-${exp.getUTCFullYear()}`;
-    return { newExpiry: `${ddmmyyyy}, ${timeLabel}`, label };
-  })();
+  const renewCreatedExpired = !!renewTarget && isCreatedExpiredSubscriber(renewTarget);
+  const renewFixedPrice = Number(renewDetail?.package_info?.price || 0) > 0
+    ? Number(renewDetail?.package_info?.price || 0)
+    : Number(renewTarget?.monthly_bill || 0);
+  const renewEffectiveAmount = renewCreatedExpired ? renewFixedPrice : Number(renewForm.amount || 0);
+  const renewNoChargeActive = renewForm.noCharge
+    && String(renewTarget?.status || '').toUpperCase() !== 'EXPIRED'
+    && !renewCreatedExpired;
+
+  // Preview of the new expiry, mirroring the server-side exact-time validity rule.
+  const renewPreview = renewTarget
+    ? computeRenewPreview(
+      { ...renewTarget, package_info: renewDetail?.package_info ?? renewTarget.package_info ?? null },
+      { extendDays: renewForm.extendDays, createdExpired: renewCreatedExpired },
+    )
+    : null;
 
   const submitRenew = async () => {
     if (!token || !renewTarget) return;
     setRenewBusy(true); setRenewErr(null);
     try {
-      const amount = (renewForm.noCharge && String(renewTarget.status || '').toUpperCase() !== 'EXPIRED' && String(renewTarget.suspension_source || '').toUpperCase() !== 'CREATION') ? 0 : Number(renewForm.amount || 0);
-      if (amount === 0 && (String(renewTarget.status || '').toUpperCase() === 'EXPIRED' || String(renewTarget.suspension_source || '').toUpperCase() === 'CREATION')) {
+      const amount = renewNoChargeActive ? 0 : renewEffectiveAmount;
+      if (amount === 0 && (String(renewTarget.status || '').toUpperCase() === 'EXPIRED' || isCreatedExpiredSubscriber(renewTarget))) {
         throw new Error('A payment amount greater than 0 is required to reactivate an expired subscriber');
       }
       if (!renewForm.noCharge && !(amount > 0)) throw new Error('Enter a charge amount, or tick "extend without charging"');
@@ -577,7 +566,7 @@ export default function SubscribersPage() {
         body: JSON.stringify({
           amount,
           method: renewForm.method,
-          extend_days: renewForm.extendDays ? Number(renewForm.extendDays) : undefined,
+          extend_days: !renewCreatedExpired && renewForm.extendDays ? Number(renewForm.extendDays) : undefined,
           note: renewForm.note || undefined,
         }),
       }, token);
@@ -1711,31 +1700,41 @@ export default function SubscribersPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <div className="text-xs font-semibold text-muted-foreground mb-1">Charge Amount (৳)</div>
-                  <input type="number" min="0" step="0.01" value={renewForm.amount} disabled={renewForm.noCharge} onChange={e=>setRenewForm({...renewForm, amount: e.target.value})} className="form-control w-full text-foreground outline-none focus:border-primary/50 disabled:opacity-50" placeholder="0" />
+                  <div className="text-xs font-semibold text-muted-foreground mb-1">{renewCreatedExpired ? 'Package Price (৳) — fixed' : 'Charge Amount (৳)'}</div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={renewCreatedExpired ? (renewFixedPrice > 0 ? String(renewFixedPrice) : '') : renewForm.amount}
+                    disabled={renewForm.noCharge || renewCreatedExpired}
+                    onChange={e=>setRenewForm({...renewForm, amount: e.target.value})}
+                    className="form-control w-full text-foreground outline-none focus:border-primary/50 disabled:opacity-50"
+                    placeholder="0"
+                    title={renewCreatedExpired ? 'Created-expired activation always records the package price' : undefined}
+                  />
                 </label>
                 <Select label="Payment Via" value={renewForm.method} onChange={v=>setRenewForm({...renewForm, method: v})} options={['CASH','BANK','BKASH','NAGAD','ROCKET','OTHER']} />
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <Input label="Extend by days (blank = package validity)" type="number" value={renewForm.extendDays} onChange={v=>setRenewForm({...renewForm, extendDays: v})} placeholder="e.g. 30" />
+                <Input label="Extend by days (blank = package validity)" type="number" value={renewCreatedExpired ? '' : renewForm.extendDays} onChange={v=>setRenewForm({...renewForm, extendDays: v})} placeholder={renewCreatedExpired ? 'Package validity (fixed)' : 'e.g. 30'} disabled={renewCreatedExpired} />
                 <Input label="Note (optional)" value={renewForm.note} onChange={v=>setRenewForm({...renewForm, note: v})} placeholder="e.g. paid in cash at office" />
               </div>
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <input
                   type="checkbox"
-                  checked={renewForm.noCharge && String(renewTarget.status || '').toUpperCase() !== 'EXPIRED' && String(renewTarget.suspension_source || '').toUpperCase() !== 'CREATION'}
-                  disabled={String(renewTarget.status || '').toUpperCase() === 'EXPIRED' || String(renewTarget.suspension_source || '').toUpperCase() === 'CREATION'}
+                  checked={renewNoChargeActive}
+                  disabled={String(renewTarget.status || '').toUpperCase() === 'EXPIRED' || renewCreatedExpired}
                   onChange={e=>setRenewForm({...renewForm, noCharge: e.target.checked})}
                   className="w-4 h-4 disabled:opacity-50"
                 />
-                {String(renewTarget.status || '').toUpperCase() === 'EXPIRED' || String(renewTarget.suspension_source || '').toUpperCase() === 'CREATION'
+                {String(renewTarget.status || '').toUpperCase() === 'EXPIRED' || renewCreatedExpired
                   ? 'Payment required to reactivate an expired subscriber'
                   : 'Extend validity without charging (no payment recorded)'}
               </label>
 
               <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/20 text-sm">
                 <span className="text-muted-foreground">Total to collect</span>
-                <span className="font-bold text-lg tabular-nums">{renewForm.noCharge ? '৳0' : `৳${Number(renewForm.amount||0).toLocaleString(undefined,{minimumFractionDigits:2, maximumFractionDigits:2})}`}</span>
+                <span className="font-bold text-lg tabular-nums">{renewNoChargeActive ? '৳0' : `৳${renewEffectiveAmount.toLocaleString(undefined,{minimumFractionDigits:2, maximumFractionDigits:2})}`}</span>
               </div>
 
               <div className="flex justify-end gap-2 pt-1">
@@ -1798,11 +1797,11 @@ function Info({ label, value }: { label: string; value: any }) {
   }
   return <div><div className="text-muted-foreground">{label}</div><div className="font-medium text-foreground break-words">{shown}</div></div>;
 }
-function Input({ label, value, onChange, type='text', placeholder='' }: { label: string; value: any; onChange: (v: string) => void; type?: string; placeholder?: string }) {
+function Input({ label, value, onChange, type='text', placeholder='', disabled=false }: { label: string; value: any; onChange: (v: string) => void; type?: string; placeholder?: string; disabled?: boolean }) {
   return (
     <label className="block">
       <div className="text-xs font-semibold text-muted-foreground mb-1">{label}</div>
-      <input type={type} value={value} placeholder={placeholder} onChange={e=>onChange(e.target.value)} className="form-control w-full text-foreground outline-none focus:border-primary/50" />
+      <input type={type} value={value} placeholder={placeholder} disabled={disabled} onChange={e=>onChange(e.target.value)} className="form-control w-full text-foreground outline-none focus:border-primary/50 disabled:opacity-50" />
     </label>
   );
 }

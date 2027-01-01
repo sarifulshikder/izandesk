@@ -295,20 +295,38 @@ export async function removeHotspotUser(router: any, username: string): Promise<
   } catch { return false; /* best-effort cleanup; caller retries */ } finally { await releaseMikrotikApi(router, api, ok, 'API'); }
 }
 
+/** Disconnect live hotspot sessions for a MAC and report how many were actually
+ *  removed. `ok` only means the router answered successfully — `removed: 0`
+ *  with `ok: true` is a real "no active session found" answer, not a failure. */
+export async function disconnectHotspotMacDetailed(router: any, mac: string): Promise<{ ok: boolean; removed: number; error?: string }> {
+  if (!router || !mac) return { ok: false, removed: 0, error: !router ? 'Router is not configured' : 'MAC address is required' };
+  const m = normalizeMac(mac);
+  let api: any = null;
+  try {
+    api = await acquireMikrotikApi(router, 'API');
+  } catch (e: any) {
+    return { ok: false, removed: 0, error: String(e?.message || e || 'Router unreachable') };
+  }
+  if (!api) return { ok: false, removed: 0, error: 'Router unreachable' };
+  let ok = false;
+  let removed = 0;
+  try {
+    const active: any[] = await rosPrint(api, '/ip/hotspot/active/print', [`?mac-address=${m}`]);
+    for (const a of active) { await api.write('/ip/hotspot/active/remove', [`=.id=${a['.id']}`]); removed++; }
+    ok = true;
+    return { ok: true, removed };
+  } catch (e: any) {
+    return { ok: false, removed, error: String(e?.message || e || 'Hotspot disconnect failed') };
+  } finally { await releaseMikrotikApi(router, api, ok, 'API'); }
+}
+
 /** Disconnect any live hotspot session for a MAC. Returns false when the
  *  router could not be reached so the sweep does not mark the session expired
  *  while the device is still online. */
 export async function disconnectHotspotMac(router: any, mac: string): Promise<boolean> {
   if (!router || !mac) return true;
-  const m = normalizeMac(mac);
-  const api = await acquireMikrotikApi(router, 'API').catch(() => null);
-  if (!api) return false;
-  let ok = false;
-  try {
-    const active: any[] = await rosPrint(api, '/ip/hotspot/active/print', [`?mac-address=${m}`]);
-    for (const a of active) { await api.write('/ip/hotspot/active/remove', [`=.id=${a['.id']}`]); ok = true; }
-    return true;
-  } catch { return false; /* best-effort */ } finally { await releaseMikrotikApi(router, api, ok, 'API'); }
+  const result = await disconnectHotspotMacDetailed(router, mac);
+  return result.ok;
 }
 
 /** MAC in the uppercase colon form RouterOS renders in the host/active tables. */

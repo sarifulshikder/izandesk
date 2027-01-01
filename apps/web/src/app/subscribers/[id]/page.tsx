@@ -364,7 +364,7 @@ export default function Subscriber360Page() {
       tone: 'primary',
       confirmLabel: 'Reactivate',
       requireReason: true,
-      reasonLabel: 'Reason (optional)',
+      reasonLabel: 'Reactivation reason',
       reasonPlaceholder: 'e.g. Payment verified / issue resolved',
       onConfirm: (reason) => {
         setConfirmState((s) => ({ ...s, open: false }));
@@ -415,6 +415,34 @@ export default function Subscriber360Page() {
       .then(() => toast.success('CAF PDF downloaded'))
       .catch((e: any) => { const m = e?.message || 'CAF download failed'; setActionErr(m); toast.error(m); })
       .finally(() => setBusyAction(null));
+  };
+
+  // Invoice PDF endpoints only accept a signed ?token= (the auth middleware is
+  // intentionally bypassed for them), so obtain a signed link with the staff
+  // Bearer token first, then download the relative API path.
+  const handleDownloadInvoice = (inv: any) => {
+    if (!token || !inv?.id) return;
+    setBusyAction(`invoice-${inv.id}`);
+    void (async () => {
+      try {
+        const share = await apiFetch<any>(`/api/billing/invoices/${inv.id}/share`, {}, token);
+        const raw = String(share?.pdf_url || '');
+        if (!raw) throw new Error('Invoice share link unavailable');
+        let path = raw;
+        try {
+          const u = new URL(raw, window.location.origin);
+          path = `${u.pathname}${u.search}`;
+        } catch { /* already a relative path */ }
+        await downloadAuthenticatedFile(path, `INV-${inv.invoice_number || inv.id}.pdf`, token);
+        toast.success('Invoice PDF downloaded');
+      } catch (e: any) {
+        const m = e?.message || 'PDF download failed';
+        setActionErr(m);
+        toast.error(m);
+      } finally {
+        setBusyAction(null);
+      }
+    })();
   };
 
   const handleCreateTicket = () => {
@@ -568,10 +596,20 @@ export default function Subscriber360Page() {
         if (!text) return;
         setPromptState((s) => ({ ...s, open: false }));
         void runAction('sms', async () => {
-          await apiFetch('/api/messaging/send', {
+          const res = await apiFetch<any>('/api/messaging/send', {
             method: 'POST',
             body: JSON.stringify({ channel_type: 'SMS', to: d.phone, body: text, related_type: 'SUBSCRIBER', related_id: id, requireEnabled: true }),
           }, token);
+          if (!res?.ok) {
+            throw new Error(
+              res?.result?.error || res?.result?.note || res?.log?.error_message || res?.message || 'SMS provider rejected the message',
+            );
+          }
+          const status = String(res?.result?.status || res?.log?.status || '').toUpperCase();
+          const simulated = status === 'SIMULATED' || String(res?.result?.mode || '').toLowerCase() === 'simulated';
+          if (simulated) {
+            return `SMS simulated to ${d.phone} — provider is not configured, nothing was sent.`;
+          }
           await apiFetch('/api/subscriber-communications/log-sms', {
             method: 'POST',
             body: JSON.stringify({ subscriber_id: id, subject: 'SMS sent', body: text, contact_person: d.full_name, contact_phone: d.phone }),
@@ -1157,7 +1195,8 @@ export default function Subscriber360Page() {
               <button
                 key={inv.id}
                 type="button"
-                onClick={() => void downloadAuthenticatedFile(`/api/billing/invoices/${inv.id}/pdf`, `INV-${inv.invoice_number || inv.id}.pdf`, token!).catch((e: any) => toast.error(e?.message || 'PDF download failed'))}
+                onClick={() => handleDownloadInvoice(inv)}
+                disabled={busyAction === `invoice-${inv.id}`}
                 className="btn btn-outline btn-sm !h-7 !px-2 text-[11px] font-mono"
                 title={`Download invoice ${inv.invoice_number} (${inv.status})`}
               >

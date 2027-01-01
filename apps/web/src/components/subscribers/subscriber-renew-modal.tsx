@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarPlus, CreditCard, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { APP_TIMEZONE, displayDate, displayDateTime, todayYmd } from '@/lib/timezone';
+import { displayDate, displayDateTime } from '@/lib/timezone';
+import { computeRenewPreview, isCreatedExpiredSubscriber } from '@/lib/renew-preview';
 
 type Props = {
   subscriber: any;
@@ -14,69 +15,19 @@ type Props = {
 
 const PAYMENT_METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD', 'ROCKET', 'CARD', 'ADJUSTMENT', 'OTHER'];
 
-function computeRenewPreview(subscriber: any, extendDaysRaw: string) {
-  const pkg = subscriber?.package_info || null;
-  const unit = String(pkg?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
-  const val = Math.max(1, Number(pkg?.validity_value || 1));
-  const toUtcDay = (s: string) => {
-    const m = String(s || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
-  };
-  const addMonthsClamped = (d: Date, months: number) => {
-    const y = d.getUTCFullYear();
-    const m = d.getUTCMonth();
-    const day = d.getUTCDate();
-    const idx = m + months;
-    const ty = y + Math.floor(idx / 12);
-    const tm = ((idx % 12) + 12) % 12;
-    const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
-    return new Date(Date.UTC(ty, tm, Math.min(day, last)));
-  };
-
-  const now = new Date();
-  const today = toUtcDay(todayYmd(now))!;
-  const curAtRaw = subscriber?.expiry_at ? new Date(subscriber.expiry_at) : null;
-  const curAt = curAtRaw && !Number.isNaN(curAtRaw.getTime()) ? curAtRaw : null;
-  const cur = toUtcDay(String(subscriber?.expiry_date || ''));
-  const isStillValid = curAt ? curAt.getTime() > now.getTime() : !!(cur && cur.getTime() > today.getTime());
-  const base = isStillValid ? (curAt ? toUtcDay(todayYmd(curAt))! : cur!) : today;
-  const timeRef = isStillValid && curAt ? curAt : now;
-  const timeLabel = new Intl.DateTimeFormat('en-GB', {
-    timeZone: APP_TIMEZONE,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(timeRef);
-
-  const days = Math.floor(Number(extendDaysRaw || 0));
-  let exp: Date;
-  let label: string;
-  if (days > 0) {
-    exp = new Date(base);
-    exp.setUTCDate(exp.getUTCDate() + days);
-    label = `+${days} day(s)`;
-  } else if (unit === 'DAYS') {
-    exp = new Date(base);
-    exp.setUTCDate(exp.getUTCDate() + val);
-    label = `+${val} day(s)`;
-  } else if (unit === 'MONTHS') {
-    exp = addMonthsClamped(base, val);
-    label = `+${val} month(s)`;
-  } else {
-    exp = addMonthsClamped(base, 1);
-    label = '+1 calendar month';
-  }
-  const ddmmyyyy = `${String(exp.getUTCDate()).padStart(2, '0')}-${String(exp.getUTCMonth() + 1).padStart(2, '0')}-${exp.getUTCFullYear()}`;
-  return { newExpiry: `${ddmmyyyy}, ${timeLabel}`, label };
-}
-
 /** Modal dialog for renewing/recharging any subscriber with live exact-expiry preview. */
 export function SubscriberRenewModal({ subscriber, token, onClose, onRenewed }: Props) {
   const pkgPrice = Number(subscriber?.package_info?.price || 0);
-  const effPrice = Number(subscriber?.price_override ?? subscriber?.monthly_bill ?? pkgPrice ?? 0);
+  // Server activateCreatedExpired records exactly the package price (falling
+  // back to monthly_bill) and ignores any client-supplied amount/extend_days.
+  const isCreatedExpired = isCreatedExpiredSubscriber(subscriber);
+  const fixedCreatedExpiredPrice = pkgPrice > 0 ? pkgPrice : Number(subscriber?.monthly_bill || 0);
+  const effPrice = isCreatedExpired
+    ? fixedCreatedExpiredPrice
+    : Number(subscriber?.price_override ?? subscriber?.monthly_bill ?? pkgPrice ?? 0);
   const isExpiredOrCreation =
     String(subscriber?.status || '').toUpperCase() === 'EXPIRED'
-    || String(subscriber?.suspension_source || '').toUpperCase() === 'CREATION';
+    || isCreatedExpired;
 
   const [amount, setAmount] = useState(effPrice > 0 ? String(effPrice) : '');
   const [method, setMethod] = useState('CASH');
@@ -94,14 +45,19 @@ export function SubscriberRenewModal({ subscriber, token, onClose, onRenewed }: 
     return () => window.removeEventListener('keydown', onKey);
   }, [busy, onClose]);
 
-  const preview = useMemo(() => computeRenewPreview(subscriber, extendDays), [subscriber, extendDays]);
+  const preview = useMemo(
+    () => computeRenewPreview(subscriber, { extendDays, createdExpired: isCreatedExpired }),
+    [subscriber, extendDays, isCreatedExpired],
+  );
+  const effectiveAmount = isCreatedExpired ? fixedCreatedExpiredPrice : Number(amount || 0);
+  const displayTotal = noCharge && !isExpiredOrCreation ? 0 : effectiveAmount;
 
   const submit = async () => {
     if (!token || !subscriber?.id) return;
     setBusy(true);
     setErr(null);
     try {
-      const chargeAmount = noCharge && !isExpiredOrCreation ? 0 : Number(amount || 0);
+      const chargeAmount = noCharge && !isExpiredOrCreation ? 0 : effectiveAmount;
       if (chargeAmount === 0 && isExpiredOrCreation) {
         throw new Error('A payment amount greater than 0 is required to reactivate an expired subscriber');
       }
@@ -115,7 +71,7 @@ export function SubscriberRenewModal({ subscriber, token, onClose, onRenewed }: 
           body: JSON.stringify({
             amount: chargeAmount,
             method,
-            extend_days: extendDays ? Number(extendDays) : undefined,
+            extend_days: !isCreatedExpired && extendDays ? Number(extendDays) : undefined,
             note: note.trim() || undefined,
           }),
         },
@@ -181,16 +137,19 @@ export function SubscriberRenewModal({ subscriber, token, onClose, onRenewed }: 
 
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
-              <div className="text-xs font-semibold text-muted-foreground mb-1">Charge Amount (৳)</div>
+              <div className="text-xs font-semibold text-muted-foreground mb-1">
+                {isCreatedExpired ? 'Package Price (৳) — fixed' : 'Charge Amount (৳)'}
+              </div>
               <input
                 type="number"
                 min="0"
                 step="0.01"
-                value={amount}
-                disabled={busy || noCharge}
+                value={isCreatedExpired ? (fixedCreatedExpiredPrice > 0 ? String(fixedCreatedExpiredPrice) : '') : amount}
+                disabled={busy || noCharge || isCreatedExpired}
                 onChange={(e) => setAmount(e.target.value)}
                 className="form-control w-full disabled:opacity-50"
                 placeholder="0"
+                title={isCreatedExpired ? 'Created-expired activation always records the package price' : undefined}
               />
             </label>
             <label className="block">
@@ -207,11 +166,12 @@ export function SubscriberRenewModal({ subscriber, token, onClose, onRenewed }: 
               <input
                 type="number"
                 min="1"
-                value={extendDays}
-                disabled={busy}
+                value={isCreatedExpired ? '' : extendDays}
+                disabled={busy || isCreatedExpired}
                 onChange={(e) => setExtendDays(e.target.value)}
-                className="form-control w-full"
-                placeholder="Default: package validity"
+                className="form-control w-full disabled:opacity-50"
+                placeholder={isCreatedExpired ? 'Package validity (fixed)' : 'Default: package validity'}
+                title={isCreatedExpired ? 'Created-expired activation always uses the package validity' : undefined}
               />
             </label>
             <label className="block">
@@ -243,7 +203,7 @@ export function SubscriberRenewModal({ subscriber, token, onClose, onRenewed }: 
           <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/20 text-sm">
             <span className="text-muted-foreground">Total to collect</span>
             <span className="font-bold text-lg tabular-nums">
-              {noCharge && !isExpiredOrCreation ? '৳0' : `৳${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              {`৳${displayTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             </span>
           </div>
 
