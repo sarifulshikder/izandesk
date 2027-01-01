@@ -65,7 +65,12 @@ function resolveKeyRing(): { keys: Map<string, Buffer>; activeId: string; config
 }
 
 export function isSecretsEncryptionConfigured(): boolean {
-  return resolveKeyRing().configured;
+  // Determine configuration without deriving the demo fallback key: callers
+  // such as the security-status/bootstrap guards probe this while reporting a
+  // missing or short JWT_SECRET as a warning instead of throwing here.
+  if (parseKeyRing(String(process.env.SECRETS_ENCRYPTION_KEYS || '').trim()).size > 0) return true;
+  if (String(process.env.SECRETS_ENCRYPTION_KEY || '').trim().length > 0) return true;
+  return parseKeyRing(String(process.env.KYC_ENCRYPTION_KEYS || '').trim()).size > 0;
 }
 
 /** Key id that new envelopes are encrypted under. Useful for rotation status. */

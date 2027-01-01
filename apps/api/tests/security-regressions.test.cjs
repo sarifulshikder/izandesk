@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { verifyStaffToken, verifyPurposeToken } = require('../dist/security/staff-tokens.js');
-const { enabled, ipAllowed } = require('../dist/security/guards.js');
+const { enabled, ipAllowed, getSecurityStatus, assertProductionSecurity } = require('../dist/security/guards.js');
 const db = require('../dist/db/index.js');
 const billingRouter = require('../dist/routes/billing.js').default;
 const settingsRouter = require('../dist/routes/settings.js').default;
@@ -121,6 +121,44 @@ check('ipAllowed: empty list allows all', ipAllowed('1.2.3.4', []) === true);
 check('ipAllowed: exact match', ipAllowed('1.2.3.4', ['1.2.3.4']) === true);
 check('ipAllowed: CIDR match', ipAllowed('10.77.0.15', ['10.77.0.0/24']) === true);
 check('ipAllowed: CIDR miss', ipAllowed('10.78.0.15', ['10.77.0.0/24']) === false);
+
+// Security status must report a missing/short JWT_SECRET (and the demo-key
+// fallback) as bootstrap warnings, not throw a token-secret error mid-probe.
+{
+  const saved = {
+    NODE_ENV: process.env.NODE_ENV,
+    SECURITY_STRICT_MODE: process.env.SECURITY_STRICT_MODE,
+    SECURITY_ALLOW_INSECURE_DEMO: process.env.SECURITY_ALLOW_INSECURE_DEMO,
+    JWT_SECRET: process.env.JWT_SECRET,
+    KYC_ENCRYPTION_KEYS: process.env.KYC_ENCRYPTION_KEYS,
+    KYC_ENCRYPTION_ACTIVE_KEY_ID: process.env.KYC_ENCRYPTION_ACTIVE_KEY_ID,
+    SECRETS_ENCRYPTION_KEYS: process.env.SECRETS_ENCRYPTION_KEYS,
+    SECRETS_ENCRYPTION_KEY: process.env.SECRETS_ENCRYPTION_KEY,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.SECURITY_STRICT_MODE = 'true';
+    process.env.SECURITY_ALLOW_INSECURE_DEMO = '';
+    process.env.JWT_SECRET = 'short';
+    delete process.env.KYC_ENCRYPTION_KEYS;
+    delete process.env.KYC_ENCRYPTION_ACTIVE_KEY_ID;
+    delete process.env.SECRETS_ENCRYPTION_KEYS;
+    delete process.env.SECRETS_ENCRYPTION_KEY;
+
+    let status;
+    try { status = getSecurityStatus(); } catch { status = null; }
+    check('security status reports short JWT without throwing', !!status && status.jwtSecretConfigured === false);
+    check('security status reports secrets encryption unconfigured', !!status && status.secretsEncryptionConfigured === false);
+
+    let caught = null;
+    try { assertProductionSecurity(); } catch (e) { caught = e; }
+    check('production guard aggregates warnings instead of raw JWT error', !!caught && /bootstrap checks failed/.test(caught.message));
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+}
 
 (async () => {
   /* ---------------- webhook HMAC / pending-payment binding ---------------- */

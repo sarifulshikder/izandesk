@@ -32,6 +32,7 @@ Object.assign(process.env, {
   DISABLE_DEMO_ACCOUNTS: 'true',
   WEB_ORIGIN: 'https://izandesk.example.com',
   ALLOW_LAN_ORIGINS: 'false',
+  GENIEACS_UI_JWT_SECRET: 'genieacs-ui-jwt-secret-for-smoke-tests-0123456789',
   KYC_ENCRYPTION_KEYS: `v1:${Buffer.alloc(32, 7).toString('base64')}`,
   KYC_ENCRYPTION_ACTIVE_KEY_ID: 'v1',
 });
