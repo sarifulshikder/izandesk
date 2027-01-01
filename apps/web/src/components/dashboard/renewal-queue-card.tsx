@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowUpRight, CalendarDays, CheckCircle2, MessageSquare, Activity, CreditCard } from 'lucide-react';
 import { useT } from '@/lib/use-translation';
-import { apiFetch } from '@/lib/api';
+import { sendSmsMessage } from '@/lib/messaging';
 import { useToast } from '@/components/ui/toast';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
@@ -31,11 +31,18 @@ export function RenewalQueueCard({ renewals, total, days = 7, timezone = 'Asia/D
     setBusy(true);
     try {
       const body = `Dear ${smsTarget.full_name || 'Customer'}, your internet package${smsTarget.package_name ? ` (${smsTarget.package_name})` : ''} is due for renewal. Please pay ${money(smsTarget.monthly_bill || 0)} to keep service active.`;
-      await apiFetch('/api/messaging/send', {
-        method: 'POST',
-        body: JSON.stringify({ channel_type: 'SMS', to: smsTarget.phone, body, related_type: 'subscriber', related_id: smsTarget.id, requireEnabled: false }),
+      const out = await sendSmsMessage({
+        to: smsTarget.phone,
+        body,
+        relatedType: 'SUBSCRIBER',
+        relatedId: smsTarget.id,
+        requireEnabled: false,
       }, token);
-      toast.success(t('Reminder SMS sent'));
+      if (out.simulated) {
+        toast.warning(t('Reminder SMS simulated — provider is not configured, nothing was sent.'));
+      } else {
+        toast.success(t('Reminder SMS sent'));
+      }
       setSmsTarget(null);
     } catch (e: any) {
       toast.error(e?.message || t('Failed to send reminder SMS'));

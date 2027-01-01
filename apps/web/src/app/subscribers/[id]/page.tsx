@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch, downloadAuthenticatedFile, getApiBaseUrl } from '@/lib/api';
+import { sendSmsMessage } from '@/lib/messaging';
 import { displayDate, displayDateTime, formatDateTimeLocalInput } from '@/lib/timezone';
 import {
   ArrowLeft, RefreshCw, User, Activity, Package, MessageSquare, History, Wifi, ShieldCheck, CreditCard,
@@ -596,18 +597,14 @@ export default function Subscriber360Page() {
         if (!text) return;
         setPromptState((s) => ({ ...s, open: false }));
         void runAction('sms', async () => {
-          const res = await apiFetch<any>('/api/messaging/send', {
-            method: 'POST',
-            body: JSON.stringify({ channel_type: 'SMS', to: d.phone, body: text, related_type: 'SUBSCRIBER', related_id: id, requireEnabled: true }),
+          const out = await sendSmsMessage({
+            to: d.phone,
+            body: text,
+            relatedType: 'SUBSCRIBER',
+            relatedId: id,
+            requireEnabled: true,
           }, token);
-          if (!res?.ok) {
-            throw new Error(
-              res?.result?.error || res?.result?.note || res?.log?.error_message || res?.message || 'SMS provider rejected the message',
-            );
-          }
-          const status = String(res?.result?.status || res?.log?.status || '').toUpperCase();
-          const simulated = status === 'SIMULATED' || String(res?.result?.mode || '').toLowerCase() === 'simulated';
-          if (simulated) {
+          if (out.simulated) {
             return `SMS simulated to ${d.phone} — provider is not configured, nothing was sent.`;
           }
           await apiFetch('/api/subscriber-communications/log-sms', {
