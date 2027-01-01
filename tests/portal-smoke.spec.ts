@@ -337,7 +337,7 @@ test.describe('GIS authorization', () => {
     expect((await request.post('/api/topology/import', { headers: auth(billingToken), data: { features: [] } })).status()).toBe(403);
     expect((await request.post('/api/topology/trash/00000000-0000-0000-0000-000000000000/restore', { headers: auth(billingToken) })).status()).toBe(403);
     const outside = await request.get('/api/gis/overview?bbox=0,0,1,1', { headers: auth(adminToken) });
-    const inside = await request.get('/api/gis/overview?bbox=90,23,91,24', { headers: auth(adminToken) });
+    const inside = await request.get('/api/gis/overview?bbox=89,22,90,23', { headers: auth(adminToken) });
     expect((await outside.json()).subscribers.features.length).toBe(0);
     expect((await inside.json()).subscribers.features.length).toBeGreaterThanOrEqual(1);
 
