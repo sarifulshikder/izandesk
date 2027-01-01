@@ -33,3 +33,8 @@ blob-report/
 
 # database dumps (incl. encrypted) must never be committed
 backups/
+
+# Local operational exports (may contain real customer/network data)
+summary-hotspot.txt
+peakhour traffic.pdf
+*.local-export.*

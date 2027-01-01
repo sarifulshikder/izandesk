@@ -284,6 +284,13 @@ async function bootstrap() {
   const app = express();
   // Don't advertise the framework in the X-Powered-By response header.
   app.disable('x-powered-by');
+  // Behind Caddy/Next/ingress, client IP + proto are only trustworthy when the
+  // proxy hop is explicitly configured. Default stays off (safe for direct access).
+  const trustProxy = String(process.env.TRUST_PROXY || '').trim();
+  if (trustProxy) {
+    const asNum = Number(trustProxy);
+    app.set('trust proxy', Number.isFinite(asNum) && String(asNum) === trustProxy ? asNum : trustProxy);
+  }
   app.use((req, res, next) => {
     // Baseline browser hardening for every JSON/API surface. Route-specific
     // handlers still override Content-Security-Policy for HTML/PDF/CSV output.

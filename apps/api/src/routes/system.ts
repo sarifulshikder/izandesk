@@ -401,9 +401,9 @@ router.get('/health', asyncHandler(async (_req, res) => {
   const checks: any = { api: { ok: true }, db: { ok: false }, redis: { ok: null }, disk: { ok: null }, memory: { ok: true }, time: new Date().toISOString() };
   try { await pool.query('SELECT 1'); checks.db = { ok: true }; } catch { checks.db = { ok: false }; }
   try {
-    checks.redis = await redisPing();
+    const redis = await redisPing();
     // Existing health UI treats null as "N/A" rather than a failed service.
-    if (checks.redis.ok === null) checks.redis = null;
+    checks.redis = redis.ok === null ? null : { ok: !!redis.ok };
   } catch { checks.redis = { ok: false }; }
   try {
     if (typeof (fs as any).statfsSync === 'function') {

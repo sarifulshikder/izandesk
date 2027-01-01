@@ -112,19 +112,27 @@ export async function syncBootstrapStaffUsers(): Promise<void> {
   const overrides = ((await getSetting('security.password_overrides', {})) || {}) as Record<string, string>;
 
   if (!demoDisabled) {
+    logger.warn('[Auth] Demo staff accounts are ENABLED (DISABLE_DEMO_ACCOUNTS!=true). Change default passwords and enable MFA, or disable demo accounts for real deployments.');
     for (const d of DEMO_USERS) {
-      const existing = await pool.query('SELECT id, password_hash FROM staff_users WHERE id=$1', [d.id]);
+      const existing = await pool.query('SELECT id, password_hash, must_change_password FROM staff_users WHERE id=$1', [d.id]);
       const overrideHash = overrides[d.id] ? String(overrides[d.id]) : '';
       if (existing.rowCount === 0) {
         const hash = overrideHash || await bcrypt.hash(d.password, 10);
         await pool.query(
-          `INSERT INTO staff_users(id, name, email, password_hash, role, tenant_id, reseller_id, permissions, avatar_url, is_active)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,true)
+          `INSERT INTO staff_users(id, name, email, password_hash, role, tenant_id, reseller_id, permissions, avatar_url, is_active, must_change_password)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,true,$10)
            ON CONFLICT (id) DO NOTHING`,
-          [d.id, d.name, d.email, hash, d.role, d.tenantId, d.resellerId || null, JSON.stringify(d.permissions), d.avatarUrl || null],
+          [d.id, d.name, d.email, hash, d.role, d.tenantId, d.resellerId || null, JSON.stringify(d.permissions), d.avatarUrl || null, !overrideHash],
         );
       } else if (overrideHash && existing.rows[0]?.password_hash !== overrideHash) {
-        await pool.query('UPDATE staff_users SET password_hash=$2, updated_at=now() WHERE id=$1', [d.id, overrideHash]);
+        await pool.query('UPDATE staff_users SET password_hash=$2, must_change_password=false, updated_at=now() WHERE id=$1', [d.id, overrideHash]);
+      } else if (!overrideHash && !existing.rows[0]?.must_change_password) {
+        // Flag known-default demo credentials so operators see the risk immediately.
+        const stillDefault = await bcrypt.compare(d.password, String(existing.rows[0]?.password_hash || '')).catch(() => false);
+        if (stillDefault) {
+          await pool.query('UPDATE staff_users SET must_change_password=true, updated_at=now() WHERE id=$1', [d.id]);
+          logger.warn({ email: d.email }, '[Auth] demo account still uses default password; flagged must_change_password=true');
+        }
       }
     }
   } else {
