@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { todayYmd, displayDate } from '@/lib/timezone';
+import { todayYmd, displayDate, displayDateTime, APP_TIMEZONE } from '@/lib/timezone';
 import { apiFetch, getApiBaseUrl } from '@/lib/api';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
 import { ErrorState, EmptyState, TableSkeleton } from '@/components/ui/state-panels';
@@ -529,25 +529,38 @@ export default function SubscribersPage() {
     } catch { /* list row data is enough for the preview */ }
   };
 
-  // Preview of the new expiry, mirroring the server-side validity math (calendar-date, UTC-safe).
+  // Preview of the new expiry, mirroring the server-side exact-time validity rule in APP_TIMEZONE.
   const renewPreview = (() => {
     if (!renewTarget) return null;
     const pkg = renewDetail?.package_info || null;
     const unit = String(pkg?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
     const val = Math.max(1, Number(pkg?.validity_value || 1));
     const toUtcDay = (s: string) => { const m = String(s||'').slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(Date.UTC(+m[1], +m[2]-1, +m[3])) : null; };
-    const fmtUtc = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
-    const today = toUtcDay(todayYmd())!;
+    const addMonthsClamped = (d: Date, months: number) => {
+      const y = d.getUTCFullYear(), m = d.getUTCMonth(), day = d.getUTCDate();
+      const idx = m + months, ty = y + Math.floor(idx / 12), tm = ((idx % 12) + 12) % 12;
+      const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+      return new Date(Date.UTC(ty, tm, Math.min(day, last)));
+    };
+    const now = new Date();
+    const todayStr = todayYmd(now);
+    const today = toUtcDay(todayStr)!;
+    const curAtRaw = renewTarget.expiry_at ? new Date(renewTarget.expiry_at) : null;
+    const curAt = (curAtRaw && !Number.isNaN(curAtRaw.getTime())) ? curAtRaw : null;
     const cur = toUtcDay(String(renewTarget.expiry_date || ''));
-    const base = cur && cur.getTime() > today.getTime() ? new Date(cur) : new Date(today);
-    const exp = new Date(base);
+    const isStillValid = curAt ? curAt.getTime() > now.getTime() : !!(cur && cur.getTime() > today.getTime());
+    const base = isStillValid ? (curAt ? toUtcDay(todayYmd(curAt))! : cur!) : today;
+    const timeRef = isStillValid && curAt ? curAt : now;
+    const timeLabel = new Intl.DateTimeFormat('en-GB', { timeZone: APP_TIMEZONE, hour: '2-digit', minute: '2-digit', hour12: false }).format(timeRef);
     const days = Math.floor(Number(renewForm.extendDays || 0));
+    let exp: Date;
     let label: string;
-    if (days > 0) { exp.setUTCDate(exp.getUTCDate() + days); label = `+${days} day(s)`; }
-    else if (unit === 'DAYS') { exp.setUTCDate(exp.getUTCDate() + val); label = `+${val} day(s)`; }
-    else if (unit === 'MONTHS') { exp.setUTCMonth(exp.getUTCMonth() + val); label = `+${val} month(s)`; }
-    else { exp.setUTCMonth(exp.getUTCMonth() + 1); label = '+1 calendar month'; }
-    return { newExpiry: fmtUtc(exp), label };
+    if (days > 0) { exp = new Date(base); exp.setUTCDate(exp.getUTCDate() + days); label = `+${days} day(s)`; }
+    else if (unit === 'DAYS') { exp = new Date(base); exp.setUTCDate(exp.getUTCDate() + val); label = `+${val} day(s)`; }
+    else if (unit === 'MONTHS') { exp = addMonthsClamped(base, val); label = `+${val} month(s)`; }
+    else { exp = addMonthsClamped(base, 1); label = '+1 calendar month'; }
+    const ddmmyyyy = `${String(exp.getUTCDate()).padStart(2,'0')}-${String(exp.getUTCMonth()+1).padStart(2,'0')}-${exp.getUTCFullYear()}`;
+    return { newExpiry: `${ddmmyyyy}, ${timeLabel}`, label };
   })();
 
   const submitRenew = async () => {
@@ -579,7 +592,7 @@ export default function SubscribersPage() {
         const active = st?.active?.name ? `online (${st?.active?.address || '-'})` : 'offline';
         if (rs?.ok) routerBits = ` Router check: profile ${prof}, queue ${q}, session ${active}.`;
       } catch {}
-      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${displayDate(r.old_expiry_date)} → ${displayDate(r.expiry_date)} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.${provBits ? ` Provisioning: ${provBits}.` : ''}${routerBits}`);
+      setNotice(`Renewed ${renewTarget.full_name || renewTarget.client_code}: charged ৳${Number(r.amount || 0).toLocaleString()} via ${r.method}, expiry ${displayDateTime(r.old_expiry_at || r.old_expiry_date)} → ${displayDateTime(r.expiry_at || r.expiry_date)} (${r.extend}). Due now ৳${Number(r.due || 0).toLocaleString()}${r.subscriber?.status ? `, status ${r.subscriber.status}` : ''}.${provBits ? ` Provisioning: ${provBits}.` : ''}${routerBits}`);
       setRenewTarget(null);
       await Promise.all([load(), loadSummary()]);
       if (detail?.id === renewTarget.id) await openDetail(detail.id);
@@ -915,7 +928,7 @@ export default function SubscribersPage() {
               <div><div className="text-muted-foreground text-xs">Package</div><div className="font-medium">{preview.package_name || '—'}</div></div>
               <div><div className="text-muted-foreground text-xs">Monthly bill</div><div className="font-medium">৳{Number(preview.monthly_bill || 0).toLocaleString()}</div></div>
               <div><div className="text-muted-foreground text-xs">Due</div><div className="font-medium">৳{Number(preview.current_due || 0).toLocaleString()}</div></div>
-              <div><div className="text-muted-foreground text-xs">Expiry</div><div className="font-medium">{displayDate(preview.expiry_date)}</div></div>
+              <div><div className="text-muted-foreground text-xs">Expiry</div><div className="font-medium">{preview.expiry_at ? displayDateTime(preview.expiry_at) : displayDate(preview.expiry_date)}</div></div>
               <div><div className="text-muted-foreground text-xs">IP</div><div className="font-medium">{preview.ip_address || '—'}</div></div>
             </div>
             <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
@@ -1690,7 +1703,7 @@ export default function SubscribersPage() {
                 <Info label="Package" value={renewTarget.package_name || '-'} />
                 <Info label="Plan Price" value={renewTarget.monthly_bill != null ? `৳${Number(renewTarget.monthly_bill).toLocaleString()}` : '-'} />
                 <Info label="Current Due" value={<span className={Number(renewTarget.current_due||0)>0?'text-warning font-semibold':''}>৳{Number(renewTarget.current_due||0).toLocaleString()}</span>} />
-                <Info label="Current Expiry" value={displayDate(renewTarget.expiry_date)} />
+                <Info label="Current Expiry" value={renewTarget.expiry_at ? displayDateTime(renewTarget.expiry_at) : displayDate(renewTarget.expiry_date)} />
                 <Info label="Status" value={renewTarget.status} />
                 <Info label="Validity" value={(() => { const p = renewDetail?.package_info; const u = String(p?.validity_unit||'CALENDAR_MONTH').toUpperCase(); const v = Math.max(1, Number(p?.validity_value||1)); return u==='DAYS' ? `${v} day(s)` : u==='MONTHS' ? `${v} month(s)` : '1 calendar month'; })()} />
                 <Info label="New Expiry" value={<span className="text-success font-semibold flex items-center gap-1"><CalendarPlus className="w-3.5 h-3.5"/>{renewPreview?.newExpiry} <span className="text-muted-foreground font-normal">({renewPreview?.label})</span></span>} />

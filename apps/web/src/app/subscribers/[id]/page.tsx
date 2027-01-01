@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
-import { displayDate, displayDateTime } from '@/lib/timezone';
+import { displayDate, displayDateTime, formatDateTimeLocalInput } from '@/lib/timezone';
 import { ArrowLeft, RefreshCw, User, Activity, Package, MessageSquare, History, Wifi, ShieldCheck, CreditCard } from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -75,13 +75,11 @@ export default function Subscriber360Page() {
       ]);
       const eqRows = eq?.data||[];
       setD(sub); setFupLogs(fl?.data||[]); setHistory(hist?.data?.status_changes||[]); setEquipment(eqRows); setComms(cm?.data||[]); setKyc(kp?.data||null); setTelemetryHist(th?.data||[]); setDiag(dg);
-      const ea = sub?.expiry_at ? new Date(sub.expiry_at) : null;
-      if (ea && !Number.isNaN(ea.getTime())) {
-        const pad=(n:number)=>String(n).padStart(2,'0');
-        const local = `${ea.getFullYear()}-${pad(ea.getMonth()+1)}-${pad(ea.getDate())}T${pad(ea.getHours())}:${pad(ea.getMinutes())}`;
-        setExpiryEdit((prev)=>prev || local);
+      const local = formatDateTimeLocalInput(sub?.expiry_at);
+      if (local) {
+        setExpiryEdit((prev) => prev || local);
       } else if (sub?.expiry_date) {
-        setExpiryEdit((prev)=>prev || `${String(sub.expiry_date).slice(0,10)}T23:59`);
+        setExpiryEdit((prev) => prev || `${String(sub.expiry_date).slice(0, 10)}T23:59`);
       }
       try { const lg = await apiFetch<any>(`/api/subscribers/${id}/ledger`, {}, token); setLedger(lg?.data || null); } catch { setLedger(null); }
       // Use subscriber-scoped live payload (ping=0) instead of downloading the full /api/olt/onus catalog.
@@ -174,7 +172,7 @@ export default function Subscriber360Page() {
     setRechargeBusy(true); setRechargeMsg(null); setActionErr(null);
     try {
       const r = await apiFetch<any>(`/api/subscribers/${id}/renew`, { method: 'POST', body: JSON.stringify({ method: rechargeMethod }) }, token);
-      setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Payment recorded. Verifying router state...`);
+      setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDateTime(r.expiry_at || r.expiry_date)}. Payment recorded. Verifying router state...`);
       await load();
       try {
         const rs = await apiFetch<any>(`/api/subscribers/${id}/router-state`, {}, token);
@@ -183,9 +181,9 @@ export default function Subscriber360Page() {
         const prof = String(st?.secret?.profile || st?.active?.profile || '-');
         const q = st?.queue?.['max-limit'] || st?.queue?.max_limit || '-';
         const active = st?.active?.name ? `online (${st?.active?.address || '-'})` : 'offline';
-        setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Router check: profile ${prof}, queue ${q}, session ${active}.`);
+        setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDateTime(r.expiry_at || r.expiry_date)}. Router check: profile ${prof}, queue ${q}, session ${active}.`);
       } catch {
-        setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDate(r.expiry_date)}. Router check unavailable.`);
+        setRechargeMsg(`Recharged ${money(r.amount)} (${r.method}). Subscriber ACTIVE; new expiry ${displayDateTime(r.expiry_at || r.expiry_date)}. Router check unavailable.`);
       }
     } catch (e: any) { setActionErr(e.message || 'Recharge failed'); }
     finally { setRechargeBusy(false); }
@@ -250,15 +248,28 @@ export default function Subscriber360Page() {
         <div className="dash-stat dash-stat-primary"><span className="dash-stat-body"><span className="dash-stat-label">Monthly Bill</span><span className="dash-stat-value text-base">{money(d.monthly_bill)}</span></span></div>
         <div className={`dash-stat ${Number(d.current_due||0)>0?'dash-stat-warning':'dash-stat-success'}`}><span className="dash-stat-body"><span className="dash-stat-label">Current Due</span><span className="dash-stat-value text-base">{money(d.current_due)}</span></span></div>
         <div className="dash-stat dash-stat-info"><span className="dash-stat-body"><span className="dash-stat-label">Package</span><span className="dash-stat-value text-base">{d.package_name || '-'}</span><span className="dash-stat-hint">{d.bandwidth_mbps ? `${d.bandwidth_mbps} Mbps` : ''}</span></span></div>
-        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-body"><span className="dash-stat-label">Expiry</span><span className="dash-stat-value text-base">{displayDate(d.expiry_date)}</span></span></div>
+        <div className="dash-stat dash-stat-secondary"><span className="dash-stat-body"><span className="dash-stat-label">Expiry</span><span className="dash-stat-value text-base">{d.expiry_at ? displayDateTime(d.expiry_at) : displayDate(d.expiry_date)}</span></span></div>
       </div>
       {(() => {
-        const exp = d.expiry_date ? new Date(d.expiry_date) : null;
+        const expAt = d.expiry_at ? new Date(d.expiry_at) : null;
+        const exp = (expAt && !Number.isNaN(expAt.getTime())) ? expAt : (d.expiry_date ? new Date(d.expiry_date) : null);
         const now = new Date();
-        const daysLeft = exp ? Math.ceil((exp.getTime() - now.getTime()) / 86400000) : null;
+        const diffMs = exp ? exp.getTime() - now.getTime() : null;
+        const daysLeft = diffMs == null ? null : (expAt ? Math.floor(diffMs / 86400000) : Math.ceil(diffMs / 86400000));
         const totalWindow = 30;
-        const pct = daysLeft == null ? 0 : Math.max(0, Math.min(100, (daysLeft / totalWindow) * 100));
-        const tone = daysLeft == null ? 'bg-muted' : daysLeft <= 0 ? 'bg-danger' : daysLeft <= 3 ? 'bg-warning' : 'bg-success';
+        const pct = diffMs == null ? 0 : Math.max(0, Math.min(100, ((diffMs / 86400000) / totalWindow) * 100));
+        const tone = diffMs == null ? 'bg-muted' : diffMs <= 0 ? 'bg-danger' : diffMs <= 3 * 86400000 ? 'bg-warning' : 'bg-success';
+        const countdownLabel = (() => {
+          if (diffMs == null) return '—';
+          if (diffMs <= 0) return 'Expired';
+          const totalMin = Math.floor(diffMs / 60000);
+          const dLeft = Math.floor(totalMin / 1440);
+          const hLeft = Math.floor((totalMin % 1440) / 60);
+          const mLeft = totalMin % 60;
+          if (expAt && dLeft === 0) return hLeft > 0 ? `${hLeft}h ${mLeft}m left` : `${Math.max(1, mLeft)}m left`;
+          if (expAt && dLeft <= 3) return `${dLeft}d ${hLeft}h left`;
+          return `${daysLeft} day(s) left`;
+        })();
         const onu = onuRows?.[0];
         const rx = onu?.rx_power_dbm ?? onu?.rx_power ?? null;
         const rxNum = rx == null ? null : Number(rx);
@@ -267,9 +278,9 @@ export default function Subscriber360Page() {
         return (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="card p-3">
-              <div className="flex items-center justify-between text-sm mb-2"><span className="font-semibold">Expiry countdown</span><span className={daysLeft != null && daysLeft <= 3 ? 'text-warning font-semibold' : 'text-muted-foreground'}>{daysLeft == null ? '—' : daysLeft <= 0 ? 'Expired' : `${daysLeft} day(s) left`}</span></div>
+              <div className="flex items-center justify-between text-sm mb-2"><span className="font-semibold">Expiry countdown</span><span className={diffMs != null && diffMs <= 3 * 86400000 ? 'text-warning font-semibold' : 'text-muted-foreground'}>{countdownLabel}</span></div>
               <div className="h-2 rounded-full bg-muted overflow-hidden"><div className={`h-full rounded-full ${tone}`} style={{ width: `${pct}%` }} /></div>
-              <div className="text-[11px] text-muted-foreground mt-2">Expiry date: {displayDate(d.expiry_date)} · Status: {d.status || '—'}</div>
+              <div className="text-[11px] text-muted-foreground mt-2">Expiry: {d.expiry_at ? displayDateTime(d.expiry_at) : displayDate(d.expiry_date)} · Status: {d.status || '—'}</div>
             </div>
             <div className="card p-3">
               <div className="flex items-center justify-between text-sm mb-2"><span className="font-semibold">Optical health (RX)</span><span className={`font-mono font-semibold ${rxTone}`}>{rxNum == null ? 'No ONU data' : `${rxNum.toFixed(2)} dBm`}</span></div>

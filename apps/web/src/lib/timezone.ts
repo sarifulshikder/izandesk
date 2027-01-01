@@ -53,16 +53,19 @@ export function todayYmd(date = new Date()): string {
   }).format(date);
 }
 
-/** Display a date/datetime as dd-mm-yyyy (or dd-mm-yyyy, HH:MM:SS). */
+/** Format a date/datetime as dd-mm-yyyy (or dd-mm-yyyy, HH:MM:SS) in APP_TIMEZONE. */
 export function displayDate(value: any, withTime = false): string {
   if (value === null || value === undefined || value === '') return '-';
   const s = String(value).trim();
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
-  if (m) {
-    const date = `${m[3]}-${m[2]}-${m[1]}`;
-    if (!withTime) return date;
-    if (m[4] != null && m[5] != null) return `${date}, ${m[4]}:${m[5]}:${m[6] || '00'}`;
-    return date;
+  const hasExplicitTz = /([Zz]|[+-]\d{2}:?\d{2})$/.test(s);
+  if (!hasExplicitTz) {
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+    if (m) {
+      const date = `${m[3]}-${m[2]}-${m[1]}`;
+      if (!withTime) return date;
+      if (m[4] != null && m[5] != null) return `${date}, ${m[4]}:${m[5]}:${m[6] || '00'}`;
+      return date;
+    }
   }
   const d = new Date(s);
   if (Number.isNaN(d.getTime())) return s;
@@ -71,4 +74,23 @@ export function displayDate(value: any, withTime = false): string {
 
 export function displayDateTime(value: any): string {
   return displayDate(value, true);
+}
+
+/** Format an instant as YYYY-MM-DDTHH:mm in APP_TIMEZONE for <input type="datetime-local">. */
+export function formatDateTimeLocalInput(value: any): string {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: APP_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+  const p: Record<string, string> = {};
+  for (const part of parts) if (part.type !== 'literal') p[part.type] = part.value;
+  return `${p.year}-${p.month}-${p.day}T${String(Number(p.hour) % 24).padStart(2, '0')}:${p.minute}`;
 }

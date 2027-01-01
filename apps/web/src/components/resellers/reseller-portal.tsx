@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { displayDate, displayDateTime } from '@/lib/timezone';
 import { parityTabs, ResellerParityPanel, ResellerPriceBook, type ParityTab } from '@/components/resellers/reseller-parity';
 import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -24,9 +25,31 @@ const isRechargeCredited = (txs: any[], ref: string) => !!ref && (txs || []).som
   String(t?.type || '').toUpperCase() === 'RECHARGE' &&
   (String(t?.metadata?.payment_ref || '') === ref ||
     (String(t?.created_by || '').toLowerCase() === 'gateway' && String(t?.description || '').toLowerCase().includes('gateway wallet recharge'))));
-const dt = (v: any) => v ? new Date(v).toLocaleString() : '-';
-const d = (v: any) => v ? new Date(v).toLocaleDateString() : '-';
+const dt = (v: any) => v ? displayDateTime(v) : '-';
+const d = (v: any) => v ? displayDate(v) : '-';
 const daysLeft = (v: any) => { if (!v) return null; const t = new Date(v).getTime(); if (isNaN(t)) return null; return Math.ceil((t - Date.now()) / 86400000); };
+const exactLeftLabel = (s: AnyObj) => {
+  if (s.expiry_at) {
+    const ms = new Date(s.expiry_at).getTime() - Date.now();
+    if (!Number.isNaN(ms)) {
+      if (ms <= 0) {
+        const agoMin = Math.max(1, Math.floor(-ms / 60000));
+        if (agoMin < 60) return `${agoMin}m overdue`;
+        const agoHr = Math.floor(agoMin / 60);
+        return agoHr < 48 ? `${agoHr}h overdue` : `${Math.floor(agoHr / 24)}d overdue`;
+      }
+      const totalMin = Math.floor(ms / 60000);
+      const dLeft = Math.floor(totalMin / 1440);
+      const hLeft = Math.floor((totalMin % 1440) / 60);
+      const mLeft = totalMin % 60;
+      if (dLeft === 0) return hLeft > 0 ? `${hLeft}h ${mLeft}m left` : `${Math.max(1, mLeft)}m left`;
+      if (dLeft <= 3) return `${dLeft}d ${hLeft}h left`;
+      return `${dLeft}d left`;
+    }
+  }
+  const left = daysLeft(s.expiry_date);
+  return left == null ? '' : left < 0 ? `${Math.abs(left)}d overdue` : `${left}d left`;
+};
 const gb = (v: any) => { const b = Number(v || 0); return b >= 1073741824 ? `${(b / 1073741824).toFixed(2)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${b} B`; };
 
 const USER_COLS = ['customer', 'status', 'package', 'bill', 'expiry', 'contact', 'address', 'actions'] as const;
@@ -249,14 +272,18 @@ export function ResellerPortal({ resellerId }: { resellerId: string }) {
   };
   const resetLayout = () => { setColOrder([...USER_COLS]); setHiddenCols({}); saveLayout({ column_layout: { users: { order: [...USER_COLS], hidden: {} } } }); };
   const userCell = (col: UserCol, s: AnyObj) => {
-    const left = daysLeft(s.expiry_date);
+    const left = daysLeft(s.expiry_at || s.expiry_date);
     const expSoon = left != null && left >= 0 && left <= 3;
     switch (col) {
       case 'customer': return <><div className="font-semibold">{s.full_name || '-'}</div><div className="text-muted-foreground font-mono">{s.client_code || s.username || '-'}</div><div className="text-muted-foreground">{s.username}</div></>;
       case 'status': return statusBadge(s.status);
       case 'package': return <><div>{s.package_name || '-'}</div><div className="text-muted-foreground">{s.connection_type || s.provisioning_mode || '-'}</div></>;
       case 'bill': return <><div>{money(s.monthly_bill)}</div><div className="text-warning font-semibold">Due {money(s.current_due)}</div></>;
-      case 'expiry': return <><div className={expSoon ? 'text-warning font-semibold' : ''}>{d(s.expiry_date)}</div><div className="text-muted-foreground">{left==null?'': left<0?`${Math.abs(left)}d overdue`: `${left}d left`}</div></>;
+      case 'expiry': {
+        const expLabel = s.expiry_at ? dt(s.expiry_at) : d(s.expiry_date);
+        const subLabel = exactLeftLabel(s);
+        return <><div className={expSoon ? 'text-warning font-semibold' : ''}>{expLabel}</div><div className="text-muted-foreground">{subLabel}</div></>;
+      }
       case 'contact': return <><div className="flex items-center gap-1"><Phone className="w-3 h-3" />{s.phone || '-'}</div><div className="flex items-center gap-1 text-muted-foreground truncate max-w-[180px]"><Mail className="w-3 h-3" />{s.email || '-'}</div></>;
       case 'address': return <><div className="truncate max-w-[200px]">{s.address || '-'}</div><div className="text-muted-foreground">{[s.zone,s.area].filter(Boolean).join(' / ') || '-'}</div></>;
       case 'actions': return <div className="flex flex-wrap gap-1.5">
@@ -463,7 +490,7 @@ export function ResellerPortal({ resellerId }: { resellerId: string }) {
     } catch (e: any) { setErr(e.message); } finally { setGwBusy(false); }
   };
   const recharge = async () => { if (!token) return; const amount = Number(rechargeAmount); if (!(amount > 0)) { setErr('Enter a valid amount'); return; } if (creditLimitApplies && +(walletBalance + amount).toFixed(2) > creditLimit + 1e-9) { setErr(`Recharge would exceed credit limit (${money(creditLimit)}). Headroom: ${money(creditHeadroom ?? 0)}.`); return; } setErr(null); setMsg(null); try { const r = await apiFetch<any>(`/api/resellers/${resellerId}/wallet/recharge`, { method: 'POST', body: JSON.stringify({ amount, description: 'Portal wallet recharge' }) }, token); setMsg(`Wallet recharged ${money(amount)}. New balance: ${money(r.balance)}`); setRechargeAmount(''); await Promise.all([loadBalance().catch(()=>{}), loadDashboard().catch(()=>{})]); } catch (e: any) { setErr(e.message); } };
-  const renew = async (subscriberId: string) => { if (!token || !subscriberId) return; setErr(null); setMsg(null); setActionBusy(`renew:${subscriberId}`); try { const r = await apiFetch<any>(`/api/resellers/${resellerId}/renew-subscriber`, { method: 'POST', body: JSON.stringify({ subscriber_id: subscriberId }) }, token); setMsg(`Renewed. Charged ${money(r.charged)} (retail ${money(r.retail)}, margin ${r.margin_percent}%). Balance: ${money(r.balance)}. New expiry: ${r.subscriber?.expiry_date || '-'}.`); await Promise.all([loadUsers().catch(()=>{}), loadBalance().catch(()=>{}), loadDashboard().catch(()=>{})]); } catch (e: any) { setErr(e.message); } finally { setActionBusy(null); } };
+  const renew = async (subscriberId: string) => { if (!token || !subscriberId) return; setErr(null); setMsg(null); setActionBusy(`renew:${subscriberId}`); try { const r = await apiFetch<any>(`/api/resellers/${resellerId}/renew-subscriber`, { method: 'POST', body: JSON.stringify({ subscriber_id: subscriberId }) }, token); setMsg(`Renewed. Charged ${money(r.charged)} (retail ${money(r.retail)}, margin ${r.margin_percent}%). Balance: ${money(r.balance)}. New expiry: ${dt(r.subscriber?.expiry_at || r.subscriber?.expiry_date)}.`); await Promise.all([loadUsers().catch(()=>{}), loadBalance().catch(()=>{}), loadDashboard().catch(()=>{})]); } catch (e: any) { setErr(e.message); } finally { setActionBusy(null); } };
   const disconnect = async (s: AnyObj) => { if (!token) return; const uname = s.username; if (!uname && !s.subscriber_id) return; setConfirmAction({ title:'Disconnect user?', message:`Disconnect ${uname || s.full_name || 'user'}?`, onConfirm: () => { void (async () => { setErr(null); setMsg(null); setActionBusy(`dc:${uname || s.subscriber_id}`); try { const r = await apiFetch<any>(`/api/resellers/${resellerId}/disconnect`, { method: 'POST', body: JSON.stringify({ username: uname, subscriber_id: s.subscriber_id }) }, token); setMsg(r.message || (r.ok ? 'Disconnect requested' : 'Disconnect failed')); await loadSessions().catch(()=>{}); } catch (e: any) { setErr(e.message); } finally { setActionBusy(null); } })(); } }); };
   const reconnect = async (s: AnyObj) => { if (!token) return; setErr(null); setMsg(null); setActionBusy(`rc:${s.username || s.subscriber_id}`); try { const r = await apiFetch<any>(`/api/resellers/${resellerId}/reconnect`, { method: 'POST', body: JSON.stringify({ username: s.username, subscriber_id: s.subscriber_id }) }, token); setMsg(r.message || (r.ok ? 'Reconnect requested' : 'Reconnect failed')); } catch (e: any) { setErr(e.message); } finally { setActionBusy(null); } };
   const bulkDisconnect = async () => { const targets = sessions.filter((s,i)=>sessionSelected[sessionKey(s,i)]); if(!targets.length) return; setConfirmAction({ title:'Bulk disconnect?', message:`Disconnect ${targets.length} selected session(s)?`, onConfirm: () => { void (async () => { setErr(null); setMsg(null); setActionBusy('bulkdc'); let ok=0,fail=0; for(const s of targets){ try{ const r=await apiFetch<any>(`/api/resellers/${resellerId}/disconnect`, { method:'POST', body: JSON.stringify({ username:s.username, subscriber_id:s.subscriber_id }) }, token); if(r.ok) ok++; else fail++; } catch { fail++; } } setMsg(`Bulk disconnect: ${ok} ok${fail?`, ${fail} failed`:''}.`); await loadSessions().catch(()=>{}); setActionBusy(null); })(); } }); };
@@ -480,7 +507,7 @@ export function ResellerPortal({ resellerId }: { resellerId: string }) {
         method: 'POST',
         body: JSON.stringify({ amount: 0, extend_days: extraDays, note: 'Admin extension from reseller view' }),
       }, token);
-      setMsg(`Extended ${sub.full_name || sub.username} by ${extraDays} days (new expiry: ${r.expiry_date || '-'}).`);
+      setMsg(`Extended ${sub.full_name || sub.username} by ${extraDays} days (new expiry: ${dt(r.expiry_at || r.expiry_date)}).`);
       await loadUsers().catch(()=>{});
     } catch (e:any) { setErr(e.message); }
     finally { setActionBusy(null); }
@@ -938,7 +965,7 @@ export function ResellerPortal({ resellerId }: { resellerId: string }) {
               ['Full Name',viewUser.full_name], ['Username',viewUser.username], ['Status',viewUser.status],
               ['Connection',viewUser.connection_type || viewUser.provisioning_mode], ['Package',viewUser.package_name], ['Bandwidth',viewUser.bandwidth_mbps ? `${viewUser.bandwidth_mbps} Mbps` : '-'],
               ['Monthly Bill',money(viewUser.monthly_bill)], ['Due',money(viewUser.current_due)], ['Excess',money(customerDetail?.basic?.excess_amount)],
-              ['Expiry',viewUser.expiry_date ? String(viewUser.expiry_date).slice(0,10) : '-'], ['Old Expiry',customerDetail?.basic?.old_expiry_date ? String(customerDetail.basic.old_expiry_date).slice(0,10) : '-'],
+              ['Expiry',viewUser.expiry_at ? dt(viewUser.expiry_at) : (viewUser.expiry_date ? String(viewUser.expiry_date).slice(0,10) : '-')], ['Old Expiry',customerDetail?.basic?.old_expiry_date ? String(customerDetail.basic.old_expiry_date).slice(0,10) : '-'],
               ['IPv4',customerDetail?.basic?.ip_address], ['IPv6',customerDetail?.basic?.ipv6_address], ['IPv6 Prefix',customerDetail?.basic?.ipv6_prefix],
               ['Phone',viewUser.phone], ['Alt Phone',customerDetail?.basic?.alt_phone], ['Email',viewUser.email], ['Alt Email',customerDetail?.basic?.alt_email],
               ['Address',viewUser.address], ['Division',customerDetail?.basic?.division], ['District',customerDetail?.basic?.district], ['Thana',customerDetail?.basic?.thana], ['Block',customerDetail?.basic?.block_no],

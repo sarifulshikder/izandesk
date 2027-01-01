@@ -6,6 +6,7 @@ import { AlertTriangle, CreditCard, Phone, MessageCircle, Mail, Search, CheckCir
 import { LanguageToggle } from '@/components/layout/language-toggle';
 import { useT } from '@/lib/use-translation';
 import { useAuth } from '@/lib/auth-context';
+import { APP_TIMEZONE } from '@/lib/timezone';
 
 async function cfetch<T>(path: string, opts: any = {}, token?: string | null): Promise<T> {
   const base = getApiBaseUrl();
@@ -21,6 +22,12 @@ async function cfetch<T>(path: string, opts: any = {}, token?: string | null): P
 
 const fmtMoney = (v: any, sym = '৳') => `${sym}${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtDate = (v: any) => { if (!v) return '—'; try { return new Date(String(v).slice(0, 10) + 'T00:00:00').toLocaleDateString(); } catch { try { return new Date(v).toLocaleDateString(); } catch { return String(v); } } };
+const fmtDateTime = (v: any, lang = 'en') => {
+  if (!v) return '—';
+  try {
+    return new Date(v).toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: APP_TIMEZONE, dateStyle: 'medium', timeStyle: 'short' });
+  } catch { return String(v); }
+};
 const validityLabel = (p: any) => {
   const unit = String(p?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
   const value = Math.max(1, Number(p?.validity_value || 1));
@@ -333,7 +340,7 @@ export default function ExpiredNoticePage() {
                   </div>
                   <div className="rounded-xl bg-background border border-border/60 p-3">
                     <div className="text-[11px] text-muted-foreground">{language === 'bn' ? 'মেয়াদ শেষ' : t('portal.captive.expiryLabel')}</div>
-                    <div className={`font-semibold font-mono tabular-nums mt-0.5 ${expired ? 'text-danger' : ''}`}>{fmtDate(sub.expiry_date)}</div>
+                    <div className={`font-semibold font-mono tabular-nums mt-0.5 ${expired ? 'text-danger' : ''}`}>{sub.expiry_at ? fmtDateTime(sub.expiry_at, language) : fmtDate(sub.expiry_date)}</div>
                   </div>
                   <div className="rounded-xl bg-background border border-border/60 p-3">
                     <div className="text-[11px] text-muted-foreground">{language === 'bn' ? 'বকেয়া' : t('portal.captive.balanceDueLabel')}</div>

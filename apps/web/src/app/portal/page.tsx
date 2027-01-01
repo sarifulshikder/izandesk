@@ -299,7 +299,7 @@ export default function CustomerPortalPage() {
           await load(token);
           if (st === 'COMPLETED') {
             setMsg(ns === 'ACTIVE'
-              ? t('portal.payment.restored', { date: fmtDate(r?.subscriber?.expiry_date, language) })
+              ? t('portal.payment.restored', { date: r?.subscriber?.expiry_at ? fmtDateTime(r.subscriber.expiry_at, language) : fmtDate(r?.subscriber?.expiry_date, language) })
               : t('portal.payment.pendingState', { state: ns || r?.subscriber?.status || 'PENDING' }));
           } else {
             setErr(t('portal.payment.failed', { status: st.toLowerCase(), trx: r?.payment?.trx_id || '' }));
@@ -735,6 +735,8 @@ export default function CustomerPortalPage() {
   const isOnline = String(sess?.status || '').toUpperCase() === 'ONLINE';
   const normalizedState = String(me.normalized_state || sub.normalized_state || sub.status || 'PENDING').toUpperCase();
   const expiryDate = me.expiry_date || sub.expiry_date || null;
+  const expiryAt = me.expiry_at || sub.expiry_at || null;
+  const expiryLabel = expiryAt ? fmtDateTime(expiryAt, language) : fmtDate(expiryDate, language);
   const daysRemaining = me.days_remaining ?? sub.days_remaining ?? null;
   const needsRenewal = ['EXPIRED', 'GRACE', 'SUSPENDED'].includes(normalizedState);
   const renewSoon = normalizedState === 'WARNING' || (typeof daysRemaining === 'number' && daysRemaining <= 7);
@@ -751,9 +753,12 @@ export default function CustomerPortalPage() {
           ? t('portal.state.pending')
           : t('portal.state.default');
 
-  const expiryMs = expiryDate ? new Date(expiryDate).getTime() : NaN;
+  const expiryMs = (expiryAt || expiryDate) ? new Date(expiryAt || expiryDate).getTime() : NaN;
   const hoursLeft = (!needsRenewal && Number.isFinite(expiryMs) && expiryMs > Date.now())
     ? Math.floor(((expiryMs - Date.now()) % 86400000) / 3600000)
+    : 0;
+  const minutesLeft = (!needsRenewal && Number.isFinite(expiryMs) && expiryMs > Date.now())
+    ? Math.floor(((expiryMs - Date.now()) % 3600000) / 60000)
     : 0;
   const isTerminated = normalizedState === 'TERMINATED' || String(sub.status || '').toUpperCase() === 'TERMINATED';
   const advanceCredit = Number(me.advance_credit ?? sub.advance_credit ?? 0);
@@ -949,11 +954,18 @@ export default function CustomerPortalPage() {
                 </div>
                 <h2 className={styles.heroTitle}>{sub.package_name || t('portal.stat.package')}</h2>
                 <div className={styles.heroMeta}>
-                  <span>{t('portal.expiry')} <b>{fmtDate(expiryDate, language)}</b></span>
+                  <span>{t('portal.expiry')} <b>{expiryLabel}</b></span>
                   {Number.isFinite(expiryMs) && !needsRenewal && !isTerminated && expiryMs > Date.now() && (
-                    <span className={styles.statusPill}>{t('portal.validity.countdown', { days: daysRemaining ?? 0, hours: hoursLeft })}</span>
+                    <span className={styles.statusPill}>
+                      {(daysRemaining ?? 0) === 0 && hoursLeft === 0
+                        ? `${Math.max(1, minutesLeft)}m`
+                        : t('portal.validity.countdown', { days: daysRemaining ?? 0, hours: hoursLeft })}
+                    </span>
                   )}
-                  {daysRemaining !== null && <span>{daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')}</span>}
+                  {daysRemaining !== null && (daysRemaining > 0 || (expiryAt && expiryMs > Date.now())) && (
+                    <span>{daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : `${hoursLeft}h ${minutesLeft}m`}</span>
+                  )}
+                  {daysRemaining === 0 && !(expiryAt && expiryMs > Date.now()) && <span>{t('portal.noDaysRemaining')}</span>}
                 </div>
                 <p className={styles.heroNote}>{isTerminated ? t('portal.plans.terminated') : stateAction}</p>
                 <div className={styles.heroActions}>
@@ -1014,7 +1026,7 @@ export default function CustomerPortalPage() {
                   <div className="font-bold">{paymentStatus ? t('portal.payment.update') : t('portal.payment.submitted')}</div>
                   <div className="text-sm">{t('portal.payment.reference')} <b>{checkout.payment_ref}</b>{checkout.package_name ? ` • ${checkout.package_name}` : ''}{checkout.gateway ? ` • ${String(checkout.gateway).toUpperCase()}` : ''}{checkout.simulated || checkout.fromCallback && /sandbox/i.test(String(checkout.gateway)) ? ' • SANDBOX' : ''}</div>
                   {paymentStatus?.payment && <div className="text-xs text-muted-foreground">{String(paymentStatus.payment.status)} • {money(paymentStatus.payment.amount)} • {String(paymentStatus.payment.purpose || '').replaceAll('_', ' ')}{paymentStatus.payment.trx_id ? ` • ${paymentStatus.payment.trx_id}` : ''}</div>}
-                  {paymentStatus?.subscriber && <div className="text-xs text-muted-foreground">{t('portal.payment.account', { state: paymentStatus.subscriber.normalized_state, date: fmtDate(paymentStatus.subscriber.expiry_date, language) })}</div>}
+                  {paymentStatus?.subscriber && <div className="text-xs text-muted-foreground">{t('portal.payment.account', { state: paymentStatus.subscriber.normalized_state, date: paymentStatus.subscriber.expiry_at ? fmtDateTime(paymentStatus.subscriber.expiry_at, language) : fmtDate(paymentStatus.subscriber.expiry_date, language) })}</div>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {checkout.checkout_url && String(paymentStatus?.payment?.status || 'PENDING').toUpperCase() === 'PENDING' && (
@@ -1028,7 +1040,7 @@ export default function CustomerPortalPage() {
                   {polling && <span className="badge badge-info">{t('portal.payment.verifying')}</span>}
                 </div>
               </div>
-              {paymentStatus?.payment?.status === 'COMPLETED' && paymentStatus?.subscriber?.normalized_state === 'ACTIVE' && <div className="alert alert-success mt-3">{t('portal.payment.restored', { date: fmtDate(paymentStatus.subscriber.expiry_date, language) })}</div>}
+              {paymentStatus?.payment?.status === 'COMPLETED' && paymentStatus?.subscriber?.normalized_state === 'ACTIVE' && <div className="alert alert-success mt-3">{t('portal.payment.restored', { date: paymentStatus.subscriber.expiry_at ? fmtDateTime(paymentStatus.subscriber.expiry_at, language) : fmtDate(paymentStatus.subscriber.expiry_date, language) })}</div>}
               {paymentStatus?.payment?.status === 'COMPLETED' && paymentStatus?.subscriber?.normalized_state !== 'ACTIVE' && <div className="alert alert-warning mt-3">{t('portal.payment.pendingState', { state: paymentStatus.subscriber.normalized_state || paymentStatus.subscriber.status })}</div>}
               {polling && <div className="text-xs text-muted-foreground mt-2">{t('portal.payment.checking')}</div>}
             </div>}
@@ -1097,7 +1109,7 @@ export default function CustomerPortalPage() {
                   <div className="text-sm space-y-2">
                     <div><b>{t('portal.overview.account')}:</b> {sub.client_code} • {sub.username || '-'}</div>
                     <div><b>{t('portal.overview.status')}:</b> <span className={`badge ${stateTone}`}>{enumLabel(normalizedState, t)}</span>{sub.status && String(sub.status).toUpperCase() !== normalizedState ? ` (${sub.status})` : ''}{sub.suspension_stage && sub.suspension_stage !== 'NONE' ? ` (${sub.suspension_stage})` : ''}</div>
-                    <div><b>{t('portal.overview.expiry')}:</b> {fmtDate(expiryDate, language)}{daysRemaining !== null ? ` (${daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : t('portal.noDaysRemaining')})` : ''}</div>
+                    <div><b>{t('portal.overview.expiry')}:</b> {expiryLabel}{daysRemaining !== null ? ` (${daysRemaining > 0 ? t('portal.daysRemaining', { days: daysRemaining }) : (expiryAt && expiryMs > Date.now() ? `${hoursLeft}h ${minutesLeft}m` : t('portal.noDaysRemaining'))})` : ''}</div>
                     <div><b>{t('portal.overview.connection')}:</b> {sub.connection_type} ({sub.provisioning_mode})</div>
                     <div><b>{t('portal.overview.monthlyBill')}:</b> {money(sub.monthly_bill)}</div>
                     {advanceCredit > 0 && <div><b>{t('portal.overview.advanceCredit')}:</b> {money(advanceCredit)}</div>}

@@ -8,8 +8,8 @@ import { mikrotikSyncPppSecret, mikrotikRemovePppSecret, mikrotikPurgePppUser, m
 import { syncSubscriberToRadiusDb, sendCoaPacket } from './radius';
 import { runMessagingSchedulerSweep, trySendTemplateToSubscriber } from './messaging';
 import { auditLog } from './audit';
-import { getCached, getBusinessTimezone, getBusinessDateYmd, getBusinessToday, ymdInTimezone, parseCalendarDate, calendarYmd, addCalendarDays, addValidity } from './settings';
-import { isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
+import { getCached, getBusinessTimezone, getBusinessDateYmd, getBusinessToday, ymdInTimezone, partsInTimezone, zonedWallClockToDate, parseCalendarDate, calendarYmd, addCalendarDays, addValidity } from './settings';
+import { enqueueJob, isQueuesActive, registerQueueHandler, scheduleRecurringJob } from '../infra/queues';
 import { getJwtSecret } from '../security/token-secret';
 import { getSubscriberMonthlyUsage, monthlyCapBytes, getSubscriberDailyUsage, getSubscriberWeeklyUsage, getSubscriberWindowUsage, getBulkMonthlyUsage, getBulkWindowUsage, DHAKA_DAY_START_SQL, DHAKA_WEEK_START_SQL, computeRolloverBytes, dhakaMonthKey, DHAKA_PREV_MONTH_START_SQL, DHAKA_MONTH_START_SQL } from './usage';
 import { scopeWhere as scopeWhereOrFalse, subscriberIdScope as subscriberIdScopeOrFalse, type ClientScope } from '../routes/subscriber-scope';
@@ -648,24 +648,27 @@ export async function evaluateDuePolicies() {
     // Read the due date AFTER recalc from a fresh row (the old `earliest_due`
     // snapshot selected alongside `s` could be a day behind for just-paid /
     // just-generated invoices). Keep subscriber fields authoritative.
-    const ref = (await pool.query(`SELECT s.id, s.username, s.status, s.suspension_stage, s.walled_garden, s.expiry_date, s.expiry_at, s.due_date, s.grace_until, s.suspension_reason, s.current_due,
+    const ref = (await pool.query(`SELECT s.id, s.username, s.status, s.suspension_stage, s.suspension_source, s.walled_garden, s.expiry_date, s.expiry_at, s.due_date, s.grace_until, s.suspension_reason, s.current_due,
       (SELECT MIN(i.due_date)::date FROM invoices i WHERE i.subscriber_id=s.id AND i.status IN ('UNPAID','PARTIAL','OVERDUE')) AS current_earliest_due
       FROM subscribers s WHERE s.id=$1`, [s.id])).rows[0] || s;
     const dueYmd = expiryBoundaryYmd(ref.current_earliest_due || ref.due_date || ref.expiry_date || s.due_date || s.expiry_date, tz);
-    const due = dueYmd ? new Date(`${dueYmd}T00:00:00Z`) : null;
-    const currentDue = Number(ref.current_due ?? s.current_due ?? 0);
-    const daysOverdue = dueYmd ? diffDays(new Date(`${today}T00:00:00Z`), due as Date) : 0; // positive if past due
-    // The due date is still a service day: restrict only AFTER it, never at
-    // 00:00 on the due date itself. Date-only strings are compared in the
-    // business timezone via expiryBoundaryYmd.
     // Exact clock-time cutoff: when expiry_at is set, use the timestamp.
     const expiryAtRaw = (ref as any).expiry_at ?? (s as any).expiry_at;
     const expiryAt = expiryAtRaw ? new Date(expiryAtRaw) : null;
-    const validityExpired = (expiryAt && !Number.isNaN(expiryAt.getTime()))
-      ? now.getTime() >= expiryAt.getTime()
+    const hasExactExpiryAt = !!(expiryAt && !Number.isNaN(expiryAt.getTime()));
+    const effectiveDueYmd = dueYmd || (hasExactExpiryAt ? ymdInTimezone(expiryAt as Date, tz) : null);
+    const due = effectiveDueYmd ? new Date(`${effectiveDueYmd}T00:00:00Z`) : null;
+    const currentDue = Number(ref.current_due ?? s.current_due ?? 0);
+    const invoiceDueYmd = currentDue > 0 ? expiryBoundaryYmd(ref.current_earliest_due || ref.due_date || s.due_date, tz) : null;
+    const invoiceDaysOverdue = invoiceDueYmd ? diffDays(new Date(`${today}T00:00:00Z`), new Date(`${invoiceDueYmd}T00:00:00Z`)) : 0;
+    const daysOverdue = effectiveDueYmd ? diffDays(new Date(`${today}T00:00:00Z`), due as Date) : 0; // positive if past due
+    // The due date is still a service day for legacy date-only accounts;
+    // when expiry_at is present, validity expires at the exact timestamp.
+    const validityExpired = hasExactExpiryAt
+      ? now.getTime() >= (expiryAt as Date).getTime()
       : (dueYmd ? today > dueYmd : false);
     const daysToDue = due ? diffDays(due, new Date(`${today}T00:00:00Z`)) : 0;
-    const inWarningWindow = !!due && daysToDue <= warnBefore && daysToDue >= 0;
+    const inWarningWindow = !!due && !validityExpired && daysToDue <= warnBefore && daysToDue >= 0;
     if (!due || (!(currentDue > 0) && !validityExpired && !inWarningWindow)) {
       // no dues and validity not expired: if previously warned/grace/walled but not manually suspended, clear stage
       if (!validityExpired && ['WARNING','GRACE','WALLED_GARDEN'].includes(String(ref.suspension_stage || 'NONE')) && !['SUSPENDED', 'EXPIRED'].includes(String(ref.status || ''))) {
@@ -677,17 +680,21 @@ export async function evaluateDuePolicies() {
     let targetStage = String(ref.suspension_stage || s.suspension_stage || 'NONE');
     let targetStatus = String(ref.status || s.status || 'ACTIVE');
     let walled = !!(ref.walled_garden ?? s.walled_garden);
-    let graceUntil: Date | null = toDate(ref.grace_until || s.grace_until);
+    const rawGraceUntil = ref.grace_until || s.grace_until;
+    const graceUntilTs = rawGraceUntil ? new Date(rawGraceUntil) : null;
+    let graceUntil: Date | null = toDate(rawGraceUntil);
     let reason: string | null = (ref.suspension_reason ?? s.suspension_reason) || null;
     const isHotspot = String(s.connection_type || '').toUpperCase() === 'HOTSPOT';
     const canWall = !!policy.enable_walled_garden && !isHotspot;
+    const suspSource = String((ref as any).suspension_source ?? (s as any).suspension_source ?? '').toUpperCase();
+    const inGracePromise = suspSource === 'GRACE_PROMISE' && graceUntilTs && !Number.isNaN(graceUntilTs.getTime()) && now.getTime() <= graceUntilTs.getTime();
 
-    if (daysToDue <= warnBefore && daysToDue >= 0) {
+    if (!validityExpired && daysToDue <= warnBefore && daysToDue >= 0) {
       if (!['GRACE','ISOLATED','SUSPENDED','WALLED_GARDEN'].includes(targetStage)) {
         targetStage = SUSPENSION_STAGES.WARNING;
         reason = `Invoice/validity due in ${daysToDue} day(s)`;
       }
-    } else if (daysToDue > warnBefore && targetStage === SUSPENSION_STAGES.WARNING) {
+    } else if (!validityExpired && daysToDue > warnBefore && targetStage === SUSPENSION_STAGES.WARNING) {
       // A corrected/extended expiry can move a subscriber back outside the
       // warning window. Do not leave a stale POLICY WARNING (with its old
       // "due in 0 day(s)" reason) on an account whose next due is weeks away.
@@ -695,8 +702,47 @@ export async function evaluateDuePolicies() {
       reason = null;
       graceUntil = null;
     }
-    if (daysOverdue > 0) {
-      // overdue/validity expired (day after the due date): grace -> walled garden/isolation -> expired
+
+    const legacyOrInvoiceOverdue = hasExactExpiryAt
+      ? (currentDue > 0 && invoiceDaysOverdue > 0)
+      : (daysOverdue > 0);
+    if (hasExactExpiryAt && validityExpired) {
+      // Exact timestamp cutoff: enter immediate Walled Garden (or ISOLATED for hotspot / disabled walled garden),
+      // unless an explicit manual GRACE_PROMISE is still active.
+      if (inGracePromise) {
+        if (!['ISOLATED', 'SUSPENDED', 'WALLED_GARDEN'].includes(targetStage)) {
+          targetStage = canWall ? SUSPENSION_STAGES.WALLED_GARDEN : SUSPENSION_STAGES.GRACE;
+          walled = canWall;
+          targetStatus = 'EXPIRED';
+        }
+      } else if (policy.auto_suspend) {
+        graceUntil = null;
+        if (isHotspot) {
+          targetStage = SUSPENSION_STAGES.ISOLATED;
+          targetStatus = 'EXPIRED';
+          walled = false;
+          reason = 'Validity expired: expired';
+        } else if (canWall) {
+          targetStage = SUSPENSION_STAGES.WALLED_GARDEN;
+          targetStatus = 'EXPIRED';
+          walled = true;
+          reason = currentDue > 0
+            ? 'Validity expired & overdue: walled garden isolation active'
+            : 'Validity expired: walled garden isolation active';
+        } else if (policy.isolate_on_suspend) {
+          targetStage = SUSPENSION_STAGES.ISOLATED;
+          targetStatus = 'EXPIRED';
+          walled = false;
+          reason = 'Validity expired: isolated/expired';
+        } else {
+          targetStage = SUSPENSION_STAGES.SUSPENDED;
+          targetStatus = 'EXPIRED';
+          walled = false;
+          reason = 'Validity expired: expired';
+        }
+      }
+    } else if (legacyOrInvoiceOverdue) {
+      // Legacy date-only or invoice-overdue path: grace -> walled garden/isolation -> expired
       if (!graceUntil) graceUntil = addDays(due as Date, effectiveGraceDays);
       const graceDeadlineYmd = ymd(graceUntil);
       const stillInGrace = graceDeadlineYmd ? today <= graceDeadlineYmd : (daysOverdue <= effectiveGraceDays);
@@ -895,11 +941,20 @@ export async function creditResellerWalletFromGatewayPayment(opts: { paymentRef:
 export async function grantGracePeriod(subscriberId: string, days: number, reason = 'Manual grace period') {
   const n = Math.floor(Number(days));
   if (!Number.isFinite(n) || n < 1 || n > 90) throw new Error('days must be between 1 and 90');
-  const sub = (await pool.query('SELECT id, status, expiry_date FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  const sub = (await pool.query('SELECT id, status, expiry_date, expiry_at FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
   if (!sub) throw new Error('Subscriber not found');
   if (['TERMINATED', 'LEFT'].includes(String(sub.status).toUpperCase())) throw new Error('Cannot grant grace to a terminated subscriber');
+  const tz = await getBusinessTimezone();
+  const now = new Date();
   const today = await getBusinessToday();
-  const graceUntil = calendarYmd(addCalendarDays(today, n));
+  const graceDate = addCalendarDays(today, n);
+  const graceUntil = calendarYmd(graceDate);
+  const nowParts = partsInTimezone(now, tz);
+  const graceUntilAt = zonedWallClockToDate(
+    { year: graceDate.getUTCFullYear(), month: graceDate.getUTCMonth() + 1, day: graceDate.getUTCDate() },
+    { hour: nowParts.hour, minute: nowParts.minute, second: nowParts.second, ms: 0 },
+    tz,
+  ).toISOString();
   const policy = await getDefaultPolicy();
   const walled = !!policy.enable_walled_garden;
   const stage = walled ? SUSPENSION_STAGES.WALLED_GARDEN : SUSPENSION_STAGES.GRACE;
@@ -907,8 +962,8 @@ export async function grantGracePeriod(subscriberId: string, days: number, reaso
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage=$2, walled_garden=$3, grace_until=$4::date, suspension_reason=$5, suspension_source='GRACE_PROMISE', updated_at=now() WHERE id=$1`,
-      [subscriberId, stage, walled, graceUntil, `${reason} (${n} day(s), until ${graceUntil})`]);
+    await client.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage=$2, walled_garden=$3, grace_until=$4::timestamptz, suspension_reason=$5, suspension_source='GRACE_PROMISE', updated_at=now() WHERE id=$1`,
+      [subscriberId, stage, walled, graceUntilAt, `${reason} (${n} day(s), until ${graceUntil})`]);
     await enqueueEnforcement(subscriberId, provisioning, client);
     await client.query('COMMIT');
   } catch (e) {
@@ -1338,42 +1393,64 @@ export async function recordPaymentAndReactivate(input: Parameters<typeof record
 }
 
 /** Unified validity rule (shared by admin recharge + reseller wallet renewal):
- *  new expiry = max(current expiry, today) + package validity_value/unit
- *  (or +extendDays; package CALENDAR_MONTH default; business timezone). */
-export async function computeNewExpiry(sub: any, pkg: any, extendDaysIn?: number): Promise<{ newExpiry: string; oldExpiry: string | null; extendLabel: string; newExpiryAt: string }> {
+ *  - If renewing before exact expiry_at (or future expiry_date when expiry_at is unset),
+ *    extend from that expiry and preserve its exact business-timezone wall-clock time.
+ *  - Otherwise start from `now` at the current business-timezone wall-clock time.
+ *  All arithmetic runs in the configured business timezone (never host OS TZ). */
+export async function computeNewExpiry(sub: any, pkg: any, extendDaysIn?: number, nowIn?: Date): Promise<{ newExpiry: string; oldExpiry: string | null; oldExpiryAt: string | null; extendLabel: string; newExpiryAt: string }> {
   const unit = String(pkg?.validity_unit || 'CALENDAR_MONTH').toUpperCase();
   const val = Math.max(1, Number(pkg?.validity_value || 1));
-  const now = new Date();
-  const today = await getBusinessToday();
+  const now = nowIn ? new Date(nowIn.getTime()) : new Date();
+  const tz = await getBusinessTimezone();
+  const todayYmd = ymdInTimezone(now, tz);
+  const today = parseCalendarDate(todayYmd) as Date;
   const cur = parseCalendarDate(sub?.expiry_date);
   const curAtRaw = sub?.expiry_at ? new Date(sub.expiry_at) : null;
   const curAt = (curAtRaw && !Number.isNaN(curAtRaw.getTime())) ? curAtRaw : null;
-  // Extend from the later of today and the current expiry, using pure
-  // calendar-date arithmetic so DST/host-timezone never shifts the day.
-  // Exception: if the subscriber was within a granted grace window (manual or
-  // policy grace), renew from the original expiry so the promised grace days
-  // are not lost from the paid validity period.
-  const graceUntil = parseCalendarDate(sub?.grace_until);
-  const withinGrace = !!(cur && graceUntil && calendarYmd(today) <= calendarYmd(graceUntil) && calendarYmd(today) > calendarYmd(cur));
-  const base = (cur && calendarYmd(cur) > calendarYmd(today)) ? cur : (withinGrace ? cur : today);
+
+  const isStillValid = curAt
+    ? curAt.getTime() > now.getTime()
+    : !!(cur && calendarYmd(cur) > todayYmd);
+
+  // Explicit manual promise grace (`GRACE_PROMISE`) preserves the original anchor so promised days are not lost.
+  const graceUntilRaw = sub?.grace_until ? new Date(sub.grace_until) : null;
+  const graceUntil = (graceUntilRaw && !Number.isNaN(graceUntilRaw.getTime())) ? graceUntilRaw : null;
+  const suspSource = String(sub?.suspension_source || '').toUpperCase();
+  const withinGracePromise = !isStillValid && suspSource === 'GRACE_PROMISE' && !!cur && !!graceUntil && now.getTime() <= graceUntil.getTime();
+
+  let baseDate: Date;
+  let timeParts: ReturnType<typeof partsInTimezone>;
+  if (isStillValid) {
+    baseDate = curAt ? (parseCalendarDate(ymdInTimezone(curAt, tz)) as Date) : (cur as Date);
+    timeParts = curAt ? partsInTimezone(curAt, tz) : partsInTimezone(now, tz);
+  } else if (withinGracePromise) {
+    baseDate = cur as Date;
+    timeParts = curAt ? partsInTimezone(curAt, tz) : partsInTimezone(now, tz);
+  } else {
+    baseDate = today;
+    timeParts = partsInTimezone(now, tz);
+  }
+
   const extendDays = Math.floor(Number(extendDaysIn || 0));
   let exp: Date;
   let extendLabel: string;
-  if (extendDays > 0) { exp = addCalendarDays(base, extendDays); extendLabel = `+${extendDays} day(s)`; }
-  else if (unit === 'DAYS') { exp = addCalendarDays(base, val); extendLabel = `+${val} day(s)`; }
-  else if (unit === 'MONTHS') { exp = addValidity(base, val, 'MONTHS'); extendLabel = `+${val} month(s)`; }
-  else { exp = addValidity(base, 1, 'CALENDAR_MONTH'); extendLabel = '+1 calendar month'; }
+  if (extendDays > 0) { exp = addCalendarDays(baseDate, extendDays); extendLabel = `+${extendDays} day(s)`; }
+  else if (unit === 'DAYS') { exp = addCalendarDays(baseDate, val); extendLabel = `+${val} day(s)`; }
+  else if (unit === 'MONTHS') { exp = addValidity(baseDate, val, 'MONTHS'); extendLabel = `+${val} month(s)`; }
+  else { exp = addValidity(baseDate, 1, 'CALENDAR_MONTH'); extendLabel = '+1 calendar month'; }
 
-  // Exact clock-time cutoff: keep the wall-clock time.
-  // - extending a still-future expiry: keep existing expiry_at time
-  // - renewing within grace: keep original expiry_at time (or current time)
-  // - fresh renewal/activation: use current time
-  const preserveTime = (cur && calendarYmd(cur) > calendarYmd(today))
-    ? (curAt || now)
-    : (withinGrace ? (curAt || now) : now);
-  const expAt = new Date(exp);
-  expAt.setHours(preserveTime.getHours(), preserveTime.getMinutes(), preserveTime.getSeconds(), preserveTime.getMilliseconds());
-  return { newExpiry: calendarYmd(exp), oldExpiry: cur ? calendarYmd(cur) : null, extendLabel, newExpiryAt: expAt.toISOString() };
+  const expAt = zonedWallClockToDate(
+    { year: exp.getUTCFullYear(), month: exp.getUTCMonth() + 1, day: exp.getUTCDate() },
+    { hour: timeParts.hour, minute: timeParts.minute, second: timeParts.second, ms: timeParts.ms },
+    tz,
+  );
+  return {
+    newExpiry: calendarYmd(exp),
+    oldExpiry: cur ? calendarYmd(cur) : (curAt ? ymdInTimezone(curAt, tz) : null),
+    oldExpiryAt: curAt ? curAt.toISOString() : null,
+    extendLabel,
+    newExpiryAt: expAt.toISOString(),
+  };
 }
 
 /** Business-timezone expiry boundary. `expiry_date`/`due_date` are stored as
@@ -1390,8 +1467,17 @@ export function expiryBoundaryYmd(expiryDate: any, tz: string): string | null {
   return d ? ymdInTimezone(d, tz) : null;
 }
 
-/** Shared "is validity already expired" check (inclusive on the expiry date). */
-export async function isValidityExpired(expiryDate: any, now = new Date()): Promise<boolean> {
+/** Shared "is validity already expired" check. Uses exact `expiry_at` timestamp
+ *  when present; falls back to inclusive business-timezone date when null. */
+export async function isValidityExpired(expiryDateOrSub: any, now = new Date(), expiryAtIn?: any): Promise<boolean> {
+  const expiryAtRaw = expiryAtIn ?? (expiryDateOrSub && typeof expiryDateOrSub === 'object' && !(expiryDateOrSub instanceof Date) ? expiryDateOrSub.expiry_at : null);
+  if (expiryAtRaw) {
+    const dt = new Date(expiryAtRaw);
+    if (!Number.isNaN(dt.getTime())) return now.getTime() >= dt.getTime();
+  }
+  const expiryDate = (expiryDateOrSub && typeof expiryDateOrSub === 'object' && !(expiryDateOrSub instanceof Date))
+    ? expiryDateOrSub.expiry_date
+    : expiryDateOrSub;
   const tz = await getBusinessTimezone();
   const boundary = expiryBoundaryYmd(expiryDate, tz);
   if (!boundary) return false;
@@ -1457,7 +1543,7 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
   const pkgPrice = Number(pkg?.price || 0);
   let amount = pkgPrice > 0 ? pkgPrice : Number(pre.monthly_bill || 0);
   if (!(amount > 0)) throw new Error('A recorded payment >= package price is required to reactivate a created-EXPIRED subscriber');
-  const { newExpiry, oldExpiry, extendLabel, newExpiryAt } = await computeNewExpiry(pre, pkg);
+  const { newExpiry, oldExpiry, oldExpiryAt, extendLabel, newExpiryAt } = await computeNewExpiry(pre, pkg);
   // An existingPaymentRef always means "reuse the recorded payment" unless the
   // caller explicitly opts out; skipPaymentInsert is the compatibility flag.
   const skipPaymentInsert = !!opts.existingPaymentRef && opts.skipPaymentInsert !== false;
@@ -1531,8 +1617,9 @@ export async function activateCreatedExpired(subscriberId: string, opts: { metho
   }
 
   const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  void scheduleSubscriberExpiryJob(subscriberId, newExpiryAt).catch(() => {});
   await emitSubscriberEvent('SUBSCRIBER_REACTIVATED', subscriberId, { from_status: 'EXPIRED', reason: `Admin recharge ${payment_ref}`, payment_ref, amount });
-  return { ok: true, payment, reactivation, due: 0, extend: extendLabel, old_expiry_date: oldExpiry, expiry_date: newExpiry, amount, method, subscriber: fresh };
+  return { ok: true, payment, reactivation, due: 0, extend: extendLabel, old_expiry_date: oldExpiry, old_expiry_at: oldExpiryAt, expiry_date: newExpiry, expiry_at: newExpiryAt, amount, method, subscriber: fresh };
 }
 
 /** Allocate a payment to open invoices inside an existing transaction (oldest first).
@@ -1580,7 +1667,7 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
     const bought = (await pool.query('SELECT price, validity_value, validity_unit FROM bandwidth_packages WHERE id=$1 LIMIT 1', [opts.package_id]).catch(() => ({ rows: [] as any[] }))).rows[0];
     if (bought) pkg = bought;
   }
-  const { newExpiry, oldExpiry, extendLabel, newExpiryAt } = await computeNewExpiry(sub, pkg, opts.extendDays);
+  const { newExpiry, oldExpiry, oldExpiryAt, extendLabel, newExpiryAt } = await computeNewExpiry(sub, pkg, opts.extendDays);
   const packagePurchase = String(opts.purpose || '').toUpperCase() === 'PACKAGE_PURCHASE';
   // A reused gateway payment already exists; activateCreatedExpired must verify
   // and reuse it instead of inserting a second synthetic COMPLETED payment.
@@ -1713,10 +1800,11 @@ export async function renewSubscriber(subscriberId: string, opts: { amount?: num
   }
 
   const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [subscriberId])).rows[0];
+  void scheduleSubscriberExpiryJob(subscriberId, newExpiryAt).catch(() => {});
   await emitSubscriberEvent('SUBSCRIBER_RENEWED', subscriberId, {
-    old_expiry_date: oldExpiry, new_expiry_date: newExpiry, amount, method, payment_ref: payment?.payment_ref || null,
+    old_expiry_date: oldExpiry, new_expiry_date: newExpiry, old_expiry_at: oldExpiryAt, new_expiry_at: newExpiryAt, amount, method, payment_ref: payment?.payment_ref || null,
   });
-  return { ok: true, payment, reactivation, due, excess_credit: creditRemainder, extend: extendLabel, old_expiry_date: oldExpiry, expiry_date: newExpiry, amount, method, subscriber: fresh };
+  return { ok: true, payment, reactivation, due, excess_credit: creditRemainder, extend: extendLabel, old_expiry_date: oldExpiry, old_expiry_at: oldExpiryAt, expiry_date: newExpiry, expiry_at: newExpiryAt, amount, method, subscriber: fresh };
 }
 
 export async function getBillingMetrics(scope?: ClientScope) {
@@ -2483,6 +2571,7 @@ export async function runResellerAutoRenewSweep() {
         if (newDue <= 0 && String(sr.status || '').toUpperCase() === 'EXPIRED') {
           await reactivateSubscriber(sr.id, `Reseller auto-renewal ${pref}`, { allowCreatedExpired: true }).catch(() => null);
         }
+        void scheduleSubscriberExpiryJob(sr.id, newExpiryAt).catch(() => {});
         await emitSubscriberEvent('SUBSCRIBER_RENEWED', sr.id, { amount: charge, method: 'RESELLER_WALLET_AUTO', payment_ref: pref, by: 'auto-renew-sweep' }).catch(() => null);
       } catch (e: any) {
         await client.query('ROLLBACK').catch(() => null);
@@ -2491,6 +2580,185 @@ export async function runResellerAutoRenewSweep() {
     }
   }
   return { ok: true, renewed, skipped };
+}
+
+/** Schedule a BullMQ delayed cutoff job at the exact `expiryAt` timestamp.
+ *  Job ID includes the target epoch so renewals create a new job; when a stale
+ *  job wakes up, `expireSubscriberAtCutoff` verifies `sub.expiry_at` under a row lock. */
+export async function scheduleSubscriberExpiryJob(subscriberId: string, expiryAt: string | Date | null | undefined) {
+  if (!subscriberId || !expiryAt || !isQueuesActive()) return { scheduled: false };
+  const dt = new Date(expiryAt);
+  const ms = dt.getTime();
+  if (!Number.isFinite(ms)) return { scheduled: false };
+  const delayMs = Math.max(0, ms - Date.now());
+  return await enqueueJob(
+    'billing',
+    'expire-subscriber',
+    { subscriberId: String(subscriberId), expectedExpiryAt: dt.toISOString(), reason: 'Validity expired' },
+    undefined,
+    { jobId: `expire-${subscriberId}-${ms}`, delayMs },
+  );
+}
+
+/** Exact-time cutoff handler: verifies the subscriber is still due at `now()`,
+ *  then puts non-hotspot subscribers into immediate Walled Garden (or ISOLATED
+ *  when walled garden is disabled / HOTSPOT) in one transaction + outbox. */
+export async function expireSubscriberAtCutoff(
+  subscriberId: string,
+  opts: { expectedExpiryAt?: string | null; reason?: string } = {},
+) {
+  const policy = await getDefaultPolicy();
+  if (!policy.auto_suspend) return { skipped: true, reason: 'auto_suspend disabled' };
+  const now = new Date();
+  const client = await pool.connect();
+  let sub: any = null;
+  let enforcementPayload: AnyObj | null = null;
+  let targetStatus = 'EXPIRED';
+  let targetStage: string = SUSPENSION_STAGES.WALLED_GARDEN;
+  let walled = false;
+  let currentDue = 0;
+  let reason = String(opts.reason || 'Validity expired');
+  try {
+    await client.query('BEGIN');
+    sub = (await client.query('SELECT * FROM subscribers WHERE id=$1 FOR UPDATE', [subscriberId])).rows[0];
+    if (!sub || sub.deleted_at) { await client.query('ROLLBACK'); return { skipped: true, reason: 'not found' }; }
+    const curStatus = String(sub.status || '').toUpperCase();
+    const curSource = String(sub.suspension_source || '').toUpperCase();
+    if (['TERMINATED', 'LEFT'].includes(curStatus)) { await client.query('ROLLBACK'); return { skipped: true, reason: curStatus }; }
+    if (sub.auto_discovered === true || sub.auto_discovered === 't') { await client.query('ROLLBACK'); return { skipped: true, reason: 'auto_discovered' }; }
+    if (sub.auto_suspend_enabled === false) { await client.query('ROLLBACK'); return { skipped: true, reason: 'auto_suspend_enabled=false' }; }
+    if (curSource === 'MANUAL' || (curSource === 'CREATION' && curStatus !== 'ACTIVE')) {
+      await client.query('ROLLBACK'); return { skipped: true, reason: `source=${curSource}` };
+    }
+    const expiryAt = sub.expiry_at ? new Date(sub.expiry_at) : null;
+    if (!expiryAt || Number.isNaN(expiryAt.getTime())) {
+      await client.query('ROLLBACK'); return { skipped: true, reason: 'no expiry_at' };
+    }
+    if (expiryAt.getTime() > now.getTime() + 1000) {
+      await client.query('ROLLBACK'); return { skipped: true, reason: 'not yet expired (renewed)' };
+    }
+    if (opts.expectedExpiryAt) {
+      const expMs = new Date(opts.expectedExpiryAt).getTime();
+      if (Number.isFinite(expMs) && Math.abs(expiryAt.getTime() - expMs) > 1000) {
+        await client.query('ROLLBACK'); return { skipped: true, reason: 'stale expiry job' };
+      }
+    }
+    const graceAt = sub.grace_until ? new Date(sub.grace_until) : null;
+    if (curSource === 'GRACE_PROMISE' && graceAt && !Number.isNaN(graceAt.getTime()) && now.getTime() <= graceAt.getTime()) {
+      await client.query('ROLLBACK'); return { skipped: true, reason: 'grace promise active' };
+    }
+    const dueRes = await client.query(`SELECT COALESCE(SUM(GREATEST(due_amount,0)),0)::numeric(12,2) AS due FROM invoices WHERE subscriber_id=$1 AND status IN ('UNPAID','PARTIAL','OVERDUE')`, [subscriberId]);
+    currentDue = Number(dueRes.rows[0]?.due ?? sub.current_due ?? 0);
+
+    const isHotspot = String(sub.connection_type || '').toUpperCase() === 'HOTSPOT';
+    const canWall = !!policy.enable_walled_garden && !isHotspot;
+    if (isHotspot) {
+      targetStage = SUSPENSION_STAGES.ISOLATED;
+      targetStatus = 'EXPIRED';
+      walled = false;
+      reason = 'Validity expired: expired';
+    } else if (canWall) {
+      targetStage = SUSPENSION_STAGES.WALLED_GARDEN;
+      targetStatus = 'EXPIRED';
+      walled = true;
+      reason = currentDue > 0
+        ? 'Validity expired & overdue: walled garden isolation active'
+        : 'Validity expired: walled garden isolation active';
+    } else if (policy.isolate_on_suspend) {
+      targetStage = SUSPENSION_STAGES.ISOLATED;
+      targetStatus = 'EXPIRED';
+      walled = false;
+      reason = 'Validity expired: isolated/expired';
+    } else {
+      targetStage = SUSPENSION_STAGES.SUSPENDED;
+      targetStatus = 'EXPIRED';
+      walled = false;
+      reason = 'Validity expired: expired';
+    }
+
+    if (curStatus === targetStatus && String(sub.suspension_stage || '') === targetStage && !!sub.walled_garden === walled) {
+      await client.query('ROLLBACK');
+      return { ok: true, already: true, subscriber_id: subscriberId, stage: targetStage };
+    }
+
+    const captive: 'expired' | 'walled' | undefined = walled ? (currentDue > 0 ? 'walled' : 'expired') : undefined;
+    const profileOverride = walled ? (policy.walled_garden_profile || 'izn-walled-garden') : undefined;
+    const coaAction: 'DISCONNECT' | 'COA' = walled ? 'COA' : 'DISCONNECT';
+    enforcementPayload = {
+      status: targetStatus,
+      stage: targetStage,
+      walled_garden: walled,
+      reason,
+      sendCoa: true,
+      coaAction,
+      profileOverride,
+      coaRateLimit: walled ? '2M/2M' : undefined,
+      addressList: walled ? (captive === 'expired' ? 'izn-expired' : 'izn-walled-garden') : undefined,
+      captive,
+    };
+
+    await client.query(
+      `UPDATE subscribers SET status=$2, suspension_stage=$3, walled_garden=$4, grace_until=NULL,
+         suspension_reason=$5, suspension_source='POLICY', current_due=$6, updated_at=now()
+       WHERE id=$1`,
+      [subscriberId, targetStatus, targetStage, walled, reason, currentDue],
+    );
+    await client.query(
+      `INSERT INTO billing_suspension_logs(subscriber_id, action, stage, reason, details, triggered_by)
+       VALUES($1, $2, $3, $4, $5::jsonb, 'exact_expiry_job')`,
+      [subscriberId, curStatus !== targetStatus ? 'STATUS_CHANGE' : 'STAGE_CHANGE', targetStage, reason,
+       JSON.stringify({ expiry_at: expiryAt.toISOString(), currentDue, walled, validityExpired: true })],
+    );
+    await enqueueEnforcement(subscriberId, enforcementPayload, client);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+
+  let applied: any = null;
+  if (enforcementPayload) {
+    try {
+      applied = await applyProvisioningState(subscriberId, enforcementPayload);
+    } catch (e: any) {
+      applied = { ok: false, error: e?.message || String(e) };
+    }
+    if (walled) lastWalledEnforcement.set(subscriberId, { ip: sub?.ip_address || null, at: Date.now() });
+    if (String(sub?.status || '').toUpperCase() !== 'EXPIRED') {
+      await emitSubscriberEvent('SUBSCRIBER_EXPIRED', subscriberId, { from_status: sub?.status, reason, stage: targetStage, source: 'exact_expiry_job' });
+    }
+    if (walled) {
+      try {
+        await emitNocAlert({
+          severity: currentDue > 0 ? 'WARNING' : 'INFO',
+          source: 'BILLING',
+          title: `Pay reminder: ${sub.username}`,
+          message: `${sub.full_name || sub.username} (${sub.username}) ${currentDue > 0 ? `has ৳${currentDue} due` : 'validity expired'}; restricted portal-only — pay online to restore.`,
+          details: { subscriber_id: subscriberId, username: sub.username, client_code: sub.client_code, current_due: currentDue, expiry_date: sub.expiry_date || null, expiry_at: sub.expiry_at || null, reason, captive: currentDue > 0 ? 'walled' : 'expired' },
+          dedupeMinutes: 60,
+        });
+      } catch {}
+    }
+  }
+  return { ok: true, subscriber_id: subscriberId, status: targetStatus, stage: targetStage, walled_garden: walled, applied };
+}
+
+async function armUpcomingExpiryJobs() {
+  if (!isQueuesActive()) return;
+  try {
+    const r = await pool.query(
+      `SELECT id, expiry_at FROM subscribers
+       WHERE deleted_at IS NULL AND status='ACTIVE' AND auto_suspend_enabled=true
+         AND COALESCE(auto_discovered,false)=false AND COALESCE(suspension_source,'') <> 'MANUAL'
+         AND expiry_at IS NOT NULL AND expiry_at <= now() + interval '48 hours'
+       ORDER BY expiry_at ASC LIMIT 500`,
+    );
+    for (const row of r.rows) {
+      await scheduleSubscriberExpiryJob(String(row.id), row.expiry_at).catch(() => {});
+    }
+  } catch {}
 }
 
 export function startBillingScheduler() {
@@ -2543,29 +2811,28 @@ export function startBillingScheduler() {
   registerQueueHandler('billing', 'expire-subscriber', async (job) => {
     const subId = String(job.data?.subscriberId || '');
     if (!subId) return { skipped: true };
-    // Expiry event: mark EXPIRED and enforce — for ROUTER-mode subscribers this
-    // purges /ppp/active + /ppp/secret on the assigned MikroTik, for RADIUS mode
-    // it disables the radcheck entry and sends a PoD (DISCONNECT) to the NAS.
-    await pool.query(`UPDATE subscribers SET status='EXPIRED', suspension_stage=$2, walled_garden=false, suspension_reason=$3, suspension_source='POLICY', updated_at=now() WHERE id=$1`,
-      [subId, SUSPENSION_STAGES.ISOLATED, String(job.data?.reason || 'Validity expired')]);
-    return await applyProvisioningState(subId, { status: 'EXPIRED', stage: SUSPENSION_STAGES.ISOLATED, walled_garden: false, reason: String(job.data?.reason || 'Validity expired'), sendCoa: true, coaAction: 'DISCONNECT' });
+    return await expireSubscriberAtCutoff(subId, {
+      expectedExpiryAt: job.data?.expectedExpiryAt || null,
+      reason: job.data?.reason || 'Validity expired',
+    });
   });
   registerQueueHandler('messaging', 'messaging-sweep', runMsg);
 
   if (isQueuesActive()) {
     void scheduleRecurringJob('billing', 'sched:enforcement-outbox', 'enforcement-outbox', 30 * 1000);
-    void scheduleRecurringJob('billing', 'sched:due-policy-sweep', 'due-policy-sweep', 60 * 1000);
+    void scheduleRecurringJob('billing', 'sched:due-policy-sweep', 'due-policy-sweep', 30 * 1000);
     void scheduleRecurringJob('billing', 'sched:fup-sweep', 'fup-enforcement-sweep', 30 * 60 * 1000);
     void scheduleRecurringJob('billing', 'sched:reseller-auto-renew', 'reseller-auto-renew-sweep', 60 * 60 * 1000);
     void scheduleRecurringJob('billing', 'sched:expired-online-leak-audit', 'expired-online-leak-audit', 10 * 60 * 1000);
     void scheduleRecurringJob('messaging', 'sched:messaging-sweep', 'messaging-sweep', 10 * 60 * 1000);
+    void armUpcomingExpiryJobs();
     return;
   }
 
   setTimeout(runOutbox, 10000);
   setInterval(runOutbox, 30 * 1000); // retry failed provisioning quickly
   setTimeout(run, 5000);
-  setInterval(run, 60 * 1000); // every minute for timely grace/suspension evaluation
+  setInterval(run, 30 * 1000); // every 30s fallback for timely exact-time expiry/walled-garden evaluation
   setTimeout(runMsg, 15000);
   setInterval(runMsg, 10 * 60 * 1000); // messaging summaries/reminders every 10 minutes
   setTimeout(runFup, 45000);

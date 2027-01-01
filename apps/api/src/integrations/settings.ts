@@ -269,6 +269,82 @@ export function ymdInTimezone(date: Date, tz: string): string {
   return `${p.year}-${p.month}-${p.day}`;
 }
 
+export interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  ms: number;
+}
+
+/** Break an instant into calendar & wall-clock components in an IANA timezone. */
+export function partsInTimezone(date: Date, tz: string): ZonedParts {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const p: Record<string, string> = {};
+  for (const part of parts) if (part.type !== 'literal') p[part.type] = part.value;
+  return {
+    year: Number(p.year),
+    month: Number(p.month),
+    day: Number(p.day),
+    hour: Number(p.hour) % 24,
+    minute: Number(p.minute),
+    second: Number(p.second),
+    ms: date.getUTCMilliseconds(),
+  };
+}
+
+/** Convert a wall-clock date+time in `tz` into an exact UTC Date without relying on OS TZ. */
+export function zonedWallClockToDate(
+  ymd: { year: number; month: number; day: number },
+  hms: { hour: number; minute: number; second: number; ms?: number },
+  tz: string,
+): Date {
+  const ms = hms.ms ?? 0;
+  const targetAsUtc = Date.UTC(ymd.year, ymd.month - 1, ymd.day, hms.hour, hms.minute, hms.second, ms);
+  let candidate = targetAsUtc;
+  for (let i = 0; i < 2; i++) {
+    const actual = partsInTimezone(new Date(candidate), tz);
+    const actualAsUtc = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute, actual.second, ms);
+    const diff = actualAsUtc - targetAsUtc;
+    if (diff === 0) break;
+    candidate -= diff;
+  }
+  return new Date(candidate);
+}
+
+/** Parse a datetime string as an explicit instant (if offset/Z present) or wall-clock in `tz`. */
+export function parseBusinessDateTime(rawValue: any, tz: string): Date | null {
+  const raw = String(rawValue ?? '').trim();
+  if (!raw) return null;
+  if (/(Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/);
+  if (m) {
+    const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+    const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6] || 0);
+    const ms = m[7] ? Number(m[7].padEnd(3, '0')) : 0;
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+    const d = zonedWallClockToDate({ year, month, day }, { hour, minute, second, ms }, tz);
+    const check = partsInTimezone(d, tz);
+    if (check.year !== year || check.month !== month || check.day !== day) return null;
+    return d;
+  }
+  return null;
+}
+
 /** User-facing timestamp in the configured business timezone. ISO strings are
  *  still correct for machine/log storage, but messages shown to humans must not
  *  print UTC as if it were local time. */
@@ -326,15 +402,29 @@ export function addCalendarDays(date: Date, days: number): Date {
   return x;
 }
 
+/** Add calendar months while clamping to the last day of the target month (e.g. Jan 31 + 1m -> Feb 28/29). */
+export function addCalendarMonthsClamped(date: Date, months: number): Date {
+  const y = date.getUTCFullYear();
+  const m = date.getUTCMonth();
+  const d = date.getUTCDate();
+  const targetIdx = m + months;
+  const targetYear = y + Math.floor(targetIdx / 12);
+  const targetMonth = ((targetIdx % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetYear, targetMonth, Math.min(d, lastDay)));
+}
+
 /** Extend a calendar date by a package validity (DAYS/MONTHS/CALENDAR_MONTH). */
 export function addValidity(date: Date, value: number, unit: string): Date {
   const val = Math.max(1, Math.floor(Number(value) || 1));
   const x = new Date(date.getTime());
   const u = String(unit || 'CALENDAR_MONTH').toUpperCase();
-  if (u === 'DAYS') x.setUTCDate(x.getUTCDate() + val);
-  else if (u === 'MONTHS') x.setUTCMonth(x.getUTCMonth() + val);
-  else x.setUTCMonth(x.getUTCMonth() + 1);
-  return x;
+  if (u === 'DAYS') {
+    x.setUTCDate(x.getUTCDate() + val);
+    return x;
+  }
+  if (u === 'MONTHS') return addCalendarMonthsClamped(x, val);
+  return addCalendarMonthsClamped(x, 1);
 }
 
 /** Today as a UTC-midnight calendar date in the configured business timezone. */

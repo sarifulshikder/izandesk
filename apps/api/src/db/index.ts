@@ -2082,6 +2082,10 @@ export async function initDb() {
       ADD COLUMN IF NOT EXISTS branch_id UUID,
       ADD COLUMN IF NOT EXISTS parental_control_enabled BOOLEAN NOT NULL DEFAULT false;
 
+    CREATE INDEX IF NOT EXISTS idx_subscribers_expiry_at_due
+      ON subscribers(expiry_at)
+      WHERE deleted_at IS NULL AND expiry_at IS NOT NULL AND status IN ('ACTIVE', 'EXPIRED');
+
     ALTER TABLE onus
       ADD COLUMN IF NOT EXISTS vendor TEXT,
       ADD COLUMN IF NOT EXISTS model TEXT,

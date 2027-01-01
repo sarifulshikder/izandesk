@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { apiFetch } from '@/lib/api';
+import { displayDateTime } from '@/lib/timezone';
 import { RefreshCw, Wallet, Users, ArrowUpRight, ArrowDownLeft, Building2, CreditCard, BadgePercent, Globe, ArrowLeftRight, ScrollText } from 'lucide-react';
 
 type AnyObj = Record<string, any>;
@@ -75,7 +76,7 @@ export function ResellerConsole({ mode }: { mode: 'wallet' | 'renew' }) {
     setErr(null); setRenewMsg(null);
     try {
       const r = await apiFetch<any>(`/api/resellers/${selectedId}/renew-subscriber`, { method:'POST', body: JSON.stringify({ subscriber_id: renewSubId }) }, token);
-      setRenewMsg(`Renewed subscriber using reseller credit. Charged ${money(r.charged)} (retail ${money(r.retail)}, margin ${r.margin_percent}%). Wallet balance: ${money(r.balance)}. New expiry: ${r.subscriber?.expiry_date || '-'}.`);
+      setRenewMsg(`Renewed subscriber using reseller credit. Charged ${money(r.charged)} (retail ${money(r.retail)}, margin ${r.margin_percent}%). Wallet balance: ${money(r.balance)}. New expiry: ${displayDateTime(r.subscriber?.expiry_at || r.subscriber?.expiry_date)}.`);
       setRenewSubId('');
       await load();
     } catch(e:any){ setErr(e.message); }

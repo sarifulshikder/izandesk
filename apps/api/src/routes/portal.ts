@@ -148,7 +148,7 @@ function identifierKey(id: string, ip: string) {
 }
 
 async function getSubscriber(id: string) {
-  const r = await pool.query(`SELECT id, client_code, full_name, username, phone, email, status, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, due_date, grace_until, address, connection_type, provisioning_mode, suspension_stage, suspension_reason, walled_garden, created_at, nid_number, auto_pay_enabled, preferred_gateway, fup_exceeded, fup_applied_at, fup_exempt, reseller_id
+  const r = await pool.query(`SELECT id, client_code, full_name, username, phone, email, status, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, expiry_at, due_date, grace_until, address, connection_type, provisioning_mode, suspension_stage, suspension_reason, walled_garden, created_at, nid_number, auto_pay_enabled, preferred_gateway, fup_exceeded, fup_applied_at, fup_exempt, reseller_id
     FROM subscribers WHERE id=$1`, [id]);
   return r.rows[0] || null;
 }
@@ -223,7 +223,7 @@ router.post('/login', asyncHandler(async (req, res) => {
     res.setHeader('Retry-After', String(Math.max(1, retry)));
     return res.status(429).json({ message: `Too many failed attempts. Try again in ${Math.max(1, Math.ceil(retry / 60))} min.` });
   }
-  const r = await pool.query(`SELECT s.id, s.client_code, s.full_name, s.username, s.phone, s.email, s.status, s.package_name, s.bandwidth_mbps, s.monthly_bill, s.current_due, s.expiry_date, s.address, s.connection_type, s.password, s.portal_password
+  const r = await pool.query(`SELECT s.id, s.client_code, s.full_name, s.username, s.phone, s.email, s.status, s.package_name, s.bandwidth_mbps, s.monthly_bill, s.current_due, s.expiry_date, s.expiry_at, s.address, s.connection_type, s.password, s.portal_password
     FROM subscribers s WHERE (lower(s.client_code)=lower($1) OR lower(s.username)=lower($1) OR s.phone=$1) LIMIT 1`, [id]);
   const s = r.rows[0];
   const ok = s ? await verifyPortalPassword(pass, s) : false;

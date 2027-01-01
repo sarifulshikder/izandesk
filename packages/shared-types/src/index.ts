@@ -54,6 +54,7 @@ export interface Subscriber {
   monthlyBill: number;
   currentDue: number;
   expiryDate: string;
+  expiryAt?: string | null;
   status: SubscriberStatus;
   zone: string;
   area: string;

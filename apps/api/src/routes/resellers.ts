@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { writeWorkbookBuffer } from '../integrations/excel';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import { recalcSubscriberDue, reactivateSubscriber, getInvoiceWithItems, applyProvisioningState, computeNewExpiry, emitSubscriberEvent } from '../integrations/billing';
+import { recalcSubscriberDue, reactivateSubscriber, getInvoiceWithItems, applyProvisioningState, computeNewExpiry, emitSubscriberEvent, scheduleSubscriberExpiryJob } from '../integrations/billing';
 import { getGatewayConfig } from './billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { renderSimpleInvoicePdf } from '../integrations/pdf';
@@ -324,7 +324,7 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
 
   const client = await pool.connect();
   let charge = 0, retail = 0, marginPct = 0, wholesale = 0, newBal = 0, newSubDue = 0;
-  let expiryDate: string | null = null, oldExpiry: string | null = null, pref = '';
+  let expiryDate: string | null = null, expiryAt: string | null = null, oldExpiry: string | null = null, pref = '';
   let payment: any = null, walletTx: any = null, resellerId = '', packageName: string | null = null;
   try {
     await client.query('BEGIN');
@@ -405,7 +405,7 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
     // Unified validity rule (same as admin recharge): max(current expiry, today) + package validity.
     const computed = await computeNewExpiry(sub, pkgRow);
     expiryDate = computed.newExpiry;
-    const expiryAt = (computed as any).newExpiryAt || null;
+    expiryAt = (computed as any).newExpiryAt || null;
     await client.query(`UPDATE subscribers SET current_due=$2::numeric, expiry_date=$3, expiry_at=$4::timestamptz, status=CASE WHEN $2::numeric <= 0 THEN 'ACTIVE' ELSE status END, suspension_stage=CASE WHEN $2::numeric <= 0 THEN 'NONE' ELSE suspension_stage END, suspension_source=CASE WHEN $2::numeric <= 0 THEN 'NONE' ELSE suspension_source END, walled_garden=CASE WHEN $2::numeric <= 0 THEN false ELSE walled_garden END, updated_at=now() WHERE id=$1`,
       [sub.id, newSubDue, expiryDate, expiryAt]);
 
@@ -434,14 +434,17 @@ router.post('/:id/renew-subscriber', asyncHandler(async (req, res) => {
     amount: charge, method: 'RESELLER_WALLET', payment_ref: pref,
     by: user.email || user.id || 'system',
   }).catch(() => null);
-  if (newSubDue <= 0) { try { await reactivateSubscriber(subscriber_id, `Reseller wallet renewal ${pref}`, { allowCreatedExpired: true }); } catch {} }
+  if (newSubDue <= 0) {
+    try { await reactivateSubscriber(subscriber_id, `Reseller wallet renewal ${pref}`, { allowCreatedExpired: true }); } catch {}
+    void scheduleSubscriberExpiryJob(subscriber_id, expiryAt).catch(() => {});
+  }
   const ispShare = +(retail - charge).toFixed(2);
   try {
     await pool.query(`INSERT INTO reseller_share_entries(reseller_id, subscriber_id, payment_ref, wallet_transaction_id, retail_amount, partner_share, isp_share, margin_percent, package_name, period_month, metadata)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,(date_trunc('month', now() AT TIME ZONE 'Asia/Dhaka'))::date,$10::jsonb)`,
       [resellerId, subscriber_id, pref, walletTx?.id || null, retail, charge, ispShare >= 0 ? ispShare : 0, marginPct, packageName, JSON.stringify({ retail, marginPct, wholesale: charge })]);
   } catch {}
-  res.json({ ok: true, charged: charge, retail, margin_percent: marginPct, wholesale, balance: newBal, payment, wallet_transaction: walletTx, subscriber: { id: subscriber_id, current_due: newSubDue, expiry_date: expiryDate } });
+  res.json({ ok: true, charged: charge, retail, margin_percent: marginPct, wholesale, balance: newBal, payment, wallet_transaction: walletTx, subscriber: { id: subscriber_id, current_due: newSubDue, expiry_date: expiryDate, expiry_at: expiryAt } });
 }));
 
 async function ensureResellerAccess(req: any, res: any, resellerId: string) {
@@ -470,7 +473,7 @@ async function ensureResellerAccess(req: any, res: any, resellerId: string) {
 
 router.get('/:id/subscribers', asyncHandler(async (req, res) => {
   if (!(await ensureResellerAccess(req, res, req.params.id))) return;
-  const r = await pool.query(`SELECT s.id,s.client_code,s.full_name,s.username,s.phone,s.status,s.package_name,s.monthly_bill,s.current_due,s.expiry_date,s.provisioning_mode
+  const r = await pool.query(`SELECT s.id,s.client_code,s.full_name,s.username,s.phone,s.status,s.package_name,s.monthly_bill,s.current_due,s.expiry_date,s.expiry_at,s.provisioning_mode
     FROM subscribers s WHERE s.reseller_id=$1 ORDER BY s.created_at DESC`, [req.params.id]);
   res.json({ data: r.rows });
 }));
@@ -925,8 +928,8 @@ router.get('/:id/notifications', asyncHandler(async (req, res) => {
   const id = req.params.id;
   const alerts: any[] = [];
   const safe = async (fn: any) => { try { return await fn(); } catch { return []; } };
-  const expiring = await safe(async () => (await pool.query(`SELECT id, full_name, username, client_code, expiry_date FROM subscribers WHERE reseller_id=$1 AND expiry_date IS NOT NULL AND expiry_date::date BETWEEN CURRENT_DATE AND (CURRENT_DATE + interval '3 days')::date ORDER BY expiry_date ASC LIMIT 20`, [id])).rows);
-  expiring.forEach((s:any)=> alerts.push({ type:'EXPIRING', severity:'warning', title:`Expiring soon: ${s.full_name||s.username}`, message:`${s.client_code||s.username} expires ${String(s.expiry_date).slice(0,10)}`, subscriber_id:s.id }));
+  const expiring = await safe(async () => (await pool.query(`SELECT id, full_name, username, client_code, expiry_date, expiry_at FROM subscribers WHERE reseller_id=$1 AND ((expiry_at IS NOT NULL AND expiry_at BETWEEN now() AND now() + interval '3 days') OR (expiry_at IS NULL AND expiry_date IS NOT NULL AND expiry_date::date BETWEEN CURRENT_DATE AND (CURRENT_DATE + interval '3 days')::date)) ORDER BY COALESCE(expiry_at, expiry_date::timestamptz) ASC LIMIT 20`, [id])).rows);
+  expiring.forEach((s:any)=> alerts.push({ type:'EXPIRING', severity:'warning', title:`Expiring soon: ${s.full_name||s.username}`, message:`${s.client_code||s.username} expires ${s.expiry_at ? new Date(s.expiry_at).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }) : String(s.expiry_date).slice(0,10)}`, subscriber_id:s.id }));
   const expired = await safe(async () => (await pool.query(`SELECT id, full_name, username, client_code FROM subscribers WHERE reseller_id=$1 AND upper(status)='EXPIRED' ORDER BY updated_at DESC NULLS LAST LIMIT 15`, [id])).rows);
   expired.forEach((s:any)=> alerts.push({ type:'EXPIRED', severity:'warning', title:`Expired: ${s.full_name||s.username}`, message:`${s.client_code||s.username} is expired`, subscriber_id:s.id }));
   const suspended = await safe(async () => (await pool.query(`SELECT id, full_name, username, client_code FROM subscribers WHERE reseller_id=$1 AND upper(status)='SUSPENDED' ORDER BY updated_at DESC NULLS LAST LIMIT 10`, [id])).rows);

@@ -1,3 +1,4 @@
+import { APP_TIMEZONE } from '@/lib/timezone';
 import type { PortalTab } from '@/lib/portal-navigation';
 
 export type Translator = (key: string, vars?: Record<string, string | number>) => string;
@@ -20,13 +21,13 @@ export const fmtBps = (v: any) => {
 export const fmtDate = (v: any, language: string) => {
   if (!v) return '—';
   try {
-    return new Date(v).toLocaleDateString(language === 'bn' ? 'bn-BD' : 'en-GB', { year: 'numeric', month: 'short', day: 'numeric' });
+    return new Date(v).toLocaleDateString(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: APP_TIMEZONE, year: 'numeric', month: 'short', day: 'numeric' });
   } catch { return String(v); }
 };
 export const fmtDateTime = (v: any, language: string) => {
   if (!v) return '—';
   try {
-    return new Date(v).toLocaleString(language === 'bn' ? 'bn-BD' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+    return new Date(v).toLocaleString(language === 'bn' ? 'bn-BD' : 'en-GB', { timeZone: APP_TIMEZONE, dateStyle: 'medium', timeStyle: 'short' });
   } catch { return String(v); }
 };
 

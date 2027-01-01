@@ -65,7 +65,7 @@ export function callerIp(req: any): string {
   return socket || fwd;
 }
 
-const PUBLIC_SUB = `id, client_code, full_name, username, phone, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, due_date, grace_until, status, suspension_stage, suspension_reason, walled_garden, address, provisioning_mode, reseller_id`;
+const PUBLIC_SUB = `id, client_code, full_name, username, phone, package_name, bandwidth_mbps, monthly_bill, current_due, excess_amount, expiry_date, expiry_at, due_date, grace_until, status, suspension_stage, suspension_reason, walled_garden, address, provisioning_mode, reseller_id`;
 
 /** Find the subscriber whose live session carries this IP (framed IP as seen
  *  by the router after masquerade, or the LAN/session IP we recorded).
@@ -149,6 +149,7 @@ export async function buildCaptiveView(sub: any) {
     current_due: sub.current_due,
     excess_amount: sub.excess_amount,
     expiry_date: sub.expiry_date,
+    expiry_at: sub.expiry_at || null,
     due_date: sub.due_date,
     grace_until: sub.grace_until,
     status: sub.status,

@@ -20,8 +20,8 @@ import { ensureSubscriberStaticIp } from './ipam';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
 import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integrations/radius';
-import { applyProvisioningState, renewSubscriber, emitSubscriberEvent, getSubscriberLedger } from '../integrations/billing';
-import { getBusinessDateYmd, getBusinessToday, parseCalendarDate, calendarYmd, addValidity } from '../integrations/settings';
+import { applyProvisioningState, renewSubscriber, emitSubscriberEvent, getSubscriberLedger, scheduleSubscriberExpiryJob } from '../integrations/billing';
+import { getBusinessDateYmd, getBusinessTimezone, getBusinessToday, parseCalendarDate, calendarYmd, addValidity, parseBusinessDateTime, partsInTimezone, zonedWallClockToDate, ymdInTimezone } from '../integrations/settings';
 import { emitEventAlert } from '../integrations/event-alerts';
 import { resellerScope, clientScope, scopeWhere, addScope, assertSubscriberOwnership, type ClientScope } from './subscriber-scope';
 import { auditLog, reqActor } from '../integrations/audit';
@@ -106,7 +106,7 @@ const NETWORK_EDIT_ROLES = ['SUPER_ADMIN', 'NOC_ENGINEER', 'BILLING_OPERATOR'];
 const STAFF_LIFECYCLE_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR'];
 const IMPORT_ROLES = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'];
 const PROTECTED_BILLING_FIELDS = [
-  'monthly_bill', 'price_override', 'tax_percent', 'expiry_date', 'due_date',
+  'monthly_bill', 'price_override', 'tax_percent', 'expiry_date', 'expiry_at', 'due_date',
   'next_bill_date', 'old_expiry_date', 'extended_expiry', 'auto_suspend_enabled',
   'auto_pay_enabled', 'billing_cycle_day', 'billing_mode', 'permanent_discount',
   'invoice_due_day', 'grace_days', 'tax_profile_id', 'auto_renew',
@@ -376,6 +376,39 @@ async function buildPayload(b: any, cur: any) {
 
   p.billing_cycle_day = intVal(get('billing_cycle_day'), 'billing_cycle_day', { min: 1, max: 31 }) ?? 1;
   p.expiry_date = dateField('expiry_date');
+  if (has(b, 'expiry_at') || has(b, 'expiryAt')) {
+    const rawAt = nullableStr(b.expiry_at ?? b.expiryAt);
+    if (!rawAt) {
+      p.expiry_at = null;
+    } else {
+      const tz = await getBusinessTimezone();
+      const dt = parseBusinessDateTime(rawAt, tz) || new Date(rawAt);
+      if (!dt || Number.isNaN(dt.getTime())) throw new ValidationError('expiry_at must be a valid datetime');
+      p.expiry_at = dt.toISOString();
+      if (!has(b, 'expiry_date')) p.expiry_date = ymdInTimezone(dt, tz);
+    }
+  } else if (has(b, 'expiry_date')) {
+    if (!p.expiry_date) {
+      p.expiry_at = null;
+    } else if (cur?.expiry_at) {
+      const prevAt = new Date(cur.expiry_at);
+      const prevYmd = cur?.expiry_date ? String(cur.expiry_date).slice(0, 10) : null;
+      if (!Number.isNaN(prevAt.getTime()) && p.expiry_date !== prevYmd) {
+        const tz = await getBusinessTimezone();
+        const tp = partsInTimezone(prevAt, tz);
+        const m = p.expiry_date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        p.expiry_at = m
+          ? zonedWallClockToDate({ year: +m[1], month: +m[2], day: +m[3] }, { hour: tp.hour, minute: tp.minute, second: tp.second, ms: tp.ms }, tz).toISOString()
+          : null;
+      } else {
+        p.expiry_at = cur.expiry_at;
+      }
+    } else {
+      p.expiry_at = null;
+    }
+  } else {
+    p.expiry_at = cur?.expiry_at ?? null;
+  }
   p.due_date = dateField('due_date');
   p.next_bill_date = dateField('next_bill_date');
   p.auto_suspend_enabled = boolVal(get('auto_suspend_enabled'), cur?.auto_suspend_enabled ?? true);
@@ -506,12 +539,12 @@ function buildFilters(req: any, bizToday: string) {
     const st = status.toUpperCase();
     if (st === 'EXPIRING' || st === 'EXPIRING_SOON') {
       params.push(bizToday);
-      where.push(`s.expiry_date >= $${params.length}::date AND s.expiry_date <= $${params.length}::date + 7 AND s.status NOT IN ('TERMINATED')`);
+      where.push(`((s.expiry_at IS NOT NULL AND s.expiry_at >= now() AND s.expiry_at <= now() + INTERVAL '7 days') OR (s.expiry_at IS NULL AND s.expiry_date >= $${params.length}::date AND s.expiry_date <= $${params.length}::date + 7)) AND s.status NOT IN ('TERMINATED')`);
     } else if (st === 'DUE' || st === 'OVERDUE' || st === 'HAS_DUE') {
       where.push(`COALESCE(s.current_due, 0) > 0`);
     } else if (st === 'EXPIRED_VALIDITY' || st === 'VALIDITY_EXPIRED') {
       params.push(bizToday);
-      where.push(`s.expiry_date < $${params.length}::date AND s.status NOT IN ('TERMINATED')`);
+      where.push(`((s.expiry_at IS NOT NULL AND s.expiry_at <= now()) OR (s.expiry_at IS NULL AND s.expiry_date < $${params.length}::date)) AND s.status NOT IN ('TERMINATED')`);
     } else {
       params.push(status);
       where.push(`s.status = $${params.length}`);
@@ -533,7 +566,7 @@ function buildFilters(req: any, bizToday: string) {
   else { where.push(`s.deleted_at IS NULL`); }
   if (validityExpired === '1' || validityExpired === 'true' || validityExpired === 'yes') {
     params.push(bizToday);
-    where.push(`s.expiry_date < $${params.length}::date AND s.status NOT IN ('TERMINATED')`);
+    where.push(`((s.expiry_at IS NOT NULL AND s.expiry_at <= now()) OR (s.expiry_at IS NULL AND s.expiry_date < $${params.length}::date)) AND s.status NOT IN ('TERMINATED')`);
   }
   // Auto-discovered review queue: accounts found automatically on a router
   // stay flagged (no invoicing/enforcement) until a human confirms them.
@@ -570,10 +603,10 @@ router.get('/summary', asyncHandler(async (req, res) => {
   const whereAnd = `${where} AND`;
   const total = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${where}`, params)).rows[0].c;
   const byStatus = (await pool.query(`SELECT status, COUNT(*)::int AS c FROM subscribers ${where} GROUP BY status`, params)).rows;
-  const expiring = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} expiry_date >= $${params.length + 1}::date AND expiry_date <= $${params.length + 1}::date + 7 AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
+  const expiring = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} ((expiry_at IS NOT NULL AND expiry_at >= now() AND expiry_at <= now() + INTERVAL '7 days') OR (expiry_at IS NULL AND expiry_date >= $${params.length + 1}::date AND expiry_date <= $${params.length + 1}::date + 7)) AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
   const expiringTomorrow = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} expiry_date = $${params.length + 1}::date + 1 AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
   const overdue = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} current_due > 0`, params)).rows[0].c;
-  const expiredValidity = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} expiry_date < $${params.length + 1}::date AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
+  const expiredValidity = (await pool.query(`SELECT COUNT(*)::int AS c FROM subscribers ${whereAnd} ((expiry_at IS NOT NULL AND expiry_at <= now()) OR (expiry_at IS NULL AND expiry_date < $${params.length + 1}::date)) AND status NOT IN ('TERMINATED')`, [...params, bizToday])).rows[0].c;
   const monthlyBill = (await pool.query(`SELECT COALESCE(SUM(monthly_bill),0)::numeric(14,2) AS s FROM subscribers ${whereAnd} status='ACTIVE'`, params)).rows[0].s;
   const by_status: Record<string, number> = {};
   for (const r of byStatus) by_status[r.status] = Number(r.c);
@@ -662,11 +695,11 @@ router.get('/zone-health', asyncHandler(async (req, res) => {
       (COUNT(s.id) FILTER (WHERE s.status='ACTIVE'))::int AS active,
       (COUNT(s.id) FILTER (WHERE s.status='SUSPENDED'))::int AS suspended,
       (COUNT(s.id) FILTER (WHERE s.status='EXPIRED'))::int AS expired,
-      (COUNT(s.id) FILTER (WHERE s.expiry_date < ` + todayParam + ` AND s.status <> 'TERMINATED'))::int AS expired_validity,
+      (COUNT(s.id) FILTER (WHERE ((s.expiry_at IS NOT NULL AND s.expiry_at <= now()) OR (s.expiry_at IS NULL AND s.expiry_date < ` + todayParam + `)) AND s.status <> 'TERMINATED'))::int AS expired_validity,
       (COUNT(s.id) FILTER (WHERE os.subscriber_id IS NOT NULL))::int AS online,
       (COUNT(s.id) - COUNT(s.id) FILTER (WHERE os.subscriber_id IS NOT NULL))::int AS offline,
       (COUNT(s.id) FILTER (WHERE COALESCE(s.current_due,0) > 0))::int AS due,
-      (COUNT(s.id) FILTER (WHERE s.expiry_date BETWEEN ` + todayParam + ` AND ` + todayParam + ` + 7 AND s.status <> 'TERMINATED'))::int AS expiring
+      (COUNT(s.id) FILTER (WHERE ((s.expiry_at IS NOT NULL AND s.expiry_at BETWEEN now() AND now() + INTERVAL '7 days') OR (s.expiry_at IS NULL AND s.expiry_date BETWEEN ` + todayParam + ` AND ` + todayParam + ` + 7)) AND s.status <> 'TERMINATED'))::int AS expiring
     FROM subscribers s
     LEFT JOIN zones z ON z.id=s.zone_id
     LEFT JOIN areas a ON a.id=COALESCE(s.area_id, z.area_id)
@@ -686,17 +719,17 @@ router.get('/renewals', asyncHandler(async (req, res) => {
   const bizToday = await getBusinessDateYmd();
   const params: any[] = [bizToday, days];
   // Exclude soft-deleted and hotspot users to match subscriber list/dashboard semantics.
-  const where = [`s.deleted_at IS NULL`, `UPPER(COALESCE(s.connection_type,'')) <> 'HOTSPOT'`, `s.expiry_date >= $1::date`, `s.status <> 'TERMINATED'`, `s.expiry_date <= $1::date + $2 * INTERVAL '1 day'`];
+  const where = [`s.deleted_at IS NULL`, `UPPER(COALESCE(s.connection_type,'')) <> 'HOTSPOT'`, `s.status <> 'TERMINATED'`, `((s.expiry_at IS NOT NULL AND s.expiry_at >= now() AND s.expiry_at <= now() + $2 * INTERVAL '1 day') OR (s.expiry_at IS NULL AND s.expiry_date >= $1::date AND s.expiry_date <= $1::date + $2 * INTERVAL '1 day'))`];
   const scoped = scopeWhere(scope, 's', params);
   if (scoped) where.push(scoped);
   params.push(limit);
   const rows = (await pool.query(`
     SELECT s.id, s.full_name, s.client_code, s.username, s.phone, s.package_name,
-      s.monthly_bill, s.current_due, s.expiry_date, s.status,
+      s.monthly_bill, s.current_due, s.expiry_date, s.expiry_at, s.status,
       (s.expiry_date - $1::date)::int AS days_left, COUNT(*) OVER()::int AS total_matching
     FROM subscribers s
     WHERE ${where.join(' AND ')}
-    ORDER BY s.expiry_date ASC, COALESCE(s.current_due,0) DESC, s.full_name ASC
+    ORDER BY COALESCE(s.expiry_at, s.expiry_date::timestamptz) ASC, COALESCE(s.current_due,0) DESC, s.full_name ASC
     LIMIT $${params.length}`, params)).rows;
   const total = Number(rows[0]?.total_matching || 0);
   const data = rows.map((r: any) => { const { total_matching: _total, ...item } = r; return item; });
@@ -981,7 +1014,10 @@ router.post('/', asyncHandler(async (req, res) => {
     p.status = 'EXPIRED';
     // created-expired: default to today (not pre-granting package validity);
     // activation re-computes expiry after payment. Staff billing roles may override.
-    if (!p.expiry_date || !BILLING_EDIT_ROLES.includes(role)) p.expiry_date = await getBusinessDateYmd();
+    if (!p.expiry_date || !BILLING_EDIT_ROLES.includes(role)) {
+      p.expiry_date = await getBusinessDateYmd();
+      p.expiry_at = null;
+    }
   } else {
     // no-package creations keep legacy PENDING; callers cannot create an already-active subscriber.
     p.status = 'PENDING';
@@ -1010,7 +1046,7 @@ router.post('/', asyncHandler(async (req, res) => {
       package_name, bandwidth_mbps, monthly_bill, status, area_id, zone_id, distribution_box_id, address,
       latitude, longitude, location, ip_address, mac_address, installation_date,
       district, thana, upazila, post_office, village, area_name, ward_no, road_no, house_no, notes,
-      billing_cycle_day, expiry_date, due_date, next_bill_date, auto_suspend_enabled, auto_pay_enabled,
+      billing_cycle_day, expiry_date, expiry_at, due_date, next_bill_date, auto_suspend_enabled, auto_pay_enabled,
       provisioning_mode, router_id, reseller_id, price_override, custom_package_note, extended_expiry, branch_name,
       tax_percent,
       ${EXTRA_SUBSCRIBER_FIELDS.join(', ')}, portal_password
@@ -1018,17 +1054,17 @@ router.post('/', asyncHandler(async (req, res) => {
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
       CASE WHEN $18::float IS NOT NULL AND $19::float IS NOT NULL THEN ST_SetSRID(ST_MakePoint($19,$18),4326)::geography ELSE NULL END,
       $20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,
-      $33,$34,$35,$36,$37,$38,
-      $39,$40,$41,$42,$43,$44,$45,$46,
-      ${EXTRA_SUBSCRIBER_FIELDS.map((_, i) => `$${47 + i}`).join(',')},
-      $${47 + EXTRA_FIELD_COUNT}
+      $33,$34,$35,$36,$37,$38,$39,
+      $40,$41,$42,$43,$44,$45,$46,$47,
+      ${EXTRA_SUBSCRIBER_FIELDS.map((_, i) => `$${48 + i}`).join(',')},
+      $${48 + EXTRA_FIELD_COUNT}
     ) RETURNING *`;
   const values = [
     clientCode, p.full_name, p.subscriber_type, p.connection_type, p.username, p.password, p.phone, p.email, p.nid_number,
     p.package_name, p.bandwidth_mbps, p.monthly_bill, p.status, p.area_id, p.zone_id, p.distribution_box_id, p.address,
     p.latitude, p.longitude, p.ip_address, p.mac_address, p.installation_date,
     p.district, p.thana, p.upazila, p.post_office, p.village, p.area_name, p.ward_no, p.road_no, p.house_no, p.notes,
-    p.billing_cycle_day, p.expiry_date, p.due_date, p.next_bill_date, p.auto_suspend_enabled, p.auto_pay_enabled,
+    p.billing_cycle_day, p.expiry_date, p.expiry_at ?? null, p.due_date, p.next_bill_date, p.auto_suspend_enabled, p.auto_pay_enabled,
     p.provisioning_mode, p.router_id, p.reseller_id, p.price_override, p.custom_package_note, p.extended_expiry, p.branch_name,
     p.tax_percent,
     ...EXTRA_SUBSCRIBER_FIELDS.map((key) => p[key] ?? null),
@@ -1186,19 +1222,19 @@ router.put('/:id', asyncHandler(async (req, res) => {
       location=CASE WHEN $17::float IS NOT NULL AND $18::float IS NOT NULL THEN ST_SetSRID(ST_MakePoint($18,$17),4326)::geography ELSE NULL END,
       ip_address=$19, mac_address=$20, installation_date=$21,
       district=$22, thana=$23, upazila=$24, post_office=$25, village=$26, area_name=$27, ward_no=$28, road_no=$29, house_no=$30, notes=$31,
-      billing_cycle_day=$32, expiry_date=$33, due_date=$34, next_bill_date=$35, auto_suspend_enabled=$36, auto_pay_enabled=$37,
-      provisioning_mode=$38, router_id=$39, reseller_id=$40,
-      price_override=$41, custom_package_note=$42, extended_expiry=$43, branch_name=$44, tax_percent=$45,
-      ${EXTRA_SUBSCRIBER_FIELDS.map((key, i) => `${key}=$${47 + i}`).join(',\n      ')},
-      portal_password=$${47 + EXTRA_FIELD_COUNT},
+      billing_cycle_day=$32, expiry_date=$33, expiry_at=$34, due_date=$35, next_bill_date=$36, auto_suspend_enabled=$37, auto_pay_enabled=$38,
+      provisioning_mode=$39, router_id=$40, reseller_id=$41,
+      price_override=$42, custom_package_note=$43, extended_expiry=$44, branch_name=$45, tax_percent=$46,
+      ${EXTRA_SUBSCRIBER_FIELDS.map((key, i) => `${key}=$${48 + i}`).join(',\n      ')},
+      portal_password=$${48 + EXTRA_FIELD_COUNT},
       updated_at=now()
-    WHERE id=$46 RETURNING *`;
+    WHERE id=$47 RETURNING *`;
   const updated = (await pool.query(updateSql, [
     p.full_name, p.subscriber_type, p.connection_type, p.username, p.password, p.phone, p.email, p.nid_number,
     p.package_name, p.bandwidth_mbps, p.monthly_bill, p.status, p.area_id, p.zone_id, p.distribution_box_id, p.address,
     p.latitude, p.longitude, p.ip_address, p.mac_address, p.installation_date,
     p.district, p.thana, p.upazila, p.post_office, p.village, p.area_name, p.ward_no, p.road_no, p.house_no, p.notes,
-    p.billing_cycle_day, p.expiry_date, p.due_date, p.next_bill_date, p.auto_suspend_enabled, p.auto_pay_enabled,
+    p.billing_cycle_day, p.expiry_date, p.expiry_at ?? null, p.due_date, p.next_bill_date, p.auto_suspend_enabled, p.auto_pay_enabled,
     p.provisioning_mode, p.router_id, p.reseller_id,
     p.price_override, p.custom_package_note, p.extended_expiry, p.branch_name, p.tax_percent,
     req.params.id,
@@ -1258,6 +1294,9 @@ router.put('/:id', asyncHandler(async (req, res) => {
 
   // Re-read so the response reflects the resulting suspension/stage/dues state.
   const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0] || updated;
+  if (String(fresh.status || '').toUpperCase() === 'ACTIVE' && fresh.expiry_at && new Date(fresh.expiry_at).getTime() > Date.now()) {
+    void scheduleSubscriberExpiryJob(fresh.id, fresh.expiry_at).catch(() => {});
+  }
 
   const changes: Record<string, any> = {};
   for (const k of ['full_name', 'status', 'username', 'package_name', 'monthly_bill', 'phone', 'provisioning_mode', 'router_id', 'reseller_id']) {
@@ -1338,6 +1377,8 @@ router.post('/:id/renew', asyncHandler(async (req, res) => {
       extend: result.extend,
       old_expiry_date: result.old_expiry_date,
       new_expiry_date: result.expiry_date,
+      old_expiry_at: (result as any).old_expiry_at || null,
+      new_expiry_at: (result as any).expiry_at || null,
       due_after: result.due,
       payment_ref: result.payment?.payment_ref || null,
     },

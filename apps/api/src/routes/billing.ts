@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { pool } from '../db';
 import { asyncHandler } from './helpers';
-import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, grantGracePeriod, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent, runDuePolicySweepLocked, runFupSweepLocked, applyInvoiceAdjustmentAtomic, maybeAutoReconcileMfsEvent } from '../integrations/billing';
+import { runBatchInvoicing, generateInvoiceForSubscriber, listInvoices, getInvoiceWithItems, evaluateDuePolicies, getBillingMetrics, recordPaymentAndReactivate, webhookAmountMatchesPayment, applyProvisioningState, recalcSubscriberDue, reactivateSubscriber, grantGracePeriod, ensureOverdueInvoiceStatuses, ingestMfsSmsEvent, runFupEnforcementSweep, evaluateFupForSubscriber, signInvoiceToken, verifyInvoiceToken, creditResellerWalletFromGatewayPayment, emitSubscriberEvent, runDuePolicySweepLocked, runFupSweepLocked, applyInvoiceAdjustmentAtomic, maybeAutoReconcileMfsEvent, scheduleSubscriberExpiryJob } from '../integrations/billing';
 import { getKernel } from '../kernel/kernel-instance';
 import { mikrotikProvisionWalledGardenRedirect } from '../integrations/mikrotik';
 import crypto = require('crypto');
 import { dispatchMessage, trySendTemplateToSubscriber } from '../integrations/messaging';
 import { renderInvoiceHtml, renderSimpleInvoicePdf } from '../integrations/pdf';
 import { auditLog, reqActor } from '../integrations/audit';
-import { getBusinessDateYmd } from '../integrations/settings';
+import { getBusinessDateYmd, getBusinessTimezone, parseBusinessDateTime, ymdInTimezone } from '../integrations/settings';
 import { decryptCredentialsObject, decryptSecretValue, encryptCredentialsObject, encryptSecretValue } from '../security/secret-store';
 import { sendEmail } from '../integrations/mailer';
 import { sandboxCheckoutUrl } from '../integrations/sandbox-checkout';
@@ -734,8 +734,9 @@ router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
   const b = (req.body || {}) as any;
   const raw = String(b.expiry_at || b.expiryAt || '').trim();
   if (!raw) return res.status(400).json({ message: 'expiry_at is required (ISO datetime or YYYY-MM-DDTHH:mm)' });
-  const dt = new Date(raw);
-  if (Number.isNaN(dt.getTime())) return res.status(400).json({ message: 'expiry_at is invalid' });
+  const tz = await getBusinessTimezone();
+  const dt = parseBusinessDateTime(raw, tz) || new Date(raw);
+  if (!dt || Number.isNaN(dt.getTime())) return res.status(400).json({ message: 'expiry_at is invalid' });
   const reason = String(b.reason || 'Manual validity adjustment').slice(0, 200);
   const sub = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];
   if (!sub || sub.deleted_at) return res.status(404).json({ message: 'Subscriber not found' });
@@ -745,9 +746,7 @@ router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
 
   const now = new Date();
   const expiryAt = dt.toISOString();
-  const hasExplicitOffset = /(Z|[+-]\d{2}:\d{2})$/i.test(raw);
-  const localDateMatch = !hasExplicitOffset ? raw.match(/^(\d{4}-\d{2}-\d{2})/) : null;
-  const expiryDateLocal = localDateMatch ? localDateMatch[1] : await getBusinessDateYmd(dt);
+  const expiryDateLocal = ymdInTimezone(dt, tz);
   const isFuture = dt.getTime() > now.getTime();
   if (isFuture && curSource === 'CREATION') {
     return res.status(400).json({ message: 'Created-expired subscriber must be activated by recharging via POST /api/subscribers/:id/renew' });
@@ -756,6 +755,9 @@ router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
     return res.status(400).json({ message: 'Manually suspended subscriber cannot be reactivated by setting expiry; reactivate explicitly first' });
   }
   const pastSource = curSource === 'CREATION' ? 'CREATION' : 'MANUAL';
+  const isHotspot = String(sub.connection_type || '').toUpperCase() === 'HOTSPOT';
+  const pastStage = isHotspot ? 'ISOLATED' : 'WALLED_GARDEN';
+  const pastWalled = !isHotspot;
 
   const client = await pool.connect();
   try {
@@ -763,13 +765,13 @@ router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
     await client.query(
       `UPDATE subscribers SET old_expiry_date=expiry_date, expiry_date=$2::date, expiry_at=$3::timestamptz,
          status=CASE WHEN $4::boolean THEN 'ACTIVE' ELSE 'EXPIRED' END,
-         suspension_stage=CASE WHEN $4::boolean THEN 'NONE' ELSE 'WALLED_GARDEN' END,
-         walled_garden=CASE WHEN $4::boolean THEN false ELSE true END,
+         suspension_stage=CASE WHEN $4::boolean THEN 'NONE' ELSE $7 END,
+         walled_garden=CASE WHEN $4::boolean THEN false ELSE $8::boolean END,
          suspension_source=CASE WHEN $4::boolean THEN 'NONE' ELSE $6 END,
          suspension_reason=CASE WHEN $4::boolean THEN NULL ELSE $5 END,
          grace_until=NULL, updated_at=now()
        WHERE id=$1`,
-      [req.params.id, expiryDateLocal, expiryAt, isFuture, `${reason} (manual expiry set)`, pastSource]
+      [req.params.id, expiryDateLocal, expiryAt, isFuture, `${reason} (manual expiry set)`, pastSource, pastStage, pastWalled]
     );
     await client.query('COMMIT');
   } catch (e) {
@@ -778,9 +780,10 @@ router.post('/subscribers/:id/set-expiry', asyncHandler(async (req, res) => {
   } finally {
     client.release();
   }
+  if (isFuture) void scheduleSubscriberExpiryJob(req.params.id, expiryAt).catch(() => {});
   const applied = await applyProvisioningState(req.params.id, isFuture
     ? { status: 'ACTIVE', stage: 'NONE', walled_garden: false, reason, sendCoa: true, coaAction: 'COA' }
-    : { status: 'EXPIRED', stage: 'WALLED_GARDEN', walled_garden: true, reason: `${reason} (manual expiry set)`, sendCoa: true, coaAction: 'COA' }
+    : { status: 'EXPIRED', stage: pastStage, walled_garden: pastWalled, ...(pastWalled ? { captive: 'expired' as const } : {}), reason: `${reason} (manual expiry set)`, sendCoa: true, coaAction: pastWalled ? 'COA' : 'DISCONNECT' }
   ).catch((e: any) => ({ ok: false, error: e?.message || String(e) }));
   await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_EXPIRY_SET', entity_type: 'subscriber', entity_id: req.params.id, details: { expiry_at: expiryAt, expiry_date: expiryDateLocal, is_future: isFuture, reason } }).catch(() => {});
   const fresh = (await pool.query('SELECT * FROM subscribers WHERE id=$1', [req.params.id])).rows[0];

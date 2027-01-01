@@ -125,16 +125,23 @@ export async function describePortalState(sub: any) {
   const status = sub?.status ? String(sub.status).toUpperCase() : null;
   const stage = sub?.suspension_stage ? String(sub.suspension_stage).toUpperCase() : null;
   const expiryDate = sub?.expiry_date || null;
+  const expiryAtRaw = sub?.expiry_at || null;
+  const expiryAtDate = expiryAtRaw ? new Date(expiryAtRaw) : null;
+  const hasExactExpiryAt = !!(expiryAtDate && !Number.isNaN(expiryAtDate.getTime()));
   const expiryDay = parseCalendarDate(expiryDate);
   const now = Date.now();
-  // Use the same inclusive business-day rule as the due-policy engine. A
-  // calendar expiry date is not a UTC midnight instant; treating it as one
-  // left the portal showing ACTIVE for most of the final day while RADIUS was
-  // already restricted.
-  const validityExpired = await isValidityExpired(expiryDate);
+  // Exact timestamp cutoff when expiry_at is set; otherwise fall back to the
+  // inclusive business-day rule shared with the due-policy engine.
+  const validityExpired = await isValidityExpired(expiryDate, new Date(now), expiryAtRaw);
   const today = await getBusinessToday();
-  const daysRemaining = expiryDay
-    ? Math.max(0, Math.round((expiryDay.getTime() - today.getTime()) / 86400000))
+  const secondsRemaining = hasExactExpiryAt
+    ? Math.max(0, Math.floor(((expiryAtDate as Date).getTime() - now) / 1000))
+    : null;
+  const daysRemaining = hasExactExpiryAt
+    ? Math.max(0, Math.floor(((expiryAtDate as Date).getTime() - now) / 86400000))
+    : (expiryDay ? Math.max(0, Math.round((expiryDay.getTime() - today.getTime()) / 86400000)) : null);
+  const hoursRemaining = hasExactExpiryAt && secondsRemaining !== null
+    ? Math.floor((secondsRemaining % 86400) / 3600)
     : null;
   const graceMs = sub?.grace_until ? new Date(sub.grace_until).getTime() : NaN;
   const inGrace = Number.isFinite(graceMs) && graceMs >= now;
@@ -153,7 +160,10 @@ export async function describePortalState(sub: any) {
     status,
     normalized_state: normalizedState,
     expiry_date: expiryDate,
+    expiry_at: hasExactExpiryAt ? (expiryAtDate as Date).toISOString() : null,
     days_remaining: daysRemaining,
+    hours_remaining: hoursRemaining,
+    seconds_remaining: secondsRemaining,
     grace_until: sub?.grace_until || null,
   };
 }
@@ -478,7 +488,7 @@ export async function getPaymentStatusForSubscriber(subId: string, ref: string) 
     FROM payments WHERE payment_ref=$1 AND subscriber_id=$2`, [ref, subId]);
   const p = r.rows[0];
   if (!p) return null;
-  const s = (await pool.query(`SELECT id, status, suspension_stage, walled_garden, grace_until, expiry_date, current_due FROM subscribers WHERE id=$1`, [subId])).rows[0] || {};
+  const s = (await pool.query(`SELECT id, status, suspension_stage, walled_garden, grace_until, expiry_date, expiry_at, current_due FROM subscribers WHERE id=$1`, [subId])).rows[0] || {};
   const state = await describePortalState(s);
   return {
     ok: true,
@@ -501,7 +511,10 @@ export async function getPaymentStatusForSubscriber(subId: string, ref: string) 
       status: state.status,
       normalized_state: state.normalized_state,
       expiry_date: state.expiry_date,
+      expiry_at: state.expiry_at,
       days_remaining: state.days_remaining,
+      hours_remaining: state.hours_remaining,
+      seconds_remaining: state.seconds_remaining,
       grace_until: state.grace_until,
     },
   };
