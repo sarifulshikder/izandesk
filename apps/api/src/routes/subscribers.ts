@@ -15,11 +15,12 @@ import crypto = require('crypto');
 import { parseWorkbookRows } from '../integrations/excel';
 import PDFDocument = require('pdfkit');
 import { hashPassword, verifyPassword, generateNtPasswordHash, isHashed, sanitizePassword } from '../utils/password';
-import { mikrotikPing, mikrotikPppPlan, mikrotikPppUserState, mikrotikRemovePppSecret } from '../integrations/mikrotik';
+import { mikrotikDisconnectPppUser, mikrotikPing, mikrotikPppPlan, mikrotikPppUserState, mikrotikRemovePppSecret } from '../integrations/mikrotik';
+import { disconnectHotspotMac, normalizeMac } from '../integrations/hotspot-portal';
 import { ensureSubscriberStaticIp } from './ipam';
 import { snmpPollSubscriber } from '../integrations/snmp-traffic';
 import { oltFindOnuByClientMac } from '../integrations/olt';
-import { removeSubscriberFromRadiusDb, syncSubscriberToRadiusDb } from '../integrations/radius';
+import { removeSubscriberFromRadiusDb, sendCoaPacket, syncSubscriberToRadiusDb } from '../integrations/radius';
 import { applyProvisioningState, renewSubscriber, emitSubscriberEvent, getSubscriberLedger, scheduleSubscriberExpiryJob } from '../integrations/billing';
 import { getBusinessDateYmd, getBusinessTimezone, getBusinessToday, parseCalendarDate, calendarYmd, addValidity, parseBusinessDateTime, partsInTimezone, zonedWallClockToDate, ymdInTimezone } from '../integrations/settings';
 import { emitEventAlert } from '../integrations/event-alerts';
@@ -2606,6 +2607,125 @@ router.post('/:id/fix-drift', asyncHandler(async (req, res) => {
   const result = await applyProvisioningState(id, desired);
   await auditLog({ ...reqActor(req), action: 'SUBSCRIBER_FIX_DRIFT', entity_type: 'subscriber', entity_id: id, details: { status, desired, ok: (result as any)?.ok } });
   res.json({ ok: true, desired, result });
+}));
+
+/** Disconnect any live active session (MikroTik PPPoE/Hotspot and/or RADIUS CoA PoD). */
+router.post('/:id/disconnect', asyncHandler(async (req, res) => {
+  const role = String((req as any).user?.role || '');
+  if (!['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'RESELLER'].includes(role)) {
+    return res.status(403).json({ message: 'Insufficient permissions to disconnect sessions' });
+  }
+  const id = String(req.params.id);
+  if (!(await assertSubscriberOwnership(req, res, id))) return;
+  const sub = (await pool.query(
+    `SELECT id, client_code, full_name, username, mac_address, router_id, provisioning_mode, connection_type, deleted_at
+     FROM subscribers WHERE id=$1`,
+    [id],
+  )).rows[0];
+  if (!sub || sub.deleted_at) return res.status(404).json({ message: 'Subscriber not found' });
+
+  const isHotspot = String(sub.connection_type || '').toUpperCase() === 'HOTSPOT';
+  const router = sub.router_id
+    ? (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sub.router_id])).rows[0] || null
+    : null;
+  const sess = (await pool.query(
+    `SELECT mac_address, router_id FROM subscriber_sessions
+     WHERE subscriber_id=$1 OR ($2::text IS NOT NULL AND $2::text <> '' AND username=$2)
+     ORDER BY CASE WHEN status='ONLINE' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1`,
+    [id, sub.username || null],
+  )).rows[0] || null;
+  const effectiveRouter = router || (sess?.router_id
+    ? (await pool.query('SELECT * FROM network_routers WHERE id=$1', [sess.router_id])).rows[0] || null
+    : null);
+
+  let routerResult: any = null;
+  let coaResult: any = null;
+  let disconnected = false;
+
+  if (isHotspot) {
+    const mac = sess?.mac_address || sub.mac_address;
+    if (!mac) {
+      return res.status(400).json({ message: 'No MAC address or active session found for hotspot subscriber' });
+    }
+    if (effectiveRouter) {
+      const ok = await disconnectHotspotMac(effectiveRouter, String(mac)).catch(() => false);
+      routerResult = { ok, mode: 'HOTSPOT', mac: normalizeMac(String(mac)), removed: ok ? 1 : 0 };
+      if (ok) disconnected = true;
+    }
+  } else if (sub.username && effectiveRouter && ['API', 'REST'].includes(String(effectiveRouter.integration_mode || '').toUpperCase())) {
+    routerResult = await mikrotikDisconnectPppUser(effectiveRouter, String(sub.username)).catch((e: any) => ({ ok: false, error: e.message }));
+    if (routerResult?.ok && Number(routerResult.removed || 0) > 0) disconnected = true;
+  }
+
+  let nas = effectiveRouter;
+  if ((!nas || !nas.host || !nas.radius_secret) && String(sub.provisioning_mode || '').toUpperCase() === 'RADIUS') {
+    nas = (await pool.query("SELECT * FROM network_routers WHERE integration_mode='RADIUS' AND is_enabled=true ORDER BY created_at LIMIT 1")).rows[0] || null;
+  }
+  if (sub.username && nas?.host && nas?.radius_secret) {
+    try {
+      const coa = await sendCoaPacket({
+        host: nas.host,
+        port: Number(nas.coa_port || 3799),
+        secret: String(nas.radius_secret),
+        username: String(sub.username),
+        action: 'DISCONNECT',
+        attributes: {},
+      });
+      const coaStatus = coa.ok ? 'EXECUTED' : 'FAILED';
+      const coaMsg = coa.ok
+        ? `PoD Disconnect sent and acknowledged via ${nas.name || nas.host}`
+        : `CoA/PoD no ACK: ${coa.error || coa.code || 'unknown'}`;
+      await pool.query(
+        `INSERT INTO coa_requests(subscriber_id,username,router_id,action,attributes,status,response_message,executed_at)
+         VALUES($1,$2,$3,'DISCONNECT','{}'::jsonb,$4,$5,now())`,
+        [sub.id, sub.username, nas.id || null, coaStatus, coaMsg],
+      ).catch(() => {});
+      coaResult = { ok: !!coa.ok, message: coaMsg, code: coa.code, error: coa.error };
+      if (coa.ok) disconnected = true;
+    } catch (e: any) {
+      coaResult = { ok: false, error: e.message };
+    }
+  }
+
+  if (!routerResult && !coaResult) {
+    return res.status(422).json({
+      ok: false,
+      message: sub.username ? 'No router or RADIUS NAS configured for this subscriber' : 'Subscriber has no username',
+    });
+  }
+  const reachable = !!(routerResult?.ok || coaResult?.ok);
+  if (!reachable) {
+    return res.status(502).json({
+      ok: false,
+      disconnected: false,
+      router_result: routerResult,
+      coa: coaResult,
+      message: routerResult?.error || coaResult?.error || coaResult?.message || 'Failed to disconnect session',
+    });
+  }
+
+  if (disconnected) {
+    await pool.query(
+      `UPDATE subscriber_sessions SET status='OFFLINE', rx_bps=0, tx_bps=0, updated_at=now()
+       WHERE subscriber_id=$1 OR ($2::text IS NOT NULL AND $2::text <> '' AND username=$2)`,
+      [id, sub.username || null],
+    ).catch(() => {});
+  }
+
+  await auditLog({
+    ...reqActor(req),
+    action: 'SUBSCRIBER_DISCONNECT',
+    entity_type: 'subscriber',
+    entity_id: id,
+    details: { client_code: sub.client_code, username: sub.username, disconnected, removed: routerResult?.removed ?? null, coa_ok: !!coaResult?.ok },
+  }).catch(() => {});
+
+  const label = sub.username || sub.client_code || id;
+  const message = disconnected
+    ? `Disconnected active session${routerResult?.removed ? ` (${routerResult.removed})` : ''} for ${label}.`
+    : `No active session found on router for ${label}.`;
+
+  res.json({ ok: true, disconnected, removed: Number(routerResult?.removed || 0), router_result: routerResult, coa: coaResult, message });
 }));
 
 /** On-demand latency/jitter/loss from the NAS to the subscriber and upstreams. */

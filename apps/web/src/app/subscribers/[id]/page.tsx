@@ -4,11 +4,19 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, downloadAuthenticatedFile, getApiBaseUrl } from '@/lib/api';
 import { displayDate, displayDateTime, formatDateTimeLocalInput } from '@/lib/timezone';
-import { ArrowLeft, RefreshCw, User, Activity, Package, MessageSquare, History, Wifi, ShieldCheck, CreditCard } from 'lucide-react';
+import {
+  ArrowLeft, RefreshCw, User, Activity, Package, MessageSquare, History, Wifi, ShieldCheck, CreditCard,
+  Pencil, Ban, Play, Unplug, Signal, Download, Ticket, Copy, Phone, MessageCircle, MapPin, UserCheck,
+  LogOut, RotateCcw, Trash2, CalendarX, Gauge, Upload, FileText, CheckCircle2, XCircle, Send, ExternalLink,
+} from 'lucide-react';
 import { TelemetryChart } from '@/components/charts/telemetry-chart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { PromptDialog } from '@/components/ui/prompt-dialog';
+import { useToast } from '@/components/ui/toast';
+import { SubscriberFormWizard } from '@/components/subscribers/subscriber-form-wizard';
+import { SubscriberRenewModal } from '@/components/subscribers/subscriber-renew-modal';
 import { ErrorState } from '@/components/ui/state-panels';
 
 function badge(status: string) {
@@ -20,14 +28,36 @@ function badge(status: string) {
 }
 function fmtDate(d: any) { return displayDateTime(d); }
 function money(v: any) { return `৳${Number(v || 0).toLocaleString()}`; }
+function waLink(phone?: string | null) {
+  const digits = String(phone || '').replace(/[^0-9]/g, '');
+  if (!digits) return null;
+  const norm = digits.startsWith('880') ? digits : digits.startsWith('0') ? `880${digits.slice(1)}` : digits.length === 10 ? `880${digits}` : digits;
+  return `https://wa.me/${norm}`;
+}
 function KV({ k, v }: { k: string; v: React.ReactNode }) {
   return <div className="flex justify-between gap-3 py-1.5 border-b border-border/50 last:border-0 text-sm"><span className="text-muted-foreground">{k}</span><span className="font-medium text-right break-all">{v ?? '-'}</span></div>;
+}
+function CopyBtn({ value, label, onCopy }: { value: any; label: string; onCopy: (label: string, value: any) => void }) {
+  const txt = String(value || '').trim();
+  if (!txt || txt === '-') return null;
+  return (
+    <button
+      type="button"
+      onClick={() => onCopy(label, txt)}
+      className="inline-flex items-center justify-center p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+      title={`Copy ${label}`}
+      aria-label={`Copy ${label}`}
+    >
+      <Copy className="w-3 h-3" />
+    </button>
+  );
 }
 
 export default function Subscriber360Page() {
   const params = useParams<{ id: string }>();
   const id = String(params?.id || '');
   const { token, user } = useAuth();
+  const toast = useToast();
   const [d, setD] = useState<any>(null);
   const [fupLogs, setFupLogs] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
@@ -48,7 +78,34 @@ export default function Subscriber360Page() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
-  const [confirmState, setConfirmState] = useState<{ open: boolean; title: string; message?: string; onConfirm?: () => void }>({ open: false, title: '' });
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [renewOpen, setRenewOpen] = useState(false);
+  const [probeResults, setProbeResults] = useState<any[] | null>(null);
+  const [kycDocType, setKycDocType] = useState('NID');
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    message?: React.ReactNode;
+    tone?: 'danger' | 'primary';
+    confirmLabel?: string;
+    requireReason?: boolean;
+    reasonLabel?: string;
+    reasonPlaceholder?: string;
+    onConfirm?: (reason?: string) => void;
+  }>({ open: false, title: '' });
+  const [promptState, setPromptState] = useState<{
+    open: boolean;
+    title: string;
+    description?: React.ReactNode;
+    label?: string;
+    placeholder?: string;
+    defaultValue?: string;
+    multiline?: boolean;
+    confirmLabel?: string;
+    fields?: Array<{ name: string; label: string; placeholder?: string; defaultValue?: string; type?: 'text' | 'textarea' | 'number'; required?: boolean }>;
+    onConfirm?: (val: string | Record<string, string>) => void;
+  }>({ open: false, title: '' });
   // recharge & activate (created-EXPIRED / expired)
   const [rechargeBusy, setRechargeBusy] = useState(false);
   const [rechargeMsg, setRechargeMsg] = useState<string | null>(null);
@@ -57,7 +114,16 @@ export default function Subscriber360Page() {
   const [graceBusy, setGraceBusy] = useState(false);
   const [expiryEdit, setExpiryEdit] = useState('');
   const [expiryBusy, setExpiryBusy] = useState(false);
-  const canRechargeAdmin = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(String(user?.role || ''));
+  const role = String(user?.role || '');
+  const canRechargeAdmin = ['SUPER_ADMIN', 'BILLING_OPERATOR'].includes(role);
+  const canViewBilling = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(role);
+  const canEditSubscriber = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'TECHNICIAN', 'RESELLER'].includes(role);
+  const canSuspendSubscriber = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'RESELLER'].includes(role);
+  const canDisconnectSubscriber = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER', 'RESELLER'].includes(role);
+  const canDeleteSubscriber = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'RESELLER'].includes(role);
+  const canReviewKyc = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'TECHNICIAN'].includes(role);
+  const canUploadKyc = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'TECHNICIAN', 'RESELLER'].includes(role);
+  const canMessagingSend = ['SUPER_ADMIN', 'BILLING_OPERATOR', 'NOC_ENGINEER'].includes(role);
 
   const load = useCallback(async () => {
     if (!token || !id) return;
@@ -214,6 +280,362 @@ export default function Subscriber360Page() {
     finally { setExpiryBusy(false); }
   };
 
+  const copyToClipboard = useCallback(async (label: string, val: any) => {
+    const txt = String(val || '').trim();
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast.success(`${label} copied: ${txt}`);
+    } catch {
+      toast.error('Clipboard access unavailable');
+    }
+  }, [toast]);
+
+  const runAction = async (key: string, fn: () => Promise<string | void>, opts?: { refreshRouter?: boolean }) => {
+    if (!token || !id) return;
+    setBusyAction(key);
+    setActionErr(null);
+    setRechargeMsg(null);
+    try {
+      const msg = await fn();
+      if (msg) {
+        setRechargeMsg(msg);
+        toast.success(msg);
+      }
+      await load();
+      if (opts?.refreshRouter) await loadRouterState();
+    } catch (e: any) {
+      const m = e?.message || 'Action failed';
+      setActionErr(m);
+      toast.error(m);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDisconnect = () => {
+    setConfirmState({
+      open: true,
+      title: `Disconnect active session?`,
+      message: `Kicks active session for ${d?.username || d?.full_name || id} on the router/NAS so they reconnect fresh.`,
+      tone: 'danger',
+      confirmLabel: 'Disconnect',
+      onConfirm: () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        void runAction('disconnect', async () => {
+          const r = await apiFetch<any>(`/api/subscribers/${id}/disconnect`, { method: 'POST', body: JSON.stringify({}) }, token);
+          return r?.message || 'Disconnect requested';
+        }, { refreshRouter: true });
+      },
+    });
+  };
+
+  const handleSuspend = () => {
+    setConfirmState({
+      open: true,
+      title: `Suspend ${d?.full_name || d?.client_code}?`,
+      message: 'Service access will be isolated until reactivated or recharged.',
+      tone: 'danger',
+      confirmLabel: 'Suspend',
+      requireReason: true,
+      reasonLabel: 'Suspension reason',
+      reasonPlaceholder: 'e.g. Manual suspension / customer request',
+      onConfirm: (reason) => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        const finalReason = reason || 'Manual suspension';
+        void runAction('suspend', async () => {
+          if (canRechargeAdmin) {
+            await apiFetch(`/api/billing/subscribers/${id}/suspend`, { method: 'POST', body: JSON.stringify({ reason: finalReason }) }, token);
+          } else {
+            const r = await apiFetch<any>('/api/subscribers/batch', { method: 'POST', body: JSON.stringify({ action: 'suspend', ids: [id], params: { reason: finalReason } }) }, token);
+            if (r?.results?.[0]?.ok === false) throw new Error(r.results[0].error || r.results[0].message || 'Suspend failed');
+          }
+          return `Suspended ${d?.full_name || d?.client_code}.`;
+        }, { refreshRouter: true });
+      },
+    });
+  };
+
+  const handleReactivate = () => {
+    setConfirmState({
+      open: true,
+      title: `Reactivate ${d?.full_name || d?.client_code}?`,
+      message: 'Restores normal service profile and clears walled garden / manual suspension.',
+      tone: 'primary',
+      confirmLabel: 'Reactivate',
+      requireReason: true,
+      reasonLabel: 'Reason (optional)',
+      reasonPlaceholder: 'e.g. Payment verified / issue resolved',
+      onConfirm: (reason) => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        void runAction('reactivate', async () => {
+          await apiFetch(`/api/billing/subscribers/${id}/reactivate`, { method: 'POST', body: JSON.stringify({ reason: reason || 'Manual reactivation from 360°' }) }, token);
+          return `Reactivated ${d?.full_name || d?.client_code}.`;
+        }, { refreshRouter: true });
+      },
+    });
+  };
+
+  const handleExpirePortal = () => {
+    setConfirmState({
+      open: true,
+      title: `Expire ${d?.full_name || d?.client_code} to portal?`,
+      message: 'Marks subscriber EXPIRED and redirects PPPoE traffic to the captive pay/expired portal.',
+      tone: 'danger',
+      confirmLabel: 'Expire to portal',
+      requireReason: true,
+      reasonLabel: 'Expiry reason',
+      reasonPlaceholder: 'Manual expiry',
+      onConfirm: (reason) => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        void runAction('expire', async () => {
+          const r = await apiFetch<any>(`/api/billing/subscribers/${id}/expire`, { method: 'POST', body: JSON.stringify({ reason: reason || 'Manual expiry' }) }, token);
+          return `Expired ${d?.full_name || d?.client_code} (${r?.mode || 'portal'} mode).`;
+        }, { refreshRouter: true });
+      },
+    });
+  };
+
+  const handleProbe = () => {
+    void runAction('probe', async () => {
+      const r = await apiFetch<any>(`/api/subscribers/${id}/diagnostics/probe`, { method: 'POST', body: JSON.stringify({}) }, token);
+      const list = Array.isArray(r?.results) ? r.results : [];
+      setProbeResults(list);
+      const first = list[0];
+      return first
+        ? `Probe ${first.target}: ${first.rtt_avg_ms ?? '-'} ms avg, ${Number(first.loss_pct || 0).toFixed(0)}% loss`
+        : 'Diagnostics probe completed.';
+    });
+  };
+
+  const handleDownloadCaf = () => {
+    if (!token || !id) return;
+    setBusyAction('caf');
+    void downloadAuthenticatedFile(`/api/subscribers/${id}/caf`, `CAF-${d?.client_code || id}.pdf`, token)
+      .then(() => toast.success('CAF PDF downloaded'))
+      .catch((e: any) => { const m = e?.message || 'CAF download failed'; setActionErr(m); toast.error(m); })
+      .finally(() => setBusyAction(null));
+  };
+
+  const handleCreateTicket = () => {
+    setPromptState({
+      open: true,
+      title: `New support ticket — ${d?.full_name || d?.client_code}`,
+      description: 'Creates a ticket linked to this subscriber with automatic site coordinates/address.',
+      confirmLabel: 'Create Ticket',
+      fields: [
+        { name: 'subject', label: 'Subject', required: true, placeholder: 'e.g. Link down / slow speed', defaultValue: `Support request — ${d?.client_code || d?.full_name || ''}`.trim() },
+        { name: 'priority', label: 'Priority (LOW / MEDIUM / HIGH / CRITICAL)', defaultValue: 'MEDIUM' },
+        { name: 'description', label: 'Description', type: 'textarea', placeholder: 'Describe issue, LOS/SNR check, customer complaint...' },
+      ],
+      onConfirm: (val) => {
+        const obj = typeof val === 'object' ? val : { subject: val };
+        const rawPriority = String(obj.priority || 'MEDIUM').trim().toUpperCase();
+        const priority = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(rawPriority) ? rawPriority : 'MEDIUM';
+        setPromptState((s) => ({ ...s, open: false }));
+        void runAction('ticket', async () => {
+          const r = await apiFetch<any>('/api/tickets', {
+            method: 'POST',
+            body: JSON.stringify({
+              subscriber_id: id,
+              subject: String(obj.subject || '').trim(),
+              description: String(obj.description || '').trim() || undefined,
+              priority,
+              category: 'SUPPORT',
+              source: 'SUBSCRIBER_360',
+            }),
+          }, token);
+          return r?.data?.ticket_no ? `Ticket ${r.data.ticket_no} created.` : 'Support ticket created.';
+        });
+      },
+    });
+  };
+
+  const handleMarkLeft = () => {
+    setConfirmState({
+      open: true,
+      title: `Mark ${d?.full_name || d?.client_code} as LEFT?`,
+      message: 'Provisioning will be removed from the router/RADIUS and invoicing/enforcement will stop until Undo Left.',
+      tone: 'danger',
+      confirmLabel: 'Mark Left',
+      onConfirm: () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        void runAction('mark-left', async () => {
+          await apiFetch(`/api/subscribers/${id}/mark-left`, { method: 'POST', body: JSON.stringify({}) }, token);
+          return `Marked ${d?.full_name || d?.client_code} as LEFT.`;
+        }, { refreshRouter: true });
+      },
+    });
+  };
+
+  const handleTrash = () => {
+    setConfirmState({
+      open: true,
+      title: `Move ${d?.full_name || d?.client_code} to Trash?`,
+      message: 'Provisioning is torn down while invoices, payments, and tickets remain recoverable from Trash.',
+      tone: 'danger',
+      confirmLabel: 'Move to Trash',
+      onConfirm: () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        void runAction('trash', async () => {
+          await apiFetch(`/api/subscribers/${id}`, { method: 'DELETE' }, token);
+          return `Moved ${d?.full_name || d?.client_code} to Trash.`;
+        });
+      },
+    });
+  };
+
+  const handleFup = (action: 'evaluate' | 'clear' | 'apply') => {
+    setPromptState({
+      open: true,
+      title: `FUP ${action.toUpperCase()}`,
+      label: 'Optional reason',
+      placeholder: 'Leave blank to use default reason',
+      multiline: true,
+      confirmLabel: `Run FUP ${action}`,
+      onConfirm: (val) => {
+        const reason = String(val || '').trim() || undefined;
+        setPromptState((s) => ({ ...s, open: false }));
+        void runAction('fup', async () => {
+          await apiFetch(`/api/billing/fup/subscribers/${id}/${action}`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) }, token);
+          return `FUP ${action} completed.`;
+        }, { refreshRouter: true });
+      },
+    });
+  };
+
+  const handleToggleFupExempt = () => {
+    const next = !d?.fup_exempt;
+    setPromptState({
+      open: true,
+      title: next ? 'Mark subscriber FUP exempt' : 'Remove FUP exemption',
+      label: 'Reason',
+      defaultValue: next ? 'Marked FUP exempt from 360° view' : 'FUP exemption removed from 360° view',
+      multiline: true,
+      confirmLabel: next ? 'Grant exemption' : 'Remove exemption',
+      onConfirm: (val) => {
+        const reason = String(val || '').trim() || undefined;
+        setPromptState((s) => ({ ...s, open: false }));
+        void runAction('fup', async () => {
+          await apiFetch(`/api/billing/fup/subscribers/${id}/exempt`, { method: 'POST', body: JSON.stringify({ exempt: next, ...(reason ? { reason } : {}) }) }, token);
+          return next ? 'Subscriber exempted from FUP.' : 'FUP exemption removed.';
+        }, { refreshRouter: true });
+      },
+    });
+  };
+
+  const handleLogComm = (channel: 'CALL' | 'WHATSAPP' | 'NOTE') => {
+    setPromptState({
+      open: true,
+      title: `Log ${channel}`,
+      fields: [
+        { name: 'subject', label: 'Subject (optional)', placeholder: `e.g. Follow-up ${channel.toLowerCase()}` },
+        { name: 'body', label: 'Details *', type: 'textarea', required: true, placeholder: 'Summary of interaction...' },
+      ],
+      confirmLabel: 'Save log',
+      onConfirm: (val) => {
+        const obj = typeof val === 'object' ? val : { body: val };
+        setPromptState((s) => ({ ...s, open: false }));
+        void runAction('comm', async () => {
+          await apiFetch(`/api/subscriber-communications/log-${channel.toLowerCase()}`, {
+            method: 'POST',
+            body: JSON.stringify({
+              subscriber_id: id,
+              subject: String(obj.subject || '').trim() || undefined,
+              body: String(obj.body || '').trim(),
+              contact_person: d?.full_name || undefined,
+              contact_phone: d?.phone || undefined,
+            }),
+          }, token);
+          return `${channel} logged.`;
+        });
+      },
+    });
+  };
+
+  const handleSendSms = () => {
+    if (!d?.phone) return;
+    setPromptState({
+      open: true,
+      title: `Send SMS to ${d.phone}`,
+      description: 'Dispatches through your configured messaging SMS provider.',
+      label: 'Message *',
+      multiline: true,
+      placeholder: `Hello ${d.full_name || ''}, ...`,
+      confirmLabel: 'Send SMS',
+      onConfirm: (val) => {
+        const text = String(val || '').trim();
+        if (!text) return;
+        setPromptState((s) => ({ ...s, open: false }));
+        void runAction('sms', async () => {
+          await apiFetch('/api/messaging/send', {
+            method: 'POST',
+            body: JSON.stringify({ channel_type: 'SMS', to: d.phone, body: text, related_type: 'SUBSCRIBER', related_id: id, requireEnabled: true }),
+          }, token);
+          await apiFetch('/api/subscriber-communications/log-sms', {
+            method: 'POST',
+            body: JSON.stringify({ subscriber_id: id, subject: 'SMS sent', body: text, contact_person: d.full_name, contact_phone: d.phone }),
+          }, token).catch(() => {});
+          return `SMS sent to ${d.phone}.`;
+        });
+      },
+    });
+  };
+
+  const viewKycDoc = async (docId: string) => {
+    if (!token || !id) return;
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/subscribers/${id}/kyc/${docId}/file`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error('Unable to open document');
+      const url = window.URL.createObjectURL(await res.blob());
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => window.URL.revokeObjectURL(url), 60_000);
+    } catch (e: any) {
+      const m = e?.message || 'Unable to open KYC document';
+      setActionErr(m);
+      toast.error(m);
+    }
+  };
+
+  const uploadKycDoc = async (file: File) => {
+    if (!token || !id) return;
+    await runAction('kyc', async () => {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('doc_type', kycDocType);
+      const res = await fetch(`${getApiBaseUrl()}/api/subscribers/${id}/kyc`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: formData });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || 'KYC upload failed');
+      return `${kycDocType} uploaded.`;
+    });
+  };
+
+  const decideKycDoc = (docId: string, decision: 'APPROVE' | 'REJECT') => {
+    if (decision === 'APPROVE') {
+      void runAction('kyc', async () => {
+        await apiFetch(`/api/kyc/documents/${docId}/decision`, { method: 'POST', body: JSON.stringify({ decision: 'APPROVE' }) }, token);
+        return 'KYC document approved.';
+      });
+      return;
+    }
+    setConfirmState({
+      open: true,
+      title: 'Reject KYC document?',
+      tone: 'danger',
+      confirmLabel: 'Reject',
+      requireReason: true,
+      reasonLabel: 'Rejection reason',
+      reasonPlaceholder: 'e.g. Blurry NID image',
+      onConfirm: (reason) => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        void runAction('kyc', async () => {
+          await apiFetch(`/api/kyc/documents/${docId}/decision`, { method: 'POST', body: JSON.stringify({ decision: 'REJECT', reason: reason || 'Rejected by reviewer' }) }, token);
+          return 'KYC document rejected.';
+        });
+      },
+    });
+  };
+
   if (loading) return <div className="card p-6"><div className="flex items-center gap-2.5 text-xs text-muted-foreground" role="status"><span className="w-4 h-4 rounded-full border-2 border-primary/25 border-t-primary animate-spin" />Loading subscriber profile…</div></div>;
   if (err) return <div className="space-y-3"><ErrorState message={err} onRetry={() => void load()} retryLabel="Retry" /><Link href="/subscribers" className="btn btn-outline btn-sm"><ArrowLeft className="w-3.5 h-3.5"/>Back to subscribers</Link></div>;
   if (!d) return <div className="empty-state">Subscriber not found.</div>;
@@ -223,24 +645,134 @@ export default function Subscriber360Page() {
   const liveMac = d.mac_address || liveSession?.mac_address || liveSession?.caller_id || diag?.mac_address || '-';
   const hasTraffic = telemetryHist.some((p:any) => Number(p.rx_bps||0) > 0 || Number(p.tx_bps||0) > 0 || Number(p.rx_bytes||0) > 0 || Number(p.tx_bytes||0) > 0);
   const onuDisplay = onuRows.length > 0 ? onuRows : [];
+  const status = String(d.status || '').toUpperCase();
+  const isHotspot = String(d.connection_type || '').toUpperCase() === 'HOTSPOT';
+  const isCreationBlocked = String(d.suspension_source || '').toUpperCase() === 'CREATION';
+  const isWalledOrSuspended = status === 'SUSPENDED' || (status === 'ACTIVE' && (!!d.walled_garden || String(d.suspension_stage || '').toUpperCase() === 'WALLED_GARDEN'));
+  const phoneWa = waLink(d.phone);
+  const mapUrl = d.latitude != null && d.longitude != null && d.latitude !== '' && d.longitude !== ''
+    ? `https://www.google.com/maps?q=${encodeURIComponent(`${d.latitude},${d.longitude}`)}`
+    : null;
+  const kycDocs = Array.isArray(d.kyc_documents) ? d.kyc_documents : (Array.isArray(kyc?.documents) ? kyc.documents : []);
+  const recentInvoices = Array.isArray(d.invoices) ? d.invoices : [];
+  const hasFupContext = d.package_info?.data_cap_gb != null || !!d.fup_exceeded || fupLogs.length > 0;
 
   return (
     <div className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
         <div>
           <Link href="/subscribers" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3"/>Back to subscribers</Link>
           <h1 className="page-title mt-1"><span className="page-title-icon"><User /></span>{d.full_name} <span className="text-sm font-semibold text-muted-foreground">360° View</span></h1>
-          <div className="flex flex-wrap gap-2 mt-2">
-            <span className="badge badge-secondary font-mono">{d.client_code}</span>
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            <span className="badge badge-secondary font-mono inline-flex items-center gap-1">{d.client_code}<CopyBtn value={d.client_code} label="Client code" onCopy={copyToClipboard} /></span>
             <span className={`badge ${badge(d.status)}`}>{d.status}</span>
+            {d.walled_garden && <span className="badge badge-warning">Walled Garden</span>}
             {d.fup_exceeded && <span className="badge badge-warning">FUP Throttled</span>}
+            {d.fup_exempt && <span className="badge badge-secondary">FUP Exempt</span>}
+            {d.auto_discovered && <span className="badge badge-warning">Auto-Found</span>}
             <span className="badge badge-secondary">{d.connection_type || '-'}</span>
             <span className="badge badge-secondary">{d.provisioning_mode || 'RADIUS'}</span>
           </div>
         </div>
-        <div className="flex gap-2">
-          <Link href={`/subscribers/${id}/live`} className="btn btn-outline"><Activity className="w-4 h-4"/>Live</Link>
-          <button onClick={load} className="btn btn-outline"><RefreshCw className="w-4 h-4"/>Refresh</button>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canRechargeAdmin && !d.deleted_at && !['LEFT', 'TERMINATED'].includes(status) && (
+            <button type="button" onClick={() => setRenewOpen(true)} disabled={!!busyAction} className="btn btn-success btn-sm" title="Renew subscription / record payment">
+              <CreditCard className="w-3.5 h-3.5" />Renew
+            </button>
+          )}
+          {canEditSubscriber && !d.deleted_at && (
+            <button type="button" onClick={() => setEditOpen(true)} disabled={!!busyAction} className="btn btn-outline btn-sm" title="Edit subscriber details">
+              <Pencil className="w-3.5 h-3.5" />Edit
+            </button>
+          )}
+          {canRechargeAdmin && !d.deleted_at && isWalledOrSuspended && !isCreationBlocked && (
+            <button type="button" onClick={handleReactivate} disabled={!!busyAction} className="btn btn-primary btn-sm" title="Restore full active service">
+              <Play className="w-3.5 h-3.5" />{busyAction === 'reactivate' ? 'Working…' : 'Reactivate'}
+            </button>
+          )}
+          {canSuspendSubscriber && !d.deleted_at && status === 'ACTIVE' && (
+            <button type="button" onClick={handleSuspend} disabled={!!busyAction} className="btn btn-outline btn-sm" title="Suspend subscriber access">
+              <Ban className="w-3.5 h-3.5" />{busyAction === 'suspend' ? 'Working…' : 'Suspend'}
+            </button>
+          )}
+          {canRechargeAdmin && !d.deleted_at && status === 'ACTIVE' && !isHotspot && (
+            <button type="button" onClick={handleExpirePortal} disabled={!!busyAction} className="btn btn-outline btn-sm text-warning" title="Expire into captive payment portal">
+              <CalendarX className="w-3.5 h-3.5" />{busyAction === 'expire' ? 'Working…' : 'Expire'}
+            </button>
+          )}
+          {canDisconnectSubscriber && !d.deleted_at && (d.username || isHotspot) && (
+            <button type="button" onClick={handleDisconnect} disabled={!!busyAction} className="btn btn-outline btn-sm" title="Kick active PPPoE/Hotspot session">
+              <Unplug className="w-3.5 h-3.5" />{busyAction === 'disconnect' ? 'Kicking…' : 'Disconnect'}
+            </button>
+          )}
+          {!d.deleted_at && (d.router_id || liveSession?.router_id) && (
+            <button type="button" onClick={handleProbe} disabled={!!busyAction} className="btn btn-outline btn-sm" title="Run NAS ping/latency probe">
+              <Signal className="w-3.5 h-3.5" />{busyAction === 'probe' ? 'Probing…' : 'Ping'}
+            </button>
+          )}
+          <button type="button" onClick={handleCreateTicket} disabled={!!busyAction} className="btn btn-outline btn-sm" title="Create support ticket">
+            <Ticket className="w-3.5 h-3.5" />Ticket
+          </button>
+          <button type="button" onClick={handleDownloadCaf} disabled={busyAction === 'caf'} className="btn btn-outline btn-sm" title="Download Customer Application Form PDF">
+            <Download className="w-3.5 h-3.5" />{busyAction === 'caf' ? 'PDF…' : 'CAF'}
+          </button>
+          {canRechargeAdmin && d.auto_discovered && !d.deleted_at && (
+            <button
+              type="button"
+              onClick={() => void runAction('confirm-auto', async () => {
+                await apiFetch(`/api/subscribers/${id}/confirm-auto-discovered`, { method: 'POST', body: JSON.stringify({}) }, token);
+                return `Confirmed ${d.full_name || d.client_code}; normal billing enabled.`;
+              })}
+              disabled={!!busyAction}
+              className="btn btn-warning btn-sm"
+              title="Confirm auto-discovered subscriber"
+            >
+              <UserCheck className="w-3.5 h-3.5" />{busyAction === 'confirm-auto' ? 'Confirming…' : 'Confirm'}
+            </button>
+          )}
+          {canRechargeAdmin && !d.deleted_at && !['LEFT', 'TERMINATED'].includes(status) && (
+            <button type="button" onClick={handleMarkLeft} disabled={!!busyAction} className="btn btn-outline btn-sm text-warning" title="Mark customer as left service">
+              <LogOut className="w-3.5 h-3.5" />Mark Left
+            </button>
+          )}
+          {canRechargeAdmin && !d.deleted_at && status === 'LEFT' && (
+            <button
+              type="button"
+              onClick={() => void runAction('undo-left', async () => {
+                await apiFetch(`/api/subscribers/${id}/undo-left`, { method: 'POST', body: JSON.stringify({}) }, token);
+                return `Restored ${d.full_name || d.client_code} to PENDING — recharge to activate.`;
+              })}
+              disabled={!!busyAction}
+              className="btn btn-success btn-sm"
+              title="Undo LEFT status"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />Undo Left
+            </button>
+          )}
+          {canDeleteSubscriber && !d.deleted_at && (
+            <button type="button" onClick={handleTrash} disabled={!!busyAction} className="btn btn-outline btn-sm text-danger" title="Move subscriber to Trash">
+              <Trash2 className="w-3.5 h-3.5" />Trash
+            </button>
+          )}
+          {canRechargeAdmin && d.deleted_at && (
+            <button
+              type="button"
+              onClick={() => void runAction('restore', async () => {
+                await apiFetch(`/api/subscribers/${id}/restore`, { method: 'POST', body: JSON.stringify({}) }, token);
+                return `Restored ${d.full_name || d.client_code} from Trash.`;
+              })}
+              disabled={!!busyAction}
+              className="btn btn-success btn-sm"
+              title="Restore subscriber from Trash"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />Restore
+            </button>
+          )}
+          <Link href={`/subscribers/${id}/live`} className="btn btn-outline btn-sm"><Activity className="w-3.5 h-3.5"/>Live</Link>
+          <button type="button" onClick={() => void Promise.all([load(), loadRouterState()])} className="btn btn-outline btn-sm" title="Refresh all panels">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}/>Refresh
+          </button>
         </div>
       </div>
 
@@ -344,19 +876,75 @@ export default function Subscriber360Page() {
       {rechargeMsg && <div className="alert alert-success text-xs" role="status">{rechargeMsg}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><User className="w-4 h-4 text-primary"/>Profile</h2>
-          <KV k="Username" v={<span className="font-mono text-xs">{d.username || '-'}</span>} />
-          <KV k="Phone" v={d.phone || '-'} /><KV k="Email" v={d.email || '-'} />
+        <div className="card p-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h2 className="font-semibold text-sm flex items-center gap-2"><User className="w-4 h-4 text-primary"/>Profile</h2>
+            <div className="flex items-center gap-1">
+              {d.phone && (
+                <a href={`tel:${d.phone}`} className="btn btn-outline btn-sm !h-7 !px-2 text-[11px]" title="Call subscriber"><Phone className="w-3 h-3"/>Call</a>
+              )}
+              {phoneWa && (
+                <a href={phoneWa} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm !h-7 !px-2 text-[11px] text-success" title="Open WhatsApp chat"><MessageCircle className="w-3 h-3"/>WhatsApp</a>
+              )}
+            </div>
+          </div>
+          <KV k="Username" v={<span className="inline-flex items-center gap-1 font-mono text-xs">{d.username || '-'}<CopyBtn value={d.username} label="Username" onCopy={copyToClipboard} /></span>} />
+          <KV k="Phone" v={<span className="inline-flex items-center gap-1">{d.phone || '-'}<CopyBtn value={d.phone} label="Phone" onCopy={copyToClipboard} /></span>} />
+          <KV k="Email" v={d.email || '-'} />
           <KV k="Address" v={d.address || '-'} /><KV k="Area/District" v={[d.area_name, d.thana||d.upazila, d.district].filter(Boolean).join(', ') || '-'} />
           <KV k="NID" v={d.nid_number || '-'} /><KV k="Created" v={fmtDate(d.created_at)} />
         </div>
-        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Wifi className="w-4 h-4 text-primary"/>Connection</h2>
+        <div className="card p-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h2 className="font-semibold text-sm flex items-center gap-2"><Wifi className="w-4 h-4 text-primary"/>Connection</h2>
+            <div className="flex items-center gap-1">
+              {mapUrl && (
+                <a href={mapUrl} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm !h-7 !px-2 text-[11px]" title="Open location on Google Maps"><MapPin className="w-3 h-3"/>Map</a>
+              )}
+              {!d.deleted_at && (d.router_id || liveSession?.router_id) && (
+                <button type="button" onClick={handleProbe} disabled={!!busyAction} className="btn btn-outline btn-sm !h-7 !px-2 text-[11px]" title="Ping subscriber from NAS">
+                  <Signal className="w-3 h-3"/>{busyAction === 'probe' ? 'Probing…' : 'Probe'}
+                </button>
+              )}
+            </div>
+          </div>
           <KV k="Type" v={d.connection_type || '-'} /><KV k="Provisioning" v={d.provisioning_mode || 'RADIUS'} />
-          <KV k="IP" v={<span className="font-mono text-xs">{liveIp}</span>} /><KV k="MAC" v={<span className="font-mono text-xs">{liveMac}</span>} />
+          <KV k="IP" v={<span className="inline-flex items-center gap-1 font-mono text-xs">{liveIp}<CopyBtn value={liveIp} label="IP" onCopy={copyToClipboard} /></span>} />
+          <KV k="MAC" v={<span className="inline-flex items-center gap-1 font-mono text-xs">{liveMac}<CopyBtn value={liveMac} label="MAC" onCopy={copyToClipboard} /></span>} />
           <KV k="Router" v={d.router_name || d.router_id || '-'} /><KV k="Interface / Port" v={d.interface_port || liveSession?.interface || '-'} />
           <KV k="Distribution Box" v={d.distribution_box_name || d.distribution_box_code || '-'} />
           <KV k="Coordinates" v={d.latitude && d.longitude ? `${d.latitude}, ${d.longitude}` : '-'} />
           <KV k="Uptime" v={liveSession?.uptime_sec ? `${Math.floor(Number(liveSession.uptime_sec)/3600)}h ${Math.floor((Number(liveSession.uptime_sec)%3600)/60)}m` : '-'} />
+          {probeResults && probeResults.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-border/50 space-y-1">
+              <div className="text-[11px] font-semibold text-muted-foreground">Latest Probe Results</div>
+              {probeResults.map((p: any, idx: number) => (
+                <div key={`${p.target}-${idx}`} className="flex items-center justify-between text-[11px] font-mono">
+                  <span>{p.target}</span>
+                  <span className={Number(p.loss_pct || 0) === 0 ? 'text-success' : 'text-danger'}>
+                    {p.rtt_avg_ms != null ? `${p.rtt_avg_ms} ms` : 'timeout'} · {Number(p.loss_pct || 0).toFixed(0)}% loss
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {hasFupContext && (
+            <div className="mt-2 pt-2 border-t border-border/50 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold flex items-center gap-1"><Gauge className="w-3 h-3 text-warning"/>FUP / Data Cap</span>
+                {d.quota && <span className="text-muted-foreground font-mono">{Number(d.quota.used_gb || 0).toFixed(1)} / {d.quota.cap_gb} GB</span>}
+              </div>
+              {canRechargeAdmin && !d.deleted_at && (
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" onClick={() => handleFup('evaluate')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-6 !px-2 text-[11px]">Evaluate</button>
+                  {d.fup_exceeded
+                    ? <button type="button" onClick={() => handleFup('clear')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-6 !px-2 text-[11px] text-success">Clear FUP</button>
+                    : <button type="button" onClick={() => handleFup('apply')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-6 !px-2 text-[11px] text-warning">Throttle FUP</button>}
+                  <button type="button" onClick={handleToggleFupExempt} disabled={!!busyAction} className="btn btn-outline btn-sm !h-6 !px-2 text-[11px]">{d.fup_exempt ? 'Unexempt' : 'Exempt'}</button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Billing Settings</h2>
           <KV k="Mode" v={d.billing_settings?.billing_mode || d.billing_mode || 'POSTPAID'} />
@@ -387,19 +975,58 @@ export default function Subscriber360Page() {
         <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><Package className="w-4 h-4 text-primary"/>Equipment ({equipment.length})</h2>
           <div className="space-y-1.5 max-h-[220px] overflow-auto">{equipment.map((e:any)=><div key={e.id} className="p-2 rounded-md border border-border bg-muted/20 text-[11px] leading-5"><div className="font-medium">{e.equipment_type || 'Equipment'} {e.serial_number ? `• ${e.serial_number}` : ''}</div><div className="text-muted-foreground">{e.mac_address || '-'} {e.status ? `• ${e.status}` : ''}{e.onu_id ? ` • ONU linked` : ''}</div></div>)}{!equipment.length && <div className="text-xs text-muted-foreground">No equipment.</div>}</div>
         </div>
-        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>KYC</h2>
+        <div className="card p-3">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h2 className="font-semibold text-sm flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>KYC</h2>
+            {canReviewKyc && <Link href="/kyc-review" className="btn btn-ghost btn-sm !h-7 !px-2 text-[11px]">KYC Queue</Link>}
+          </div>
           <KV k="Profile status" v={kyc?.overall_status || kyc?.status || '-'} />
           <KV k="Service type" v={kyc?.service_type || '-'} /><KV k="Identity type" v={kyc?.identity_type || '-'} />
-          <KV k="Documents" v={String((kyc?.documents||[]).length)} />
+          <KV k="Documents" v={String(kycDocs.length)} />
+          {canUploadKyc && !d.deleted_at && (
+            <div className="mt-2 pt-2 border-t border-border/50 flex items-center gap-1.5 flex-wrap">
+              <select className="form-control !h-7 text-[11px] w-auto" value={kycDocType} onChange={(e) => setKycDocType(e.target.value)} aria-label="KYC document type">
+                <option value="NID">NID</option><option value="PASSPORT">Passport</option><option value="CONTRACT">Contract</option><option value="UTILITY_BILL">Utility Bill</option><option value="OTHER">Other</option>
+              </select>
+              <label className="btn btn-outline btn-sm !h-7 !px-2 text-[11px] cursor-pointer">
+                <Upload className="w-3 h-3"/>{busyAction === 'kyc' ? 'Uploading…' : 'Upload KYC'}
+                <input type="file" className="sr-only" accept="image/*,application/pdf" disabled={!!busyAction} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void uploadKycDoc(f); }} />
+              </label>
+            </div>
+          )}
+          {kycDocs.length > 0 && (
+            <div className="mt-2 space-y-1.5 max-h-[140px] overflow-auto">
+              {kycDocs.map((doc: any) => (
+                <div key={doc.id} className="p-1.5 rounded border border-border/60 bg-muted/20 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">{doc.doc_type || 'DOC'} · {doc.file_name || 'file'}</div>
+                    <span className={`badge !text-[10px] ${badge(doc.status)}`}>{doc.status || 'PENDING'}</span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button type="button" onClick={() => void viewKycDoc(doc.id)} className="btn btn-outline btn-sm !h-6 !px-1.5 text-[10px]" title="View document"><FileText className="w-3 h-3"/>View</button>
+                    {canReviewKyc && String(doc.status || 'PENDING').toUpperCase() !== 'APPROVED' && (
+                      <button type="button" onClick={() => decideKycDoc(doc.id, 'APPROVE')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-6 !px-1.5 text-[10px] text-success" title="Approve document"><CheckCircle2 className="w-3 h-3"/></button>
+                    )}
+                    {canReviewKyc && String(doc.status || 'PENDING').toUpperCase() === 'PENDING' && (
+                      <button type="button" onClick={() => decideKycDoc(doc.id, 'REJECT')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-6 !px-1.5 text-[10px] text-danger" title="Reject document"><XCircle className="w-3 h-3"/></button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
       <div className="card p-3">
-        <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
           <h2 className="font-semibold text-sm flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary"/>Router Truth (PPPoE)</h2>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button onClick={loadRouterState} disabled={routerStateBusy} className="btn btn-outline btn-sm">{routerStateBusy ? 'Checking...' : 'Check router'}</button>
-            {canRechargeAdmin && <button onClick={() => setConfirmState({ open: true, title: 'Fix provisioning drift?', message: 'Re-apply provisioning for this subscriber based on current IzanDesk state.', onConfirm: () => { setConfirmState(s => ({...s, open:false})); void fixDrift(); } })} disabled={fixBusy} className="btn btn-outline btn-sm">{fixBusy ? 'Fixing...' : 'Fix drift'}</button>}
+            {canDisconnectSubscriber && !d.deleted_at && (d.username || isHotspot) && (
+              <button type="button" onClick={handleDisconnect} disabled={!!busyAction} className="btn btn-outline btn-sm"><Unplug className="w-3.5 h-3.5"/>{busyAction === 'disconnect' ? 'Kicking...' : 'Disconnect session'}</button>
+            )}
+            {canRechargeAdmin && <button onClick={() => setConfirmState({ open: true, title: 'Fix provisioning drift?', message: 'Re-apply provisioning for this subscriber based on current IzanDesk state.', tone: 'primary', confirmLabel: 'Fix drift', onConfirm: () => { setConfirmState(s => ({...s, open:false})); void fixDrift(); } })} disabled={fixBusy} className="btn btn-outline btn-sm">{fixBusy ? 'Fixing...' : 'Fix drift'}</button>}
           </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -475,8 +1102,19 @@ export default function Subscriber360Page() {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><MessageSquare className="w-4 h-4 text-primary"/>Communications ({comms.length})</h2>
-          <div className="space-y-1.5 max-h-[220px] overflow-auto">{comms.map((c:any,i:number)=><div key={c.id||i} className="p-2 rounded-md border border-border bg-muted/20 text-[11px]"><div className="flex justify-between gap-2"><span className="font-medium">{c.channel_type || c.type || 'MSG'}</span><span className="text-muted-foreground">{fmtDate(c.created_at)}</span></div><div className="text-muted-foreground truncate">{c.body || c.subject || c.message || '-'}</div></div>)}{!comms.length && <div className="text-xs text-muted-foreground">No communications.</div>}</div>
+        <div className="card p-3">
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <h2 className="font-semibold text-sm flex items-center gap-2"><MessageSquare className="w-4 h-4 text-primary"/>Communications ({comms.length})</h2>
+            <div className="flex items-center gap-1 flex-wrap">
+              <button type="button" onClick={() => handleLogComm('CALL')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-7 !px-2 text-[11px]"><Phone className="w-3 h-3"/>Log Call</button>
+              <button type="button" onClick={() => handleLogComm('WHATSAPP')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-7 !px-2 text-[11px]"><MessageCircle className="w-3 h-3"/>Log WA</button>
+              <button type="button" onClick={() => handleLogComm('NOTE')} disabled={!!busyAction} className="btn btn-outline btn-sm !h-7 !px-2 text-[11px]"><MessageSquare className="w-3 h-3"/>Note</button>
+              {canMessagingSend && d.phone && (
+                <button type="button" onClick={handleSendSms} disabled={!!busyAction} className="btn btn-outline btn-sm !h-7 !px-2 text-[11px] text-primary"><Send className="w-3 h-3"/>Send SMS</button>
+              )}
+            </div>
+          </div>
+          <div className="space-y-1.5 max-h-[220px] overflow-auto">{comms.map((c:any,i:number)=><div key={c.id||i} className="p-2 rounded-md border border-border bg-muted/20 text-[11px]"><div className="flex justify-between gap-2"><span className="font-medium">{c.channel_type || c.channel || c.type || 'MSG'}</span><span className="text-muted-foreground">{fmtDate(c.created_at)}</span></div><div className="text-muted-foreground truncate">{c.body || c.subject || c.message || '-'}</div></div>)}{!comms.length && <div className="text-xs text-muted-foreground">No communications.</div>}</div>
         </div>
         <div className="card p-3"><h2 className="font-semibold text-sm mb-2 flex items-center gap-2"><History className="w-4 h-4 text-primary"/>History ({history.length})</h2>
           <div className="space-y-1.5 max-h-[220px] overflow-auto">{history.map((h:any,i:number)=><div key={h.id||i} className="p-2 rounded-md border border-border bg-muted/20 text-[11px]"><div className="flex justify-between gap-2"><span className="font-medium">{h.action || h.status || 'Event'}</span><span className="text-muted-foreground">{fmtDate(h.created_at)}</span></div><div className="text-muted-foreground truncate">{typeof h.details === 'string' ? h.details : JSON.stringify(h.details || h.note || '')}</div></div>)}{!history.length && <div className="text-xs text-muted-foreground">No history.</div>}</div>
@@ -499,12 +1137,35 @@ export default function Subscriber360Page() {
       {String(d.status || '').toUpperCase() === 'LEFT' && <div className="alert alert-warning text-xs">This subscriber is marked LEFT (left the service) — excluded from invoicing and enforcement until undo-left.</div>}
 
       <div className="card p-3">
-        <h2 className="font-bold mb-2 flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Ledger</h2>
+        <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <h2 className="font-bold flex items-center gap-2"><CreditCard className="w-4 h-4 text-primary"/>Ledger</h2>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {canRechargeAdmin && !d.deleted_at && !['LEFT', 'TERMINATED'].includes(status) && (
+              <button type="button" onClick={() => setRenewOpen(true)} className="btn btn-success btn-sm"><CreditCard className="w-3.5 h-3.5"/>Renew / Pay</button>
+            )}
+            {canViewBilling && <Link href="/billing" className="btn btn-outline btn-sm"><ExternalLink className="w-3.5 h-3.5"/>Open Billing</Link>}
+          </div>
+        </div>
         <div className="flex flex-wrap gap-2 text-[11px] mb-2">
           <span className={`badge ${Number(ledger?.balance || 0) > 0 ? 'badge-warning' : 'badge-success'}`}>Balance: ৳{Number(ledger?.balance || 0).toLocaleString()}</span>
           <span className="badge badge-secondary">Current due: ৳{Number(ledger?.current_due ?? d.current_due ?? 0).toLocaleString()}</span>
           <span className="badge badge-secondary">Advance credit: ৳{Number(ledger?.excess_amount ?? d.excess_amount ?? 0).toLocaleString()}</span>
         </div>
+        {canViewBilling && recentInvoices.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mb-2">
+            {recentInvoices.slice(0, 5).map((inv: any) => (
+              <button
+                key={inv.id}
+                type="button"
+                onClick={() => void downloadAuthenticatedFile(`/api/billing/invoices/${inv.id}/pdf`, `INV-${inv.invoice_number || inv.id}.pdf`, token!).catch((e: any) => toast.error(e?.message || 'PDF download failed'))}
+                className="btn btn-outline btn-sm !h-7 !px-2 text-[11px] font-mono"
+                title={`Download invoice ${inv.invoice_number} (${inv.status})`}
+              >
+                <Download className="w-3 h-3"/>{inv.invoice_number || inv.bill_month} · ৳{Number(inv.total_amount || 0).toLocaleString()}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="max-h-[300px] overflow-auto">
           <table className="table table-hover min-w-[620px] mobile-card-table">
             <thead className="sticky top-0 z-10"><tr><th className="px-2 py-1.5 text-left">Date</th><th className="px-2 py-1.5 text-left">Description</th><th className="px-2 py-1.5 text-right">Debit</th><th className="px-2 py-1.5 text-right">Credit</th><th className="px-2 py-1.5 text-right">Balance</th></tr></thead>
@@ -526,14 +1187,60 @@ export default function Subscriber360Page() {
 
       {fupLogs.length > 0 && <div className="card p-3"><h2 className="font-bold mb-2">FUP Logs</h2><div className="space-y-2 max-h-[220px] overflow-auto">{fupLogs.map((f:any,i:number)=><div key={f.id||i} className="text-xs p-2 rounded border border-border bg-muted/20 flex justify-between gap-2"><span>{f.action || 'FUP'} {f.details?.reason ? `- ${f.details.reason}` : ''}</span><span className="text-muted-foreground">{fmtDate(f.created_at)}</span></div>)}</div></div>}
 
+      {editOpen && d && (
+        <SubscriberFormWizard
+          initial={d}
+          token={token}
+          onCancel={() => setEditOpen(false)}
+          onSaved={async () => {
+            setEditOpen(false);
+            toast.success(`Updated ${d.full_name || d.client_code}`);
+            await Promise.all([load(), loadRouterState()]);
+          }}
+        />
+      )}
+
+      {renewOpen && d && (
+        <SubscriberRenewModal
+          subscriber={d}
+          token={token}
+          onClose={() => setRenewOpen(false)}
+          onRenewed={async (_r, summary) => {
+            setRenewOpen(false);
+            setRechargeMsg(summary);
+            toast.success('Subscriber renewed');
+            await Promise.all([load(), loadRouterState()]);
+          }}
+        />
+      )}
+
       <ConfirmDialog
         open={confirmState.open}
         title={confirmState.title}
         message={confirmState.message}
-        tone="primary"
-        confirmLabel="Confirm"
-        onConfirm={() => confirmState.onConfirm?.()}
+        tone={confirmState.tone || 'primary'}
+        confirmLabel={confirmState.confirmLabel || 'Confirm'}
+        requireReason={confirmState.requireReason}
+        reasonLabel={confirmState.reasonLabel}
+        reasonPlaceholder={confirmState.reasonPlaceholder}
+        busy={!!busyAction}
+        onConfirm={(reason) => confirmState.onConfirm?.(reason)}
         onCancel={() => setConfirmState((s) => ({ ...s, open: false }))}
+      />
+
+      <PromptDialog
+        open={promptState.open}
+        title={promptState.title}
+        description={promptState.description}
+        label={promptState.label}
+        placeholder={promptState.placeholder}
+        defaultValue={promptState.defaultValue}
+        multiline={promptState.multiline}
+        fields={promptState.fields}
+        confirmLabel={promptState.confirmLabel}
+        busy={!!busyAction}
+        onConfirm={(val) => promptState.onConfirm?.(val)}
+        onCancel={() => setPromptState((s) => ({ ...s, open: false }))}
       />
     </div>
   );
