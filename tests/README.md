@@ -136,6 +136,12 @@ live customer stack.
   billing/tickets layouts and ticket modal, and the reseller portal bottom nav
   switch without horizontal overflow; the wizard and ticket modal stay inside
   the viewport.
+- Subscriber 360° quick actions and dashboard renewal-queue SMS (intercepted
+  API, no mutations): invoice buttons fetch a signed share link before
+  downloading the PDF, SMS reports provider failures and simulated dispatches
+  distinctly without false communication logs, renew previews preserve the
+  business-timezone expiry time, and created-EXPIRED renewals lock the package
+  price and term.
 - Readiness probe: `/api/live`, `/api/ready`, `/api/health`, browser hardening
   headers on API and web (nosniff, SAMEORIGIN, referrer policy, permissions
   policy, frame-ancestors CSP, no X-Powered-By), authenticated-only OpenAPI
