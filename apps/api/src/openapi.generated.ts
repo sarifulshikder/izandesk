@@ -4,7 +4,7 @@ export const openapiSpec: any = {
   "info": {
     "title": "IzanDesk API",
     "version": "1.0.0",
-    "description": "ISP BSS/OSS API endpoint inventory (702 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
+    "description": "ISP BSS/OSS API endpoint inventory (703 route declarations). Paths, methods and path parameters are generated from the Express source in apps/api/src; request/response bodies are validated ad hoc by each route, so body schemas are deliberately generic. Regenerate with: pnpm docs:openapi"
   },
   "servers": [
     {
@@ -26387,6 +26387,55 @@ export const openapiSpec: any = {
         ],
         "summary": "POST /api/subscribers/{id}/diagnostics/probe",
         "operationId": "post_api_subscribers_id_diagnostics_probe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal error"
+          }
+        },
+        "x-izandesk-source": "apps/api/src/routes/subscribers.ts"
+      }
+    },
+    "/api/subscribers/{id}/disconnect": {
+      "post": {
+        "tags": [
+          "Subscribers"
+        ],
+        "summary": "POST /api/subscribers/{id}/disconnect",
+        "operationId": "post_api_subscribers_id_disconnect",
         "security": [
           {
             "bearerAuth": []
