@@ -2056,6 +2056,7 @@ export async function initDb() {
   // column/dashboard layouts and gateway wallet top-up requests (all idempotent).
   await pool.query(`
     ALTER TABLE subscribers
+      ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ,
       ADD COLUMN IF NOT EXISTS external_customer_id TEXT,
       ADD COLUMN IF NOT EXISTS company_name TEXT,
       ADD COLUMN IF NOT EXISTS alt_email TEXT,
@@ -2418,8 +2419,17 @@ export async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_reseller_package_prices ON reseller_package_prices(reseller_id, is_active);
 
-    ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS scope_type TEXT NOT NULL DEFAULT 'ALL';
-    ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS scope_id TEXT;
+    -- staff_users is created by migration 001 on a fresh database, after
+    -- initDb runs. Guard the ALTERs so the rest of this block (BW/upstream/
+    -- package tables and the unique-index prerequisites) still applies on the
+    -- first boot; migration 010 adds these columns once the table exists.
+    DO $$
+    BEGIN
+      IF to_regclass('staff_users') IS NOT NULL THEN
+        ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS scope_type TEXT NOT NULL DEFAULT 'ALL';
+        ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS scope_id TEXT;
+      END IF;
+    END $$;
     ALTER TABLE payment_sms_events ADD COLUMN IF NOT EXISTS matched_payment_id UUID;
     ALTER TABLE payment_sms_events ADD COLUMN IF NOT EXISTS matched_by TEXT;
     ALTER TABLE payment_sms_events ADD COLUMN IF NOT EXISTS matched_at TIMESTAMPTZ;
