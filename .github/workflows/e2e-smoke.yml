@@ -150,6 +150,7 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-for-e2e-stack
           POSTGRES_PASSWORD: izandesk_secret_password
           REDIS_PASSWORD: ci-only-redis-password-for-e2e
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-e2e
 
       - name: Production-readiness smoke
         run: pnpm test:readiness
@@ -201,6 +202,7 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-for-e2e-stack
           POSTGRES_PASSWORD: izandesk_secret_password
           REDIS_PASSWORD: ci-only-redis-password-for-e2e
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-e2e
 
       - name: Stop the app stack
         if: always()
@@ -209,6 +211,7 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-for-e2e-stack
           POSTGRES_PASSWORD: izandesk_secret_password
           REDIS_PASSWORD: ci-only-redis-password-for-e2e
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-e2e
 
   # Disposable-stack opt-in mutation suite (weekly schedule or manual dispatch).
   mutations:
@@ -262,6 +265,7 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-for-mutation-stack
           POSTGRES_PASSWORD: izandesk_secret_password
           REDIS_PASSWORD: ci-only-redis-password-for-mutations
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-mutations
 
       - name: Seed disposable E2E fixtures
         run: pnpm seed:e2e
@@ -297,6 +301,7 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-for-mutation-stack
           POSTGRES_PASSWORD: izandesk_secret_password
           REDIS_PASSWORD: ci-only-redis-password-for-mutations
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-mutations
 
       - name: Stop the disposable stack
         if: always()
@@ -305,6 +310,7 @@ jobs:
           JWT_SECRET: ci-only-jwt-secret-for-mutation-stack
           POSTGRES_PASSWORD: izandesk_secret_password
           REDIS_PASSWORD: ci-only-redis-password-for-mutations
+          GENIEACS_UI_JWT_SECRET: ci-only-genieacs-secret-for-mutations
 
   # Production-profile readiness gate (strict security guards, demo accounts
   # disabled, bootstrap admin, encrypted KYC/secrets). Weekly/manual only.
@@ -367,6 +373,7 @@ jobs:
           JWT_SECRET: ci-production-readiness-jwt-secret-0123456789abcdef
           POSTGRES_PASSWORD: ci-production-readiness-db-password-0123456789
           REDIS_PASSWORD: ci-production-readiness-redis-password-0123456789
+          GENIEACS_UI_JWT_SECRET: ci-production-readiness-genieacs-secret-0123456789
 
       - name: Production-profile readiness checks
         run: pnpm test:readiness
@@ -385,6 +392,7 @@ jobs:
           JWT_SECRET: ci-production-readiness-jwt-secret-0123456789abcdef
           POSTGRES_PASSWORD: ci-production-readiness-db-password-0123456789
           REDIS_PASSWORD: ci-production-readiness-redis-password-0123456789
+          GENIEACS_UI_JWT_SECRET: ci-production-readiness-genieacs-secret-0123456789
 
       - name: Stop the disposable stack
         if: always()
@@ -393,3 +401,4 @@ jobs:
           JWT_SECRET: ci-production-readiness-jwt-secret-0123456789abcdef
           POSTGRES_PASSWORD: ci-production-readiness-db-password-0123456789
           REDIS_PASSWORD: ci-production-readiness-redis-password-0123456789
+          GENIEACS_UI_JWT_SECRET: ci-production-readiness-genieacs-secret-0123456789
